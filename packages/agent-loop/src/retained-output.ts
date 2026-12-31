@@ -8,7 +8,7 @@ import type { SqlClient } from 'effect/sql'
 import { callKey } from './cell-collection.ts'
 import { recallResults } from './recall-records.ts'
 import { bodyChecksum, compressBody, strictUtf8 } from './stored-tool-output.ts'
-import { readLegacyOutput, replaceText, textOf } from './tool-output.ts'
+import { hash, readLegacyOutput, replaceText, textOf } from './tool-output.ts'
 import { ToolFailure } from './tool-registry.ts'
 
 export type RetainedOutput = { readonly bytes: Uint8Array; readonly partial: boolean }
@@ -30,24 +30,20 @@ export const captureOutput = () => {
   }
 }
 
-const digest = (bytes: Uint8Array) => new Bun.CryptoHasher('sha256').update(bytes).digest('hex')
+type FinishedCall = Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>
 
 const receipt = (event: Extract<ThreadEventData, { _tag: 'ToolCallFinished' }>) =>
   Bun.hash
     .xxHash64(JSON.stringify([event.runId, event.toolCallId, textOf(event.outcome)]))
     .toString(16)
 
-export const packOutput = (event: ThreadEventData | undefined, output?: RetainedOutput) => {
-  if (!output) {
-    return undefined
-  }
-
+export const packOutput = (event: ThreadEventData | undefined, output: RetainedOutput) => {
   if (event?._tag !== 'ToolCallFinished' || event.nested || textOf(event.outcome) === undefined) {
     throw new Error('Retained output requires a top-level text result.')
   }
 
   const { bytes, partial } = output
-  const key = digest(bytes)
+  const key = hash(bytes)
   const compressed = Option.getOrUndefined(compressBody(bytes))
   const size = bytes.byteLength
   const body = compressed && compressed.byteLength < size ? compressed : bytes
@@ -75,15 +71,11 @@ export const saveOutput = Effect.fnUntraced(function* (
   last: ThreadEvent,
   output: RetainedOutput,
 ) {
-  const packed = packOutput(last, output)
+  const { key, size, body, checksum, receipt, partial } = packOutput(last, output)
 
-  if (packed) {
-    const { key, size, body, checksum, receipt, partial } = packed
+  yield* sql.unsafe(insertOutput, [id, key, size, body, checksum])
 
-    yield* sql.unsafe(insertOutput, [id, key, size, body, checksum])
-
-    yield* sql.unsafe(linkOutput, [id, last.sequence, key, receipt, partial])
-  }
+  yield* sql.unsafe(linkOutput, [id, last.sequence, key, receipt, partial])
 })
 
 const release = `DELETE FROM thread_output_refs
@@ -141,7 +133,7 @@ const unpack = Option.liftThrowable((row: typeof Output.Type) => {
 
   const bytes = row.body.byteLength === row.size ? row.body : Bun.zstdDecompressSync(row.body)
 
-  if (bytes.byteLength !== row.size || digest(bytes) !== row.digest) {
+  if (bytes.byteLength !== row.size || hash(bytes) !== row.digest) {
     throw new Error('Invalid output digest.')
   }
 
@@ -155,26 +147,23 @@ export const isOutputPreview = (event: ThreadEvent) =>
   !event.nested &&
   textOf(event.outcome)?.includes('[Output truncated.')
 
-const expand = (event: ThreadEvent, content: string | undefined) => {
-  if (event._tag !== 'ToolCallFinished' || content === undefined) {
-    return event
-  }
+const expand = (event: FinishedCall, content: string) => ({
+  ...event,
+  outcome: replaceText(event.outcome, content),
+})
 
-  return { ...event, outcome: replaceText(event.outcome, content) }
-}
-
-const expandRetained = (
-  event: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>,
-  output: typeof Output.Type | undefined,
-) =>
+const expandRetained = (event: FinishedCall, output: typeof Output.Type | undefined) =>
   output && receipt(event) === output.receipt
-    ? expand(event, Option.getOrUndefined(unpack(output)))
+    ? Option.match(unpack(output), {
+        onNone: () => event,
+        onSome: (content) => expand(event, content),
+      })
     : event
 
-const legacy = (filename: string, threadId: ThreadId, event: ThreadEvent, remaining: number) => {
-  const text = event._tag === 'ToolCallFinished' ? textOf(event.outcome) : undefined
+const legacy = (filename: string, threadId: ThreadId, event: FinishedCall, remaining: number) => {
+  const text = textOf(event.outcome)
 
-  if (!text || event._tag !== 'ToolCallFinished' || !text.includes(' output: ')) {
+  if (!text?.includes(' output: ')) {
     return Effect.succeed(undefined)
   }
 
@@ -191,7 +180,7 @@ const expandOutputs = Effect.fnUntraced(function* (
   selected: ReadonlySet<number>,
   outputs: ReadonlyMap<number, typeof Output.Type | undefined>,
   id: ThreadId,
-  filename?: string,
+  filename: string,
 ) {
   const result = events.slice()
 
@@ -205,7 +194,7 @@ const expandOutputs = Effect.fnUntraced(function* (
 
     if (outputs.has(event.sequence)) {
       result[index] = expandRetained(event, outputs.get(event.sequence))
-    } else if (filename && remaining > 0) {
+    } else if (remaining > 0) {
       const retained = yield* legacy(filename, id, event, remaining)
 
       if (retained) {
@@ -247,9 +236,9 @@ export const loadRetainedOutputs = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   id: ThreadId,
   events: ReadonlyArray<ThreadEvent>,
-  from?: number,
-  through?: number,
-  filename?: string,
+  from: number | undefined,
+  through: number | undefined,
+  filename: string,
 ) {
   const sequences = previewSequences(events, from, through)
 
@@ -288,9 +277,9 @@ export const loadEvidence = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   id: ThreadId,
   events: ReadonlyArray<ThreadEvent>,
-  from?: number,
-  through?: number,
-  filename?: string,
+  from: number | undefined,
+  through: number | undefined,
+  filename: string,
 ) {
   const sequences = previewSequences(events, from, through)
 

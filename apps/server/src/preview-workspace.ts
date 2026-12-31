@@ -18,6 +18,7 @@ import { previewImageBytes } from './preview-images.ts'
 import { previewAccounts } from './preview-project-folders.ts'
 import { pullRequestCases } from './preview-pull-request-cases.ts'
 import { withPreviewUsage } from './preview-recorder.ts'
+import type { PreviewCase } from './preview-recorder.ts'
 import { previewRoomMember, previewRoomSummaries } from './preview-rooms.ts'
 import { previewSideChats } from './preview-side-chats.ts'
 import { projectWorkers } from './thread-workers.ts'
@@ -58,7 +59,14 @@ const dossier = thread(
 
 const commands = previewBackground(previewTime)
 
-const cases = [
+const cases: ReadonlyArray<PreviewCase> = [
+  ...pullRequestCases(previewTime).map(({ id, title, events }) => ({
+    id,
+    title,
+    events,
+    project: 'pull-request-cases',
+    status: 'Idle' as const,
+  })),
   ...commands.cases,
   ...previewCases(previewTime),
   ...previewDelegation(previewTime),
@@ -66,10 +74,6 @@ const cases = [
   previewDossierWorker(previewTime),
   ...previewDossierHistory(previewTime),
 ]
-
-const pullRequestHistories = new Map(
-  pullRequestCases(previewTime).map(({ id, events }) => [id, events] as const),
-)
 
 const dossierEvents = withPreviewUsage(previewDossier(previewTime))
 
@@ -124,9 +128,6 @@ const threads = [
     ),
     archivedAt: previewTime - 120 * hour,
   },
-  ...pullRequestCases(previewTime).map(({ id, title }) =>
-    thread(id, 'pull-request-cases', title, 'Claude', 'Idle', previewTime - 3 * hour),
-  ),
   ...cases.map((entry) => {
     const { id, title, status, events, coordinator, sideChat } = entry
     const { project = 'transcript-cases' } = entry
@@ -192,17 +193,6 @@ const detail = (summary: ThreadSummary): ThreadDetail => {
       sequence: found.events.length,
       ...found.detail,
       ...(found.detail?.meters && { meters: { ...found.detail.meters, quota: previewQuota } }),
-    }
-  }
-
-  const history = pullRequestHistories.get(summary.id)
-
-  if (history) {
-    return {
-      ...threadDetail,
-      ...projectWork(history),
-      ...projectWorkers(history),
-      sequence: history.length,
     }
   }
 

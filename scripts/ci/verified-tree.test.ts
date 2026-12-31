@@ -5,17 +5,11 @@ import { join } from 'node:path'
 
 import { Schema } from 'effect'
 
+import { inheritedEnvironment } from './inherited-environment.test-utils.ts'
+
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown))
 
 const script = join(import.meta.dirname, './verified-tree.ts')
-
-const inherited = Object.fromEntries(
-  Object.entries(process.env).filter(
-    ([name]) =>
-      !name.startsWith('GIT_') &&
-      !['CI', 'HARNESS_FRESH_CHECKS', 'VALIDATION_SAMPLE_DIR', 'VALIDATION_IPC'].includes(name),
-  ),
-)
 
 type Outcome = {
   readonly exitCode: number
@@ -36,7 +30,7 @@ const createCheckout = async (name: string) => {
   const spawn = (command: ReadonlyArray<string>, env: Readonly<Record<string, string>> = {}) =>
     Bun.spawn([...command], {
       cwd: directory,
-      env: { ...inherited, ...env },
+      env: { ...inheritedEnvironment, ...env },
       stdout: 'ignore',
       stderr: 'inherit',
     }).exited
@@ -53,7 +47,12 @@ const createCheckout = async (name: string) => {
   ): Promise<Outcome> => {
     const child = Bun.spawn(
       [process.execPath, script, 'sh', '-c', `echo run >> '${runs}'; ${check}`],
-      { cwd: directory, env: { ...inherited, ...env }, stdout: 'ignore', stderr: 'pipe' },
+      {
+        cwd: directory,
+        env: { ...inheritedEnvironment, ...env },
+        stdout: 'ignore',
+        stderr: 'pipe',
+      },
     )
 
     const [exitCode, stderr] = await Promise.all([child.exited, child.stderr.text()])

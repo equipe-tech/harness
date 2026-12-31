@@ -36,7 +36,7 @@ export class ThreadArchive extends Context.Service<
   })
 }
 
-const failure = (reason: WorkspaceError['reason']) => () => new WorkspaceError({ reason })
+const failure = (reason: WorkspaceError['reason']) => new WorkspaceError({ reason })
 
 type CatalogWriteError = {
   readonly _tag:
@@ -73,16 +73,14 @@ export const lockedCatalogWrite = <A>(
       .pipe(
         Effect.catchTag('ThreadLockError', ({ reason }) =>
           reason === 'Busy'
-            ? catalog
-                .ensureSettingsEditable(id)
-                .pipe(Effect.andThen(Effect.fail(failure('Busy')())))
+            ? catalog.ensureSettingsEditable(id).pipe(Effect.andThen(Effect.fail(failure('Busy'))))
             : Effect.fail(unavailable()),
         ),
         Effect.catchTags({
-          ThreadDeletionChanged: () => Effect.fail(failure('DeletionChanged')()),
-          ThreadInheritorChanged: () => Effect.fail(failure('DeletionChanged')()),
-          ThreadSettingsOpenRun: () => Effect.fail(failure('OpenRun')()),
-          ThreadInheritorOpenRun: () => Effect.fail(failure('InheritorOpenRun')()),
+          ThreadDeletionChanged: () => Effect.fail(failure('DeletionChanged')),
+          ThreadInheritorChanged: () => Effect.fail(failure('DeletionChanged')),
+          ThreadSettingsOpenRun: () => Effect.fail(failure('OpenRun')),
+          ThreadInheritorOpenRun: () => Effect.fail(failure('InheritorOpenRun')),
           ThreadCatalogError: () => Effect.fail(unavailable()),
         }),
       )
@@ -183,7 +181,7 @@ export const threadArchiveLayer = (
           .ensureCondition(id, condition)
           .pipe(
             Effect.mapError(({ _tag }) =>
-              _tag === 'ThreadDeletionChanged' ? failure('DeletionChanged')() : unavailable(),
+              _tag === 'ThreadDeletionChanged' ? failure('DeletionChanged') : unavailable(),
             ),
           )
 
@@ -209,7 +207,7 @@ export const threadArchiveLayer = (
         if (
           Option.exists(current, ({ archivedAt }) => archivedAt !== null && archivedAt <= cutoff)
         ) {
-          yield* execution.releaseTaskWorktrees?.(id) ?? Effect.void
+          yield* execution.releaseTaskWorktrees(id)
         }
 
         return yield* worktrees.reclaim(thread)

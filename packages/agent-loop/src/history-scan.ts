@@ -117,7 +117,7 @@ const runSteps = (
 
 const scanHistory = (
   events: ReadonlyArray<ThreadEvent>,
-  cut: Pick<HistoryCut, 'firstKept' | 'runId'> | undefined,
+  cut: HistoryCut | undefined,
   start: number,
 ): HistoryScan => {
   const runs = { active: projectThreadRun(events).runId, compacting: cut?.runId }

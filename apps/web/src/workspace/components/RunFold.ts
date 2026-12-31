@@ -148,12 +148,19 @@ const RunFoldRow = Html.component({
 
 export const runFoldRow = <M>(
   h: Html.H<M>,
-  { sequence, expanded, title, detail, reply }: RunFold,
+  { sequence, expanded, title, detail, replacedBy }: RunFold,
   display: WorkDisplay,
 ) =>
   RunFoldRow(h, {
     key: `fold-${sequence}`,
-    props: { sequence, expanded, title, detail, display, ...(reply && { reply }) },
+    props: {
+      sequence,
+      expanded,
+      title,
+      detail,
+      display,
+      ...(replacedBy !== undefined && { reply: true }),
+    },
   })
 
 export const RunFoldStates = Schema.Array(

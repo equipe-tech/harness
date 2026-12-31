@@ -39,7 +39,7 @@ beforeAll(async () => {
 
   await Promise.all([
     writeFile(join(workingDirectory, '.gitignore'), 'ignored.txt\n'),
-    symlink(join(workingDirectory, '.git'), join(workingDirectory, 'metadata-link'), 'junction'),
+    symlink(join(workingDirectory, '.git'), join(workingDirectory, 'metadata-link')),
     writeFile(join(workingDirectory, 'ignored.txt'), 'unlisted token\n'),
     writeFile(join(workingDirectory, '.git', 'metadata.txt'), 'unlisted token\n'),
     writeFile(join(workingDirectory, '.index.txt'), 'unlisted token\n'),
@@ -80,15 +80,13 @@ beforeAll(async () => {
     ),
   ])
 
-  if (process.platform !== 'win32') {
-    await mkdir(join(workingDirectory, 'literal', 'dir'), { recursive: true })
+  await mkdir(join(workingDirectory, 'literal', 'dir'), { recursive: true })
 
-    await Promise.all([
-      promisify(execFile)('mkfifo', [join(workingDirectory, 'blocked')]),
-      writeFile(join(workingDirectory, 'literal', String.raw`dir\name.ts`), ''),
-      writeFile(join(workingDirectory, 'literal', 'dir', 'name.ts'), ''),
-    ])
-  }
+  await Promise.all([
+    promisify(execFile)('mkfifo', [join(workingDirectory, 'blocked')]),
+    writeFile(join(workingDirectory, 'literal', String.raw`dir\name.ts`), ''),
+    writeFile(join(workingDirectory, 'literal', 'dir', 'name.ts'), ''),
+  ])
 
   tools = await Effect.runPromise(makeSearchTools.pipe(Effect.provide(BunServices.layer)))
 })
@@ -187,7 +185,7 @@ test('search distinguishes no matches from an invalid regex', async () => {
   })
 })
 
-test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+test.skipIf(process.getuid?.() === 0)(
   'search and files keep their results and report the paths they could not read',
   async () => {
     const path = join(directory, 'partly-readable')
@@ -283,14 +281,11 @@ test('files rejects a query that normalizes to empty', async () => {
   })
 })
 
-test.skipIf(process.platform === 'win32')(
-  'files preserves literal backslashes in Unix names',
-  async () => {
-    expect(await run('files', { query: 'dir\\name.ts', path: 'literal' })).toBe(
-      String.raw`literal/dir\name.ts`,
-    )
-  },
-)
+test('files preserves literal backslashes in Unix names', async () => {
+  expect(await run('files', { query: 'dir\\name.ts', path: 'literal' })).toBe(
+    String.raw`literal/dir\name.ts`,
+  )
+})
 
 test('files caps its own output by bytes and counts every omitted path', async () => {
   const output = String(await run('files', { glob: '*.log', path: 'wide', limit: 500 }))
@@ -337,89 +332,81 @@ test('search rejects a changed bundled binary after an earlier successful launch
   })
 })
 
-test.skipIf(process.platform === 'win32')(
-  'search and files reject a FIFO before spawning',
-  async () => {
-    const failure = {
-      _tag: 'ToolFailure',
-      message: expect.stringContaining('regular file or directory'),
-    }
+test('search and files reject a FIFO before spawning', async () => {
+  const failure = {
+    _tag: 'ToolFailure',
+    message: expect.stringContaining('regular file or directory'),
+  }
 
-    const registered = await Effect.runPromise(
-      makeSearchTools.pipe(
-        Effect.provideService(
-          ChildProcessSpawner.ChildProcessSpawner,
-          ChildProcessSpawner.make(() =>
-            Effect.die(new Error('Started a subprocess for the FIFO')),
-          ),
-        ),
-        Effect.provide(BunServices.layer),
+  const registered = await Effect.runPromise(
+    makeSearchTools.pipe(
+      Effect.provideService(
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make(() => Effect.die(new Error('Started a subprocess for the FIFO'))),
       ),
-    )
+      Effect.provide(BunServices.layer),
+    ),
+  )
 
-    await expect(
-      Effect.runPromise(invoke(registered, 'search', { pattern: 'needle', path: 'blocked' })),
-    ).rejects.toMatchObject(failure)
+  await expect(
+    Effect.runPromise(invoke(registered, 'search', { pattern: 'needle', path: 'blocked' })),
+  ).rejects.toMatchObject(failure)
 
-    await expect(
-      Effect.runPromise(invoke(registered, 'files', { glob: '*', path: 'blocked' })),
-    ).rejects.toMatchObject(failure)
-  },
-)
+  await expect(
+    Effect.runPromise(invoke(registered, 'files', { glob: '*', path: 'blocked' })),
+  ).rejects.toMatchObject(failure)
+})
 
-test.skipIf(process.platform === 'win32')(
-  'interrupting a blocked search reaps the ripgrep process',
-  async () => {
-    const { running, child } = await Effect.runPromise(
-      Effect.gen(function* () {
-        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-        const started = yield* Deferred.make<ChildProcessHandle>()
+test('interrupting a blocked search reaps the ripgrep process', async () => {
+  const { running, child } = await Effect.runPromise(
+    Effect.gen(function* () {
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+      const started = yield* Deferred.make<ChildProcessHandle>()
 
-        const observing = ChildProcessSpawner.make((command) => {
-          if (!ChildProcess.isStandardCommand(command)) {
-            return Effect.die(new Error('Expected a ripgrep command'))
-          }
+      const observing = ChildProcessSpawner.make((command) => {
+        if (!ChildProcess.isStandardCommand(command)) {
+          return Effect.die(new Error('Expected a ripgrep command'))
+        }
 
-          const blocked = ChildProcess.make(
-            command.command,
-            ['--json', 'needle', '--', join(workingDirectory, 'blocked')],
-            command.options,
-          )
-
-          return spawner
-            .spawn(blocked)
-            .pipe(Effect.tap((handle) => Deferred.succeed(started, handle)))
-        })
-
-        const registered = yield* makeSearchTools.pipe(
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, observing),
+        const blocked = ChildProcess.make(
+          command.command,
+          ['--json', 'needle', '--', join(workingDirectory, 'blocked')],
+          command.options,
         )
 
-        const fiber = yield* invoke(registered, 'search', {
-          pattern: 'needle',
-          path: 'src',
-        }).pipe(Effect.forkScoped)
+        return spawner
+          .spawn(blocked)
+          .pipe(Effect.tap((handle) => Deferred.succeed(started, handle)))
+      })
 
-        const child = yield* Deferred.await(started)
+      const registered = yield* makeSearchTools.pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, observing),
+      )
 
-        const running = yield* child.isRunning
+      const fiber = yield* invoke(registered, 'search', {
+        pattern: 'needle',
+        path: 'src',
+      }).pipe(Effect.forkScoped)
 
-        yield* Fiber.interrupt(fiber)
+      const child = yield* Deferred.await(started)
 
-        return { running, child }
-      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
-    )
+      const running = yield* child.isRunning
 
-    try {
-      expect(running).toBe(true)
-      expect(() => process.kill(child.pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }))
-    } finally {
-      if (await Effect.runPromise(child.isRunning)) {
-        await Effect.runPromise(child.kill({ killSignal: 'SIGKILL' }))
-      }
+      yield* Fiber.interrupt(fiber)
+
+      return { running, child }
+    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+  )
+
+  try {
+    expect(running).toBe(true)
+    expect(() => process.kill(child.pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }))
+  } finally {
+    if (await Effect.runPromise(child.isRunning)) {
+      await Effect.runPromise(child.kill({ killSignal: 'SIGKILL' }))
     }
-  },
-)
+  }
+})
 
 test('searching a parent removes the path back into the working directory', async () => {
   const scope = { path: '..', glob: 'worktree/src/service/handler.ts' }
@@ -432,11 +419,7 @@ test('searching a parent removes the path back into the working directory', asyn
 })
 
 test('directory aliases keep their selected name in the result', async () => {
-  await symlink(
-    join(workingDirectory, 'src', 'service'),
-    join(workingDirectory, 'service-link'),
-    'junction',
-  )
+  await symlink(join(workingDirectory, 'src', 'service'), join(workingDirectory, 'service-link'))
 
   expect(await run('files', { path: 'service-link', query: 'handler' })).toBe(
     'service-link/handler.ts',

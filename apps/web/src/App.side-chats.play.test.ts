@@ -10,6 +10,7 @@ import { TestClock } from 'effect/testing'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
 
+import { run as runPlay } from './app-play.test-utils.ts'
 import { edited } from './app-scene.test-utils.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import {
@@ -41,16 +42,7 @@ const run = <A, E>(
     E,
     Effect.Services<ReturnType<typeof opened>> | KeyValueStore.KeyValueStore
   >,
-) =>
-  effect.pipe(
-    Effect.scoped,
-    Effect.provide([
-      TestHost.layer().pipe(Layer.provideMerge(TestClock.layer())),
-      KeyValueStore.layerMemory,
-    ]),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+) => runPlay(Effect.provide(effect, KeyValueStore.layerMemory))
 
 const opened = (
   threads: ReadonlyArray<ThreadDetail>,
@@ -64,8 +56,13 @@ const opened = (
 
     yield* play.expect(parentField).toExist()
 
-    return { ...server, play, store }
+    return { ...server, play }
   })
+
+const ask = (play: Effect.Success<ReturnType<typeof opened>>['play'], text: string) =>
+  play
+    .mounted(Locator.inside(parentChat, parentField), ChipEditor, edited(text))
+    .pipe(Effect.andThen(play.click(send)))
 
 const listed = (changes: Partial<ThreadDetail> = {}): ThreadDetail => ({
   ...parentThread,
@@ -193,13 +190,7 @@ test('sends a start that a dropped connection lost once more, with the same ids'
         starts: () => replies.shift() ?? Effect.succeed('Refuse'),
       })
 
-      yield* play.mounted(
-        Locator.inside(parentChat, parentField),
-        ChipEditor,
-        edited('/btw Why half to even?'),
-      )
-
-      yield* play.click(send)
+      yield* ask(play, '/btw Why half to even?')
 
       yield* connect(false)
 
@@ -238,13 +229,7 @@ test('restores a lost start after a reload and sends it with the same ids only o
             },
           })
 
-          yield* play.mounted(
-            Locator.inside(parentChat, parentField),
-            ChipEditor,
-            edited('/side Why half to even?'),
-          )
-
-          yield* play.click(send)
+          yield* ask(play, '/side Why half to even?')
 
           yield* play
             .expect(
@@ -271,13 +256,7 @@ test('restores a lost start after a reload and sends it with the same ids only o
             },
           })
 
-          yield* play.mounted(
-            Locator.inside(parentChat, parentField),
-            ChipEditor,
-            edited('/side Who asked?'),
-          )
-
-          yield* play.click(send)
+          yield* ask(play, '/side Who asked?')
 
           yield* play.expect(namedButton('Retry pending message')).toExist()
 
@@ -349,13 +328,7 @@ test('a listed side chat keeps its question until the server has it, and retries
         starts: () => Effect.sync(() => outcomes.shift() ?? 'Refuse'),
       })
 
-      yield* play.mounted(
-        Locator.inside(parentChat, parentField),
-        ChipEditor,
-        edited('/btw Why half to even?'),
-      )
-
-      yield* play.click(send)
+      yield* ask(play, '/btw Why half to even?')
 
       const title = HtmlLocator.role('heading', { name: 'New side chat' })
 
@@ -435,13 +408,7 @@ test('a start whose reply was lost settles on the chat that the server lists', (
         starts: () => Effect.succeed('Lose'),
       })
 
-      yield* play.mounted(
-        Locator.inside(parentChat, parentField),
-        ChipEditor,
-        edited('/btw Why half to even?'),
-      )
-
-      yield* play.click(send)
+      yield* ask(play, '/btw Why half to even?')
 
       yield* play.expect(sideChat).toHaveText(/Why half to even/u)
 
@@ -597,13 +564,7 @@ test('offers to discard an accepted side chat that the server no longer has', ()
         starts: () => Effect.succeed('Gone'),
       })
 
-      yield* play.mounted(
-        Locator.inside(parentChat, parentField),
-        ChipEditor,
-        edited('/btw Why half to even?'),
-      )
-
-      yield* play.click(send)
+      yield* ask(play, '/btw Why half to even?')
 
       yield* play.click(namedButton('Discard side chat'))
 
@@ -717,11 +678,10 @@ test('keeps side chats out of workers and the sidebar, and adds one to the paren
 test('names the side chat in its alert, opens it beside the parent, and stays silent on screen', () =>
   run(
     Effect.gen(function* () {
-      const store = Layer.succeed(KeyValueStore.KeyValueStore, yield* KeyValueStore.KeyValueStore)
       const chat = listed()
       const server = yield* sideChatServer([parentThread, chat, otherThread])
 
-      const play = yield* HtmlPlay.make(server.app(store), {
+      const play = yield* HtmlPlay.make(server.app(), {
         selected: otherId,
         initialPreferences: { ...defaultPreferences, inAppNotifications: true },
       })

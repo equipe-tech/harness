@@ -375,24 +375,17 @@ test('reuses the pages of unrelated folds and turns when one fold is toggled', (
 })
 
 test('reports failed and stopped calls and failed background commands on the fold', () => {
-  const failed = {
-    _tag: 'BackgroundFinished',
-    sequence: 4,
-    name: 'Lint',
-    status: 'error',
-  } as const
-
   const calls = work(3, [
     tool(3, { status: 'Failed' }),
     tool(5, { status: 'Cancelled' }),
     tool(6, { status: 'Running' }),
   ])
 
-  expect(details([user(1), said(2), calls, failed, final(7)])).toEqual([
+  expect(details([user(1), said(2), calls, late(4, 'error'), final(7)])).toEqual([
     '3 calls · 2 failed · 1 cancelled · 1 interrupted',
   ])
 
-  expect(details([user(1), said(2), failed, final(7)])).toEqual(['1 failed'])
+  expect(details([user(1), said(2), late(4, 'error'), final(7)])).toEqual(['1 failed'])
 })
 
 const late = (sequence: number, status: 'completed' | 'error') =>
@@ -473,7 +466,7 @@ const woken = (sequence: number) => ({ _tag: 'RunContinued', sequence, backgroun
 
 const replyFolds = (timeline: ReadonlyArray<TimelineEntry>) =>
   folds(conversationPages(thread(timeline), 'Summary'))
-    .filter(({ reply }) => reply)
+    .filter(({ replacedBy }) => replacedBy !== undefined)
     .map(({ sequence, through, title }) => ({ sequence, through, title }))
 
 test('keeps one reply when background work wakes the thread and folds the replaced one', () => {

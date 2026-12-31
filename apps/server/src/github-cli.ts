@@ -11,6 +11,7 @@ const nonInteractive = {
   GH_PROMPT_DISABLED: '1',
   GH_NO_UPDATE_NOTIFIER: '1',
   GIT_TERMINAL_PROMPT: '0',
+  GH_DEBUG: '',
 }
 
 export const gh = (
@@ -28,7 +29,7 @@ export const gh = (
     env:
       options.token === undefined
         ? nonInteractive
-        : { ...nonInteractive, GH_HOST: gitHubHost, GH_TOKEN: options.token, GH_DEBUG: '' },
+        : { ...nonInteractive, GH_HOST: gitHubHost, GH_TOKEN: options.token },
     stdin: options.input === undefined ? 'ignore' : Stream.encodeText(Stream.make(options.input)),
     stdout: output === 'stderr' ? 'ignore' : 'pipe',
     stderr: output === 'stdout' ? 'ignore' : 'pipe',
@@ -69,12 +70,9 @@ export const gitHubApi = (command: string, token?: Redacted.Redacted<string>) =>
         return code === 0 ? decode(output) : Option.none()
       }).pipe(
         Effect.scoped,
+        Effect.flatMap(Effect.fromOption),
+        Effect.timeout('30 seconds'),
         Effect.mapError(unavailable),
-        Effect.flatMap((value) => Effect.fromOption(value).pipe(Effect.mapError(unavailable))),
-        Effect.timeoutOrElse({
-          duration: '30 seconds',
-          orElse: () => Effect.fail(unavailable()),
-        }),
       )
   })
 

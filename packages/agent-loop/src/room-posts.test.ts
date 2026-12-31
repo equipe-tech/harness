@@ -18,7 +18,6 @@ import {
 } from './room-posts.fixture.ts'
 import {
   agentRoom,
-  hasUnreadRoomPosts,
   roomInfo,
   roomPage,
   roomPost,
@@ -29,6 +28,7 @@ import {
   turnOnRoom,
 } from './room-posts.ts'
 import { roomsReady } from './room-schema.ts'
+import { hasUnreadRoomPosts } from './unread-room-posts.ts'
 
 const a = ThreadId.make('a')
 const b = ThreadId.make('b')

@@ -2,13 +2,14 @@ import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import { DateTime, Effect, Layer, Option, Redacted, Schema } from 'effect'
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http'
-import { TestClock } from 'effect/testing'
 
 import { jwt } from './chatgpt-auth.fixture.ts'
 import { ChatGptAuth } from './chatgpt-auth.ts'
 import { CredentialLock } from './credential-lock.ts'
 import { ChatGptAccountId, ChatGptCredential, CredentialStore } from './credential-store.ts'
 import { codexLayer } from './provider-codex.ts'
+
+export { run as execute } from './chatgpt-auth.fixture.ts'
 
 export const request: ModelRequest = {
   threadId: ThreadId.make('test-thread'),
@@ -74,9 +75,6 @@ export const backendLayer = (respond: Endpoint) => {
 
   return codexLayer.pipe(Layer.provideMerge(storedSignInLayer), Layer.provide(backend))
 }
-
-export const execute = <A, E>(program: Effect.Effect<A, E>) =>
-  Effect.runPromise(program.pipe(Effect.provide(TestClock.layer()), Effect.timeout('30 seconds')))
 
 export const frame = (type: string, fields: Readonly<Record<string, Schema.Json>>) =>
   `data: ${JSON.stringify({ type, ...fields })}\r\n\r\n`

@@ -24,7 +24,6 @@ const [database, stage] = Schema.decodeUnknownSync(
   Schema.Tuple([Schema.String, Schema.Literals(['first', 'resume', 'missing', 'compact'])]),
 )(Bun.argv.slice(2))
 
-const model = 'gpt-6-luna'
 const outgoing: Array<Schema.Json> = []
 
 const backend = backendLayer((input) =>
@@ -42,7 +41,7 @@ const provider = Layer.effect(
   Effect.map(ModelProvider, (live) => ({
     ...live,
     models: live.models.map((capability) =>
-      stage === 'compact' && capability.id === model
+      stage === 'compact' && capability.id === request.model
         ? { ...capability, contextWindow: 450 }
         : capability,
     ),
@@ -51,7 +50,7 @@ const provider = Layer.effect(
 
 const services = agentLoopLayer({
   provider,
-  settings: { ...request, model },
+  settings: request,
   store: database,
   directories: dirname(database),
 }).pipe(Layer.provideMerge(AttachmentStore.sqlite(database).pipe(Layer.provide(BunServices.layer))))

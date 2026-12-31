@@ -1,6 +1,6 @@
 import type { GitHubRemote, GitHubTarget } from '@harness/contracts/github-links'
 
-import { gitHubUrlTarget, referenceParts } from './github-links.ts'
+import { gitHubUrlTarget, needsRemote, referenceParts } from './github-links.ts'
 import type { GitHubReference } from './github-links.ts'
 
 type LinkFace = {
@@ -79,8 +79,7 @@ export const namesLocalRepository = (url: string, text: string) => {
 
   return (
     gitHubUrlTarget(url) !== undefined &&
-    (isBare(url, text) ||
-      (reference !== undefined && reference._tag !== 'User' && reference.repository === undefined))
+    (isBare(url, text) || (reference !== undefined && needsRemote(reference)))
   )
 }
 
@@ -107,7 +106,7 @@ export const linkFace = (
     return { ...plainFace, verified: false }
   }
 
-  return namesLocalRepository(url, text)
+  return needsRemote(reference)
     ? localFace(target, text, remote)
     : { label: text, chip: true, verified: true }
 }

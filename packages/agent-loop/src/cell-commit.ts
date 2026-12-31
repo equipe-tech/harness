@@ -28,7 +28,6 @@ export const cellLifecycleSql = `
 export const updateCellValuesSql = `
   INSERT INTO thread_cell_values (thread_id, entries) VALUES (?, ?)
   ON CONFLICT(thread_id) DO UPDATE SET entries = excluded.entries
-  RETURNING thread_id
 `
 
 export const cellRunState = (events: ReadonlyArray<{ readonly tag: string }>) => {

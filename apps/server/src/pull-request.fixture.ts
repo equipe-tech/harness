@@ -69,6 +69,13 @@ export const repository = Effect.fnUntraced(function* (directory: string) {
   return directory
 })
 
+export const temporaryRepository = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const cwd = yield* repository(join(yield* fs.makeTempDirectoryScoped(), 'project'))
+
+  return { fs, cwd }
+})
+
 export const worktree = (project: string, branch: string) => {
   const cwd = join(project, '..', branch.replaceAll('/', '-'))
 
@@ -152,7 +159,6 @@ export const fakeGitHub = () => {
   const renames = new Map<string, GitHubRemote>()
   const repositories = new Set<string>()
   const merges: Array<unknown> = []
-  const changes: Array<unknown> = []
 
   const behavior: Behavior = {
     detailing: Effect.void,
@@ -207,10 +213,7 @@ export const fakeGitHub = () => {
         Effect.map(pullRequestDetail),
       ),
     files: () => Effect.die('Unexpected file read'),
-    change: (target, change) =>
-      Effect.sync(() => {
-        changes.push({ target, change })
-      }),
+    change: () => Effect.die('Unexpected change'),
     markReady: () =>
       Effect.fail(new PullRequestError({ reason: 'Changed', detail: 'The head moved.' })),
     merge: (request) =>
@@ -221,7 +224,7 @@ export const fakeGitHub = () => {
       }),
   })
 
-  return { world, queries, parents, renames, repositories, merges, changes, behavior, layer }
+  return { world, queries, parents, renames, repositories, merges, behavior, layer }
 }
 
 export const gate = Effect.gen(function* () {

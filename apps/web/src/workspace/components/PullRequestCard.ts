@@ -13,7 +13,7 @@ import { describedHint } from '#components/ControlHint'
 
 import { counted } from '../count-label.ts'
 import type { PullRequestAction } from '../pull-request-action.ts'
-import { restackLook, stateMark, stateNames, statusLook } from '../pull-request-label.ts'
+import { restackLook, stateMark, statusLook } from '../pull-request-label.ts'
 import type { Tone } from '../pull-request-label.ts'
 import { pullRequestKey } from '../pull-request-state.ts'
 import type { PullRequestActions, PullRequestView } from '../pull-request-view.ts'
@@ -32,27 +32,13 @@ const reviewNames = {
 
 type CardFact = { readonly tone: Tone; readonly text: string }
 
-const reviewTones = {
-  None: 'Quiet',
-  Required: 'Waiting',
-  ChangesRequested: 'Waiting',
-  Approved: 'Ready',
-} as const
-
 const needsReply = ({ review, unresolved }: PullRequest) =>
   review === 'ChangesRequested' || unresolved > 0
 
-const reviewFact = (pullRequest: PullRequest): CardFact | undefined => {
-  const { review, unresolved } = pullRequest
-
-  const text = [reviewNames[review], unresolved > 0 && counted(unresolved, 'unresolved comment')]
+const reviewText = ({ review, unresolved }: PullRequest) =>
+  [reviewNames[review], unresolved > 0 && counted(unresolved, 'unresolved comment')]
     .filter(Boolean)
     .join(' · ')
-
-  return text === ''
-    ? undefined
-    : { tone: needsReply(pullRequest) ? 'Waiting' : reviewTones[review], text }
-}
 
 const shownBeside: ReadonlySet<PullRequestStatus['kind']> = new Set([
   'Draft',
@@ -76,7 +62,7 @@ const leadingFact = (
       return { tone, text: `Behind ${pullRequest.base}` }
     case 'ChangesRequested':
     case 'Unresolved':
-      return reviewFact(pullRequest)
+      return { tone, text: reviewText(pullRequest) }
     default:
       return shownBeside.has(status.kind) ? undefined : { tone, text: waiting ?? text }
   }
@@ -88,14 +74,14 @@ const supportingTexts = (
 ): ReadonlyArray<string> => {
   const { merge, base } = pullRequest
   const blocker = blockingLayer(pullRequest)
-  const review = reviewFact(pullRequest)?.text
+  const review = reviewText(pullRequest)
 
   return [
     needsReply(pullRequest) && review,
     blocker !== undefined && statusLook({ kind: 'BlockedBelow', blocker: blocker.number }).text,
     merge === 'Behind' && `Behind ${base}`,
     waiting,
-    review,
+    review !== '' && review,
   ].filter((text) => text !== undefined && text !== false)
 }
 
@@ -130,7 +116,7 @@ const identityText = ({ pullRequest, current }: LinkedPullRequest, plain: boolea
   }
 
   if (state !== 'Open') {
-    return stateNames[state]
+    return state
   }
 
   if (!current) {

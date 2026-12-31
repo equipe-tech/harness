@@ -67,7 +67,7 @@ export const threadTargets = <M, R = never>(
     view: () => content,
   })
 
-const ThreadTarget = Html.component({
+export const ThreadTarget = Html.component({
   name: 'ThreadTarget',
   props: Schema.Struct({ id: ThreadId }),
   model: Schema.Struct({}),

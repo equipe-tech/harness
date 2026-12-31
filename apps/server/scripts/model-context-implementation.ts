@@ -15,9 +15,8 @@ import type {
   projectRunTasks,
   projectThreadRun,
 } from '@harness/agent-loop/thread-status'
-import type { ThreadEvent } from '@harness/contracts/thread-event'
 
-import type { callKey } from '../../../packages/agent-loop/src/cell-collection.ts'
+import type { callKey, cellInventory } from '../../../packages/agent-loop/src/cell-collection.ts'
 import type { promptCharacters } from '../../../packages/agent-loop/src/prompt-characters.ts'
 import type {
   projectRequestInput,
@@ -25,7 +24,10 @@ import type {
 } from '../../../packages/agent-loop/src/request-attachments.ts'
 import type { taskInputs } from '../../../packages/agent-loop/src/task-delegation.ts'
 
-const hasExports = <M>(module: unknown, names: ReadonlyArray<keyof M & string>): module is M =>
+export const hasExports = <M>(
+  module: unknown,
+  names: ReadonlyArray<keyof M & string>,
+): module is M =>
   typeof module === 'object' && module !== null && names.every((name) => name in module)
 
 const loadModule = async <M>(path: string, names: ReadonlyArray<keyof M & string>): Promise<M> => {
@@ -86,18 +88,14 @@ export const loadImplementation = async (root: string) => {
     ),
   ])
 
-  return { root, projections, attachments, compaction, status }
+  return { projections, attachments, compaction, status }
 }
 
 export type Implementation = Awaited<ReturnType<typeof loadImplementation>>
 
-type CellInventory = (events: ReadonlyArray<ThreadEvent>) => {
-  readonly uncollected: ReadonlyMap<string, { readonly owner: string }>
-}
-
 export const loadReferenceHelpers = async (root: string) => {
   const [cells, status, prompt, delegation] = await Promise.all([
-    rootModule<{ readonly cellInventory: CellInventory; readonly callKey: typeof callKey }>(
+    rootModule<{ readonly cellInventory: typeof cellInventory; readonly callKey: typeof callKey }>(
       root,
       `${source}/cell-collection.ts`,
       ['cellInventory', 'callKey'],
@@ -123,16 +121,7 @@ export const loadReferenceHelpers = async (root: string) => {
     ]),
   ])
 
-  return {
-    cellInventory: cells.cellInventory,
-    callKey: cells.callKey,
-    projectThreadRun: status.projectThreadRun,
-    projectRunTasks: status.projectRunTasks,
-    projectOpenTasks: status.projectOpenTasks,
-    latestResponseSequence: status.latestResponseSequence,
-    promptCharacters: prompt.promptCharacters,
-    taskInputs: delegation.taskInputs,
-  }
+  return { ...cells, ...status, ...prompt, ...delegation }
 }
 
 export type ReferenceHelpers = Awaited<ReturnType<typeof loadReferenceHelpers>>

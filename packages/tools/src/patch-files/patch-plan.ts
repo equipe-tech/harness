@@ -5,6 +5,7 @@ import type { PatchHunk } from '../codex-patch/patch-parser.ts'
 import { makePatchMatcher } from '../codex-patch/patch-text.ts'
 import { fileErrorMessage } from '../file-error.ts'
 import { filePath } from '../file-path.ts'
+import { utf8Decoder } from '../read.ts'
 import {
   fileKey,
   inspect,
@@ -36,15 +37,9 @@ type PlanStep =
   | Extract<PatchStep, { kind: 'directory' | 'move' | 'remove' }>
   | { readonly kind: 'create' | 'write'; readonly path: string; readonly file: File }
 
-const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-
 const decodeUtf8 = (bytes: Uint8Array | undefined) => {
-  if (!bytes) {
-    throw new Error('stream did not contain valid UTF-8')
-  }
-
   try {
-    return utf8.decode(bytes)
+    return utf8Decoder.decode(bytes)
   } catch (error) {
     throw new Error('stream did not contain valid UTF-8', { cause: error })
   }

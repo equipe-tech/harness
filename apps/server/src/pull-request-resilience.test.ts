@@ -55,14 +55,9 @@ test('serves without pull requests when its tables cannot be set up', () =>
 test('skips a saved link it cannot read and keeps the others', () =>
   run(
     Effect.gen(function* () {
-      const { database, project, thread } = yield* server()
-      const cwd = yield* worktree(project, 'feat/saved')
-
-      yield* push(cwd, 'feat/saved')
-
-      const id = yield* thread(cwd)
+      const { database, project, thread, pushedThread } = yield* server()
+      const { id, github } = yield* pushedThread('feat/saved')
       const other = yield* thread(project)
-      const github = fakeGitHub()
 
       github.world.set(3, pullRequest(3, 'feat/saved', 'a'.repeat(40)))
 
@@ -288,25 +283,24 @@ test('stops reading every repository until a rate limit resets', () =>
     }),
   ))
 
+const reservedUntil = Effect.fnUntraced(function* (until: number) {
+  const { database, pushedThread } = yield* server()
+  const { id, github } = yield* pushedThread('feat/reserved')
+  const reserve = { reason: 'RateLimited', until, reserved: true } as const
+
+  github.behavior.reserve = reserve
+
+  github.world.set(3, pullRequest(3, 'feat/reserved', 'a'.repeat(40)))
+
+  const { service } = yield* start(database, github, yield* makeThreadAuthority)
+
+  return { service, id, github, reserve }
+})
+
 test('pauses automatic reads on a reserved quota but still answers a refresh', () =>
   scenario(
     Effect.gen(function* () {
-      const { database, project, thread } = yield* server()
-      const cwd = yield* worktree(project, 'feat/reserved')
-
-      yield* push(cwd, 'feat/reserved')
-
-      const id = yield* thread(cwd)
-      const github = fakeGitHub()
-      const until = (yield* Clock.currentTimeMillis) + 60 * 60_000
-      const reserve = { reason: 'RateLimited', until, reserved: true } as const
-
-      github.behavior.reserve = reserve
-
-      github.world.set(3, pullRequest(3, 'feat/reserved', 'a'.repeat(40)))
-
-      const { service } = yield* start(database, github, yield* makeThreadAuthority)
-
+      const { service, id, github, reserve } = yield* reservedUntil(60 * 60_000)
       const paused = yield* environment(service, id)
 
       yield* TestClock.adjust('2 minutes')
@@ -321,20 +315,7 @@ test('pauses automatic reads on a reserved quota but still answers a refresh', (
   ))
 
 const reservedPanel = Effect.gen(function* () {
-  const { database, project, thread } = yield* server()
-  const cwd = yield* worktree(project, 'feat/reserved')
-
-  yield* push(cwd, 'feat/reserved')
-
-  const id = yield* thread(cwd)
-  const github = fakeGitHub()
-  const reserve = { reason: 'RateLimited', until: 10 * 60_000, reserved: true } as const
-
-  github.behavior.reserve = reserve
-
-  github.world.set(3, pullRequest(3, 'feat/reserved', 'a'.repeat(40)))
-
-  const { service } = yield* start(database, github, yield* makeThreadAuthority)
+  const { service, id, github, reserve } = yield* reservedUntil(10 * 60_000)
   const panel = yield* follow(service.watch(id))
 
   expect((yield* panel.next).hold).toEqual(reserve)

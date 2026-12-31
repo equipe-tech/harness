@@ -52,6 +52,13 @@ const pendingSave = (story: ReturnType<typeof Story.start<typeof AppNoDeps>>) =>
   return SaveDraft.make(Schema.decodeUnknownSync(SavedDraft)(story.pending[0]?.command.args)).effect
 }
 
+const reloadedDrafts = (story: Parameters<typeof pendingSave>[0]) =>
+  pendingSave(story).pipe(
+    Effect.andThen(loadSavedDrafts),
+    Effect.provide(draftStore),
+    Effect.runPromise,
+  )
+
 const newChatEdit = (text: string) =>
   AppMessage.ChangedNewChatDraft({
     draft: { ...blankNewChatDraft, message: { text, mentions: [] } },
@@ -125,11 +132,7 @@ const sendBeforeAutosave = () =>
 test('autosaves the pending edit for reload without sending after the submission save fails', async () => {
   const story = sendBeforeAutosave()
 
-  const initialDrafts = await pendingSave(story).pipe(
-    Effect.andThen(loadSavedDrafts),
-    Effect.provide(draftStore),
-    Effect.runPromise,
-  )
+  const initialDrafts = await reloadedDrafts(story)
 
   story.resolve(SaveDraft, Component.noop).expectNone()
 
@@ -170,11 +173,7 @@ const submitImage = () =>
 test('reuses an image-only input after reload only for the same attachment and exact text', async () => {
   const original = submitImage()
 
-  const initialDrafts = await pendingSave(original).pipe(
-    Effect.andThen(loadSavedDrafts),
-    Effect.provide(draftStore),
-    Effect.runPromise,
-  )
+  const initialDrafts = await reloadedDrafts(original)
 
   original.resolve(SaveDraft, Component.noop).expectExact(SendThreadInput)
 
@@ -410,11 +409,7 @@ test('restores a blank continuation only for its original stop after reload', as
     .loaded('thread', { ...stopped, sequence: 4, stopSequence: 4 })
     .send(AppMessage.SubmittedDraft({ id, newInputId: InputId.make('before-reload') }))
 
-  const initialDrafts = await pendingSave(original).pipe(
-    Effect.andThen(loadSavedDrafts),
-    Effect.provide(draftStore),
-    Effect.runPromise,
-  )
+  const initialDrafts = await reloadedDrafts(original)
 
   const retry = (stopSequence: number) => {
     const story = Story.start(AppNoDeps, { selected: id, initialDrafts })

@@ -10,10 +10,6 @@ import { outbound } from '../../workspace/components/ExternalLink.ts'
 
 export const UpdateProgress = styleVariables('UpdateProgress')
 
-export const updateProgressVariables = (percent: number) => ({
-  variables: { '--update-progress': `${percent}%` },
-})
-
 const releaseLink = <M>(h: Html.H<M>, url: string | null) =>
   url !== null &&
   URL.parse(url)?.protocol === 'https:' &&

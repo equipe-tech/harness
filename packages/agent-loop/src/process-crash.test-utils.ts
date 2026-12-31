@@ -110,7 +110,6 @@ export const crashProcess = (fixture: string, database: string, ...args: Readonl
         const output = (await report.exists()) ? await report.text() : ''
 
         return {
-          signal: child.signalCode,
           reports: output
             .split('\n')
             .filter(Boolean)

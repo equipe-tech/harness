@@ -34,16 +34,12 @@ const shown = (
   query: string,
   shownWorkers: ReadonlyArray<ThreadSummary> = workers,
 ) => {
-  const {
-    groups = [],
-    empty,
-    searching,
-  } = mentionDrawer(
+  const { groups, empty, searching } = mentionDrawer(
     files,
     { workers: shownWorkers, scope: undefined, now: null },
     query,
     (chip) => chip,
-  ) ?? {}
+  )
 
   return {
     rows: groups.flatMap(({ label, rows }) =>
@@ -192,9 +188,7 @@ test('tells equal threads apart by their last activity and their tooltip', () =>
   )
 
   expect(
-    drawer?.groups.flatMap(({ rows }) =>
-      rows.map((row) => [row.description, row.aside, row.title]),
-    ),
+    drawer.groups.flatMap(({ rows }) => rows.map((row) => [row.description, row.aside, row.title])),
   ).toEqual([
     ['Idle', '1h ago', 'Release plan · Idle'],
     ['Idle · Payments', '3h ago', 'Release plan · Idle · Payments'],

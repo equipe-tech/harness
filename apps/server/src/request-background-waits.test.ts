@@ -2,69 +2,47 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { savedWaits } from '@harness/agent-loop/background-waits'
-import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
+import type { ProviderEvent } from '@harness/agent-loop/model-provider'
 import { cancelSavedAgent } from '@harness/agent-loop/run-cancellation'
 import { threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
-import { Effect, FileSystem, Schema, Stream } from 'effect'
+import { Effect, FileSystem, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import {
-  exec,
-  responseEnded,
-  scriptedProvider,
-  stubModel,
-  toolCall,
-} from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { exec, responseEnded } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { nextProgress, observeRequest } from './request-progress.ts'
 import { makeRequestWaitCancellation } from './request-wait-cancellation.ts'
-import { pollUntil, reply, resultOf, run, startedInput, tagged } from './scenario.test-utils.ts'
+import { pollUntil, reply, run, startedInput, tagged } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
-import { projectPair, requestServer } from './thread-requests.fixture.ts'
-
-type Turn = (request: ModelRequest) => Stream.Stream<ProviderEvent>
+import { sent, startedTests } from './thread-requests.events.fixture.ts'
+import {
+  cancelSent,
+  projectPair,
+  requestServer,
+  scripted,
+  send,
+} from './thread-requests.fixture.ts'
+import type { Turn } from './thread-requests.fixture.ts'
 
 const script =
   (id: string, code: string): Turn =>
   () =>
     Stream.make<ReadonlyArray<ProviderEvent>>(exec(id, code), responseEnded('ToolUse'))
 
-const tool =
-  (name: string, args: Record<string, string | boolean>): Turn =>
-  () =>
-    Stream.make<ReadonlyArray<ProviderEvent>>(toolCall(name, name, args), responseEnded('ToolUse'))
-
 const start = (name: string, file: string) =>
   `await tools.background_command({ action: "start", name: "${name}", command: "until test -e ${file}; do sleep 0.02; done", completion: "resume" })`
-
-const send = (target: ThreadId) =>
-  tool('message_thread', { thread: target, text: 'Ship it.', notify: true })
-
-const receipt = Schema.decodeUnknownSync(
-  Schema.Struct({
-    content: Schema.fromJsonString(Schema.Struct({ request: Schema.NonEmptyString })),
-  }),
-)
-
-const cancelRequest: Turn = (request) =>
-  tool('cancel_thread_request', {
-    request: receipt(resultOf(request, 'message_thread')?.outcome).content.request,
-  })(request)
 
 const conversation = (source: ThreadId, sender: ReadonlyArray<Turn>, peer: ReadonlyArray<Turn>) => {
   const turns = { sender: [...sender], peer: [...peer] }
 
-  return scriptedProvider(
-    Array.from({ length: 24 }, () => (request: ModelRequest) => {
-      const next = (request.threadId === source ? turns.sender : turns.peer).shift()
+  return scripted((request) => {
+    const next = (request.threadId === source ? turns.sender : turns.peer).shift()
 
-      return next ? next(request) : reply('Unexpected turn.')()
-    }),
-    [{ ...stubModel, contextWindow: 200_000 }],
-  )
+    return next ? next(request) : reply('Unexpected turn.')()
+  })
 }
 
 const waitingPeer = Effect.fnUntraced(function* (
@@ -73,7 +51,7 @@ const waitingPeer = Effect.fnUntraced(function* (
 ) {
   const fs = yield* FileSystem.FileSystem
   const { database, directory, project, source, target } = yield* projectPair
-  const provider = conversation(source, [send(target), reply('Sent.'), ...sender], peer)
+  const provider = conversation(source, [send(target, true), reply('Sent.'), ...sender], peer)
 
   const { execution, store, catalog } = yield* requestServer(database, directory, provider)
 
@@ -233,7 +211,7 @@ test('the sender cancels a waiting request, which stops its command and never co
     Effect.gen(function* () {
       const { execution, store, provider, source, target, request, closed } = yield* waitingPeer(
         waits,
-        [cancelRequest, reply('Cancelled.'), reply('Noted.')],
+        [cancelSent, reply('Cancelled.'), reply('Noted.')],
       )
 
       yield* execution.submit({ id: source, inputId: InputId.make('stop'), text: 'Never mind.' })
@@ -264,7 +242,7 @@ test('a run that stops its own command before it ends still returns its answer',
 
       const provider = conversation(
         source,
-        [send(target), reply('Sent.'), reply('Noted.')],
+        [send(target, true), reply('Sent.'), reply('Noted.')],
         [
           script(
             'stop',
@@ -296,16 +274,7 @@ const command = 900_001
 
 const input = { delivery: 'FollowUp', mentions: [], attachments: [], text: '' } as const
 
-const asked = (target: ThreadId) =>
-  ({
-    _tag: 'ThreadRequested',
-    request,
-    target,
-    runId: RunId.make('sending'),
-    toolCallId: ToolCallId.make('ask'),
-    text: '',
-    notify: true,
-  }) as const
+const asked = (target: ThreadId) => sent(RunId.make('sending'), target, request)
 
 const heldRun = (
   source: ThreadId,
@@ -320,20 +289,7 @@ const heldRun = (
     origin: { thread: source, request: inputId, kind: 'Request' },
   },
   { _tag: 'InputAccepted', inputId, runId },
-  {
-    _tag: 'CommandSessionOpened',
-    runId,
-    sessionId: id,
-    background: {
-      id,
-      name: 'Deploy',
-      command: 'true',
-      completion: 'resume',
-      status: 'running',
-      startedAt: 1,
-      lastLine: '',
-    },
-  },
+  startedTests(runId, id),
   { _tag: 'RunEnded', runId, waits: [{ id, runId }] },
 ]
 
@@ -457,7 +413,7 @@ const ownOutcome = InputId.make('outcome:own')
 
 const ownRequestSent = (source: ThreadId): ReadonlyArray<ThreadEventData> => [
   ...startedInput(InputId.make('own-start'), ownRun),
-  { ...asked(source), request: ownRequest, runId: ownRun },
+  sent(ownRun, source, ownRequest),
   { _tag: 'RunEnded', runId: ownRun },
 ]
 

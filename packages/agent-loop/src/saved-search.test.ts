@@ -4,13 +4,13 @@ import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { AttachmentId } from '@harness/contracts/input-attachment'
-import type { ThreadEventData } from '@harness/contracts/thread-event'
+import type { CellDelivery, ThreadEventData } from '@harness/contracts/thread-event'
 import { Deferred, Effect, Fiber, FileSystem, Queue } from 'effect'
 import { Statement } from 'effect/sql'
 
-import { threadDatabaseWorkers } from './thread-database.ts'
+import { imageAttachment } from './attachment.fixture.ts'
 import { inaccessible, ThreadStore } from './thread-store.ts'
+import { withServerStore } from './workspace-change-journal.fixture.ts'
 
 const id = ThreadId.make('source')
 const foreign = ThreadId.make('foreign')
@@ -36,18 +36,11 @@ const answer = (text: string): ThreadEventData => ({
 const lookup = (store: ThreadStore['Service'], search: string, thread = id) =>
   store.searchLog(thread, { search }, () => [])
 
-const open = <A, E>(filename: string, program: Effect.Effect<A, E, ThreadStore>) =>
-  program.pipe(
-    Effect.provide(ThreadStore.sqlite(filename)),
-    Effect.provide(threadDatabaseWorkers(filename)),
-  )
-
 test('ranked search resumes after restart, indexes a late acceptance once and isolates concurrent threads', () =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const filename = join(yield* fs.makeTempDirectoryScoped(), 'search.sqlite')
+    const filename = yield* storage
 
-    yield* open(
+    yield* withServerStore(
       filename,
       Effect.gen(function* () {
         const store = yield* ThreadStore
@@ -60,9 +53,7 @@ test('ranked search resumes after restart, indexes a late acceptance once and is
 
         expect(db.query('SELECT * FROM thread_search_state').all()).toEqual([])
 
-        expect((yield* lookup(store, 'windward')).events.map((event) => event.sequence)).toEqual([
-          2,
-        ])
+        expect(positions(yield* lookup(store, 'windward'))).toEqual([2])
 
         expect(db.query('SELECT through,records FROM thread_search_state').all()).toEqual([
           { through: 2, records: 1 },
@@ -70,7 +61,7 @@ test('ranked search resumes after restart, indexes a late acceptance once and is
       }),
     )
 
-    yield* open(
+    yield* withServerStore(
       filename,
       Effect.gen(function* () {
         const store = yield* ThreadStore
@@ -164,14 +155,9 @@ test('keeps arguments and consumes delayed receipts across the search page bound
 test('broad local searches follow a new event and a revision', () =>
   isolated((store, db) =>
     Effect.gen(function* () {
-      yield* store.appendBatch(
-        id,
-        Array.from({ length: 300 }, () => answer('Forecast today')),
-      )
+      yield* store.appendBatch(id, repeated(300, answer('Forecast today')))
 
-      expect((yield* lookup(store, 'forecast')).events.map((entry) => entry.sequence)).toEqual([
-        300, 299, 298, 297, 296,
-      ])
+      expect(positions(yield* lookup(store, 'forecast'))).toEqual([300, 299, 298, 297, 296])
 
       const search = lookup(store, 'today')
 
@@ -188,9 +174,7 @@ test('broad local searches follow a new event and a revision', () =>
       expect((yield* search).events[0]?.sequence).toBe(300)
 
       expect(
-        (yield* store.searchLog(id, { search: 'today', through: 2 }, () => [])).events.map(
-          ({ sequence }) => sequence,
-        ),
+        positions(yield* store.searchLog(id, { search: 'today', through: 2 }, () => [])),
       ).toEqual([2, 1])
     }),
   ))
@@ -199,25 +183,10 @@ test('matches above the text budget keep the index and leave listings and narrow
   isolated((store, db) =>
     Effect.gen(function* () {
       for (const call of ['first', 'second', 'third']) {
-        yield* store.append(
-          id,
-          {
-            _tag: 'ToolCallFinished',
-            runId,
-            toolCallId: ToolCallId.make(call),
-            outcome: {
-              _tag: 'Completed',
-              content: '[Output truncated. Could not save the full output.]',
-            },
-          },
-          { bytes: Buffer.from(`${call} quartz ${'a '.repeat(1_500_000)}`), partial: false },
-        )
+        yield* retain(store, call, 'a '.repeat(1_500_000))
       }
 
-      db.run('CREATE TABLE discarded_indexes (thread_id TEXT)')
-
-      db.run(`CREATE TRIGGER discard AFTER DELETE ON thread_search_state
-          BEGIN INSERT INTO discarded_indexes VALUES (OLD.thread_id); END`)
+      recordDiscards(db)
 
       expect((yield* Effect.flip(lookup(store, 'quartz'))).message).toBe(
         'Log exceeds the index budget. Narrow from, through or source.',
@@ -232,9 +201,7 @@ test('matches above the text budget keep the index and leave listings and narrow
       })
 
       expect(
-        (yield* store.searchLog(id, { search: 'quartz', from: 3 }, () => [])).events.map(
-          ({ sequence }) => sequence,
-        ),
+        positions(yield* store.searchLog(id, { search: 'quartz', from: 3 }, () => [])),
       ).toEqual([3])
     }),
   ))
@@ -251,7 +218,7 @@ const isolated = <A, E>(
   Effect.gen(function* () {
     const filename = yield* storage
 
-    return yield* open(
+    return yield* withServerStore(
       filename,
       Effect.gen(function* () {
         const store = yield* ThreadStore
@@ -270,54 +237,72 @@ const accepted = (call: string, text: string): ReadonlyArray<ThreadEventData> =>
 const repeated = (count: number, event: ThreadEventData) =>
   Array.from({ length: count }, () => event)
 
+const retain = (store: ThreadStore['Service'], call: string, text: string) =>
+  store.append(
+    id,
+    {
+      _tag: 'ToolCallFinished',
+      runId,
+      toolCallId: ToolCallId.make(call),
+      outcome: {
+        _tag: 'Completed',
+        content: '[Output truncated. Could not save the full output.]',
+      },
+    },
+    { bytes: Buffer.from(`${call} quartz ${text}`), partial: false },
+  )
+
+const recordDiscards = (db: Database, table = 'thread_search_state') =>
+  db.exec(`
+    CREATE TABLE discarded_indexes (thread_id TEXT);
+    CREATE TRIGGER discard AFTER DELETE ON ${table}
+      BEGIN INSERT INTO discarded_indexes VALUES (OLD.thread_id); END;
+  `)
+
+const cellId = CellId.make('1')
+const wait = ToolCallId.make('wait')
+
+const recallingCell: ReadonlyArray<ThreadEventData> = [
+  { _tag: 'CellStarted', runId, cellId, toolCallId: ToolCallId.make('exec') },
+  {
+    _tag: 'ToolCallStarted',
+    runId,
+    toolCallId: ToolCallId.make('nested'),
+    nested: { cellId, name: 'recall', arguments: {}, line: 1 },
+  },
+]
+
+const waited = (
+  content: string,
+  delivery: Pick<CellDelivery, 'images'> = {},
+): ReadonlyArray<ThreadEventData> => [
+  {
+    _tag: 'ItemCompleted',
+    runId,
+    responseId: ResponseId.make('r'),
+    item: { _tag: 'ToolCall', toolCallId: wait, name: 'wait', arguments: { cell_id: '1' } },
+  },
+  {
+    _tag: 'ToolCallFinished',
+    runId,
+    toolCallId: wait,
+    outcome: { _tag: 'Completed', content },
+    cellDelivery: { status: 'Collected', cellId, ...delivery },
+  },
+]
+
 const positions = (page: { readonly events: ReadonlyArray<{ readonly sequence: number }> }) =>
   page.events.map(({ sequence }) => sequence)
 
 test('an image from a cell that called recall is found without rebuilding the index', () =>
   isolated((store, db) =>
     Effect.gen(function* () {
-      const cellId = CellId.make('1')
-      const wait = ToolCallId.make('wait')
-
       yield* store.appendBatch(id, [
-        { _tag: 'CellStarted', runId, cellId, toolCallId: ToolCallId.make('exec') },
-        {
-          _tag: 'ToolCallStarted',
-          runId,
-          toolCallId: ToolCallId.make('nested'),
-          nested: { cellId, name: 'recall', arguments: {}, line: 1 },
-        },
-        {
-          _tag: 'ItemCompleted',
-          runId,
-          responseId: ResponseId.make('r'),
-          item: { _tag: 'ToolCall', toolCallId: wait, name: 'wait', arguments: { cell_id: '1' } },
-        },
-        {
-          _tag: 'ToolCallFinished',
-          runId,
-          toolCallId: wait,
-          outcome: { _tag: 'Completed', content: 'Hidden echo' },
-          cellDelivery: {
-            status: 'Collected',
-            cellId,
-            images: [
-              {
-                id: AttachmentId.make('a'.repeat(64)),
-                name: 'harbor.png',
-                mediaType: 'image/png',
-                size: 1,
-                sha256: 'a'.repeat(64),
-              },
-            ],
-          },
-        },
+        ...recallingCell,
+        ...waited('Hidden echo', { images: [{ ...imageAttachment, name: 'harbor.png' }] }),
       ])
 
-      db.run('CREATE TABLE discarded_indexes (thread_id TEXT)')
-
-      db.run(`CREATE TRIGGER discard AFTER DELETE ON thread_search_state
-        BEGIN INSERT INTO discarded_indexes VALUES (OLD.thread_id); END`)
+      recordDiscards(db)
 
       expect(positions(yield* lookup(store, 'harbor'))).toEqual([4])
       expect(positions(yield* lookup(store, 'echo'))).toEqual([])
@@ -439,32 +424,11 @@ test('reopening a database without search storage installs it and keeps the post
 test('a wait receipt stays hidden when the recall of its cell is on the previous search page', () =>
   isolated((store, db) =>
     Effect.gen(function* () {
-      const cellId = CellId.make('1')
-      const wait = ToolCallId.make('wait')
-
       yield* store.appendBatch(id, [
         answer('Harbor plan'),
-        { _tag: 'CellStarted', runId, cellId, toolCallId: ToolCallId.make('exec') },
-        {
-          _tag: 'ToolCallStarted',
-          runId,
-          toolCallId: ToolCallId.make('nested'),
-          nested: { cellId, name: 'recall', arguments: {}, line: 1 },
-        },
+        ...recallingCell,
         ...Array.from({ length: 512 }, () => answer('Filler')),
-        {
-          _tag: 'ItemCompleted',
-          runId,
-          responseId: ResponseId.make('r'),
-          item: { _tag: 'ToolCall', toolCallId: wait, name: 'wait', arguments: { cell_id: '1' } },
-        },
-        {
-          _tag: 'ToolCallFinished',
-          runId,
-          toolCallId: wait,
-          outcome: { _tag: 'Completed', content: 'Harbor plan' },
-          cellDelivery: { status: 'Collected', cellId },
-        },
+        ...waited('Harbor plan'),
       ])
 
       expect(positions(yield* lookup(store, 'harbor'))).toEqual([1])
@@ -488,10 +452,7 @@ test('a search that read an older page never replaces the cursor of a newer sear
 
       yield* store.append(id, answer('Windward forecast'))
 
-      db.run('CREATE TABLE discarded_indexes (thread_id TEXT)')
-
-      db.run(`CREATE TRIGGER discard AFTER DELETE ON thread_search_records
-        BEGIN INSERT INTO discarded_indexes VALUES (OLD.thread_id); END`)
+      recordDiscards(db, 'thread_search_records')
 
       const older = yield* lookup(store, 'windward').pipe(
         Effect.provideService(Statement.CurrentTransformer, (statement) =>
@@ -522,19 +483,7 @@ test('a rejected cursor write still searches retained output within the requeste
   isolated((store, db) =>
     Effect.gen(function* () {
       for (const call of ['first', 'second']) {
-        yield* store.append(
-          id,
-          {
-            _tag: 'ToolCallFinished',
-            runId,
-            toolCallId: ToolCallId.make(call),
-            outcome: {
-              _tag: 'Completed',
-              content: '[Output truncated. Could not save the full output.]',
-            },
-          },
-          { bytes: Buffer.from(`${call} quartz sample`), partial: false },
-        )
+        yield* retain(store, call, 'sample')
       }
 
       db.run(`CREATE TRIGGER reject BEFORE INSERT ON thread_search_state
@@ -598,13 +547,7 @@ test('ranks by word use and length within the thread, whatever other threads con
 test('a referenced thread yields only what its access allows, after a local search indexed all of it', () =>
   isolated((store) =>
     Effect.gen(function* () {
-      const image = {
-        id: AttachmentId.make('b'.repeat(64)),
-        name: 'anchor-secret.png',
-        mediaType: 'image/png' as const,
-        size: 1,
-        sha256: 'b'.repeat(64),
-      }
+      const image = { ...imageAttachment, name: 'anchor-secret.png' }
 
       yield* store.appendBatch(id, [
         ...accepted('first', 'anchor by the pier'),
@@ -716,15 +659,7 @@ test.each([
     isolated((store) =>
       Effect.gen(function* () {
         const search = Effect.fnUntraced(function* (thread: ThreadId, name: string) {
-          const attachments = [
-            {
-              id: AttachmentId.make('c'.repeat(64)),
-              name,
-              mediaType: 'image/png' as const,
-              size: 1,
-              sha256: 'c'.repeat(64),
-            },
-          ]
+          const attachments = [{ ...imageAttachment, name }]
 
           yield* store.appendBatch(thread, [
             answer(word),
@@ -777,10 +712,7 @@ test('a saved word that its event lacks rebuilds the index once and shows the re
     Effect.gen(function* () {
       yield* store.appendBatch(id, [answer('tide by the old pier'), answer('sand')])
 
-      db.run('CREATE TABLE discarded_indexes (thread_id TEXT)')
-
-      db.run(`CREATE TRIGGER discard AFTER DELETE ON thread_search_state
-        BEGIN INSERT INTO discarded_indexes VALUES (OLD.thread_id); END`)
+      recordDiscards(db)
 
       const search = store
         .searchLog(id, { search: 'tide', limit: 1 }, () => [])

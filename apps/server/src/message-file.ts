@@ -136,7 +136,6 @@ const referencedReport = (database: string, id: ThreadId, path: string, desktop:
   })
 
 const publicFile = (database: string, root: string, target: string) =>
-  isAbsolute(root) &&
   dirname(root) !== root &&
   !target.startsWith(physicalPath(database)) &&
   !relative(root, target).split(sep).some(privateSegment)
@@ -271,9 +270,7 @@ export const makeMessageFiles = (
     const roots = {
       home: physicalPath(resolve(home)),
       desktop: physicalPath(resolve(home, 'Desktop')),
-      temporary: (platform() === 'win32' ? [tmpdir()] : [tmpdir(), '/tmp']).map((root) =>
-        physicalPath(resolve(root)),
-      ),
+      temporary: [tmpdir(), '/tmp'].map((root) => physicalPath(resolve(root))),
     }
 
     const withFile = <A>(

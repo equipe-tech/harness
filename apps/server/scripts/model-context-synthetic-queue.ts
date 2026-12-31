@@ -18,10 +18,10 @@ const instructions = (s: SyntheticScenario) =>
     },
   ] as const
 
-const askAndAnswer = (s: SyntheticScenario, run: RunId) => {
+export const askAndAnswer = (s: SyntheticScenario, run: RunId, thought = 200) => {
   const asking = s.open(run)
 
-  s.think(asking, 200)
+  s.think(asking, thought)
 
   s.ask(asking, s.question())
 

@@ -47,16 +47,22 @@ test('fetch uses the reviewed endpoint after the remote and URL rewrites change'
   )
 })
 
+const repositories = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const project = yield* fs.makeTempDirectoryScoped()
+  const upstream = join(project, 'upstream')
+
+  yield* git(project, ['init', '--quiet', '--initial-branch=main'])
+
+  yield* git(project, ['init', '--quiet', '--initial-branch=main', upstream])
+
+  return { fs, project, upstream }
+})
+
 test('fetch follows a branch that was force-pushed after the last fetch', async () => {
   await run(
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const project = yield* fs.makeTempDirectoryScoped()
-      const upstream = join(project, 'upstream')
-
-      yield* git(project, ['init', '--quiet', '--initial-branch=main'])
-
-      yield* git(project, ['init', '--quiet', '--initial-branch=main', upstream])
+      const { project, upstream } = yield* repositories
 
       yield* git(upstream, [...commit, '--allow-empty', '-m', 'Original'])
 
@@ -80,19 +86,13 @@ test('fetch follows a branch that was force-pushed after the last fetch', async 
 test('fetch leaves the local branch behind a symbolic tracking ref alone', async () => {
   await run(
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const project = yield* fs.makeTempDirectoryScoped()
-      const upstream = join(project, 'upstream')
-
-      yield* git(project, ['init', '--quiet', '--initial-branch=main'])
+      const { project, upstream } = yield* repositories
 
       yield* git(project, [...commit, '--allow-empty', '-m', 'Local'])
 
       const local = yield* git(project, ['rev-parse', 'HEAD'])
 
       yield* git(project, ['symbolic-ref', 'refs/remotes/origin/main', 'refs/heads/main'])
-
-      yield* git(project, ['init', '--quiet', '--initial-branch=main', upstream])
 
       yield* git(upstream, [...commit, '--allow-empty', '-m', 'Upstream'])
 
@@ -113,17 +113,11 @@ test('fetch leaves the local branch behind a symbolic tracking ref alone', async
 test('fetch keeps a newer commit that another fetch published in the meantime', async () => {
   await run(
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const project = yield* fs.makeTempDirectoryScoped()
-      const upstream = join(project, 'upstream')
+      const { fs, project, upstream } = yield* repositories
       const earlier = join(project, 'earlier')
       const transport = join(project, 'transport')
 
-      yield* git(project, ['init', '--quiet', '--initial-branch=main'])
-
       yield* git(project, ['config', 'protocol.ext.allow', 'always'])
-
-      yield* git(project, ['init', '--quiet', '--initial-branch=main', upstream])
 
       yield* git(upstream, [...commit, '--allow-empty', '-m', 'First'])
 
@@ -161,13 +155,7 @@ exec git upload-pack '${upstream}'
 })
 
 const staleTracking = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem
-  const project = yield* fs.makeTempDirectoryScoped()
-  const upstream = join(project, 'upstream')
-
-  yield* git(project, ['init', '--quiet', '--initial-branch=main'])
-
-  yield* git(project, ['init', '--quiet', '--initial-branch=main', upstream])
+  const { project, upstream } = yield* repositories
 
   yield* git(upstream, [...commit, '--allow-empty', '-m', 'First'])
 

@@ -13,20 +13,24 @@ import type { Origin } from './MessageMarkdown.ts'
 
 const thread = ThreadId.make('chart')
 
-const Reply = Html.component({
-  name: 'Reply',
-  props: Schema.Struct({
-    text: Schema.String,
-    scope: Schema.String,
-    thread: Schema.optionalKey(ThreadId),
-  }),
-  model: Schema.Struct({}),
-  message: Schema.Never,
-}).make({
-  init: () => ({}),
-  update: {},
-  view: (h) => messageMarkdown(h, h.props.thread ?? thread, h.props.scope, h.props.text, 0),
-})
+const reply = (origin?: Origin) =>
+  Html.component({
+    name: 'Reply',
+    props: Schema.Struct({
+      text: Schema.String,
+      scope: Schema.String,
+      thread: Schema.optionalKey(ThreadId),
+    }),
+    model: Schema.Struct({}),
+    message: Schema.Never,
+  }).make({
+    init: () => ({}),
+    update: {},
+    view: (h) =>
+      messageMarkdown(h, h.props.thread ?? thread, h.props.scope, h.props.text, 0, origin),
+  })
+
+const Reply = reply()
 
 const platform = Layer.merge(TestHost.layer(), FetchHttpClient.layer)
 
@@ -136,18 +140,9 @@ test('preserves literal examples and switches only a saved Mermaid fence to a di
 })
 
 const referenceCount = (text: string, origin: Origin) => {
-  const Body = Html.component({
-    name: 'Body',
-    props: Schema.Struct({}),
-    model: Schema.Struct({}),
-    message: Schema.Never,
-  }).make({
-    init: () => ({}),
-    update: {},
-    view: (h) => messageMarkdown(h, thread, '2', text, 0, origin),
-  })
-
-  const view = Body.view({}, {}, undefined, undefined, undefined, undefined, { lazy: undefined })
+  const props = { text, scope: '2' }
+  const store = { lazy: undefined }
+  const view = reply(origin).view({}, props, undefined, undefined, undefined, undefined, store)
 
   return Scene.children(view).length
 }

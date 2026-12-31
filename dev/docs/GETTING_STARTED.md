@@ -131,7 +131,7 @@ Set `HARNESS_PORT` to change the listening port, or to `0` to let the system cho
 
 Select an existing thread to send a message with its saved settings. Press Enter to send and Shift+Enter for a new line. Leave the server running to keep the run active after closing or refreshing the browser. Select Stop to cancel a running thread or an open run that failed.
 
-Select New chat to start a thread. Choose the project, branch, and machine below the message field:
+Select New chat to start a thread. Choose the project and branch below the message field:
 
 - Type `~/` or `/` in the project search to list folders on the server machine. Press Enter to add the highlighted folder.
 - Keep New worktree selected to work in a separate checkout under `~/.harness/worktrees/`. Harness asks the naming model for an English branch name before creating the worktree. If the task is unclear or the model is unavailable, Harness uses `harness/<hash>`. The coordinator can refine an automatic name in place before the first commit. To skip that request, type an exact name such as `fix/login-timeout` in the branch chooser and select **Name new branch: fix/login-timeout**. Searching alone changes nothing. Reopen the chooser and select **Use automatic branch name** to reset. An existing branch is never overwritten.

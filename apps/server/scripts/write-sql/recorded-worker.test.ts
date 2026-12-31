@@ -36,7 +36,7 @@ const fixture = (
   }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)
 
 const publish = (recording: ReturnType<typeof makeRecording>) =>
-  recording.publish.pipe(Effect.provide(BunFileSystem.layer), Effect.runPromise)
+  Effect.runPromise(recording.publish)
 
 const endedTurn = (recording: ReturnType<typeof makeRecording>, id: number) => {
   const events = [{ _tag: 'RunEnded', runId: RunId.make(String(id)) } as const]
@@ -113,21 +113,4 @@ test('an append-level worker error prevents publishing even when other turns com
     await expect(publish(recording)).rejects.toThrow('append group failed')
 
     expect(Bun.file(output).size).toBe(0)
-  }))
-
-test('a snapshot created before close is not opened as a writer trace', () =>
-  fixture(async (recording, output) => {
-    endedTurn(recording, 1)
-
-    endedTurn(recording, 2)
-
-    using db = new Database(output)
-
-    db.run('CREATE TABLE snapshot (value TEXT)')
-
-    await expect(publish(recording)).rejects.toMatchObject({ reason: { _tag: 'AlreadyExists' } })
-
-    expect(db.query("SELECT name FROM sqlite_schema WHERE type='table'").values()).toEqual([
-      ['snapshot'],
-    ])
   }))

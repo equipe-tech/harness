@@ -147,9 +147,9 @@ export const recoveredDetached = Effect.fnUntraced(function* (
 
 const previousBranch = (message: string, branch: string | null, from: string) => {
   if (message.startsWith('checkout:')) {
-    const move = /^checkout: moving from (\S+) to (\S+)$/u.exec(message)
+    const move = /^checkout: moving from (\S+) to (.+)$/u.exec(message)
 
-    if (move?.[2] !== (branch ?? 'HEAD')) {
+    if (!move || (branch !== null && move[2] !== branch)) {
       return undefined
     }
 

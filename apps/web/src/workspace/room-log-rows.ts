@@ -7,6 +7,7 @@ import type { AppModel } from '../app-state.ts'
 import { uncertain } from './room-failure.ts'
 import { onScreenRoom, roomKey } from './room-panel.ts'
 import type { RoomPanel } from './room-panel.ts'
+import { roomPostIndex } from './room-post-index.ts'
 import { mutableDelivery } from './services/RoomWatch.ts'
 import type { WatchedRoom } from './services/RoomWatch.ts'
 
@@ -20,15 +21,11 @@ type Resend = Resends[number]
 
 type Delivery = Pick<NonNullable<Page['olderDeliveries']>[number], 'post' | 'deliveries'>
 
-const indices = Function.memoize(
-  (posts: ReadonlyArray<RoomPost>) => new Map(posts.map(({ id }, index) => [id, index])),
-)
-
 const findPost = (posts: ReadonlyArray<RoomPost>, id: RoomPostId) =>
-  posts[indices(posts).get(id) ?? -1]
+  posts[roomPostIndex(posts).get(id) ?? -1]
 
 const withDeliveries = (held: ReadonlyArray<RoomPost>, updates: ReadonlyArray<Delivery>) => {
-  const positions = indices(held)
+  const positions = roomPostIndex(held)
   let posts: Array<RoomPost> | undefined
 
   for (const { post, deliveries } of updates) {

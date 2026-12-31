@@ -9,10 +9,9 @@ The root override keeps Electron and Bun on one set of `@types/node` declaration
 
 [`bunfig.toml`](../../bunfig.toml) configures the isolated linker and a seven-day minimum registry release age.
 The isolated linker resolves only declared dependencies, so an undeclared import fails to install or type check.
-The release age policy currently excludes `@types/bun` and its matching `bun-types` package so the declarations can move with the runtime.
 Keep `@types/bun` on the release pinned by `packageManager`.
 
-For a dependency update, review those exceptions and remove an entry once its pinned release passes the window.
+When a pinned release is newer than the window, list it in `minimumReleaseAgeExcludes` and remove the entry once the release passes the window.
 
 ## Complete gate
 
@@ -47,7 +46,7 @@ For direct `bun test` runs, [the browser preload](../scripts/browser-profile.tes
 A full run uses every core, so [`test-slot.ts`](../../scripts/ci/test-slot.ts) lets one run at a time across the checkouts on a machine. A second full run prints that it is waiting and starts when the first ends or is killed. After 20 minutes it starts anyway. A run of named test files, or of a selection with no more files than cores, starts immediately.
 No suite retries a failed test.
 
-Run `bun run check:changed` during local iteration to run `scripts/verify.sh` plus only the `core` and `browser` test files reached by changes since `origin/next`. Passing results are cached in `.cache/check-changed.json` by a SHA-256 fingerprint of the working tree; pass `--no-cache` to bypass it and the recorded verification.
+Run `bun run check:changed` during local iteration to run `scripts/verify.sh` plus only the `core` and `browser` test files reached by changes since `origin/next`, including uncommitted and untracked files. Pass `--base=<ref>` to compare with another commit. It reuses the recorded verification and the recorded test passes. Pass `--no-cache` to run every selected step again.
 
 Run `bun run test:native` to build the optional [native executable](GETTING_STARTED.md#build-the-native-cli-and-server) and exercise the [CLI suite](../../apps/cli/src/main.test.ts) against it. The suite copies the executable and its runtime directory into a temporary directory with spaces in its name. The normal test command uses the source bundle.
 
@@ -58,17 +57,11 @@ On a machine with a graphical session, run `bun run --cwd apps/desktop smoke` to
 The local wrappers write JSON to stderr. `test-run` describes a test invocation, `verify-run` describes the actual verified-tree decision, and `validation-run` describes a whole `pre-push` or `check:changed` command. `source` distinguishes those commands from `standalone`. CI and direct `bun test` calls emit none of these reports. An `ok` line alone says nothing about reuse.
 
 - `outcome` distinguishes a child that `passed` or `failed`, a successful skip (`skipped`), and a wrapper exception (`error`). A child without an observed exit has null `exit` and null `testMs` or `verifyMs`. A signal can interrupt a wrapper before it reports. The reports do not distinguish signals. The parent records its own stage exit with `reported: false`; it never infers a report from diagnostics. The scan has no nested report. Wrappers use a private IPC channel for nested runs, not the text printed by the hook manager.
-- `totalMs` covers the wrapper from entry into its validation logic through selection, reuse, preparation, execution and cleanup, before reporting. On a `check:changed` miss, both suites are selected before the suite stages start. That selection is in the command residual, not the suite totals. Totals exclude interpreter startup, module loading and the outer shell. `testMs` and `verifyMs` cover the respective child from spawn to observed exit, not CPU time. `residualMs` is the remainder after the child and slot wait, not an estimate of cache cost. Durations use rounded monotonic endpoints.
+- `totalMs` covers the wrapper from entry into its validation logic through selection, reuse, preparation, execution and cleanup, before reporting. In `check:changed`, both suites are selected before the suite stages start. That selection is in the command residual, not the suite totals. Totals exclude interpreter startup, module loading and the outer shell. `testMs` and `verifyMs` cover the respective child from spawn to observed exit, not CPU time. `residualMs` is the remainder after the child and slot wait, not an estimate of cache cost. Durations use rounded monotonic endpoints.
 - For a compound command, stages have parent-relative `offsetMs` and `totalMs`. The command residual excludes the union of stage intervals. Verification and scanning can overlap. Never add the parent total to its stages or a wrapper total to its child. An exceptional command may lack a complete stage history. A rejected ref or Git setup error has no stages. A branch deletion skips validation entirely.
 - `slot` is `none` when not requested, `free` on first acquisition, `waited` on acquisition after contention, `timeout` when proceeding without acquisition, or `error` if acquisition failed. `waitMs` counts only contention, from the first busy response until acquisition, the timeout decision or an error. External capacity checks are not part of these numbers.
 - `selected` counts files assigned, `reused` counts valid file passes, and `pending` counts files needing a run, not completed files. For `reuse: checked`, `misses` partitions `pending`: `stale` for an observed expired or future-dated record, `unknown` for an inaccessible or invalid record, `absent` if the current fingerprint has no record. Absence includes removed and previously expired records. It does not identify an edit or a first run.
-- Test bypasses include `fresh`, `shard` (even if empty), `empty` and `unavailable`. Selection and pending are null for forwarded `arguments`; pending alone is unknown with Bun `discovery`. The existing positional-argument heuristic determines slot use, not the number of files Bun eventually finds. Verification reports `hit`, `miss`, `fresh` or `unavailable` from the verification cache itself. A failed lookup is not a miss unless the record is absent. The separate `check:changed` tree cache reports `tree-hit` without selection or stages, otherwise `tree-absent`, `tree-changed`, `tree-invalid` or `no-cache`, including for zero-file suites.
-
-#### Temporary local sampling
-
-By default no validation metrics are saved. For a short prospective sample, set `VALIDATION_SAMPLE_DIR` only for the desired local commands to a new, dedicated, absolute temporary directory outside the checkout, owned by the current user with mode `0700`. The outer wrapper writes at most 128 exclusive `0600` JSON files of at most 8 KiB each during the directory's first seven days. On macOS and Linux a separate writer pins the destination as its working directory, checks its identity and permissions, and creates files relative to it. It skips destinations with extended ACLs, destinations inside this checkout (including through a symlinked parent), and unsupported platforms. Missing, unsafe or full destinations and write failures do not fail checks. Remove the directory after analysis; the writer stops collecting but does not delete files.
-
-Each file contains one command with nested reports, or one standalone report. Only fixed categories, counts, timing and outcomes are saved, not diagnostics, arguments, paths, test names, repository identifiers or command text. `startedAtMs` anchors the monotonic intervals approximately across processes. Clock corrections can skew alignment between commands. Group by source and reuse, use interval unions for overlapping commands and keep missing reports separate from skips. Do not infer speedups from different selections or cache states.
+- Test bypasses include `fresh`, `shard` (even if empty), `empty` and `unavailable`. Selection and pending are null for forwarded `arguments`; pending alone is unknown with Bun `discovery`. The existing positional-argument heuristic determines slot use, not the number of files Bun eventually finds. Verification reports `hit`, `miss`, `fresh` or `unavailable` from the verification cache itself. A failed lookup is not a miss unless the record is absent.
 
 ## Focused feedback
 
@@ -102,8 +95,10 @@ say Done.
 ```
 
 Put one tool name and its JSON arguments on each line. Omit `say` to see the results instead.
-Run notes appear in the reply. The sandbox blocks real accounts, access to the rest of your home
-and outbound connections except to the QA port and its private sockets. It also refuses `ps`, so
+Run notes appear in the reply. The sandbox allows file reads only from the temporary
+workspace, the checkout, Bun and required system paths. It restricts writes to that workspace and
+terminal devices. It blocks real accounts and outbound connections except to the QA port and
+its private sockets. It also refuses `ps`, so
 Settings shows no child processes, and closing a terminal stops its shell without listing its session.
 
 ## Agent evals

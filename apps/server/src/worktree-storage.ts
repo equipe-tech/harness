@@ -6,6 +6,7 @@ import { Clock, Effect, Equal, FileSystem, Option } from 'effect'
 import { releaseAutomaticBranch, reopenWorktree } from './automatic-branch.ts'
 import type { BranchOwnership } from './automatic-branch.ts'
 import { reservedBranches, sweepMergedBranches } from './branch-sweep.ts'
+import type { Exclusive } from './branch-sweep.ts'
 import { conflict, linkedHead, localGit, repository } from './checkout-repair-path.ts'
 import { confirmDetached, confirmedCheckout, recoveredDetached } from './checkout-repair-refs.ts'
 import { branchExists, branchHolder } from './git-checkout.ts'
@@ -23,8 +24,6 @@ import type { StorageContext, StorageTarget } from './worktree-storage-inspectio
 import { storageReport } from './worktree-storage-report.ts'
 
 type Plan = Effect.Success<ReturnType<typeof inspectStorage>>
-
-type Exclusive = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
 
 type Saved = StorageTarget & {
   readonly head: string

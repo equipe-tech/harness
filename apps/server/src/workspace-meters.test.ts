@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test'
 
 import { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { Effect } from 'effect'
 
 import { contextMeter, modelProvider, noMeterSources } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
@@ -13,25 +12,23 @@ test('reads Claude meters for saved aliases even without a model catalog', () =>
   expect(modelProvider(noMeterSources, 'gpt-6-luna')).toBe('Codex')
 })
 
-const stubModels: MeterSources['models'] = [
-  {
-    id: 'stub',
-    name: 'Fixture',
-    provider: 'Codex',
-    thinkingLevels: ['low'],
-    speeds: ['standard'],
-    imageInput: false,
-    contextWindow: 2048,
-  },
-]
+const stubModel: MeterSources['models'][number] = {
+  id: 'stub',
+  name: 'Fixture',
+  provider: 'Codex',
+  thinkingLevels: ['low'],
+  speeds: ['standard'],
+  imageInput: false,
+  contextWindow: 2048,
+}
 
-const stubHistory: ReadonlyArray<ThreadEvent> = [
+const historyOf = (model: string, cacheRead = 0): ReadonlyArray<ThreadEvent> => [
   {
     _tag: 'ResponseEnded',
     runId: RunId.make('run'),
     responseId: ResponseId.make('response'),
-    model: 'stub',
-    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    model,
+    usage: { input: 0, output: 0, cacheRead, cacheWrite: 0 },
     promptCharacters: 0,
     sequence: 1,
     recordedAt: null,
@@ -43,51 +40,28 @@ test('counts only the read-only tools in the context estimate of a read-only wor
 
   const sources = {
     ...noMeterSources,
-    models: stubModels,
+    models: [stubModel],
     tools: { coordinator: [], worker: [unlisted], readOnlyWorker: [] },
   }
 
   const row = { model: 'stub', systemPrompt: '', coordinator: ThreadId.make('coordinator') }
 
   const tokens = (readOnly: boolean) =>
-    contextMeter({ ...row, readOnly }, stubHistory, sources)?.contextSize.tokens
+    contextMeter({ ...row, readOnly }, historyOf('stub'), sources)?.contextSize.tokens
 
   expect([tokens(false), tokens(true)]).toEqual([115, 1])
 })
 
 test('measures the context of a large-window model against its compaction window', () => {
-  const models: MeterSources['models'] = [
-    {
-      id: 'large',
-      name: 'Fixture',
-      provider: 'Claude',
-      thinkingLevels: ['low'],
-      speeds: ['standard'],
-      imageInput: false,
-      contextWindow: 1_000_000,
-    },
-  ]
-
-  const sources: MeterSources = {
-    models,
-    tools: { coordinator: [], worker: [], readOnlyWorker: [] },
-    accounts: Effect.succeed([]),
-  }
-
-  const history: ReadonlyArray<ThreadEvent> = [
-    {
-      _tag: 'ResponseEnded',
-      runId: RunId.make('run'),
-      responseId: ResponseId.make('response'),
-      model: 'large',
-      usage: { input: 0, output: 0, cacheRead: 250_000, cacheWrite: 0 },
-      promptCharacters: 0,
-      sequence: 1,
-      recordedAt: null,
-    },
+  const models = [
+    { ...stubModel, id: 'large', provider: 'Claude' as const, contextWindow: 1_000_000 },
   ]
 
   expect(
-    contextMeter({ model: 'large', systemPrompt: '', coordinator: null }, history, sources),
+    contextMeter(
+      { model: 'large', systemPrompt: '', coordinator: null },
+      historyOf('large', 250_000),
+      { ...noMeterSources, models },
+    ),
   ).toEqual({ context: 50, contextSize: { tokens: 250_003, window: 500_000 } })
 })

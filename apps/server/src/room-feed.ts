@@ -68,14 +68,36 @@ const posted = Effect.fnUntraced(function* (
 
 const settingsOf = ({ collaboration, budget }: NonNullable<Log>) => ({ collaboration, budget })
 
+const loadPending = Effect.fnUntraced(function* (
+  reader: SqlClient.SqlClient,
+  room: RoomId,
+  sending: Set<RoomPostId>,
+) {
+  const pending = yield* reader<{ readonly id: RoomPostId }>`
+    SELECT p.id FROM (
+      SELECT DISTINCT sequence FROM room_deliveries INDEXED BY room_deliveries_sending
+      WHERE room = ${room} AND state = 'Sending' LIMIT ${roomLimits.page + 1}
+    ) d JOIN room_posts p ON p.room = ${room} AND p.sequence = d.sequence
+  `
+
+  sending.clear()
+
+  for (const { id } of pending) {
+    sending.add(id)
+  }
+})
+
 const updates = Effect.fnUntraced(function* (
   reader: SqlClient.SqlClient,
   current: Log,
   previous: Log | null,
   pending: ReadonlySet<RoomPostId>,
   known: KnownDeliveries,
+  sending: Set<RoomPostId>,
 ): Effect.fn.Return<ReadonlyArray<RoomFrame>, Effect.Error<ReturnType<typeof roomPage>>> {
   if (!current) {
+    sending.clear()
+
     return previous === undefined ? [] : [{ _tag: 'Off' }]
   }
 
@@ -89,6 +111,8 @@ const updates = Effect.fnUntraced(function* (
   ) {
     const page = yield* roomPage(reader, current, { limit: roomLimits.page })
 
+    yield* loadPending(reader, current.room, sending)
+
     return [{ _tag: 'Opened', settings, ...page }]
   }
 
@@ -101,28 +125,34 @@ const updates = Effect.fnUntraced(function* (
   return [...frames, ...(yield* deliveryChanges(reader, previous, pending, known))]
 })
 
-const remember = (known: KnownDeliveries, frame: RoomFrame) => {
+const remember = (known: KnownDeliveries, sending: Set<RoomPostId>, frame: RoomFrame) => {
+  const track = (id: RoomPostId, deliveries: NonNullable<RoomPost['deliveries']>) => {
+    known.set(id, deliveries)
+
+    if (sending.size > roomLimits.page) {
+      return
+    }
+
+    if (deliveries.some(({ state }) => state === 'Sending')) {
+      sending.add(id)
+    } else {
+      sending.delete(id)
+    }
+  }
+
   if (frame._tag === 'Opened' || frame._tag === 'Off') {
     known.clear()
   }
 
   if (frame._tag === 'Delivered') {
-    known.set(frame.post, frame.deliveries)
+    track(frame.post, frame.deliveries)
   }
 
   if (frame._tag === 'Posted' || frame._tag === 'Opened') {
     for (const { id, deliveries } of frame.posts) {
       if (deliveries?.length) {
-        known.set(id, deliveries)
+        track(id, deliveries)
       }
-    }
-  }
-}
-
-const recheckPending = (known: KnownDeliveries, pending: Set<RoomPostId>) => {
-  for (const [post, deliveries] of known) {
-    if (deliveries.some(({ state }) => state === 'Sending')) {
-      pending.add(post)
     }
   }
 }
@@ -141,6 +171,7 @@ export const makeRoomFeed = (reader: SqlClient.SqlClient) => {
     const reads = pace(yield* Clock.Clock, 100_000_000n)
     const take = inbox.takeAfter(reads.remaining)
     const known: KnownDeliveries = new Map()
+    const sending = new Set<RoomPostId>()
     let previous: Log | null = null
     let dirty = new Set<RoomPostId>()
     let reading = false
@@ -164,7 +195,9 @@ export const makeRoomFeed = (reader: SqlClient.SqlClient) => {
 
     const next = Effect.gen(function* () {
       if (previous !== null && (yield* take).has('Recheck')) {
-        recheckPending(known, dirty)
+        for (const id of sending) {
+          dirty.add(id)
+        }
       }
 
       reads.mark()
@@ -178,7 +211,7 @@ export const makeRoomFeed = (reader: SqlClient.SqlClient) => {
       const { current, frames } = yield* reader.withTransaction(
         Effect.gen(function* () {
           const current = yield* readableRoom(reader, target)
-          const frames = yield* updates(reader, current, previous, pending, known)
+          const frames = yield* updates(reader, current, previous, pending, known, sending)
 
           return { current, frames }
         }),
@@ -189,7 +222,7 @@ export const makeRoomFeed = (reader: SqlClient.SqlClient) => {
       reading = false
 
       for (const frame of frames) {
-        remember(known, frame)
+        remember(known, sending, frame)
       }
 
       for (const id of known.keys()) {

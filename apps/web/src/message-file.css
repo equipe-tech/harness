@@ -66,11 +66,7 @@
 }
 .message-file-header .message-file-title {
   flex: 1;
-  min-width: 0;
   margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font: var(--type-weight-medium) var(--type-small-size) / var(--type-small-leading)
     var(--type-mono);
 }

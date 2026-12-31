@@ -12,7 +12,7 @@ import { run, threadProject } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { watchThread } from './thread-watch.ts'
 import { makeTimelineBases } from './timeline-bases.ts'
-import { makeWorkspaceWatch } from './workspace-watch.ts'
+import { makeWorkspaceFeed } from './workspace-watch.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const accepted = (key: string) => ({
@@ -27,6 +27,14 @@ const failed = (key: string) => ({
   failure: { reason: 'InvalidRequest' as const, message: 'Failed request' },
 })
 
+const openThread = Effect.gen(function* () {
+  const { database, id } = yield* threadProject
+  const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
+  const workspace = localWorkspace(database, yield* makeThreadAuthority)
+
+  return { id, store, reader: Context.get(yield* Layer.build(workspace), WorkspaceReader) }
+})
+
 test('a read wake clears only the seen failure flag in the live list and detail', () =>
   run(
     Effect.gen(function* () {
@@ -39,7 +47,7 @@ test('a read wake clears only the seen failure flag in the live list and detail'
 
         yield* store.appendBatch(id, [accepted('first'), failed('first')])
 
-        const watch = yield* makeWorkspaceWatch({ readWorkspace: reader.readWorkspace }, changes)
+        const { watch } = yield* makeWorkspaceFeed({ readWorkspace: reader.readWorkspace }, changes)
         const list = yield* Stream.toPull(watch)
 
         const detail = yield* Stream.toPull(
@@ -80,14 +88,7 @@ test('a read wake clears only the seen failure flag in the live list and detail'
 test('a capable client gets a failure read without another detail read, then a patch from the same base', () =>
   run(
     Effect.gen(function* () {
-      const { database, id } = yield* threadProject
-      const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
-
-      const reader = Context.get(
-        yield* Layer.build(localWorkspace(database, yield* makeThreadAuthority)),
-        WorkspaceReader,
-      )
-
+      const { id, store, reader } = yield* openThread
       const changes = makeThreadChanges()
       let details = 0
 
@@ -138,13 +139,7 @@ test('a capable client gets a failure read without another detail read, then a p
 test('a late acknowledgment cannot hide a replacement failure or answer a pending question', () =>
   run(
     Effect.gen(function* () {
-      const { database, id } = yield* threadProject
-      const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
-
-      const reader = Context.get(
-        yield* Layer.build(localWorkspace(database, yield* makeThreadAuthority)),
-        WorkspaceReader,
-      )
+      const { id, store, reader } = yield* openThread
 
       yield* store.appendBatch(id, [
         accepted('first'),

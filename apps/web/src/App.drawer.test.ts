@@ -1,13 +1,19 @@
 import { expect, test } from 'bun:test'
 
 import { RunId, ThreadId } from '@harness/contracts/ids'
-import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
+import type { Workspace } from '@harness/contracts/workspace-rpc'
 import { Component } from 'effect/ui'
 import { HtmlLocator } from 'effect/ui/html/testing'
 import { Locator, Story } from 'effect/ui/testing'
 import type { Steps } from 'effect/ui/testing'
 
-import { blankEditor, threadDetail, threadScene, workspaceOf } from './app-scene.test-utils.ts'
+import {
+  blankEditor,
+  threadDetail,
+  threadScene,
+  threadSummary,
+  workspaceOf,
+} from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { ChatPage, ChatPageEvents } from './settings/components/ChatPage.ts'
@@ -23,29 +29,19 @@ import { SaveDraft } from './workspace/saved-drafts.ts'
 const id = ThreadId.make('thread-drawer')
 const runId = RunId.make('run-drawer')
 
-const thread = threadDetail({
-  id,
-  project: '/work/harness',
-  projectName: 'harness',
-  title: 'Drawer',
-  provider: 'Codex',
-  status: 'Idle',
-  lastActivityAt: null,
-})
+const summary = threadSummary({ id, title: 'Drawer' })
+const thread = threadDetail(summary)
 
 const workspace = workspaceOf(thread)
 
 const scene = threadScene(workspace)
 
-const draftText = (text: string, caret = text.length) => ({
+const draftText = (text: string) => ({
   message: { text, mentions: [] },
-  caret: { start: caret, end: caret },
+  caret: { start: text.length, end: text.length },
 })
 
-const edited = (text: string, caret = text.length): FieldChange => ({
-  _tag: 'Edited',
-  ...draftText(text, caret),
-})
+const edited = (text: string): FieldChange => ({ _tag: 'Edited', ...draftText(text) })
 
 const typedDraft = (text: string) => AppMessage.EditedDraft({ id, ...draftText(text) })
 
@@ -200,15 +196,9 @@ test('rejects an old file choice while the latest query waits for its own result
   })
 })
 
-const withQuoteChip = (before: string) => ({
-  text: `${before}${quoteLabel} `,
-  mentions: [
-    {
-      start: before.length,
-      end: before.length + quoteLabel.length,
-      target: ChipTarget.File({ path: quoteDraft }),
-    },
-  ],
+const withChip = (before: string, label: string, target: ChipTarget) => ({
+  text: `${before}${label} `,
+  mentions: [{ start: before.length, end: before.length + label.length, target }],
 })
 
 const filesArgs = (view: { readonly queryInfo: ReadonlyArray<Steps.QueryInfo> }) =>
@@ -236,7 +226,7 @@ test('searches the files of the thread on @, holds Enter while searching, and se
     .keydown(draft, 'Enter')
     .expectMount(
       ChipEditor({
-        value: withQuoteChip('Read '),
+        value: withChip('Read ', quoteLabel, ChipTarget.File({ path: quoteDraft })),
         readOnly: false,
         acceptsImages: false,
         autofocus: true,
@@ -299,18 +289,7 @@ const withModelMenu = () =>
   Story.start(AppNoDeps, { selected: id })
     .loaded('workspace', {
       ...workspace,
-      threads: [
-        ...workspace.threads,
-        {
-          id: otherId,
-          project: thread.project,
-          projectName: thread.projectName,
-          title: 'Other thread',
-          provider: thread.provider,
-          status: 'Idle',
-          lastActivityAt: null,
-        },
-      ],
+      threads: [...workspace.threads, { ...summary, id: otherId, title: 'Other thread' }],
     })
     .loaded('thread', thread)
     .send(AppMessage.ChangedModelMenu({ id, open: true }))
@@ -331,43 +310,19 @@ const coordinatorWorkspace: Workspace = {
   ...workspace,
   threads: [
     ...workspace.threads,
+    { ...summary, id: workerId, title: workerTitle, status: 'Running', coordinator: id },
     {
-      id: workerId,
-      project: thread.project,
-      projectName: thread.projectName,
-      title: workerTitle,
-      provider: 'Codex',
-      status: 'Running',
-      lastActivityAt: null,
-      coordinator: id,
-    },
-    {
+      ...summary,
       id: otherWorkerId,
-      project: thread.project,
-      projectName: thread.projectName,
       title: 'Quote other coordinator',
       provider: 'Claude',
       status: 'Running',
-      lastActivityAt: null,
       coordinator: ThreadId.make('thread-other-coordinator'),
     },
   ],
 }
 
-const coordinatorScene = (detail: ThreadDetail) =>
-  threadScene(coordinatorWorkspace)({ ...detail, workers: [workerId] })
-
-const withWorkerChip = (before: string) => ({
-  text: `${before}${workerLabel} `,
-  mentions: [
-    {
-      start: before.length,
-      end: before.length + workerLabel.length,
-      target: ChipTarget.Worker({ thread: workerId, provider: 'Codex' }),
-    },
-  ],
-})
-
+const workerTarget = ChipTarget.Worker({ thread: workerId, provider: 'Codex' })
 const agentRow = Locator.and(rows, Locator.text(`${workerTitle}Worker of this thread, running`))
 
 test('keeps a worker selected across live reordering and file results', () => {
@@ -397,7 +352,7 @@ test('keeps a worker selected across live reordering and file results', () => {
     .keydown(draft, 'Tab')
     .expectMount(
       ChipEditor({
-        value: withWorkerChip(''),
+        value: withChip('', workerLabel, workerTarget),
         readOnly: false,
         acceptsImages: false,
         autofocus: true,
@@ -406,7 +361,7 @@ test('keeps a worker selected across live reordering and file results', () => {
 })
 
 test('lists only the workers of the thread under Agents, moves into Files and back, and sends the worker', () => {
-  const view = coordinatorScene(thread)
+  const view = threadScene(coordinatorWorkspace)({ ...thread, workers: [workerId] })
     .mounted(ChipEditor, edited('Ask @quo'))
     .loaded('files', [quoteDraft])
     .expect(HtmlLocator.role('listbox', { name: 'Agents, Files' }))
@@ -424,7 +379,7 @@ test('lists only the workers of the thread under Agents, moves into Files and ba
     .keydown(draft, 'Enter')
     .expectMount(
       ChipEditor({
-        value: withWorkerChip('Ask '),
+        value: withChip('Ask ', workerLabel, workerTarget),
         readOnly: false,
         acceptsImages: false,
         autofocus: true,
@@ -449,17 +404,7 @@ const skills = [
 ]
 
 const testingLabel = '/testing'
-
-const withTestingChip = (before: string) => ({
-  text: `${before}${testingLabel} `,
-  mentions: [
-    {
-      start: before.length,
-      end: before.length + testingLabel.length,
-      target: ChipTarget.Skill({ name: 'testing', source: 'Project' }),
-    },
-  ],
-})
+const testingTarget = ChipTarget.Skill({ name: 'testing', source: 'Project' })
 
 test('lists the skills of the thread after Commands, filters both, and picks the active skill', () => {
   const view = scene({ ...thread, status: 'Running', runId })
@@ -490,7 +435,7 @@ test('lists the skills of the thread after Commands, filters both, and picks the
     .keydown(draft, 'Enter')
     .expectMount(
       ChipEditor({
-        value: withTestingChip('Run '),
+        value: withChip('Run ', testingLabel, testingTarget),
         readOnly: false,
         acceptsImages: false,
         autofocus: true,

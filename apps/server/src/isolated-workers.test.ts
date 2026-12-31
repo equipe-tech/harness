@@ -13,7 +13,6 @@ import {
 import { Context, Deferred, Effect, Layer, Stream } from 'effect'
 
 import {
-  assistantText,
   exec,
   hold,
   responseEnded,
@@ -25,6 +24,7 @@ import {
   capture,
   createThread,
   pollUntil,
+  reply,
   resultOf,
   run,
   serve,
@@ -64,8 +64,6 @@ const shell = (id: string, command: string) => () =>
     responseEnded('ToolUse'),
   )
 
-const says = (text: string) => () => Stream.make(assistantText(text), responseEnded())
-
 const isolated = (...tasks: ReadonlyArray<string>) =>
   Stream.make(
     ...tasks.map((task, index) => toolCall('delegate', `task-${index}`, { task, isolate: true })),
@@ -77,7 +75,7 @@ const untilSettled = (continued: Deferred.Deferred<ModelRequest>) => (request: M
     (message) =>
       message._tag === 'ToolResult' && JSON.stringify(message.outcome).includes('still working'),
   )
-    ? says('Waiting.')()
+    ? reply('Waiting.')()
     : capture(continued)(request)
 
 const content = (request: ModelRequest, toolCallId: string) =>
@@ -105,11 +103,11 @@ test('gives each isolated worker its own worktree and returns each result with i
     {
       'Write first.': [
         shell('write', String.raw`printf 'first\n' > shared.txt`),
-        says('Wrote it.'),
+        reply('Wrote it.'),
       ],
       'Write second.': [
         shell('write', String.raw`printf 'second\n' > shared.txt`),
-        says('Wrote it.'),
+        reply('Wrote it.'),
       ],
     },
   )
@@ -182,7 +180,7 @@ test('replies to a coordinator and cancels another while eight checkout hooks ar
       untilSettled(continued),
       untilSettled(continued),
     ],
-    { 'Read.': [says('Read it.')] },
+    { 'Read.': [reply('Read it.')] },
   )
 
   await run(
@@ -263,7 +261,7 @@ test('saves the partial work of a stopped worker before the same worker takes it
         shell('write', String.raw`printf 'partial\n' > partial.txt`),
         () => hold(writing),
       ],
-      'Write more.': [shell('write', String.raw`printf 'more\n' > more.txt`), says('Wrote more.')],
+      'Write more.': [shell('write', String.raw`printf 'more\n' > more.txt`), reply('Wrote more.')],
     },
   )
 
@@ -380,7 +378,7 @@ test('saves cancelled work, removes the worktree on archive, and recreates it fo
         shell('write', String.raw`printf 'partial\n' > partial.txt`),
         () => hold(writing),
       ],
-      'Write more.': [shell('read', 'cat partial.txt > more.txt'), says('Wrote more.')],
+      'Write more.': [shell('read', 'cat partial.txt > more.txt'), reply('Wrote more.')],
     },
   )
 
@@ -448,7 +446,7 @@ test('refuses isolation outside Git with a tool error and delegates the sibling'
         ),
       capture(continued),
     ],
-    { 'Write second.': [says('Done.')] },
+    { 'Write second.': [reply('Done.')] },
   )
 
   await run(

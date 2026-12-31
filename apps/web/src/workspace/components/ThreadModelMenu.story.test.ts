@@ -28,7 +28,6 @@ const choices: NewChat = {
       provider: 'Codex',
       thinkingLevels: ['low', 'high'],
       speeds: ['standard', 'fast', 'ultrafast'],
-      contextWindow: 500_000,
     },
     {
       id: 'astra',
@@ -36,7 +35,6 @@ const choices: NewChat = {
       provider: 'Codex',
       thinkingLevels: ['low', 'high'],
       speeds: ['standard', 'fast'],
-      contextWindow: 272_000,
     },
     {
       id: 'opus',
@@ -45,7 +43,6 @@ const choices: NewChat = {
       thinkingLevels: ['low', 'high'],
       speeds: ['standard'],
       imageInput: true,
-      contextWindow: 1_000_000,
     },
     {
       id: 'sonnet',
@@ -53,7 +50,6 @@ const choices: NewChat = {
       provider: 'Claude',
       thinkingLevels: ['low', 'high'],
       speeds: ['standard'],
-      contextWindow: 1_000_000,
     },
   ],
   accounts: [
@@ -121,11 +117,7 @@ const start = (
 test('shows a picked model on the thread and its sidebar row while the change is saved', () => {
   const story = start(props)
 
-  story.send(
-    ThreadModelMenuMessage.PickedModelSettings({
-      settings: { model: 'opus', thinking: 'high', speed: 'ultrafast' },
-    }),
-  )
+  story.send(pick({ model: 'opus', thinking: 'high', speed: 'ultrafast' }))
 
   expect(story.pending.map(({ command: { mode, groupKey } }) => ({ mode, groupKey }))).toEqual([
     { mode: 'queue', groupKey: JSON.stringify({ id }) },
@@ -320,11 +312,7 @@ test('saves the thinking change required by the new account and ignores a stale 
 test('sends no change while the thread has an open run', () => {
   const story = start({ ...props, editable: false })
 
-  story.send(
-    ThreadModelMenuMessage.PickedModelSettings({
-      settings: { model: 'astra', thinking: 'low', speed: 'standard' },
-    }),
-  )
+  story.send(pick({ model: 'astra', thinking: 'low', speed: 'standard' }))
 
   expect(story.pending).toEqual([])
 })

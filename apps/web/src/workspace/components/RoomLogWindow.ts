@@ -3,18 +3,22 @@ import { Mount, Virtualizer } from 'effect/ui'
 
 import { isAtTimelineEnd } from '../timeline-scroll.ts'
 import { anchorAt } from './history-anchor.ts'
+import { roomRowOffsets } from './room-row-offsets.ts'
 
 const Keys = Schema.Array(Schema.String)
 
 const Props = Schema.Struct({
   keys: Schema.declare(Schema.is(Keys), { toEquivalence: () => Object.is }),
+  prefix: Schema.Natural,
   indices: Schema.Array(Schema.Natural),
   jump: Schema.Natural,
   hasOlder: Schema.Boolean,
   total: Schema.Natural,
 })
 
-type WindowProps = typeof Props.Type
+type Plan = ReturnType<ReturnType<typeof roomRowOffsets>['measure']>
+
+type Viewport = { readonly height: number; readonly length: number; readonly atEnd: boolean }
 
 type Row = { readonly index: number; readonly node: HTMLElement }
 
@@ -29,7 +33,7 @@ const pastStart = (top: number, inset: number) => top > 0 || inset < 0
 const nearOriginalEnd = (top: number, end: number | undefined) =>
   end !== undefined && top > 0 && Math.abs(end - top) < threshold
 
-const reachedBeforeShrink = (viewport: HTMLElement, previous: number, model: Virtualizer.Model) =>
+const reachedBeforeShrink = (viewport: HTMLElement, previous: number, model: Viewport) =>
   viewport.scrollTop > previous &&
   viewport.clientHeight < model.height &&
   Virtualizer.same(viewport.scrollTop, model.length - model.height)
@@ -44,7 +48,7 @@ const acceptsEdgeKey = (event: KeyboardEvent) =>
 const textTop = (node: HTMLElement) =>
   (node.querySelector('.room-text') ?? node).getBoundingClientRect().top
 
-const anchoredInset = (reading: Reading, rows: ReadonlyArray<Row>, plan: Virtualizer.Plan) => {
+const anchoredInset = (reading: Reading, rows: ReadonlyArray<Row>, plan: Plan) => {
   const row = rows.find(({ node }) => node === reading?.node)
 
   if (!reading || !row) {
@@ -56,29 +60,12 @@ const anchoredInset = (reading: Reading, rows: ReadonlyArray<Row>, plan: Virtual
   return reading.scroll + reading.top - text - plan.offsetOf(row.index)
 }
 
-const layout = ({ keys }: WindowProps): Virtualizer.Props => ({
-  keys,
-  layout: 'absolute',
-  itemSize: 72,
-  sizes: keys.map(() => 72),
-  overscan: 6,
-})
-
 const placedRows = (list: HTMLElement, indices: ReadonlyArray<number>): Array<Row> =>
   [...list.querySelectorAll<HTMLElement>(':scope > li')].flatMap((node, slot) => {
     const index = indices[slot]
 
     return index === undefined ? [] : [{ node, index }]
   })
-
-const measured = (rows: ReadonlyArray<Row>, props: Virtualizer.Props) =>
-  rows.map(({ node, index }) => ({
-    index,
-    key: Virtualizer.keyOf(props, index),
-    size: node.getBoundingClientRect().height,
-    top: 0,
-    left: 0,
-  }))
 
 const sameRange = (indices: ReadonlyArray<number>, next: ReadonlyArray<number>) =>
   indices.length === next.length && indices.every((index, i) => index === next[i])
@@ -100,8 +87,10 @@ export const RoomLogWindow = Mount.makeStream(
         }
 
         let current = initial
-        let props = layout(initial)
-        let model = Virtualizer.init(props)
+        const offsets = roomRowOffsets()
+        let model: Viewport = { height: 0, length: 0, atEnd: false }
+        let position: { index: number; key: string; offset: number } | undefined
+        let focus = -1
         let rows: ReadonlyArray<Row> = []
         let anchor: Reading
         let top = 0
@@ -109,10 +98,6 @@ export const RoomLogWindow = Mount.makeStream(
         let seen = initial.total
         let nearStart = false
         let scrolling: { readonly end: number | undefined; measured: boolean } | undefined
-
-        const update = (message: Virtualizer.Message) => {
-          model = Virtualizer.update(model, props, message).model
-        }
 
         const trackScroll = () => {
           const { scrollTop } = viewport
@@ -147,23 +132,15 @@ export const RoomLogWindow = Mount.makeStream(
 
           anchor = anchorAt(rows, viewport, textTop)
 
-          update(
-            Virtualizer.Message.MovedViewport({
-              height,
-              length,
-              start: top - inset,
-              anchor: null,
-              atStart: top <= inset,
-              atEnd,
-              overflowing: length > height,
-              scrolled: null,
-            }),
-          )
+          model = { height, length, atEnd }
 
-          const first = model.announced?.first ?? 0
+          const { first, items, offset } = offsets.range(top - inset, height, focus)
+          const key = current.keys[first]
+
+          position = key ? { index: first, key, offset } : undefined
+
           const near = current.hasOlder && first < 10
           const requested = near && !nearStart
-          const { items } = Virtualizer.plan({ ...model, lead: 0 }, props)
 
           nearStart = near
 
@@ -206,10 +183,8 @@ export const RoomLogWindow = Mount.makeStream(
           return { follow, reading: readingAt(scrollTop, cause) }
         }
 
-        const positionInset = (cause: MeasureCause, plan: Virtualizer.Plan) => {
-          const { position } = model
-
-          if (!position || position.key === null) {
+        const positionInset = (cause: MeasureCause, plan: Plan) => {
+          if (!position) {
             return undefined
           }
 
@@ -221,24 +196,13 @@ export const RoomLogWindow = Mount.makeStream(
               : undefined
           }
 
-          const target = Virtualizer.ScrollTarget.Key({
-            key: position.key,
-            offset: position.offset,
-          })
+          const index = current.keys.indexOf(position.key)
 
-          return top - (Virtualizer.targetOf(model, props, { target }) ?? 0)
+          return index < 0 ? top : top - plan.offsetOf(index) - position.offset
         }
 
         const place = (height: number, width: number, reading: Reading, cause: MeasureCause) => {
-          update(
-            Virtualizer.Message.MeasuredItems({
-              width,
-              epoch: model.epoch,
-              items: measured(rows, props),
-            }),
-          )
-
-          const plan = Virtualizer.plan(model, props)
+          const plan = offsets.measure(current, width, rows)
           const natural = Math.max(current.hasOlder ? 48 : 0, height - plan.total)
 
           const offset = anchoredInset(reading, rows, plan) ?? positionInset(cause, plan)
@@ -294,18 +258,11 @@ export const RoomLogWindow = Mount.makeStream(
         const focused = () => {
           const row = rows.find(({ node }) => node.contains(list.ownerDocument.activeElement))
 
-          if (signal.aborted || model.focused?.index === row?.index) {
+          if (signal.aborted || focus === (row?.index ?? -1)) {
             return
           }
 
-          update(
-            row
-              ? Virtualizer.Message.FocusedItem({
-                  index: row.index,
-                  key: Virtualizer.keyOf(props, row.index),
-                })
-              : Virtualizer.Message.BlurredItems(),
-          )
+          focus = row?.index ?? -1
 
           publish(trackScroll())
         }
@@ -369,8 +326,10 @@ export const RoomLogWindow = Mount.makeStream(
             const jump = next.jump !== current.jump
             const historyChanged = next.keys[0] !== current.keys[0]
 
-            if (next.keys !== current.keys) {
-              props = layout(next)
+            const focusedKey = current.keys[focus]
+
+            if (focusedKey && next.keys[focus] !== focusedKey) {
+              focus = next.keys.indexOf(focusedKey)
             }
 
             current = next

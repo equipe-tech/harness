@@ -1,7 +1,7 @@
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import { selectionRefusal } from '@harness/agent-loop/task-delegation'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
-import type { Checkout, CreateThread } from '@harness/contracts/workspace-rpc'
+import type { CreateThread } from '@harness/contracts/workspace-rpc'
 import { resolveModelSettings } from '@harness/thread-runtime/thread-settings'
 import { Effect, Layer } from 'effect'
 
@@ -10,8 +10,7 @@ import { defaultRemote, readGitRefs, readGitRemotes } from './checkout-refs.ts'
 import type { GitRefs, GitRemotes } from './checkout-refs.ts'
 import { provisionalBranch } from './git-checkout.ts'
 import { remoteBranch } from './remote-base.ts'
-
-type NewWorktree = Extract<Checkout, { readonly _tag: 'NewWorktree' }>
+import type { NewWorktree } from './remote-base.ts'
 
 export const refusedStart = (message: string) =>
   new ToolFailure({ message: `${message} No thread was started.` })

@@ -26,7 +26,7 @@ type Allocation = {
   readonly ref: string
   readonly head: string
   readonly token: string
-  readonly claim: 'Created' | 'Tracked' | 'Existing'
+  readonly claim: 'Created' | 'Existing'
   readonly upstream?: ReadonlyArray<UpstreamSetting>
 }
 
@@ -290,7 +290,7 @@ const recoverBranch = Effect.fnUntraced(function* (
 
   const allocation = { ...claim, ...location.value }
 
-  yield* Effect.acquireRelease(Effect.void, () => releaseAllocation(allocation, reserved))
+  yield* Effect.addFinalizer(() => releaseAllocation(allocation, reserved))
 
   yield* addLockedWorktree(allocation, branch)
 
@@ -334,7 +334,7 @@ const recoverAllocation = Effect.fnUntraced(function* (options: NewWorktree, own
     return yield* noFreeName()
   }
 
-  yield* Effect.acquireRelease(Effect.void, () => releaseAllocation(allocation, reserved))
+  yield* Effect.addFinalizer(() => releaseAllocation(allocation, reserved))
 
   return placedWorktree(options, allocation, branch)
 })
@@ -415,7 +415,7 @@ export const adoptBranchWorktree = (options: {
       return Option.none<string>()
     }
 
-    yield* Effect.acquireRelease(Effect.void, () => releaseAllocation(allocation, reserved))
+    yield* Effect.addFinalizer(() => releaseAllocation(allocation, reserved))
 
     return Option.some(path)
   })
@@ -430,7 +430,7 @@ export const allocateBranchWorktree = (options: {
 }) =>
   Effect.gen(function* () {
     const { project, branch, inputId, remote, root, reserved } = options
-    const claim: Allocation['claim'] = remote === undefined ? 'Existing' : 'Tracked'
+    const claim: Allocation['claim'] = remote === undefined ? 'Existing' : 'Created'
     const slug = slugPart(branch) || crypto.randomUUID()
 
     for (let attempt = 1; attempt <= 50; attempt++) {
@@ -458,7 +458,7 @@ export const allocateBranchWorktree = (options: {
       const allocation = { project, path, real, ref, head, token, claim, upstream }
 
       yield* Effect.acquireRelease(
-        claim === 'Tracked' ? createBranch(project, ref, head, token) : Effect.succeed(''),
+        claim === 'Created' ? createBranch(project, ref, head, token) : Effect.succeed(''),
         () => releaseAllocation(allocation, reserved),
       )
 

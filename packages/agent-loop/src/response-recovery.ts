@@ -4,7 +4,7 @@ import { Effect, Option } from 'effect'
 
 import { hasRequestImages } from './model-provider.ts'
 import type { ModelRequest, ProviderError } from './model-provider.ts'
-import { retriesAfter, scheduleRetry } from './response-retry.ts'
+import { scheduleRetry } from './response-retry.ts'
 import type { AccountChoice } from './run-account.ts'
 import type { Run, Streaming } from './run-response.ts'
 import { pendingInput, runAccount, runBindings } from './thread-projections.ts'
@@ -27,26 +27,22 @@ export const firstRequest: RequestStart = {
   startAt: 0,
 }
 
+type CarriedState = Pick<Streaming, 'compactedForOverflow' | 'withheldForRejection' | 'retries'>
+
+const carried = ({ compactedForOverflow, withheldForRejection, retries }: CarriedState) => ({
+  ...firstRequest,
+  compactedForOverflow,
+  withheldForRejection,
+  retries,
+})
+
 export const requestAfter = (
-  {
-    request,
-    compactedForOverflow,
-    withheldForRejection,
-    retries,
-  }: Pick<Streaming, 'compactedForOverflow' | 'withheldForRejection' | 'retries'> & {
-    readonly request: Pick<ModelRequest, 'firstAcceptedSequence'>
-  },
+  phase: CarriedState & { readonly request: Pick<ModelRequest, 'firstAcceptedSequence'> },
   { ended, superseded }: { readonly ended: Option.Option<unknown>; readonly superseded: boolean },
 ): RequestStart =>
   superseded
-    ? {
-        ...firstRequest,
-        compactedForOverflow,
-        withheldForRejection,
-        retries,
-        firstAcceptedSequence: request.firstAcceptedSequence,
-      }
-    : { ...firstRequest, retries: retriesAfter(ended, retries) }
+    ? { ...carried(phase), firstAcceptedSequence: phase.request.firstAcceptedSequence }
+    : { ...firstRequest, retries: Option.isSome(ended) ? 0 : phase.retries }
 
 const interruptInput = (history: ReadonlyArray<ThreadEvent>) =>
   pendingInput(history).filter(({ delivery }) => delivery === 'Interrupt')
@@ -89,12 +85,12 @@ export const recoverResponse = (
       })
 
       return Option.some(
-        yield* openResponse(phase.run, [...history, bound], interruptInput(history), {
-          ...firstRequest,
-          compactedForOverflow: phase.compactedForOverflow,
-          withheldForRejection: phase.withheldForRejection,
-          retries: phase.retries,
-        }),
+        yield* openResponse(
+          phase.run,
+          [...history, bound],
+          interruptInput(history),
+          carried(phase),
+        ),
       )
     })
 
@@ -111,9 +107,8 @@ export const recoverResponse = (
       const { scheduled, start } = retry.value
 
       return yield* openResponse(phase.run, [...history, scheduled], input, {
+        ...carried(phase),
         ...start,
-        compactedForOverflow: phase.compactedForOverflow,
-        withheldForRejection: phase.withheldForRejection,
       })
     })
 
@@ -122,11 +117,9 @@ export const recoverResponse = (
       const history = yield* store.readForRun(threadId)
 
       return yield* openResponse(phase.run, history, interruptInput(history), {
-        ...firstRequest,
+        ...carried(phase),
         overflow: { failure, hadMemory: phase.request.memory !== undefined },
         compactedForOverflow: true,
-        withheldForRejection: phase.withheldForRejection,
-        retries: phase.retries,
       })
     }
 
@@ -147,10 +140,8 @@ export const recoverResponse = (
         })
 
         return yield* openResponse(phase.run, [...history, withheld], [], {
-          ...firstRequest,
-          compactedForOverflow: phase.compactedForOverflow,
+          ...carried(phase),
           withheldForRejection: true,
-          retries: phase.retries,
         })
       }
     }

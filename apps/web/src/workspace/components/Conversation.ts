@@ -19,6 +19,7 @@ import { markThreadRead, viewedThreadRead } from '../thread-read.ts'
 import { hasOpenRun, isRunning, isWorker, waitText } from '../thread-summary.ts'
 import { TimelineSelection, trackTimelinePosition } from '../timeline-position.ts'
 import { continuationText, isUserMessage, replySlots } from '../turns.ts'
+import type { Message } from '../turns.ts'
 import { pendingBubble } from '../workspace-notice.ts'
 import { zenTailNotice } from '../zen-timeline.ts'
 import { agentMessage } from './AgentMessage.ts'
@@ -64,8 +65,6 @@ export const FollowLatestTurn = Mount.make(
 )
 
 type Work = Extract<TimelineEntry, { _tag: 'Work' }>
-
-type Message = Extract<TimelineEntry, { _tag: 'Message' }>
 
 const workView = <M>(
   h: Html.H<M>,

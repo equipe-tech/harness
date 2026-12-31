@@ -65,6 +65,12 @@ export const createThread = (database: string, cwd: string) =>
     }),
   ).pipe(Effect.provide(threadCatalogLayer(database)))
 
+export const archive = (database: string, id: ThreadId) =>
+  Effect.flatMap(ThreadCatalog, ({ archives }) => archives.archive(id, 5)).pipe(
+    Effect.provide(threadCatalogLayer(database)),
+    Effect.orDie,
+  )
+
 export const threadProjectAt = Effect.fnUntraced(function* (directory: string) {
   const fs = yield* FileSystem.FileSystem
   const database = join(directory, 'threads.sqlite')
@@ -100,7 +106,7 @@ export const serve = (
 
 type Reply = () => Stream.Stream<ProviderEvent, ProviderError>
 
-const lastText = (request: ModelRequest) =>
+export const lastText = (request: ModelRequest) =>
   request.messages.findLast((message) => message._tag === 'UserMessage')?.text ?? ''
 
 export const teamProvider = (
@@ -146,6 +152,16 @@ export const resultOf = (request: ModelRequest, toolCallId: string) => {
 export const pollUntil = <A, E, R>(read: Effect.Effect<A, E, R>, done: (value: A) => boolean) =>
   read.pipe(Effect.repeat({ schedule: Schedule.spaced('20 millis'), until: done }))
 
+export const waitingSleeps = (done: (count: number) => boolean) =>
+  TestClock.testClockWith((clock) =>
+    TestClock.withLive(
+      pollUntil(
+        Effect.sync(() => clock.stateUnsafe().sleeps.length),
+        done,
+      ),
+    ),
+  )
+
 export const submitWhenParked = (
   execution: ThreadExecution['Service'],
   request: SubmitThreadInput,
@@ -190,11 +206,12 @@ export const tagged = <Tag extends ThreadEvent['_tag']>(
 export const startedInput = (
   inputId: InputId,
   runId: RunId,
+  text = 'Start',
 ): readonly [ThreadEventData, ThreadEventData] => [
   {
     _tag: 'InputQueued',
     inputId,
-    text: 'Start',
+    text,
     delivery: 'Interrupt',
     attachments: [],
     mentions: [],

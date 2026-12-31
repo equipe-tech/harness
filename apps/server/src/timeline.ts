@@ -1,15 +1,15 @@
+import { waitedCell, waitToolName } from '@harness/agent-loop/cell-collection'
 import { projectAttachmentWithholdings } from '@harness/agent-loop/thread-projections'
 import type { CellId, RunId } from '@harness/contracts/ids'
 import { chosenPreviews } from '@harness/contracts/question'
 import type { Question } from '@harness/contracts/question'
 import type { RecordedAt, ThreadEvent } from '@harness/contracts/thread-event'
 import type { TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
-import { Function, Match } from 'effect'
+import { Function, Match, Option } from 'effect'
 import type { Schema } from 'effect'
 
 import { acceptedInputEntry, noticeEntry, queuedEntries } from './accepted-input-entry.ts'
 import { trackQueuedInputs } from './queued-inputs.ts'
-import { waitedCell } from './run-boundary.ts'
 import type { RunBoundary } from './run-boundary.ts'
 import { pauseSettled } from './run-pause.ts'
 import { projectResponses } from './run-usage.ts'
@@ -152,10 +152,10 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
 
     tools.set(stepKey(event), tool)
 
-    if (name === 'wait') {
-      const cellId = waitedCell(args)
+    if (name === waitToolName) {
+      const collects = Option.exists(waitedCell({ name, arguments: args }), (id) => scripts.has(id))
 
-      const waits = cellId !== undefined && scripts.has(cellId) ? collectors : hidden
+      const waits = collects ? collectors : hidden
 
       waits.add(tool)
     }

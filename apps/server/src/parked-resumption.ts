@@ -1,8 +1,8 @@
-import { hasUnreadRoomPosts } from '@harness/agent-loop/room-posts'
 import { parkedOnWorkers, taskContinuation } from '@harness/agent-loop/task-delegation'
 import { threadDatabaseReader } from '@harness/agent-loop/thread-database'
 import { unreadNotices } from '@harness/agent-loop/thread-notices'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
+import { hasUnreadRoomPosts } from '@harness/agent-loop/unread-room-posts'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
@@ -28,10 +28,7 @@ export const parkedResumption = (
   }
 }
 
-export const makeCanResume = (
-  database: string,
-  held: (id: ThreadId) => Effect.Effect<boolean> = () => Effect.succeed(false),
-) => {
+export const makeCanResume = (database: string, held: (id: ThreadId) => Effect.Effect<boolean>) => {
   const { access } = makeCoordination(database)
   const reader = threadDatabaseReader(database)
 

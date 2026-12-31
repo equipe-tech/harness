@@ -42,7 +42,7 @@ import type { WatchHost, WatchList } from './thread-watches.ts'
 import { makeUserTerminals } from './user-terminals.ts'
 import type { UserTerminals } from './user-terminals.ts'
 import { readWorkerLimit } from './worker-limit-settings.ts'
-import { unavailable } from './workspace-unavailable.ts'
+import { invalidSettings, unavailable } from './workspace-unavailable.ts'
 
 export type EnvironmentAccess = {
   readonly background?: CommandSessions['Service']['background']
@@ -51,8 +51,6 @@ export type EnvironmentAccess = {
   readonly remoteCommands: RemoteCommands
   readonly checkout: CheckoutAccess
 }
-
-const invalidSettings = () => new WorkspaceError({ reason: 'InvalidSettings' })
 
 export const makeThreadEnvironment = <E>(
   database: string,

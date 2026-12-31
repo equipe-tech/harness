@@ -6,7 +6,7 @@ import { accountGuidance, checkoutCopy, repairableFailure } from './checkout-fai
 import { threadChangeFailureText } from './components/ThreadArchive.ts'
 import { settingsFailureText } from './components/ThreadModelMenu.ts'
 import type { SettingsFailure } from './components/ThreadModelMenu.ts'
-import { withLengthNotice } from './message-draft.ts'
+import { unsavedMessage, withLengthNotice } from './message-draft.ts'
 import type { ThreadDraft } from './thread-draft.ts'
 
 type Reason = WorkspaceError['reason']
@@ -14,7 +14,7 @@ type Reason = WorkspaceError['reason']
 const draftError: Record<NonNullable<ThreadDraft['error']>, string> = {
   ...attachmentFailureCopy,
   ...checkoutCopy,
-  Unsaved: 'Message not sent. Free up browser storage or allow site data, then try again.',
+  Unsaved: unsavedMessage,
   Unavailable: 'Could not confirm the send. Try again to check the same message.',
   NotFound: 'This thread no longer exists.',
   Unauthorized: 'Unlock Harness again to send a message.',
@@ -35,15 +35,10 @@ const draftError: Record<NonNullable<ThreadDraft['error']>, string> = {
 }
 
 const stopError: Partial<Record<Reason, string>> = {
-  ...attachmentFailureCopy,
-  ...checkoutCopy,
   NotFound: 'This thread no longer exists.',
   Unauthorized: 'Unlock Harness again to stop the run.',
   Busy: 'Another process is changing this run. Try again in a moment.',
-  InvalidSettings: 'Check this thread’s settings before retrying.',
-  InvalidAccount: accountGuidance,
   ReadOnly: 'This workspace is read-only.',
-  ServerOutdated: 'The Harness server is older than this page. Update it, then try again.',
 }
 
 type DraftState = Pick<ThreadDraft, 'message' | 'error' | 'uploadErrors' | 'images'>

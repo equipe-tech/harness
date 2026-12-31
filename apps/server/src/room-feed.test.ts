@@ -20,6 +20,38 @@ const broadcast = ({ project, group, room }: RoomSummary & { room: RoomId }, tex
 
 const nextRead = TestClock.adjust('100 millis')
 
+const unavailable: Statement.Transformer = (statement, sql) =>
+  Effect.succeed(
+    statement.compile()[0].includes('SELECT project, group_id')
+      ? sql`SELECT * FROM unavailable_summaries`
+      : statement,
+  )
+
+test('a failed summary refresh retries and publishes the committed change without a new write', () =>
+  timed(
+    Effect.gen(function* () {
+      const room = yield* deliveryRoom
+      const { rooms, execution } = yield* liveRooms(room)
+      const workspace = yield* execution.changes.subscribeWorkspace(() => true)
+      const changed = yield* Effect.forkChild(workspace.take)
+
+      yield* rooms
+        .change({
+          project: room.project,
+          group: room.group,
+          action: { _tag: 'TurnOff', room: room.room, sequence: 0 },
+        })
+        .pipe(Effect.provideService(Statement.CurrentTransformer, unavailable))
+
+      expect(rooms.summaries).toEqual([{ project: room.project, group: room.group }])
+
+      yield* TestClock.adjust('1 second')
+
+      expect(rooms.summaries).toEqual([])
+      expect(changed.pollUnsafe()).toMatchObject({ _tag: 'Success' })
+    }),
+  ))
+
 test('turning on an existing room restores the hidden log when a removed project returns', () =>
   timed(
     Effect.gen(function* () {
@@ -250,6 +282,43 @@ const pauseDeliveryRead: Statement.Transformer = (statement) =>
   statement.compile()[0].includes('FROM room_deliveries d JOIN room_posts')
     ? Effect.never
     : Effect.succeed(statement)
+
+test('deleting a recipient updates a pending post loaded only through an older page', () =>
+  timed(
+    Effect.gen(function* () {
+      const room = yield* deliveryRoom
+      const { target } = room
+
+      const { rooms, catalog } = yield* liveRooms(room).pipe(
+        Effect.provideService(Statement.CurrentTransformer, pauseDeliveryRead),
+      )
+
+      const post = yield* rooms.post(addressed(room, 'Older'))
+
+      for (let sequence = 2; sequence <= 51; sequence++) {
+        yield* rooms.post(broadcast(room, String(sequence)))
+      }
+
+      const pull = yield* Stream.toPull(rooms.watch(room))
+
+      expect(yield* pull).toMatchObject([{ _tag: 'Opened', total: 51, hasOlder: true }])
+      expect(yield* rooms.read({ ...room, before: 2, limit: 50 })).toMatchObject({ posts: [post] })
+
+      yield* catalog.deletions.remove(target, yield* catalog.deletions.snapshot(target), null)
+
+      yield* rooms.refresh
+
+      yield* room.allow(false)
+
+      yield* nextRead
+
+      expect(yield* pull).toContainEqual({
+        _tag: 'Delivered',
+        post: post.id,
+        deliveries: [{ thread: target, state: 'Left' }],
+      })
+    }),
+  ))
 
 test('deleting the recipient changes the pending delivery even without a worker receipt', () =>
   timed(

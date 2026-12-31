@@ -293,17 +293,7 @@ const changeLifecycle = Effect.fnUntraced(function* (
 
   const next = yield* recordInterruption(sql, authority, request, snapshot, changed)
 
-  const updated = yield* sql`
-    UPDATE threads SET lifecycle = ${JSON.stringify(next)}
-    WHERE id = ${request.id}
-      AND json_extract(lifecycle, '$.revision') IS ${request.revision}
-      AND (SELECT COALESCE(MAX(sequence), 0) FROM thread_events WHERE thread_id = ${request.id}) = ${snapshot.sequence}
-    RETURNING id
-  `
-
-  if (!updated.length) {
-    return yield* stale()
-  }
+  yield* sql`UPDATE threads SET lifecycle = ${JSON.stringify(next)} WHERE id = ${id}`
 
   return next
 })

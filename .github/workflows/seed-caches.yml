@@ -23,19 +23,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 1
           filter: blob:none
           persist-credentials: false
-      - name: Check node_modules cache
-        id: modules
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            node_modules
-            apps/*/node_modules
-            packages/*/node_modules
-          key: modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'bunfig.toml') }}
-          lookup-only: true
-      - name: Populate node_modules cache
-        if: steps.modules.outputs.cache-hit != 'true'
-        uses: ./.github/actions/setup
+      - uses: ./.github/actions/setup

@@ -1,4 +1,4 @@
-import { Effect, Schema } from 'effect'
+import { Effect, Option, Schema } from 'effect'
 
 import { ThreadGroup } from './coordination.ts'
 import { ThreadId } from './ids.ts'
@@ -62,13 +62,7 @@ export const groupReference = (id: string) => `[[group:${referenceId(id)}]]`
 
 const referencePattern = /\[\[(thread|group):([a-zA-Z0-9_~.!%*'()-]+)\]\]/gu
 
-const decodedReferenceId = (id: string) => {
-  try {
-    return decodeURIComponent(id)
-  } catch {
-    return undefined
-  }
-}
+const decodeReferenceId = Schema.decodeOption(Schema.StringFromUriComponent)
 
 export const writtenReferences = (
   text: string,
@@ -78,7 +72,7 @@ export const writtenReferences = (
     ? text
         .matchAll(referencePattern)
         .flatMap(({ 0: marker, 1: kind, 2: encoded = '', index: start }) => {
-          const id = decodedReferenceId(encoded)
+          const id = Option.getOrUndefined(decodeReferenceId(encoded))
           const end = start + marker.length
 
           if (

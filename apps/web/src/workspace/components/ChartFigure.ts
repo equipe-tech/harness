@@ -1,26 +1,14 @@
-import { Effect, Queue, Schema, Stream } from 'effect'
+import { Schema } from 'effect'
 import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
+
+import { measuredOnResize } from '#components/MeasuredOnResize'
 
 import { chartScale } from '../chart-scale.ts'
 import { ChartData } from '../figures.ts'
 
-const plotWidth = (plot: HTMLElement) => Math.round(plot.clientWidth)
-
 const MeasureChart = Mount.makeStream('MeasureChart', {}, (plot: HTMLElement) =>
-  Stream.callback<number>((queue) =>
-    Effect.gen(function* () {
-      Queue.offerUnsafe(queue, plotWidth(plot))
-
-      if (typeof ResizeObserver !== 'undefined') {
-        const observer = new ResizeObserver(() => Queue.offerUnsafe(queue, plotWidth(plot)))
-
-        observer.observe(plot)
-
-        yield* Effect.addFinalizer(() => Effect.sync(() => observer.disconnect()))
-      }
-    }),
-  ).pipe(Stream.changes),
+  measuredOnResize([plot], () => Math.round(plot.clientWidth)),
 )
 
 const ChartFigureMessage = UiSchema.TaggedEnum({

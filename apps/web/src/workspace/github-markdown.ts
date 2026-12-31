@@ -42,6 +42,7 @@ const heldCode = (text: string) => {
     .replaceAll(codeTag, (_, _tag: string, code: string) =>
       code.trim() === '' ? code : hold(`\`${code}\``),
     )
+    .replaceAll(/\\[\\<]/gu, hold)
 
   const restore = (value: string) =>
     value.replaceAll(codeToken, (_, index: string) => held[Number(index)] ?? '')
@@ -148,8 +149,9 @@ const tableMarkdown = (table: string, held: Held) => {
 const blockMarkdown = (text: string, held: Held) =>
   text
     .replaceAll(
-      /(?<![ \t])[ \t]*<table\b[^<>]*>([\s\S]*?)<\/table>/giu,
-      (_, table: string) => `\n\n${tableMarkdown(table, held)}\n\n`,
+      /(?<![ \t])[ \t]*<table\b[^<>]*>([\s\S]*?)<\/table>|<\/?(?:table|tr|t[dh])(?:\s[^<>]*)?>(?:\s+(?!\s|<table\b))?/giu,
+      (_, table?: string) =>
+        table === undefined ? '\n\n' : `\n\n${tableMarkdown(table, held)}\n\n`,
     )
     .replaceAll(/(?<![ \t])[ \t]*<li(?:\s[^<>]*)?>\s*/giu, '\n- ')
     .replaceAll(/<\/li>/giu, '')
@@ -206,7 +208,7 @@ const firstCodeLine = (blocks: ReadonlyArray<Markdown.Block>) =>
     .find((line) => line.trim() !== '')
     ?.trim() ?? ''
 
-const markdownPreview = (text: string) => {
+export const markdownPreview = (text: string) => {
   const {
     document: { blocks },
     restore,

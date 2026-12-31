@@ -36,7 +36,7 @@ export const combinedTarget = (
     facts: {
       watched: watched || known.watched,
       urgent: urgent || facts.urgent || known.urgent,
-      activeAt: Math.max(facts.activeAt ?? 0, known.activeAt ?? 0),
+      activeAt: Math.max(facts.activeAt, known.activeAt),
       ended: facts.ended && known.ended,
     },
   }

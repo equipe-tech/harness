@@ -178,16 +178,9 @@ export const makeQuotaResumeStore = Effect.fnUntraced(function* (database: strin
       Effect.mapError(unavailable),
     )
 
-  const discard = (id: string) =>
-    sql`DELETE FROM thread_quota_resumes WHERE thread_id = ${id}`.pipe(
-      Effect.mapError(unavailable),
-      Effect.asVoid,
-    )
-
   return {
     saved: yield* list(undefined),
     find,
-    discard,
     save,
     postpone: update,
     claim: (job: ResumeJob) => update(job, job),

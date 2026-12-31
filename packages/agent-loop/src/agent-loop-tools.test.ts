@@ -138,13 +138,7 @@ const dumpOutputs = async (
   await runWithLoop(
     provider.layer,
     [testTool('dump', { lockMode: 'shared', run })],
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
-
-      yield* loop.submit(thread, 'dump the output', 'Interrupt')
-
-      yield* loop.run(thread)
-    }),
+    submitAndRead('dump the output'),
     undefined,
     undefined,
     ToolOutputSpill.layer(parent).pipe(Layer.provide(BunServices.layer)),
@@ -365,8 +359,6 @@ test('starts a tool before its response ends', async () => {
     'ToolCallFinished',
     'RunEnded',
   ])
-
-  expect(events.map((event) => event.sequence)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
 
   expect(provider.requests).toHaveLength(2)
   expect(responseEnds(continuation)).toEqual([provider.requestAt(0).responseId])

@@ -46,8 +46,8 @@ const watchDeadlines = (
   store: ReturnType<typeof makeThreadLifecycle>,
   changes: ThreadChanges,
   signal: Latch.Latch,
-) => {
-  return Effect.gen(function* () {
+) =>
+  Effect.gen(function* () {
     signal.closeUnsafe()
 
     const deadline = yield* nextDeadline(database)
@@ -68,7 +68,6 @@ const watchDeadlines = (
     Effect.forever,
     Effect.forkScoped,
   )
-}
 
 export class ThreadLifecycleStore extends Context.Service<
   ThreadLifecycleStore,

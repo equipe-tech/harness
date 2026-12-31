@@ -4,7 +4,7 @@ import { pullRequestStatus } from '@harness/contracts/pull-request-status'
 
 import type { IconName } from '#components/Icon'
 
-import { stateMark, stateNames, statusLook } from './pull-request-label.ts'
+import { stateMark, statusLook } from './pull-request-label.ts'
 import type { Tone } from './pull-request-label.ts'
 
 type Item = GitHubPreview['item']
@@ -34,14 +34,11 @@ const statusView = (state: State, status: PullRequestStatus): ItemView => {
   }
 }
 
-const unread: NonNullable<Pull> = {
+const unread: Pick<NonNullable<Pull>, 'checks' | 'review' | 'conflict' | 'queued'> = {
   checks: 'None',
   review: 'None',
   conflict: false,
   queued: false,
-  additions: 0,
-  deletions: 0,
-  changedFiles: 0,
 }
 
 const polledView = (state: State, pull: Pull): ItemView => {
@@ -60,7 +57,7 @@ const polledView = (state: State, pull: Pull): ItemView => {
   })
 
   const view = statusView(state, status)
-  const settled = review === 'Approved' ? 'Approved' : stateNames[state]
+  const settled = review === 'Approved' ? 'Approved' : state
 
   return status.kind === 'Ready' ? { ...view, status: quietly('Ready', settled) } : view
 }

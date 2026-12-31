@@ -144,8 +144,5 @@ export const importZoes = (file: typeof ZoesTheme.Type) => {
   const applied = file.accent ? accentPalette(palette, file.accent.slice(0, 7)) : palette
   const variant = { ...applied, action: applied.accent, actionForeground: applied.accentForeground }
 
-  return {
-    theme: { ...builtInThemes[0], name, appearance, [appearance]: variant },
-    singleMode: appearance,
-  }
+  return { ...builtInThemes[0], name, appearance, [appearance]: variant }
 }

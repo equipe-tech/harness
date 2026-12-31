@@ -2,21 +2,13 @@ import { test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer, Schema } from 'effect'
-import { FetchHttpClient } from 'effect/http'
+import { Effect, Schema } from 'effect'
 import { Html } from 'effect/ui/html'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
-import { Locator, TestHost } from 'effect/ui/testing'
+import { Locator } from 'effect/ui/testing'
 
-import { TimelinePositions } from '../services/TimelinePositions.ts'
-import { WorkspaceClient } from '../services/WorkspaceClient.ts'
+import { conversationPlatform } from './Conversation.play.test-utils.ts'
 import { conversation } from './Conversation.ts'
-
-const platform = Layer.mergeAll(
-  TimelinePositions.layer,
-  TestHost.layer(),
-  WorkspaceClient.layer.pipe(Layer.provideMerge(FetchHttpClient.layer)),
-)
 
 const thread: ThreadDetail = {
   id: ThreadId.make('sender'),
@@ -114,5 +106,5 @@ test('opens a reachable mentioned thread, follows its status, and keeps the labe
     yield* play.click(chip)
 
     yield* play.expect(Locator.tag('output')).toHaveText('plan')
-  }).pipe(Effect.scoped, Effect.provide(platform), Effect.runPromise)
+  }).pipe(Effect.scoped, Effect.provide(conversationPlatform), Effect.runPromise)
 })

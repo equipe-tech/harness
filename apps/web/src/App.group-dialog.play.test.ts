@@ -3,16 +3,12 @@ import { expect, test } from 'bun:test'
 import type { GroupThreads } from '@harness/contracts/coordination'
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer } from 'effect'
-import { KeyValueStore } from 'effect/persistence'
-import { TestClock } from 'effect/testing'
-import { Component } from 'effect/ui'
-import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
-import { TestHost } from 'effect/ui/testing'
+import { HtmlLocator } from 'effect/ui/html/testing'
 
-import { threadDetail } from './app-scene.test-utils.ts'
-import { App } from './App.ts'
+import { mountApp } from './app-mount.test-utils.ts'
+import { run } from './app-play.test-utils.ts'
+import { threadDetail, threadSummary } from './app-scene.test-utils.ts'
 import { button } from './button-locator.fixture.ts'
 import {
   live,
@@ -21,18 +17,13 @@ import {
   workspaceRequests,
   unavailable,
 } from './workspace-rpc.test-utils.ts'
-import { RememberThread } from './workspace/remember-thread.ts'
-import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 
-const api: ThreadSummary = {
+const api = threadSummary({
   id: ThreadId.make('api'),
   project: '/service',
   projectName: 'Service',
-  provider: 'Codex',
   title: 'API',
-  lastActivityAt: null,
-  status: 'Idle',
-}
+})
 
 const docs = { ...api, id: ThreadId.make('docs'), title: 'Docs' }
 const requests = workspaceRequests('EditThreadGroup', 'GetNewChat', 'GetProviderUsage')
@@ -54,23 +45,11 @@ const opened = Effect.gen(function* () {
     ),
   )
 
-  const app = App.pipe(
-    Component.provide(
-      Layer.mergeAll(
-        client,
-        workspaceWatches(
-          workspaceProtocol(live({ preview: false, threads: [api, docs] }), () =>
-            live(threadDetail(api)),
-          ),
-          { token: () => undefined, lock: () => undefined },
-        ),
-        RememberThread.toLayer(() => Effect.void),
-        KeyValueStore.layerMemory,
-      ),
-    ),
+  const protocol = workspaceProtocol(live({ preview: false, threads: [api, docs] }), () =>
+    live(threadDetail(api)),
   )
 
-  const play = yield* HtmlPlay.make(app, { selected: api.id })
+  const play = yield* mountApp(client, protocol, api.id)
 
   yield* play.click(button('Select Docs'))
 
@@ -80,14 +59,6 @@ const opened = Effect.gen(function* () {
 
   return { play, received }
 })
-
-const run = <A, E>(effect: Effect.Effect<A, E, Effect.Services<typeof opened>>) =>
-  effect.pipe(
-    Effect.scoped,
-    Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
 
 const name = HtmlLocator.label('Group name')
 const radio = (label: string) => HtmlLocator.role('radio', { name: label })

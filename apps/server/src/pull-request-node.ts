@@ -110,8 +110,6 @@ const checkFacts = (title: string | null | undefined, started: number, finished:
   return { ...(summary && { summary }), ...(seconds >= 0 && { seconds }) }
 }
 
-const identity = ({ id }: CheckContext) => (id === undefined ? {} : { id })
-
 const runKey = ({ name, checkSuite }: Extract<CheckContext, { __typename: 'CheckRun' }>) => {
   const { app, workflowRun } = checkSuite ?? {}
   const { workflow, event } = workflowRun ?? {}
@@ -125,7 +123,7 @@ const checkRun = (context: CheckContext) => {
       key: JSON.stringify([context.context]),
       at: timeOf(context.createdAt),
       check: {
-        ...identity(context),
+        id: context.id,
         name: context.context,
         state: statusState(context.state),
         url: secureUrl(context.targetUrl),
@@ -142,7 +140,7 @@ const checkRun = (context: CheckContext) => {
     key: runKey(context),
     at: Number.isNaN(started) ? unstarted : started,
     check: {
-      ...identity(context),
+      id: context.id,
       name:
         workflow === undefined || workflow === '' ? context.name : `${workflow} / ${context.name}`,
       state: runState(context.status, context.conclusion),
@@ -164,9 +162,7 @@ const supersedes = (run: CheckRun, previous: CheckRun) => {
 export const contextsOf = ({ commits, headRefOid }: PullRequestRecord) => {
   const commit = commits.nodes[0]?.commit
 
-  return commit?.oid === undefined || commit.oid === headRefOid
-    ? commit?.statusCheckRollup?.contexts
-    : undefined
+  return commit?.oid === headRefOid ? commit.statusCheckRollup?.contexts : undefined
 }
 
 const incomplete = (node: PullRequestRecord): Pick<PullRequest, 'checksIncomplete'> => {
@@ -179,7 +175,7 @@ const incomplete = (node: PullRequestRecord): Pick<PullRequest, 'checksIncomplet
 }
 
 const dequeued = ({ timelineItems }: PullRequestRecord): Pick<PullRequest, 'dequeuedAt'> => {
-  const removal = timelineItems?.nodes[0]
+  const removal = timelineItems.nodes[0]
 
   return removal ? { dequeuedAt: DateTime.toEpochMillis(removal.createdAt) } : {}
 }

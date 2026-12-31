@@ -7,7 +7,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 
 import { threadDetail } from './app-scene.test-utils.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
-import { button } from './projects/components/project-dialog-play.test-utils.ts'
+import { button } from './button-locator.fixture.ts'
 import { FitComposerContext } from './workspace/components/ComposerContext.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { CreateThread } from './workspace/components/NewChat.ts'

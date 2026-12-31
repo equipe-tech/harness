@@ -62,7 +62,6 @@
   height: var(--control-height-lg);
   padding-inline: var(--space-3);
   border-radius: var(--rounded-control-lg);
-  text-align: start;
   content-visibility: auto;
   contain-intrinsic-block-size: var(--control-height-lg);
 }
@@ -104,9 +103,6 @@
 .inbox-row-project {
   flex: none;
   width: 80px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .inbox-row-age {

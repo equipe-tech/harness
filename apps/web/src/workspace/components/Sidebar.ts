@@ -146,7 +146,7 @@ const inboxShortcut = <M>(
   return h.button
     .class('shortcut')
     .attrs({ type: 'button', 'aria-pressed': `${shown}` })
-    .on('click', inboxOpen && shown ? closedInbox : openedInbox)
+    .on('click', inboxOpen ? closedInbox : openedInbox)
     .children(
       icon(h, 'inbox'),
       h.span.class('shortcut-label').children('Inbox'),
@@ -174,9 +174,7 @@ type Lists = ReturnType<typeof sidebarLists>
 const projectSections = (live: Lists['live'], preview: boolean, state: SidebarState) =>
   state.view === 'Threads' ? projectGroups(live, preview, state.collapsed, state.selected) : []
 
-const noDragProjects: ReadonlySet<string> = new Set()
-
-const noGroups: ReadonlySet<string> = new Set()
+const noKeys: ReadonlySet<string> = new Set()
 
 const dragProjects = (groups: Sections, rename: InlineRename | null) => {
   const targets = new Set<string>()
@@ -187,10 +185,6 @@ const dragProjects = (groups: Sections, rename: InlineRename | null) => {
     if (Arr.countBy(section.members, selectableThread) >= targetsNeeded) {
       targets.add(section.project)
     }
-  }
-
-  if (targets.size === 0) {
-    return noDragProjects
   }
 
   const available = new Set<string>()
@@ -255,7 +249,7 @@ const projects = <M>(
     return noProjectThreads(h, state, actions)
   }
 
-  const startable = actions.pickedGroupAction ? startableGroups(lists) : noGroups
+  const startable = actions.pickedGroupAction ? startableGroups(lists) : noKeys
 
   const list = sidebarList(
     h,
@@ -392,9 +386,7 @@ export const sidebar = <M, R, U>(
 
   const groups = projectSections(live, shown.preview, state)
 
-  const draggable = actions.droppedThreads
-    ? dragProjects(groups, state.threadRename)
-    : noDragProjects
+  const draggable = actions.droppedThreads ? dragProjects(groups, state.threadRename) : noKeys
 
   const views = {
     Threads: () =>

@@ -1,4 +1,4 @@
-import type { CancelledRun } from '@harness/agent-loop/run-cancellation'
+import type { CancelledRun, RunTarget } from '@harness/agent-loop/run-cancellation'
 import {
   projectStaleWork,
   projectStoppedTasks,
@@ -7,7 +7,7 @@ import {
 import { projectOpenTasks, projectThreadRun } from '@harness/agent-loop/thread-status'
 import { isReaderAdmissionFailure } from '@harness/agent-loop/thread-store'
 import type { ThreadStoreError } from '@harness/agent-loop/thread-store'
-import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Option, Semaphore } from 'effect'
@@ -18,7 +18,7 @@ export type Cancellation = Effect.Effect<Option.Option<CancelledRun>, WorkspaceE
 
 export type WorkerCancellation = {
   readonly checkouts: Pick<TaskWorktrees, 'settle'>
-  readonly cancel: (id: ThreadId, runId: RunId) => Cancellation
+  readonly cancel: (id: ThreadId, target: RunTarget) => Cancellation
   readonly withdrawInput: (id: ThreadId, inputId: InputId) => Effect.Effect<void, WorkspaceError>
 }
 

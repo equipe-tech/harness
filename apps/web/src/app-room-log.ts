@@ -1,4 +1,5 @@
 import { roomLimits } from '@harness/contracts/room'
+import { Record } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command } from 'effect/ui'
 
@@ -47,6 +48,23 @@ const olderCursor = ({ older, page }: NonNullable<ReturnType<typeof currentLog>>
 
   return (older?.posts[0] ?? page.posts[0])?.sequence
 }
+
+export const caughtUp = AppDef.update('CaughtUpRoom', ($, { key, room, total }) => {
+  const { rooms } = $.model
+  const posts = rooms.accepted[key] ?? []
+  const kept = posts.filter((post) => total !== null && post.room === room && post.sequence > total)
+  const older = total === null && rooms.older?.key === key ? null : rooms.older
+
+  if (kept.length === posts.length && older === rooms.older) {
+    return $.model
+  }
+
+  const accepted = kept.length
+    ? { ...rooms.accepted, [key]: kept }
+    : Record.remove(rooms.accepted, key)
+
+  return $.evolve({ rooms: { ...rooms, older, accepted } })
+})
 
 export const roomLogUpdates = {
   UpdatedOlderDeliveries: AppDef.update('UpdatedOlderDeliveries', ($, { key }) => {

@@ -7,6 +7,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { HtmlCommand } from 'effect/ui/html'
 
 import { AppDef } from './app-definition.ts'
+import type { AppUpdate } from './app-definition.ts'
 import { listedThread, selectedId } from './app-queries.ts'
 import { changedDraft, savedDraftUpdates } from './app-saved-drafts.ts'
 import { composerThread } from './app-sheet.ts'
@@ -21,8 +22,6 @@ import { blankDraft, pendingMessage } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { hasOpenRun, isArchived } from './workspace/thread-summary.ts'
 
-type Update = Parameters<typeof requestedComposerFocus>[0]
-
 const emptyDraft = (draft: ThreadDraft) =>
   draft.message.text.trim() === '' &&
   draft.message.mentions.length === 0 &&
@@ -32,7 +31,7 @@ const emptyDraft = (draft: ThreadDraft) =>
   draft.awaitingEcho === null &&
   draft.outbox === null
 
-const submitsDirectly = ($: Update, detail: ThreadDetail, draft: ThreadDraft) =>
+const submitsDirectly = ($: AppUpdate, detail: ThreadDetail, draft: ThreadDraft) =>
   !$.queries.thread.waiting &&
   !hasOpenRun(detail) &&
   emptyDraft(draft) &&
@@ -40,13 +39,13 @@ const submitsDirectly = ($: Update, detail: ThreadDetail, draft: ThreadDraft) =>
   $.model.settingsSaves[detail.id]?.saving !== true &&
   !($.model.stops[detail.id] ?? idleStop).sending
 
-const archivedThread = ($: Update, id: ThreadId) => {
+const archivedThread = ($: AppUpdate, id: ThreadId) => {
   const summary = listedThread($.queries.workspace, id)
 
   return summary === undefined || isArchived(summary, $.model.archives[id])
 }
 
-const writable = ($: Update, id: ThreadId) =>
+const writable = ($: AppUpdate, id: ThreadId) =>
   AsyncResult.isSuccess($.queries.workspace) &&
   !$.queries.workspace.value.preview &&
   selectedId($.queries.workspace, $.model, $.props.selected) === id &&
@@ -67,7 +66,7 @@ const withRequest = (draft: ThreadDraft, prompt: string): ThreadDraft => {
 const focusLater = (id: ThreadId) =>
   HtmlCommand.waitForPaint(() => AppMessage.RequestedComposerFocus({ id }))
 
-const shownComposer = ($: Update) => {
+const shownComposer = ($: AppUpdate) => {
   const { workerPanel, overlaidPanel } = $.model
 
   return $.evolve({
@@ -77,7 +76,7 @@ const shownComposer = ($: Update) => {
 }
 
 const agentFeedback = (
-  $: Update,
+  $: AppUpdate,
   id: ThreadId,
   result: { inputId: InputId } | { text: string },
 ) => {
@@ -105,10 +104,10 @@ const refusal = (draft: ThreadDraft) => {
     : undefined
 }
 
-const revealedComposer = (id: ThreadId) => ($: Update) => shownComposer($).run(focusLater(id))
+const revealedComposer = (id: ThreadId) => ($: AppUpdate) => shownComposer($).run(focusLater(id))
 
 export const preparedDelivery = (
-  $: Update,
+  $: AppUpdate,
   id: ThreadId,
   prompt: string,
   newInputId: InputId,
@@ -147,7 +146,7 @@ export const preparedDelivery = (
   const direct = detail !== undefined && submitsDirectly($, detail, draft)
 
   return {
-    send: (afterWrite: (next: Update) => ReturnType<typeof shownComposer>) =>
+    send: (afterWrite: (next: AppUpdate) => ReturnType<typeof shownComposer>) =>
       $.combine(
         ($) => $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: written }) }),
         changedDraft($.model, id),
@@ -168,7 +167,7 @@ export const preparedDelivery = (
   }
 }
 
-export const delivered = ($: Update, id: ThreadId, prompt: string, newInputId: InputId) => {
+export const delivered = ($: AppUpdate, id: ThreadId, prompt: string, newInputId: InputId) => {
   const delivery = preparedDelivery($, id, prompt, newInputId, 'Action')
 
   if (delivery.send === undefined) {

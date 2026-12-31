@@ -27,7 +27,7 @@ export const GitHubCliAlert = Html.component({
   view: (h) => {
     const { cli } = h.queries
 
-    return h.div.class('sidebar-update').children(
+    return h.div.children(
       AsyncResult.isSuccess(cli) &&
         cli.value.state === 'Outdated' &&
         h.button

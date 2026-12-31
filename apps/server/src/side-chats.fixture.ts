@@ -21,12 +21,12 @@ import { access, workspaceClient } from './attachments.fixture.ts'
 import { git } from './git-checkout.ts'
 import { localProjectFolders } from './project-folders.ts'
 import { makeRenameBranch } from './rename-branch.ts'
-import { pollUntil } from './scenario.test-utils.ts'
+import { lastText, pollUntil } from './scenario.test-utils.ts'
 import { TraceRetention } from './server-trace.ts'
 import { serveWorkspace } from './server.ts'
 import { sideChatsLayer } from './side-chats.ts'
 import { threadArchiveLayer } from './thread-archive.ts'
-import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
+import { threadCreationLayer } from './thread-creation.ts'
 import { threadDeletionLayer } from './thread-deletion.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 import { residentThread } from './thread-lookup.ts'
@@ -42,9 +42,6 @@ const models = [{ ...stubModel, contextWindow: 200_000 }]
 const repository = templateRepository('harness-side-chat-template-', (directory) =>
   git(directory, [...commit, '--allow-empty', '-m', 'Seed']),
 )
-
-const lastText = ({ messages }: ModelRequest) =>
-  messages.findLast((message) => message._tag === 'UserMessage')?.text ?? ''
 
 type Replies = Readonly<
   Record<string, (request: ModelRequest) => Stream.Stream<ProviderEvent, ProviderError>>
@@ -73,7 +70,7 @@ export const sideProject = Effect.gen(function* () {
 })
 
 export const sideServer = Effect.fnUntraced(function* (
-  { directory, project, database, catalog, threads, store, fs }: Effect.Success<typeof sideProject>,
+  { directory, project, database, catalog, threads, store }: Effect.Success<typeof sideProject>,
   replies: Replies,
   beforeRun: (id: ThreadId) => Effect.Effect<void> = () => Effect.void,
 ) {
@@ -207,11 +204,9 @@ export const sideServer = Effect.fnUntraced(function* (
     })
 
   return {
-    fs,
     rpc,
     authority,
     execution: Context.get(yield* Layer.build(execution), ThreadExecution),
-    creation: Context.get(yield* Layer.build(creation), ThreadCreation),
     requests,
     forgotten,
     list,
@@ -220,7 +215,6 @@ export const sideServer = Effect.fnUntraced(function* (
     held,
     send,
     change,
-    url,
     rows,
     create,
   }

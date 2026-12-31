@@ -84,6 +84,7 @@ export {
   ThreadAlertPreview,
   ThreadAlertPreviewKey,
   ThreadAlertPreviewKeys,
+  threadAlertPreviewLimit,
 } from './thread-alert-preview.ts'
 
 export { ThreadSummary, Workspace } from './workspace-sync.ts'

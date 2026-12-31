@@ -13,7 +13,6 @@ type Attempt = {
   turn?: number | undefined
   types?: Array<string>
   guard?: 'waits' | 'coordination' | 'room' | 'events'
-  requestedRows?: boolean
   enqueued: number
   waiting: number
   occupancy: number
@@ -24,7 +23,6 @@ type Attempt = {
   joined?: number
   reply?: string
   receipts?: Array<[number, number]>
-  rows?: number
 }
 
 type Batch = {
@@ -93,8 +91,6 @@ const identify = (item: Attempt, input: AppendWrite) => {
     (event) => event._tag + ('nested' in event && event.nested ? ':nested' : ''),
   )
 
-  item.requestedRows = input.returnRows === true
-
   const guard = input.unless
 
   if (!guard) {
@@ -150,7 +146,6 @@ const recordReceipts = (
       }
 
       item.receipts = result.receipts.map(({ sequence, recordedAt }) => [sequence, recordedAt])
-      item.rows = result.rows?.length ?? 0
     }
 
     item.reply = result._tag

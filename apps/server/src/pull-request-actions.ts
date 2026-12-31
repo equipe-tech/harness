@@ -1,7 +1,10 @@
 import type { GitHubRemote } from '@harness/contracts/github-links'
 import type { ThreadId } from '@harness/contracts/ids'
-import { PullRequestError } from '@harness/contracts/pull-request'
-import type { MergePullRequest, PullRequestTarget } from '@harness/contracts/pull-request'
+import type {
+  MergePullRequest,
+  PullRequestError,
+  PullRequestTarget,
+} from '@harness/contracts/pull-request'
 import type { PullRequestChange } from '@harness/contracts/pull-request-detail'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Cause, Clock, Effect, Exit, Fiber, Option, Result } from 'effect'
@@ -11,13 +14,12 @@ import { readCheckoutDiff } from './checkout-diff.ts'
 import { readGitRemotes, repositoryKey } from './checkout-refs.ts'
 import { GitHubPullRequests } from './github-pull-requests.ts'
 import type { MergeStart, PullRequestHostFailure } from './github-pull-requests.ts'
+import { refused } from './pull-request-merge.ts'
 import { pullRequestKey } from './pull-request-store.ts'
 import type { PullRequestSync } from './pull-request-sync.ts'
 import type { LinkChange } from './pull-requests.ts'
 import { mergeConcerns, reachablePullRequest, shownPullRequests } from './thread-pull-requests.ts'
 import { unavailable } from './workspace-unavailable.ts'
-
-const refused = (detail: string) => new PullRequestError({ reason: 'Refused', detail })
 
 const quietChanges = new Set<PullRequestChange['_tag']>(['Comment', 'Reply', 'View'])
 
@@ -98,7 +100,7 @@ export const makePullRequestActions = Effect.fnUntraced(function* (sync: PullReq
     )
 
   const detail = (subject: LinkChange) =>
-    reading(subject, sync.record(github.detail(subject.target)))
+    reading(subject, sync.reads.record(github.detail(subject.target)))
 
   const files = (subject: LinkChange) => reading(subject, github.files(subject.target))
 

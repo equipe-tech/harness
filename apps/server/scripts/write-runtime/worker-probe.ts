@@ -12,9 +12,8 @@ type Member = {
   start: number
   stop?: number
   maxBefore?: number
-  inserts: Array<number>
   insertSpans: Array<Span>
-} & Partial<Record<Statement, number> & Record<`${Statement}Span`, Span>>
+} & Partial<Record<`${Statement}Span`, Span>>
 
 type Request = {
   id: number
@@ -23,7 +22,6 @@ type Request = {
   started: number
   finished?: number
   retried?: number
-  prepare?: number
   prepareSpan?: Span
   begin?: number
   begun?: number
@@ -95,17 +93,15 @@ const sql = <A>(run: () => A): A => {
 const prepare = <A>(run: () => A) => {
   const from = now()
   const result = run()
-  const end = now()
 
-  current.prepareSpan = [from, end]
-  current.prepare = end - from
+  current.prepareSpan = [from, now()]
   current.members = []
 
   return result
 }
 
 const save = <A>(thread: string, run: () => A) => {
-  member = { thread, start: now(), inserts: [], insertSpans: [] }
+  member = { thread, start: now(), insertSpans: [] }
 
   current.members?.push(member)
 
@@ -122,15 +118,10 @@ const statement = <A>(name: Statement | 'insert', run: () => A) => {
   try {
     return run()
   } finally {
-    const end = now()
-
     if (name === 'insert') {
-      member.inserts.push(end - from)
-
-      member.insertSpans.push([from, end])
+      member.insertSpans.push([from, now()])
     } else {
-      member[name] = end - from
-      member[`${name}Span`] = [from, end]
+      member[`${name}Span`] = [from, now()]
     }
   }
 }

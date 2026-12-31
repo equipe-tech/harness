@@ -193,7 +193,10 @@ const makeProvider = Effect.gen(function* () {
     setDefault: (account) =>
       auth.setDefault(ChatGptAccountId.make(account)).pipe(Effect.mapError(accountError)),
     signOut: (account) =>
-      auth.signOut(ChatGptAccountId.make(account)).pipe(Effect.mapError(accountError)),
+      auth.signOut(ChatGptAccountId.make(account)).pipe(
+        Effect.catchTag('SignedOut', () => Effect.void),
+        Effect.mapError(accountError),
+      ),
   }
 
   return ModelProvider.of({

@@ -4,7 +4,7 @@ import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadAuthority, ThreadOwner } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, FileSystem, Option } from 'effect'
 
-import { CellWorkerFactory } from '../../../packages/agent-loop/src/cell-runtime.ts'
+import { CellWorkerFactory } from '../../../packages/agent-loop/src/cell-worker-pool.ts'
 import { makeServerBundle } from '../../desktop/scripts/server-bundle.ts'
 import { attemptReads, runAttempt } from '../src/thread-attempt.ts'
 import type { Attempt } from '../src/thread-attempt.ts'

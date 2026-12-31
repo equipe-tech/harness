@@ -1,6 +1,6 @@
 export const loopTaps = {
   'apps/server/scripts/benchmark-agent-loop.ts': {
-    hash: 'ec642861ddef37a7b81a5bbd926129e2dc3212f8e574f4c0fec00ad24a919c3b',
+    hash: 'e989d284f2479fd35ddaf5c2993d27f7adc51a1e24228791e0c86471e44b4074',
     edits: [
       [
         "timeline.mark('submit')",
@@ -29,7 +29,7 @@ export const loopTaps = {
     ],
   },
   'apps/server/scripts/agent-loop-turn-metrics.ts': {
-    hash: 'a8673db307b9895a8e289463ab4cfd4569538fb656d85f43cdb2ba825e580e42',
+    hash: '789b91128590287f77e95b966d3c6f8b0911f79f5a69ef76e46e42aef31a6622',
     edits: [
       [
         'const { event } = output',
@@ -51,7 +51,7 @@ export const loopTaps = {
     ],
   },
   'apps/server/scripts/agent-loop-workload.ts': {
-    hash: '2cbde25ca4679bf5ff50b179d4c41cb163b6ae0827d40242d88244dda33ba4f7',
+    hash: 'aa0bd5e31025f43722643a8d3760e17baba4164a662d4527c6fa41c2e1948f67',
     edits: [
       [
         'const spent = performance.now() - started',
@@ -64,7 +64,7 @@ export const loopTaps = {
     ],
   },
   'packages/agent-loop/src/cell-runtime.ts': {
-    hash: 'dd956e365cc4172a4eb8937f10269c6dfbcb93b111302f7d038e759e104cbe40',
+    hash: 'acac769f50c8ec2a68221f042fc4166ed5764080566bb207367a76ceff42b1bf',
     edits: [
       [
         'const connect = (lease: Lease,',
@@ -94,7 +94,7 @@ export const loopTaps = {
     ],
   },
   'packages/agent-loop/src/run-request.ts': {
-    hash: 'c799fb2c4ef5d0ea6b8f24db4923aad5bc586571267ab598eeaf6c8f983b771c',
+    hash: '3694cfda95f1499cbd2ce9dc8389654eb4264e10bab36d650efb3391fa6ffa98',
     edits: [
       [
         'const opening = withAcceptedInput(history, input, runId)',
@@ -127,7 +127,7 @@ export const loopTaps = {
     ],
   },
   'packages/agent-loop/src/history-compaction.ts': {
-    hash: '98302a1652f201ec35ed5c7d30fcf8a159617440da3b6249b0aa360ba81272aa',
+    hash: '72c3e6253c75a686694c00d60a6481ae19de51f0f3d3f024981c8a638e90a581',
     edits: [
       [
         'measuredContext(measuredEvents)',

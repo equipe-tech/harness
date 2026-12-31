@@ -11,6 +11,7 @@ import {
   billingName,
   collect,
   inputTokens,
+  inventory,
   isRecord,
   millis,
   observeResponses,
@@ -123,12 +124,6 @@ const billingObserver = () => {
   }
 }
 
-const inventory = () =>
-  Array.from(
-    { length: 210 },
-    (_, i) => `Shelf ${i}: inventory item ${17 * i + 11}, quantity ${29 * i + 5}.`,
-  ).join('\n')
-
 const cacheAndTools = Effect.fnUntraced(function* (
   provider: typeof ModelProvider.Service,
   model: string,
@@ -136,7 +131,7 @@ const cacheAndTools = Effect.fnUntraced(function* (
 ) {
   const thread = ThreadId.make(crypto.randomUUID())
 
-  const systemPrompt = `Synthetic inventory fixture ${crypto.randomUUID()}\n${inventory()}\nReturn only the lookup result.`
+  const systemPrompt = `Synthetic inventory fixture ${crypto.randomUUID()}\n${inventory(210)}\nReturn only the lookup result.`
   const prefix = user('Call lookup now, then reply with its result.')
   const first = makeRequest(thread, [prefix], [lookup], model, systemPrompt)
   const initial = yield* collect(provider, first)

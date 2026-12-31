@@ -7,6 +7,7 @@ import { Command, Component, Subscription } from 'effect/ui'
 import { bulkThreadUpdates } from './app-bulk-threads.ts'
 import { startedChat } from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
+import type { AppUpdate } from './app-definition.ts'
 import { lifecycleUpdates } from './app-lifecycle.ts'
 import { liveSidebar, selectedId } from './app-queries.ts'
 import { finishedRoomLoss, startedRoomLoss } from './app-room-loss.ts'
@@ -36,9 +37,7 @@ import { CopyText } from './workspace/thread-organization.ts'
 import { isLifecycleHidden } from './workspace/thread-summary.ts'
 import { currentWorkspace } from './workspace/workspace-connection.ts'
 
-type Update = Parameters<typeof startedChat>[0]
-
-export const visibleWorkspace = ($: Update) => {
+export const visibleWorkspace = ($: AppUpdate) => {
   const workspace = currentWorkspace($.queries.workspace)
 
   if (!workspace) {
@@ -53,7 +52,7 @@ export const visibleWorkspace = ($: Update) => {
 export const groupingLocked = ({ groupPending, lifecycleBatch, rooms }: AppModel) =>
   groupPending || rooms.loss !== null || lifecycleBatch?.phase === 'Pending'
 
-export const groupingAvailable = (workspace: Update['queries']['workspace'], model: AppModel) =>
+export const groupingAvailable = (workspace: AppUpdate['queries']['workspace'], model: AppModel) =>
   currentWorkspace(workspace) !== undefined && !groupingLocked(model)
 
 export const acceptsDrops = ({ groupEditor, view, rooms }: AppModel) =>
@@ -84,7 +83,11 @@ const closePanel = { groupMenu: null, threadMenu: null, groupEditor: null, group
 
 const startPanel = { ...closePanel, lifecycleBatch: null }
 
-export const submitGroup = ($: Update, request: typeof GroupThreads.Type, confirmed?: RoomLoss) => {
+export const submitGroup = (
+  $: AppUpdate,
+  request: typeof GroupThreads.Type,
+  confirmed?: RoomLoss,
+) => {
   if (groupingLocked($.model)) {
     return $.model
   }
@@ -146,7 +149,7 @@ export const submitGroup = ($: Update, request: typeof GroupThreads.Type, confir
 }
 
 const chooseGroup = (
-  $: Update,
+  $: AppUpdate,
   selection: SidebarSelection,
   action: 'Move' | 'Create' | 'Remove',
 ) => {
@@ -208,7 +211,7 @@ const groupTarget = (
 }
 
 const startGroupChat = (
-  $: Update,
+  $: AppUpdate,
   workspace: NonNullable<ReturnType<typeof visibleWorkspace>>,
   project: string,
   group: string,
@@ -220,7 +223,7 @@ const startGroupChat = (
       )
     : $.evolve({ ...startPanel, groupError: 'InvalidSettings' })
 
-const copyGroupReference = ($: Update, group: string) =>
+const copyGroupReference = ($: AppUpdate, group: string) =>
   $.evolve(closePanel).run(
     CopyText.make({ text: groupReference(group) }).pipe(
       Command.match({
@@ -231,7 +234,7 @@ const copyGroupReference = ($: Update, group: string) =>
   )
 
 const openUngroup = (
-  $: Update,
+  $: AppUpdate,
   workspace: NonNullable<ReturnType<typeof visibleWorkspace>>,
   groupEditor: Extract<GroupEditor, { mode: 'Ungroup' }>,
 ) => {
@@ -288,7 +291,7 @@ const pickedGroupAction = AppDef.update('PickedGroupAction', ($, pick) => {
 })
 
 const applySelectionAction = (
-  $: Update,
+  $: AppUpdate,
   workspace: NonNullable<ReturnType<typeof visibleWorkspace>>,
   selection: SidebarSelection,
   action: Exclude<GroupAction, 'New' | 'CopyReference' | 'Edit' | 'Ungroup'>,
@@ -338,7 +341,7 @@ const pickedSelection = AppDef.update('PickedSelection', ($, { id, mode }) => {
 })
 
 const describeGroup = (
-  $: Update,
+  $: AppUpdate,
   change: (
     editor: DescribedGroup,
   ) => Partial<Pick<DescribedGroup, 'name' | 'look' | 'category' | 'query'>>,

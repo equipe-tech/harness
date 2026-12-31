@@ -176,11 +176,7 @@ export const storedCells = (
         const plan = planCellCommit(completion, state, current, writes, stop)
 
         if (plan.entries !== undefined) {
-          const rows = yield* sql.unsafe(updateCellValuesSql, [threadId, plan.entries])
-
-          if (rows.length !== 1) {
-            return yield* Effect.fail('Cell values were not stored.')
-          }
+          yield* sql.unsafe(updateCellValuesSql, [threadId, plan.entries])
         }
 
         return yield* write(threadId, plan.event)

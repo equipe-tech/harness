@@ -47,23 +47,14 @@ export const stackSummary = ({ pullRequest }: LinkedPullRequest, verdict: Verdic
   const { stack } = pullRequest
   const step = mergeStep(verdict) ?? verdict.steps[0]
 
-  if (verdict.title !== null || stack === null) {
-    return {
-      tone: verdict.tone,
-      title: verdict.title ?? 'Ready to merge',
-      note: verdict.note,
-      step,
-    }
-  }
+  const note =
+    verdict.title !== null || stack === null
+      ? verdict.note
+      : [
+          counted(stack.layers.length, 'pull request'),
+          `targets ${stack.base}`,
+          `merging here lands ${listed(landingNumbers(pullRequest))}`,
+        ].join(' · ')
 
-  return {
-    tone: verdict.tone,
-    title: 'Ready to merge',
-    note: [
-      counted(stack.layers.length, 'pull request'),
-      `targets ${stack.base}`,
-      `merging here lands ${listed(landingNumbers(pullRequest))}`,
-    ].join(' · '),
-    step,
-  }
+  return { tone: verdict.tone, title: verdict.title ?? 'Ready to merge', note, step }
 }

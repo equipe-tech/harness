@@ -60,6 +60,45 @@ test('turns an HTML table into a Markdown table with its links and line breaks',
   ])
 })
 
+test('shows the cells around details in an HTML table as text and keeps a nested table', () => {
+  const source = [
+    '<table>',
+    '  <tr>',
+    '    <th>Rule</th>',
+    '    <td>`<td>`</td>',
+    '    <td><details><summary>More</summary><table><tr><td>in</td></tr></table></details></td>',
+    '  </tr>',
+    '  <tr><td>last</td></tr>',
+    '</table>',
+    '  <table><tr><td>next</td></tr></table>',
+  ].join('\n')
+
+  expect(githubMarkdown(source)).toEqual([
+    { _tag: 'Markdown', text: expect.stringMatching(/^Rule\n{2,}`<td>`$/u) },
+    {
+      _tag: 'Details',
+      summary: 'More',
+      open: false,
+      segments: [markdown('|  |\n| --- |\n| in |')],
+    },
+    {
+      _tag: 'Markdown',
+      text: expect.stringMatching(/^last\n{2,}\| {2}\|\n\| --- \|\n\| next \|$/u),
+    },
+  ])
+})
+
+test.each([
+  [String.raw`Use \<td> and \<b> here`, String.raw`Use \<td> and \<b> here`],
+  [String.raw`Use \\<b>bold</b> here`, String.raw`Use \\**bold** here`],
+  [
+    String.raw`<table><tr><td>\<td></td></tr></table>`,
+    ['|  |', '| --- |', String.raw`| \<td> |`].join('\n'),
+  ],
+])('keeps a tag as text only when its bracket is escaped: %#', (source, text) => {
+  expect(githubMarkdown(source)).toEqual([markdown(text)])
+})
+
 test('keeps the size of an uneven HTML table in proportion to its source', () => {
   const source =
     '<table><tr>' + '<td>wide'.repeat(1000) + '</tr>' + '<tr><td>tail'.repeat(1000) + '</table>'

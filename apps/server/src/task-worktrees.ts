@@ -443,11 +443,7 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
           Effect.forEach(
             rows.filter((row) => row.coordinator === coordinator),
             ({ worker, path }) =>
-              sweep(coordinator, worker, true).pipe(
-                Effect.catch((error) =>
-                  Effect.logWarning('Could not remove a task worktree.', { path, error }),
-                ),
-              ),
+              sweep(coordinator, worker, true).pipe(Effect.catch(unclean(path))),
             { discard: true },
           ),
         ),

@@ -23,7 +23,8 @@
 .figure-head > .button {
   margin: -3px -6px 0 0;
 }
-.figure-head > .button[aria-pressed='true'] {
+.figure-head > .button[aria-pressed='true'],
+.question-prompt > .button[aria-pressed='true'] {
   background: var(--state-press);
   color: var(--ink-text);
 }
@@ -324,10 +325,6 @@
 }
 .question-prompt > .button {
   margin-block: calc(-1 * var(--space-1));
-}
-.question-prompt > .button[aria-pressed='true'] {
-  background: var(--state-press);
-  color: var(--ink-text);
 }
 .question-split {
   display: grid;

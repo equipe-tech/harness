@@ -12,7 +12,8 @@ import { promptCacheTtl, supportsStructuredImport } from '../src/claude-launch.t
 import { checkCli, startProcess } from '../src/claude-process.ts'
 import { makeToolAliases } from '../src/mcp-inband.ts'
 import { makeExchange } from '../src/tool-exchange.ts'
-import { probeModel, streamReply } from './stream-reply.ts'
+import { loopbackEnvironment } from './claude-loopback.ts'
+import { probeModel, textReply } from './stream-reply.ts'
 
 const heldQuestion = 'Remember the word cobalt.'
 const heldAnswer = 'I will remember the word cobalt.'
@@ -90,19 +91,6 @@ const findMarkers = (value: Schema.Json | undefined, path: string): ReadonlyArra
     ),
   ]
 }
-
-const success = () =>
-  streamReply([
-    { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
-    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Cobalt' } },
-    { type: 'content_block_stop', index: 0 },
-    {
-      type: 'message_delta',
-      delta: { stop_reason: 'end_turn', stop_sequence: null },
-      usage: { output_tokens: 1 },
-    },
-    { type: 'message_stop' },
-  ])
 
 type InspectedModelCall = {
   readonly markers: ReadonlyArray<Marker>
@@ -225,7 +213,7 @@ const loopback = Effect.acquireRelease(
         })
 
         return status === 200
-          ? success()
+          ? textReply('Cobalt')
           : Response.json(
               {
                 type: 'error',
@@ -278,17 +266,7 @@ const observe = Effect.fnUntraced(function* (name: string, env: Record<string, s
       'claude',
     ],
     cwd: configDir,
-    env: {
-      ...env,
-      HOME: configDir,
-      CLAUDE_CONFIG_DIR: configDir,
-      HTTP_PROXY: origin,
-      HTTPS_PROXY: origin,
-      http_proxy: origin,
-      https_proxy: origin,
-      NO_PROXY: '127.0.0.1',
-      no_proxy: '127.0.0.1',
-    },
+    env: { ...env, ...loopbackEnvironment(configDir, origin) },
     cacheTtl,
   }
 

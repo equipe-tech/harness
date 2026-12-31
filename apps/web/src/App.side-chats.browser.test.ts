@@ -29,6 +29,8 @@ const frame =
 const requests =
   "document.dispatchEvent(new Event('list-requests')) && document.querySelector('#app').dataset.requests"
 
+type Point = { readonly x: number; readonly y: number }
+
 const openParent = async (width: number) => {
   const page = await openPage({ width, height: 800, head: policy })
 
@@ -57,23 +59,16 @@ const openParent = async (width: number) => {
 
   const announce = (name: string) => page.evaluate(`document.dispatchEvent(new Event('${name}'))`)
 
-  const mouse = async (at: { readonly x: number; readonly y: number }, clickCount: number) => {
+  const mouse = async (at: Point, clickCount: number) => {
     for (const type of ['mousePressed', 'mouseReleased']) {
       await page.cdp('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount })
     }
   }
 
-  const centre = async (label: string) => {
-    const [x = 0, y = 0] = String(
-      await page.evaluate(
-        `(({ left, top, width, height }) => left + width / 2 + ' ' + (top + height / 2))(${button(label)}.getBoundingClientRect())`,
-      ),
+  const centre = (label: string) =>
+    page.evaluate<Point>(
+      `(({ left, top, width, height }) => ({ x: left + width / 2, y: top + height / 2 }))(${button(label)}.getBoundingClientRect())`,
     )
-      .split(' ')
-      .map(Number)
-
-    return { x, y }
-  }
 
   await until(`${parentField} !== null`)
 
@@ -239,9 +234,7 @@ test('stray typing, focus and Escape follow the chat used last and never cross o
 
   await press('Escape')
 
-  await until(
-    "document.dispatchEvent(new Event('list-requests')) && document.querySelector('#app').dataset.requests.trim() === 'Cancel side'",
-  )
+  await until(`(${requests}).trim() === 'Cancel side'`)
 
   await click('Finish side chat')
 
@@ -355,11 +348,7 @@ test('a passage selected in a reply opens a side chat that quotes it and sends n
     `document.activeElement === ${sideField} && ${sideField}.textContent.includes('> Paragraph 56')`,
   )
 
-  expect(
-    await page.evaluate(
-      `document.dispatchEvent(new Event('list-requests')) && document.querySelector('#app').dataset.requests + ${parentField}.textContent`,
-    ),
-  ).toBe('')
+  expect(await page.evaluate(`(${requests}) + ${parentField}.textContent`)).toBe('')
 })
 
 const placement = `(() => {
@@ -428,24 +417,17 @@ test('the button leaves the composer when a shorter window takes the room below 
 test('a drag passes through the button, which takes a click after the release', async () => {
   const { page, until, mouse, centre } = await openParent(1280)
 
-  const word = async (line: number, edge: 'left' | 'right') => {
-    const [x = 0, y = 0] = String(
-      await page.evaluate(`(() => {
+  const word = (line: number, edge: 'left' | 'right') =>
+    page.evaluate<Point>(`(() => {
         const words = [...document.querySelectorAll('main .message-assistant p')].at(${line}).firstChild
         const range = document.createRange()
         range.setStart(words, 0)
         range.setEnd(words, 'Paragraph 50'.length)
         const place = range.getBoundingClientRect()
-        return place.${edge} + ' ' + (place.top + place.height / 2)
-      })()`),
-    )
-      .split(' ')
-      .map(Number)
+        return { x: place.${edge}, y: place.top + place.height / 2 }
+      })()`)
 
-    return { x, y }
-  }
-
-  const drag = (type: string, at: { readonly x: number; readonly y: number }, buttons: number) =>
+  const drag = (type: string, at: Point, buttons: number) =>
     page.cdp('Input.dispatchMouseEvent', { type, ...at, button: 'left', buttons, clickCount: 1 })
 
   await drag('mousePressed', await word(-8, 'left'), 1)

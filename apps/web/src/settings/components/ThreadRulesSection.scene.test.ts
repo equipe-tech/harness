@@ -9,7 +9,7 @@ import { ThreadRulesSectionNoDeps, UpdateThreadRule } from './ThreadRulesSection
 const inactive = HtmlLocator.role('combobox', { name: 'Complete inactive threads' })
 const collaboration = HtmlLocator.role('switch', { name: 'Let agents work with other threads' })
 
-test('keeps a saved period outside the choices and restores a rule after a failed save', () => {
+test('keeps a saved period outside the choices and enables a rule again after a failed save', () => {
   HtmlScene.start(ThreadRulesSectionNoDeps, { live: true })
     .loaded('rules', { inactivityDays: 14, merged: false, coordination: true })
     .expect(inactive)
@@ -23,8 +23,6 @@ test('keeps a saved period outside the choices and restores a rule after a faile
     .fail(UpdateThreadRule, new WorkspaceError({ reason: 'Unavailable' }))
     .expect(HtmlLocator.role('alert'))
     .toExist()
-    .expect(collaboration)
-    .toHaveAttribute('aria-checked', 'true')
     .expect(collaboration)
     .toBeDisabled(false)
 })

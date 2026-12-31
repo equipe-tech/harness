@@ -2,11 +2,10 @@ import type { RunId, ToolCallId } from '@harness/contracts/ids'
 import type { CellDelivery, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 
+import type { CallProgress } from './call-recovery.ts'
 import { callKey } from './cell-collection.ts'
 import type { HistoryFacts } from './history-scan.ts'
 import type { OpenTask, WorkerCall } from './thread-status.ts'
-
-type CallProgress = Extract<ThreadEvent, { _tag: 'ToolCallStarted' | 'ToolCallFinished' }>
 
 const isCallProgress = (event: ThreadEvent | undefined): event is CallProgress =>
   event?._tag === 'ToolCallStarted' || event?._tag === 'ToolCallFinished'

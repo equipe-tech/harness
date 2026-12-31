@@ -6,7 +6,7 @@ const values = 'return statement.values(...toSqlBindings(params))'
 
 export const databaseTaps = {
   'packages/agent-loop/src/database-worker-append.ts': {
-    hash: '0567eb0abd61e9d9fe2d4c9d21a3ca07dfa09e63f35813e7b3749a4dd0e62b93',
+    hash: '9688e1f077913e9dcd4e1d4fdb745c8d209c091dfa0a243e3a8ff21385ea5a09',
     edits: [
       statement('guard', 'superseded(db, guard)'),
       statement('cell', 'applyCell(db, write)'),
@@ -37,7 +37,7 @@ export const databaseTaps = {
     ],
   },
   'packages/agent-loop/src/database-worker.ts': {
-    hash: '3dfbf7b685963d895645f60452b554308ebaad98c50b018b1f70c4d4e39b2307',
+    hash: 'ce1ce0c25d937c8fa5270c885d26ee7069d044433acf06e2b7679b89b0fc1113',
     edits: [
       ['attempt += 1', 'wp.retry()\n        attempt += 1'],
       ['await beginImmediate(db)', 'wp.begin()\n    await beginImmediate(db)\n    wp.begun()'],

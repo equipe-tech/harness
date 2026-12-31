@@ -232,12 +232,7 @@ export const toggledPost = (page: PullRequestPage, slot: string | undefined): Pu
 }
 
 export const withoutText = (page: PullRequestPage, slot: string, sent: string): PullRequestPage =>
-  page.texts[slot]?.trim() === sent
-    ? {
-        ...page,
-        texts: Object.fromEntries(Object.entries(page.texts).filter(([key]) => key !== slot)),
-      }
-    : page
+  page.texts[slot]?.trim() === sent ? { ...page, texts: Record.remove(page.texts, slot) } : page
 
 export const selectedLines = (
   selection: LineRange | null,

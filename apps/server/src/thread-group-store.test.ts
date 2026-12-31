@@ -6,16 +6,11 @@ import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
-import { Effect, Layer, Redacted, Stream } from 'effect'
+import { Effect, Layer } from 'effect'
 
-import { access, workspaceClient } from './attachments.fixture.ts'
-import { previewProjectFolders, previewWorkspace } from './preview-workspace.ts'
+import { serveLiveAndPreview } from './attachments.fixture.ts'
 import { run, threadProject } from './scenario.test-utils.ts'
-import { serveWorkspace } from './server.ts'
-import { ThreadExecution } from './thread-execution.ts'
 import { ThreadGroupStore } from './thread-group-store.ts'
-import { workspaceStream } from './workspace-rpc.fixture.ts'
-import { localWorkspace } from './workspace.ts'
 
 test('publishes creates, renames and ungrouping to a live workspace and keeps preview read-only', () =>
   run(
@@ -25,29 +20,11 @@ test('publishes creates, renames and ungrouping to a live workspace and keeps pr
       yield* Effect.gen(function* () {
         yield* Layer.build(ThreadStore.sqlite(database))
 
-        const options = {
-          port: 0,
-          token: access,
-          folders: previewProjectFolders,
-          threadGroups: ThreadGroupStore.sqlite(database),
-        }
-
-        const live = yield* serveWorkspace({
-          ...options,
-          workspace: localWorkspace(database, yield* makeThreadAuthority),
-          execution: ThreadExecution.readOnly,
-        })
-
-        const preview = yield* serveWorkspace({ ...options, workspace: previewWorkspace })
-        const client = yield* workspaceClient(live.url)
-        const passive = yield* workspaceClient(preview.url)
-        const headers = { authorization: `Bearer ${Redacted.value(access)}` }
-
-        const pull = yield* Stream.toPull(
-          workspaceStream(live.url, (socket) => socket.WatchWorkspace(undefined, { headers })),
+        const { client, passive, pull, summary } = yield* serveLiveAndPreview(
+          database,
+          yield* makeThreadAuthority,
+          { threadGroups: ThreadGroupStore.sqlite(database) },
         )
-
-        const summary = Effect.map(pull, ([frame]) => frame.threads[0])
 
         expect(yield* summary).toMatchObject({ id, project })
 

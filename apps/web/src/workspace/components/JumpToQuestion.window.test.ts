@@ -9,7 +9,6 @@ const openConversation = async (body: string) => {
   const page = await openPage({
     width: 360,
     height: 640,
-    head: '<title>Question</title>',
     body,
     reducedMotion: 'reduce',
   })

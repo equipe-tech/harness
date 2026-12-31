@@ -237,9 +237,6 @@ export const catalogFileOperations = (names: ReadonlySet<string>) => {
   }
 }
 
-export const registryFileOperations = (registry: { readonly fileOperations: FileOperations }) =>
-  registry.fileOperations
-
 export class ToolRegistry extends Context.Service<
   ToolRegistry,
   {

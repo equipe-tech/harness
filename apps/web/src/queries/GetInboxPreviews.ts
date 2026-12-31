@@ -1,14 +1,13 @@
 import {
   ThreadAlertPreview,
   ThreadAlertPreviewKey,
+  threadAlertPreviewLimit,
   WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
 import { Array as Arr, Effect, Schema } from 'effect'
 import { Query } from 'effect/ui'
 
 import { WorkspaceClient, workspaceFailure } from '../workspace/services/WorkspaceClient.ts'
-
-const requestSize = 16
 
 const merged = (
   replies: ReadonlyArray<ReadonlyArray<ThreadAlertPreview>>,
@@ -36,7 +35,7 @@ export class GetInboxPreviews extends Query.Service<GetInboxPreviews>()(
       (client) =>
         ({ keys }) =>
           Effect.partition(
-            Arr.chunksOf(keys, requestSize),
+            Arr.chunksOf(keys, threadAlertPreviewLimit),
             (chunk) =>
               client
                 .GetThreadAlertPreviews({ keys: chunk })

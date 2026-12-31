@@ -18,5 +18,3 @@ export class GetProviderUsage extends Query.Service<GetProviderUsage>()(
     workspaceCall((client) => () => client.GetProviderUsage(undefined)),
   )
 }
-
-export const providerUsageQueries = { usage: { query: GetProviderUsage, args: () => ({}) } }

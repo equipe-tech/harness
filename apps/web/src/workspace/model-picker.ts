@@ -22,7 +22,6 @@ type ModelPicker<M> = {
   readonly search: string
   readonly disabled: boolean
   readonly side: 'top' | 'bottom'
-  readonly align: 'start' | 'end'
   readonly picked: (model: string | null) => M
   readonly requestedOpen: () => M
   readonly requestedClose: () => M
@@ -60,7 +59,7 @@ export const modelPicker = <M>(h: Html.H<M>, picker: ModelPicker<M>) => {
     key: picker.key,
     props: {
       side: picker.side,
-      align: picker.align,
+      align: 'end',
       sideOffset: 8,
       open: picker.open,
       inputValue: picker.search,
@@ -69,7 +68,6 @@ export const modelPicker = <M>(h: Html.H<M>, picker: ModelPicker<M>) => {
       inputInPopup: true,
       autoHighlight: true,
       disabled: picker.disabled,
-      placeholder: 'Search models',
     },
     onEmit: {
       RequestedOpen: () => picker.requestedOpen(),

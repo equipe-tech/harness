@@ -1,6 +1,6 @@
 import { RoomError } from '@harness/contracts/room'
 import type { RoomFailure, RoomId, RoomPost, RoomPostId } from '@harness/contracts/room'
-import { Array as Arr, Equal, Record } from 'effect'
+import { Array as Arr, Equal } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
@@ -38,7 +38,7 @@ import { onScreenRoom, roomKey } from './workspace/room-panel.ts'
 import type { RoomDraft, RoomPanel } from './workspace/room-panel.ts'
 import { savedRoomDraft, SaveRoomDraft } from './workspace/saved-room-drafts.ts'
 
-type Update = Parameters<typeof caughtUp>[0]
+type Update = Parameters<ReturnType<typeof AppDef.update>>[0]
 
 type Outgoing = NonNullable<RoomDraft['outgoing']>
 
@@ -115,6 +115,16 @@ const saving = (rooms: RoomPanel, key: string, draft: RoomDraft) => ({
   unsaved: Arr.difference(rooms.unsaved, [key]),
 })
 
+const recordPost = ($: Update, key: string, post: RoomPostId, next: RoomDraft) => {
+  const recorded = (saved: boolean) => AppMessage.SavedRoomPost({ key, post, saved })
+
+  return $.evolve({ rooms: (rooms) => saving(rooms, key, next) }).run(
+    SaveRoomDraft.make(savedRoomDraft(key, next)).pipe(
+      Command.match({ onSuccess: () => recorded(true), onFailure: () => recorded(false) }),
+    ),
+  )
+}
+
 const submit = ($: Update, editor: Editor, post: RoomPostId) => {
   const { key, draft, members, live, target } = editor
   const { message } = draft
@@ -141,13 +151,7 @@ const submit = ($: Update, editor: Editor, post: RoomPostId) => {
     },
   }
 
-  const recorded = (saved: boolean) => AppMessage.SavedRoomPost({ key, post, saved })
-
-  return $.evolve({ rooms: (rooms) => saving(rooms, key, next) }).run(
-    SaveRoomDraft.make(savedRoomDraft(key, next)).pipe(
-      Command.match({ onSuccess: () => recorded(true), onFailure: () => recorded(false) }),
-    ),
-  )
+  return recordPost($, key, post, next)
 }
 
 const submitted = AppDef.update('SubmittedRoomPost', ($, { key, post }) => {
@@ -200,7 +204,13 @@ const send = ($: Update, key: string, draft: Pending) => {
 const recorded = AppDef.update('SavedRoomPost', ($, event) => {
   const draft = outgoingDraft($, event)
 
-  return draft?.outgoing.status === 'Saving' ? send($, event.key, draft) : $.model
+  if (draft?.outgoing.status !== 'Saving') {
+    return $.model
+  }
+
+  return event.saved
+    ? send($, event.key, draft)
+    : failedPost($, event.key, draft, { reason: 'Unsaved' })
 })
 
 const settle = (
@@ -232,7 +242,12 @@ const replaced = ({ model, queries: { room } }: Update, key: string, id: RoomId)
   )
 }
 
-const failReplaced = ($: Update, key: string, draft: Pending) =>
+const failedPost = (
+  $: Update,
+  key: string,
+  draft: Pending,
+  reason: Outgoing['reason'] = new RoomError({ reason: 'Changed' }),
+) =>
   $.evolve({
     rooms: (rooms) =>
       updateDraft(rooms, key, {
@@ -241,7 +256,7 @@ const failReplaced = ($: Update, key: string, draft: Pending) =>
           ...draft.outgoing,
           status: 'Failed',
           unconfirmed: false,
-          reason: new RoomError({ reason: 'Changed' }),
+          reason,
         },
       }),
   })
@@ -256,30 +271,13 @@ const confirmed = ($: Update, event: Post, receipt?: RoomPost) => {
   const { room } = draft.outgoing.request
 
   if (replaced($, event.key, room)) {
-    return failReplaced($, event.key, draft)
+    return failedPost($, event.key, draft)
   }
 
   const post = receipt && { ...receipt, room }
 
   return settle($, event.key, { ...draft, outgoing: null }, post)
 }
-
-const caughtUp = AppDef.update('CaughtUpRoom', ($, { key, room, total }) => {
-  const { rooms } = $.model
-  const posts = rooms.accepted[key] ?? []
-  const kept = posts.filter((post) => total !== null && post.room === room && post.sequence > total)
-  const older = total === null && rooms.older?.key === key ? null : rooms.older
-
-  if (kept.length === posts.length && older === rooms.older) {
-    return $.model
-  }
-
-  const accepted = kept.length
-    ? { ...rooms.accepted, [key]: kept }
-    : Record.remove(rooms.accepted, key)
-
-  return $.evolve({ rooms: { ...rooms, older, accepted } })
-})
 
 const unconfirmed = (outgoing: Outgoing, reason: RoomFailure) =>
   uncertain(reason) ||
@@ -297,7 +295,7 @@ const rejected = AppDef.update('RejectedRoomPost', ($, event) => {
   const { project, group } = outgoing.request
 
   if (replaced($, key, outgoing.request.room)) {
-    return failReplaced($, key, draft)
+    return failedPost($, key, draft)
   }
 
   const failed: RoomDraft = {
@@ -342,7 +340,7 @@ const checked = AppDef.update('CheckedRoomPost', ($, event) => {
   }
 
   if (page.room !== draft.outgoing.request.room) {
-    return failReplaced($, key, draft)
+    return failedPost($, key, draft)
   }
 
   const found = page.posts.find(({ id }) => id === post)
@@ -456,12 +454,11 @@ export const roomPostUpdates = {
     const draft = outgoingDraft($, event)
 
     return draft && replaced($, event.key, draft.outgoing.request.room)
-      ? failReplaced($, event.key, draft)
+      ? failedPost($, event.key, draft)
       : $.model
   }),
   CheckedRoomPost: checked,
   EchoedRoomPost: AppDef.update('EchoedRoomPost', ($, event) => confirmed($, event)),
-  CaughtUpRoom: caughtUp,
   MissedRoomPost: AppDef.update('MissedRoomPost', ($, event) => {
     const draft = outgoingDraft($, event)
 
@@ -470,11 +467,22 @@ export const roomPostUpdates = {
   RetriedRoomPost: AppDef.update('RetriedRoomPost', ($, event) => {
     const draft = outgoingDraft($, event)
 
-    return draft?.outgoing.status === 'Failed' &&
-      draft.outgoing.reason?.reason !== 'Changed' &&
-      current($, event.key)?.live?.room === draft.outgoing.request.room
-      ? send($, event.key, draft)
-      : $.model
+    if (
+      draft?.outgoing.status !== 'Failed' ||
+      draft.outgoing.reason?.reason === 'Changed' ||
+      current($, event.key)?.live?.room !== draft.outgoing.request.room
+    ) {
+      return $.model
+    }
+
+    const { outgoing } = draft
+
+    return outgoing.reason?.reason === 'Unsaved'
+      ? recordPost($, event.key, event.post, {
+          ...draft,
+          outgoing: { ...outgoing, status: 'Saving', reason: null },
+        })
+      : send($, event.key, draft)
   }),
   ReopenedRoomPost: AppDef.update('ReopenedRoomPost', ($, event) => resolved($, event, true)),
   DiscardedRoomPost: AppDef.update('DiscardedRoomPost', ($, event) => resolved($, event, false)),

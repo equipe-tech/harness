@@ -138,6 +138,23 @@ test('guards a settings update using saved values rather than an earlier snapsho
     }),
   ))
 
+const olderThreads = `CREATE TABLE threads (
+  id TEXT PRIMARY KEY NOT NULL,
+  cwd TEXT NOT NULL,
+  system_prompt TEXT NOT NULL,
+  model TEXT NOT NULL,
+  thinking TEXT NOT NULL,
+  speed TEXT NOT NULL,
+  project TEXT,
+  origin_input TEXT,
+  read_sequence INTEGER NOT NULL DEFAULT 0,
+  account TEXT,
+  coordinator TEXT,
+  archived_at INTEGER,
+  title TEXT,
+  pinned_at INTEGER
+) WITHOUT ROWID`
+
 test('clamps acknowledgments to saved events and never lowers the read sequence', async () => {
   const result = await Effect.runPromise(
     Effect.gen(function* () {
@@ -148,22 +165,7 @@ test('clamps acknowledgments to saved events and never lowers the read sequence'
       const id = ThreadId.make('saved')
       using db = new Database(filename)
 
-      db.run(`CREATE TABLE threads (
-        id TEXT PRIMARY KEY NOT NULL,
-        cwd TEXT NOT NULL,
-        system_prompt TEXT NOT NULL,
-        model TEXT NOT NULL,
-        thinking TEXT NOT NULL,
-        speed TEXT NOT NULL,
-        project TEXT,
-        origin_input TEXT,
-        read_sequence INTEGER NOT NULL DEFAULT 0,
-        account TEXT,
-        coordinator TEXT,
-        archived_at INTEGER,
-        title TEXT,
-        pinned_at INTEGER
-      ) WITHOUT ROWID`)
+      db.run(olderThreads)
 
       db.run(
         'CREATE TABLE projects (path TEXT PRIMARY KEY NOT NULL, name TEXT, removed_at INTEGER) WITHOUT ROWID',
@@ -222,22 +224,7 @@ test('rolls back the catalog migration and releases the write lock on failure', 
       const filename = join(directory, 'threads.sqlite')
       using db = new Database(filename)
 
-      db.run(`CREATE TABLE threads (
-        id TEXT PRIMARY KEY NOT NULL,
-        cwd TEXT NOT NULL,
-        system_prompt TEXT NOT NULL,
-        model TEXT NOT NULL,
-        thinking TEXT NOT NULL,
-        speed TEXT NOT NULL,
-        project TEXT,
-        origin_input TEXT,
-        read_sequence INTEGER NOT NULL DEFAULT 0,
-        account TEXT,
-        coordinator TEXT,
-        archived_at INTEGER,
-        title TEXT,
-        pinned_at INTEGER
-      ) WITHOUT ROWID`)
+      db.run(olderThreads)
 
       db.run(`INSERT INTO threads
         (id, cwd, system_prompt, model, thinking, speed, origin_input) VALUES
@@ -275,20 +262,7 @@ test('gives a new worker the requested settings and keeps them for a known worke
   const worker = ThreadId.make('known-worker')
 
   const result = await Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const cwd = yield* fs.makeTempDirectoryScoped()
-
-    const catalog = yield* ThreadCatalog.pipe(
-      Effect.provide(yield* Layer.build(threadCatalogLayer(join(cwd, 'threads.sqlite')))),
-    )
-
-    const id = yield* catalog.create({
-      cwd,
-      systemPrompt: '',
-      model: 'first',
-      thinking: 'low',
-      speed: 'standard',
-    })
+    const { catalog, id } = yield* fixture
 
     yield* catalog.prepareWorker(worker, id, {
       settings: { model: 'second', thinking: 'high', speed: 'fast' },
@@ -299,7 +273,7 @@ test('gives a new worker the requested settings and keeps them for a known worke
     yield* catalog.prepareWorker(worker, id)
 
     return { id, saved: yield* catalog.find(worker) }
-  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)
+  }).pipe(Effect.scoped, Effect.runPromise)
 
   expect(Option.getOrThrow(result.saved)).toMatchObject({
     coordinator: result.id,

@@ -33,6 +33,9 @@ export const MessageDraft = Schema.Struct({
 
 export type MessageDraft = typeof MessageDraft.Type
 
+export const unsavedMessage =
+  'Message not sent. Free up browser storage or allow site data, then try again.'
+
 export const emptyMessage: MessageDraft = { text: '', mentions: [] }
 
 const isFile = ChipTarget.is('File')

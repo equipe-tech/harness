@@ -10,17 +10,12 @@ import {
   exec,
   handle,
   responseEnded,
-  scriptedProvider,
-  stubModel,
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { createThread, pollUntil, reply, resultOf, run, tagged } from './scenario.test-utils.ts'
-import { projectPair, requestServer } from './thread-requests.fixture.ts'
+import { notes, projectPair, requestServer, scripted } from './thread-requests.fixture.ts'
 
 const hold = 'Hold the heavy tests. Phase 2 has priority on this machine.'
-
-const notes = (request: ModelRequest) =>
-  request.messages.flatMap((message) => (message._tag === 'RunNote' ? [message.text] : []))
 
 const seen = (request: ModelRequest) => notes(request).filter((text) => text.includes(hold)).length
 
@@ -89,10 +84,7 @@ test('a requested run tells a thread that waits for a command, and the requester
         return reply(request.threadId === lead ? 'Both threads were told.' : 'Noted.')()
       }
 
-      const provider = scriptedProvider(
-        Array.from({ length: 16 }, () => route),
-        [{ ...stubModel, contextWindow: 200_000 }],
-      )
+      const provider = scripted(route)
 
       const { execution, store } = yield* requestServer(database, directory, provider)
 

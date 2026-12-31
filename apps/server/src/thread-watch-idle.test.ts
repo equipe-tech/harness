@@ -13,21 +13,14 @@ import { Effect, Fiber, Layer, Queue, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { makeIdleThreads } from './idle-threads.ts'
-import { pollUntil, startedInput, threadProject } from './scenario.test-utils.ts'
+import { startedInput, threadProject, waitingSleeps } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { makeThreadWatchReads, watchThread } from './thread-watch.ts'
 import type { MeterSources } from './workspace-meters.ts'
 import { noMeterSources } from './workspace-meters.ts'
 import { WorkspaceReader, localWorkspace } from './workspace.ts'
 
-const nextCheck = TestClock.testClockWith((clock) =>
-  TestClock.withLive(
-    pollUntil(
-      Effect.sync(() => clock.stateUnsafe().sleeps.length),
-      (count) => count > 0,
-    ),
-  ),
-)
+const nextCheck = waitingSleeps((count) => count > 0)
 
 test('a stalled version baseline allows the first detail, timed checks and a wake on recovery', () =>
   Effect.gen(function* () {

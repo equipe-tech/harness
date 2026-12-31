@@ -4,23 +4,21 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { BunFileSystem } from '@effect/platform-bun'
-import { Deferred, Effect, Fiber, Layer, Option, Redacted } from 'effect'
+import { Deferred, Effect, Fiber, Option, Redacted } from 'effect'
 import type { Scope } from 'effect'
 import type { HttpClientRequest } from 'effect/http'
 import { TestClock } from 'effect/testing'
 
-import { fileStore, startAuthProcess } from './chatgpt-auth-process.fixture.ts'
+import { fileAuthLayer, startAuthProcess } from './chatgpt-auth-process.fixture.ts'
 import {
   accessToken,
   accountId,
-  authLayer,
   entry,
   nextRefresh,
+  run,
   unexpected,
 } from './chatgpt-auth.fixture.ts'
 import { ChatGptAuth } from './chatgpt-auth.ts'
-import { CredentialLock } from './credential-lock.ts'
 import { CredentialStore } from './credential-store.ts'
 
 const signedInRefresh = 'signed-in-refresh-fixture'
@@ -35,14 +33,10 @@ const withFiles = <A, E>(
 
       return Effect.sync(() => writeFileSync(credentialFile, Redacted.value(entry))).pipe(
         Effect.andThen(Effect.scoped(scenario(credentialFile, join(directory, 'chatgpt.lock')))),
-        Effect.provide(TestClock.layer()),
       )
     },
     (directory) => Effect.promise(() => rm(directory, { recursive: true, force: true })),
   )
-
-const run = <A, E>(scenario: Effect.Effect<A, E>) =>
-  Effect.runPromise(scenario.pipe(Effect.timeout('30 seconds')))
 
 const deviceSignIn = Effect.fn(function* (request: HttpClientRequest.HttpClientRequest) {
   switch (new URL(request.url).pathname) {
@@ -93,16 +87,7 @@ const signOutDuringRefresh = () =>
         accounts: yield* auth.accounts,
         refreshExit: yield* refresh.exitCode,
       }
-    }).pipe(
-      Effect.provide(
-        authLayer(
-          unexpected,
-          fileStore(credentialFile),
-          0,
-          CredentialLock.layerFile(lockFile).pipe(Layer.provide(BunFileSystem.layer)),
-        ),
-      ),
-    ),
+    }).pipe(Effect.provide(fileAuthLayer(unexpected, credentialFile, lockFile))),
   )
 
 const signInDuringRefresh = () =>
@@ -137,16 +122,7 @@ const signInDuringRefresh = () =>
         ),
         refreshExit: yield* refresh.exitCode,
       }
-    }).pipe(
-      Effect.provide(
-        authLayer(
-          deviceSignIn,
-          fileStore(credentialFile),
-          0,
-          CredentialLock.layerFile(lockFile, 0).pipe(Layer.provide(BunFileSystem.layer)),
-        ),
-      ),
-    ),
+    }).pipe(Effect.provide(fileAuthLayer(deviceSignIn, credentialFile, lockFile, 0))),
   )
 
 const signOutDuringSignIn = () =>
@@ -172,16 +148,7 @@ const signOutDuringSignIn = () =>
         accounts: yield* auth.accounts,
         signOutExit: yield* signOut.exitCode,
       }
-    }).pipe(
-      Effect.provide(
-        authLayer(
-          deviceSignIn,
-          fileStore(credentialFile),
-          0,
-          CredentialLock.layerFile(lockFile).pipe(Layer.provide(BunFileSystem.layer)),
-        ),
-      ),
-    ),
+    }).pipe(Effect.provide(fileAuthLayer(deviceSignIn, credentialFile, lockFile))),
   )
 
 describe('after another process signs out during a sign-in', () => {

@@ -4,7 +4,6 @@ import { expect, test } from 'bun:test'
 import { threadDatabaseReader } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { privateMemory } from '@harness/contracts/memory'
 import { threadReference } from '@harness/contracts/mention'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { ThreadReferences } from '@harness/tools/work-tools'
@@ -430,14 +429,6 @@ test('a side chat of an opened thread keeps its own parent after the first threa
         nestedSummary ? [nestedSummary] : [],
       )
 
-      const { version } = yield* catalog.memory.read('/project')
-
-      yield* catalog.memory.update({
-        project: '/project',
-        version,
-        change: { _tag: 'Configure', policy: privateMemory },
-      })
-
       const other = yield* catalog.create({ ...thread, origin: InputId.make('other') })
 
       expect(yield* Effect.flip(open(side, other))).toMatchObject({ reason: 'IdConflict' })
@@ -475,15 +466,6 @@ test('an opened thread reads its former parent through the fork point and no fur
         said('Harbor two.'),
         ended,
       ])
-
-      const { memory } = catalog
-      const { version } = yield* memory.read('/project')
-
-      yield* memory.update({
-        project: '/project',
-        version,
-        change: { _tag: 'Configure', policy: privateMemory },
-      })
 
       const references = yield* ThreadReferences.pipe(Effect.provide(threadReferences(filename)))
       const access = references.access(side, runId)

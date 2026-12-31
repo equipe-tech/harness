@@ -1,15 +1,15 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import type { TerminalSize, TerminalTarget } from '@harness/contracts/user-terminal'
-import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Stream } from 'effect'
+import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Stream } from 'effect'
+import type { Effect } from 'effect'
 
 import type { UserTerminals } from './user-terminals.ts'
-
-const readOnly = () => new WorkspaceError({ reason: 'ReadOnly' })
+import { readOnly } from './workspace-unavailable.ts'
 
 export const terminalHandlers = (terminals: UserTerminals | undefined) => {
   const use = <A>(run: (live: UserTerminals) => Effect.Effect<A, WorkspaceError>) =>
-    terminals ? run(terminals) : Effect.fail(readOnly())
+    terminals ? run(terminals) : readOnly()
 
   return {
     OpenTerminal: ({ id, onlyFirst }: { readonly id: ThreadId; readonly onlyFirst?: true }) =>
@@ -31,5 +31,5 @@ export const terminalWatches = (terminals: UserTerminals | undefined) => ({
   WatchTerminals: ({ id }: { readonly id: ThreadId }) =>
     terminals ? terminals.watchList(id) : Stream.make([]),
   WatchTerminal: (target: TerminalTarget) =>
-    terminals ? terminals.watch(target) : Stream.fail(readOnly()),
+    terminals ? terminals.watch(target) : Stream.fromEffect(readOnly()),
 })

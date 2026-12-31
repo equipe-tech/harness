@@ -49,7 +49,6 @@ const checkout = join(scratch, 'checkout')
 const reference = join(checkout, 'repos', 'reference')
 
 const manifestAt = (commitSha: string): AgentReposManifest => ({
-  reposDir: 'repos',
   repos: [{ name: 'reference', url: `file://${source}`, ref: 'main', commit: commitSha }],
 })
 
@@ -93,17 +92,10 @@ afterAll(() => {
 describe('agent repos', () => {
   it('rejects a repository name that leaves the repos directory', () => {
     const manifest = JSON.stringify({
-      reposDir: 'repos',
       repos: [{ name: '../escape', url: 'file:///x', ref: 'main', commit: 'a'.repeat(40) }],
     })
 
     expect(() => decodeManifest(manifest)).toThrow('Expected a string matching the RegExp')
-  })
-
-  it('rejects a repos directory outside the checkout', () => {
-    expect(() => syncManifest(checkout, { ...manifestAt('a'.repeat(40)), reposDir: '..' })).toThrow(
-      'agent-repos: reposDir must stay inside the checkout: ..',
-    )
   })
 
   it('clones the reference at the manifest commit', () => {

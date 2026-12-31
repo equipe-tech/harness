@@ -9,7 +9,7 @@ import { Console, Effect, FileSystem, Queue, Stream } from 'effect'
 
 import { workspaceCatalogTables } from '../../../packages/agent-loop/src/workspace-catalog.fixture.ts'
 import { makeThreadChanges } from '../src/thread-changes.ts'
-import { makeWorkspaceWatch } from '../src/workspace-watch.ts'
+import { makeWorkspaceFeed } from '../src/workspace-watch.ts'
 import { localWorkspace, WorkspaceReader } from '../src/workspace.ts'
 
 const benchmark = Effect.gen(function* () {
@@ -51,7 +51,7 @@ const benchmark = Effect.gen(function* () {
 
     const snapshots = yield* Queue.unbounded<void>()
 
-    const watch = yield* makeWorkspaceWatch(
+    const { watch } = yield* makeWorkspaceFeed(
       {
         ...reader,
         readWorkspace: () =>

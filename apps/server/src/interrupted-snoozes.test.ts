@@ -4,8 +4,10 @@ import { expect, test } from 'bun:test'
 import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
+import type { ThreadId } from '@harness/contracts/ids'
 import { makeThreadLifecycle } from '@harness/thread-runtime/thread-lifecycle'
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
+import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer } from 'effect'
 import { Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
@@ -18,6 +20,20 @@ const runId = RunId.make('run')
 const accepted = { _tag: 'InputAccepted', inputId: InputId.make('input'), runId } as const
 const progress = { _tag: 'ProviderAccountChanged', runId } as const
 const snooze = { _tag: 'Snooze', until: null, wakeOnResult: false } as const
+const toolCallId = ToolCallId.make('wait')
+
+const parkedWait = [
+  {
+    _tag: 'ItemCompleted',
+    runId,
+    responseId: ResponseId.make('reply'),
+    item: { _tag: 'ToolCall', name: 'wait_thread', arguments: { request: 'review' }, toolCallId },
+  },
+  { _tag: 'ToolCallStarted', runId, toolCallId },
+] as const
+
+const snoozeAt = (database: string, authority: ThreadAuthority, id: ThreadId, sequence: number) =>
+  makeThreadLifecycle(database, authority).change({ id, sequence, revision: null, change: snooze })
 
 test('an indefinite snooze ends when the run stops without an event', () =>
   run(
@@ -81,7 +97,6 @@ test('a parked wait and a previously paused quota stay snoozed despite later pro
       const { database, id } = yield* threadProject
       const authority = yield* makeThreadAuthority
       const { change } = makeThreadLifecycle(database, authority)
-      const toolCallId = ToolCallId.make('wait')
 
       const reader = yield* WorkspaceReader.pipe(
         Effect.provide(localWorkspace(database, authority)),
@@ -89,21 +104,7 @@ test('a parked wait and a previously paused quota stay snoozed despite later pro
 
       yield* ThreadStore.use((store) =>
         Effect.gen(function* () {
-          yield* store.appendBatch(id, [
-            accepted,
-            {
-              _tag: 'ItemCompleted',
-              runId,
-              responseId: ResponseId.make('reply'),
-              item: {
-                _tag: 'ToolCall',
-                name: 'wait_thread',
-                arguments: { request: 'review' },
-                toolCallId,
-              },
-            },
-            { _tag: 'ToolCallStarted', runId, toolCallId },
-          ])
+          yield* store.appendBatch(id, [accepted, ...parkedWait])
 
           yield* change({ id, sequence: 3, revision: null, change: snooze })
 
@@ -155,12 +156,7 @@ test('only a recorded failure newer than the snooze surfaces after a missed trig
 
       yield* TestClock.setTime(100)
 
-      yield* makeThreadLifecycle(database, authority).change({
-        id,
-        sequence: 2,
-        revision: null,
-        change: snooze,
-      })
+      yield* snoozeAt(database, authority, id, 2)
 
       expect(yield* wakeInterrupted(database, authority)).toEqual([])
 
@@ -185,12 +181,7 @@ test('a newer snooze wins between the interrupted status read and wake', () =>
 
       yield* store.append(id, accepted)
 
-      yield* makeThreadLifecycle(database, authority).change({
-        id,
-        sequence: 1,
-        revision: null,
-        change: snooze,
-      })
+      yield* snoozeAt(database, authority, id, 1)
 
       yield* authority.withOwnership(id, (owner) => owner.trackRun(store.append(id, progress)))
 
@@ -234,14 +225,7 @@ const interruptedSnooze = Effect.gen(function* () {
   yield* store.append(id, accepted)
 
   yield* authority.withOwnership(id, (owner) =>
-    owner.trackRun(
-      makeThreadLifecycle(database, authority).change({
-        id,
-        sequence: 1,
-        revision: null,
-        change: snooze,
-      }),
-    ),
+    owner.trackRun(snoozeAt(database, authority, id, 1)),
   )
 
   return { database, id, store, authority }
@@ -260,12 +244,7 @@ test('snoozing an interrupted thread holds until its run continues and stops aga
 
       yield* store.append(id, accepted)
 
-      const saved = yield* makeThreadLifecycle(database, authority).change({
-        id,
-        sequence: 1,
-        revision: null,
-        change: snooze,
-      })
+      const saved = yield* snoozeAt(database, authority, id, 1)
 
       expect(yield* wakeInterrupted(database, authority)).toEqual([])
 
@@ -302,23 +281,9 @@ test('a run that continued and parked before the wake stays snoozed', () =>
   run(
     Effect.gen(function* () {
       const { database, id, store, authority } = yield* interruptedSnooze
-      const toolCallId = ToolCallId.make('later-wait')
       let reads = 0
 
-      const parked = store.appendBatch(id, [
-        {
-          _tag: 'ItemCompleted',
-          runId,
-          responseId: ResponseId.make('continued'),
-          item: {
-            _tag: 'ToolCall',
-            name: 'wait_thread',
-            arguments: { request: 'review' },
-            toolCallId,
-          },
-        },
-        { _tag: 'ToolCallStarted', runId, toolCallId },
-      ])
+      const parked = store.appendBatch(id, parkedWait)
 
       const resume: Statement.Transformer = (statement) =>
         statement.compile()[0].includes("'thread_events_lifecycle'") && ++reads === 2

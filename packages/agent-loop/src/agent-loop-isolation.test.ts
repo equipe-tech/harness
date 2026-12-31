@@ -9,6 +9,7 @@ import { Effect } from 'effect'
 import {
   answer,
   calls,
+  runAndRead,
   runTask,
   runWithDelegation,
   scriptedProvider,
@@ -239,7 +240,6 @@ test('settles a task that cannot start with one failed result', async () => {
     provider,
     Effect.gen(function* () {
       const loop = yield* AgentLoop
-      const store = yield* ThreadStore
 
       yield* start
 
@@ -247,9 +247,7 @@ test('settles a task that cannot start with one failed result', async () => {
 
       yield* loop.run(thread)
 
-      yield* loop.run(thread)
-
-      const events = yield* store.read(thread)
+      const events = yield* runAndRead
 
       expect(events.filter(({ _tag }) => _tag === 'TaskFinished')).toHaveLength(1)
 
@@ -282,18 +280,11 @@ test('keeps isolation for the next task of a worker without a new snapshot, and 
   await withDelegation(
     provider,
     Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
-
       yield* start
 
       worker = yield* workerOf('first')
 
-      yield* loop.submit(thread, 'Start over.', 'Interrupt')
-
-      yield* loop.run(thread)
-
-      const events = yield* store.read(thread)
+      const events = yield* submitAndRead('Start over.')
 
       expect(events.filter(({ _tag }) => _tag === 'TaskDelegated')).toMatchObject([
         { toolCallId: 'first', isolation: { base: 'base of first' } },
@@ -338,13 +329,9 @@ test('leaves the reply of an isolated task uncollected in a loop without a check
   await withDelegation(
     provider,
     Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
-      const before = yield* store.read(thread)
+      const before = yield* ThreadStore.use((store) => store.read(thread))
 
-      yield* loop.run(thread)
-
-      expect(yield* store.read(thread)).toEqual(before)
+      expect(yield* runAndRead).toEqual(before)
     }),
     undefined,
     database,

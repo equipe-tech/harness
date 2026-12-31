@@ -3,7 +3,7 @@ import { AsyncResult } from 'effect/reactivity'
 
 import type { WatchedWorkspace } from './services/WorkspaceClient.ts'
 
-type WorkspaceResult = AsyncResult.AsyncResult<typeof WatchedWorkspace.Type, WorkspaceError>
+export type WorkspaceResult = AsyncResult.AsyncResult<typeof WatchedWorkspace.Type, WorkspaceError>
 
 export const isReconnecting = (workspace: WorkspaceResult) =>
   AsyncResult.isSuccess(workspace) && workspace.value.reconnecting === true

@@ -1,10 +1,8 @@
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect } from 'effect'
-import { Component, Mount } from 'effect/ui'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { fieldKeys } from '#components/Input'
+import { fieldKeys, FocusField } from '#components/Input'
 
 import type { InlineRename } from '../inline-rename.ts'
 
@@ -20,16 +18,6 @@ type InlineRenameActions<M> = {
   readonly submitted: M
   readonly cancelled: M
 }
-
-const FocusRenameField = Mount.make('FocusRenameField', {}, (input: HTMLInputElement) =>
-  Effect.sync(() => {
-    input.focus()
-
-    input.select()
-
-    return Component.noop
-  }),
-)
 
 const renameFailureText = (reason: WorkspaceError['reason']) => {
   switch (reason) {
@@ -61,7 +49,7 @@ export const inlineRenameField = <M>(
           autocomplete: 'off',
           'aria-invalid': rename.error === null ? undefined : 'true',
         })
-        .onMount(FocusRenameField({}))
+        .onMount(FocusField())
         .value(rename.draft)
         .disabled(rename.saving)
         .on('input', ({ value }) => actions.edited(value))

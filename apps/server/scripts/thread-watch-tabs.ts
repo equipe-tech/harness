@@ -85,11 +85,11 @@ export const measureTabs = Effect.fnUntraced(function* (
   const baseline = yield* retainedMemory(flush)
   const ready = yield* Effect.forEach(frames, () => Deferred.make<void>())
 
-  const tab = (index: number) =>
+  const tab = (opened: Deferred.Deferred<void>, index: number) =>
     watchThread(reader, { changes, tail: () => undefined }, id).pipe(
       Stream.runForEach((frame) =>
         Effect.gen(function* () {
-          yield* Deferred.succeed(ready[index] ?? (yield* Deferred.make<void>()), undefined)
+          yield* Deferred.succeed(opened, undefined)
 
           if (!measuring) {
             return
@@ -111,8 +111,8 @@ export const measureTabs = Effect.fnUntraced(function* (
       Effect.provideService(Statement.CurrentTransformer, interfaceStatements.transformer),
     )
 
-  const watchers = yield* Effect.forEach(frames, (_, index) =>
-    Effect.forkChild(tab(index), { startImmediately: true }),
+  const watchers = yield* Effect.forEach(ready, (opened, index) =>
+    Effect.forkChild(tab(opened, index), { startImmediately: true }),
   )
 
   yield* Effect.forEach(ready, Deferred.await, { discard: true })

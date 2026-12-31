@@ -2,16 +2,20 @@ import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { savePost, turnOnRoom } from '@harness/agent-loop/room-posts'
+import { threadDatabaseWriter } from '@harness/agent-loop/thread-database'
+import { installLifecycleEvents, ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import type { GroupThreads, RoomLog } from '@harness/contracts/coordination'
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { RoomId } from '@harness/contracts/room'
+import { RoomId, RoomPostId } from '@harness/contracts/room'
 import type { RoomFailure } from '@harness/contracts/room'
-import { Effect, Layer, Option } from 'effect'
+import { Context, Effect, Layer, Option } from 'effect'
+import { SqlClient } from 'effect/sql'
 
 import { makeCoordination } from './coordination.ts'
 import { seedRoom } from './room-logs.fixture.ts'
+import { threadCatalogLayer } from './thread-runtime.ts'
 import { runScenario, startProject } from './thread-starts.fixture.ts'
 
 const project = '/project'
@@ -45,6 +49,91 @@ const roomProject = Effect.gen(function* () {
 })
 
 const orphan = { group_id: 'orphan', posts: 1 }
+
+const roomWriter = Effect.fnUntraced(function* (filename: string) {
+  return Context.get(yield* Layer.build(threadDatabaseWriter(filename)), SqlClient.SqlClient)
+})
+
+test('opening a pre-room database through the catalog alone preserves members and events', () =>
+  runScenario(
+    Effect.gen(function* () {
+      const { filename, thread, catalog } = yield* startProject
+
+      yield* catalog.create({ ...thread, startId: a })
+
+      using db = new Database(filename)
+
+      db.exec(`
+        UPDATE threads SET thread_group = '{"id":"api","name":"API"}' WHERE id = 'a';
+        CREATE TABLE thread_events (
+          thread_id TEXT, sequence INTEGER, recorded_at INTEGER, payload TEXT, PRIMARY KEY (thread_id, sequence)
+        ) WITHOUT ROWID;
+        INSERT INTO thread_events VALUES ('a', 1, 42, '{"_tag":"RunEnded","runId":"first"}');
+      `)
+
+      const sql = yield* roomWriter(filename)
+
+      yield* installLifecycleEvents(sql)
+
+      yield* Layer.build(threadCatalogLayer(filename))
+
+      const { room } = yield* turnOnRoom(sql, { project, group: 'api' })
+
+      expect(db.query('SELECT thread_id FROM room_members WHERE room = ?').values(room)).toEqual([
+        ['a'],
+      ])
+
+      expect(
+        db.query('SELECT thread_id, sequence, recorded_at, payload FROM thread_events').values(),
+      ).toEqual([['a', 1, 42, '{"_tag":"RunEnded","runId":"first"}']])
+    }),
+  ))
+
+test('the 32 posts of a run still count after the author moves to a second room', () =>
+  runScenario(
+    Effect.gen(function* () {
+      const { db, filename, thread, catalog, coordination, logs } = yield* roomProject
+
+      for (const id of [a, b, c]) {
+        yield* catalog.create({ ...thread, origin: undefined, startId: id })
+      }
+
+      seedRoom(db, project, [a, b], 0)
+
+      seedRoom(db, project, [c], 0, web)
+
+      const sql = yield* roomWriter(filename)
+      const runId = RunId.make('first')
+
+      const post = (id: number) =>
+        savePost(sql, {
+          threadId: a,
+          runId,
+          post: RoomPostId.make(String(id)),
+          text: 'Note',
+        })
+
+      for (let sequence = 1; sequence <= 32; sequence++) {
+        yield* post(sequence)
+      }
+
+      yield* coordination.group({
+        project,
+        action: 'add',
+        group: 'web',
+        expectedGroup: 'api',
+        threads: [a],
+      })
+
+      expect(yield* Effect.flip(post(33))).toMatchObject({ reason: 'RunLimit' })
+
+      expect(logs()).toEqual([
+        { group_id: 'api', posts: 32 },
+        orphan,
+        { group_id: 'web', posts: 0 },
+      ])
+    }),
+  ))
 
 const placed = (posts: number) =>
   Effect.gen(function* () {

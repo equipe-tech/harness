@@ -6,7 +6,7 @@ import { icon } from '#components/Icon'
 import { updateProgress, updateStatus } from '../../desktop-update-status.ts'
 import type { UpdateAction } from '../../desktop-update-status.ts'
 import type { DesktopUpdate } from '../../desktop-updates.ts'
-import { releaseNotes, UpdateProgress, updateProgressVariables } from './ReleaseNotes.ts'
+import { releaseNotes, UpdateProgress } from './ReleaseNotes.ts'
 
 const progressBar = <M>(h: Html.H<M>, percent: number) =>
   h.div
@@ -19,7 +19,9 @@ const progressBar = <M>(h: Html.H<M>, percent: number) =>
       'aria-valuenow': `${percent}`,
     })
     .children(
-      h.div.class('update-progress-fill').onMount(UpdateProgress(updateProgressVariables(percent))),
+      h.div
+        .class('update-progress-fill')
+        .onMount(UpdateProgress({ variables: { '--update-progress': `${percent}%` } })),
     )
 
 export const updateDownload = <M>(h: Html.H<M>, percent: number) => [
@@ -90,7 +92,7 @@ const notApplied = <M>(h: Html.H<M>, update: DesktopUpdate) =>
             .children(`Harness ${update.state.notApplied} did not install`),
           h.span
             .class('settings-row-detail')
-            .children(`Harness is still on ${update.state.currentVersion}. `),
+            .children(`Harness is still on ${update.state.currentVersion}.`),
         ),
     )
 

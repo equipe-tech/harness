@@ -1,5 +1,7 @@
-import { Effect, Queue, Stream } from 'effect'
+import { Stream } from 'effect'
 import { Mount } from 'effect/ui'
+
+import { measuredOnResize } from '#components/MeasuredOnResize'
 
 const ratioOf = (sheet: Element) => {
   const { width, height } = sheet.getBoundingClientRect()
@@ -7,32 +9,13 @@ const ratioOf = (sheet: Element) => {
   return width > 0 && height > 0 ? width / height : undefined
 }
 
-export const MeasureSheetRatio = Mount.makeStream('MeasureSheetRatio', {}, (node: HTMLElement) =>
-  Stream.callback<number>((queue) =>
-    Effect.gen(function* () {
-      const sheet = node.closest('.sheet')
+export const MeasureSheetRatio = Mount.makeStream('MeasureSheetRatio', {}, (node: HTMLElement) => {
+  const sheet = node.closest('.sheet')
 
-      if (sheet === null) {
-        return
-      }
-
-      const report = () => {
-        const ratio = ratioOf(sheet)
-
-        if (ratio !== undefined) {
-          Queue.offerUnsafe(queue, ratio)
-        }
-      }
-
-      report()
-
-      if (typeof ResizeObserver !== 'undefined') {
-        const resizes = new ResizeObserver(report)
-
-        resizes.observe(sheet)
-
-        yield* Effect.addFinalizer(() => Effect.sync(() => resizes.disconnect()))
-      }
-    }),
-  ).pipe(Stream.changes),
-)
+  return sheet === null
+    ? Stream.never
+    : measuredOnResize([sheet], () => ratioOf(sheet)).pipe(
+        Stream.filter((ratio) => ratio !== undefined),
+        Stream.changes,
+      )
+})

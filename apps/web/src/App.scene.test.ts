@@ -1,22 +1,26 @@
 import { expect, test } from 'bun:test'
 
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { AttachmentId } from '@harness/contracts/input-attachment'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Component } from 'effect/ui'
 import { HtmlLocator } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
-import { imageAttachment } from '../../../packages/agent-loop/src/attachment.fixture.ts'
-import { sent, threadDetail, threadScene, workspaceOf } from './app-scene.test-utils.ts'
+import { namedImage } from '../../../packages/agent-loop/src/attachment.fixture.ts'
+import {
+  blankEditor,
+  sent,
+  threadDetail,
+  threadScene,
+  typed,
+  workspaceOf,
+} from './app-scene.test-utils.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
-import type { FieldChange } from './workspace/components/ChipEditor.ts'
 import { CancelThreadRun, SendThreadInput } from './workspace/components/Composer.ts'
 import { PreviewImage } from './workspace/components/PreviewImage.ts'
 import { UploadImage } from './workspace/components/UploadImage.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
-import type { MessageDraft } from './workspace/message-draft.ts'
 import { SaveDraft } from './workspace/saved-drafts.ts'
 
 const id = ThreadId.make('thread-scene')
@@ -47,14 +51,12 @@ const cancelledThread: ThreadDetail = {
 
 const scene = threadScene(workspace)
 
-const typed = (text: string): FieldChange => ({
-  _tag: 'Edited',
-  message: { text, mentions: [] },
-  caret: null,
+const imageEditor = ChipEditor({
+  value: emptyMessage,
+  readOnly: false,
+  acceptsImages: true,
+  autofocus: true,
 })
-
-const editor = (value: MessageDraft, readOnly: boolean, acceptsImages = false) =>
-  ChipEditor({ value, readOnly, acceptsImages, autofocus: true })
 
 test('sends the draft on Enter, keeps Shift+Enter for a new line, and clears it once accepted', () => {
   const view = scene(thread)
@@ -77,7 +79,7 @@ test('sends the draft on Enter, keeps Shift+Enter for a new line, and clears it 
 
   view
     .resolve(SendThreadInput, sent(view).inputId)
-    .expectMount(editor(emptyMessage, false))
+    .expectMount(blankEditor)
     .expect(draft)
     .toHaveAttribute('aria-readonly', false)
 })
@@ -95,12 +97,7 @@ test('keeps Enter for the input method while it composes', () => {
 test('offers Stop while the thread runs until the draft has text, then sends it', () => {
   const view = scene({ ...thread, status: 'Running', runId })
 
-  view
-    .expectMount(editor(emptyMessage, false))
-    .expect(send)
-    .toBeAbsent()
-    .click(stop)
-    .expectExact(CancelThreadRun)
+  view.expectMount(blankEditor).expect(send).toBeAbsent().click(stop).expectExact(CancelThreadRun)
 
   expect(view.pending.at(-1)?.command.args).toEqual({ id, runId })
 
@@ -187,7 +184,7 @@ test('continues a cancelled run from an empty draft and offers Send once the dra
 
 test('offers Continue again only after the thread shows a new stop', () => {
   const view = scene(cancelledThread)
-    .expectMount(editor(emptyMessage, false))
+    .expectMount(blankEditor)
     .click(continueRun)
     .resolve(SaveDraft, Component.noop)
     .expectExact(SendThreadInput)
@@ -228,7 +225,7 @@ test('shows an interrupted run in the timeline and retries it there from an empt
     .expectMount(PreviewImage({ file: image }))
     .expect(retry)
     .toBeAbsent()
-    .resolve(UploadImage, uploaded('chart.png', 'e'))
+    .resolve(UploadImage, namedImage('chart.png', 'e'))
     .expect(retry)
     .toBeAbsent()
     .click(HtmlLocator.role('button', { name: 'Remove chart.png' }))
@@ -247,7 +244,7 @@ test('offers only Continue for a paused run and holds it until /stop succeeds', 
     stopSequence: 6,
     failure: { reason: 'UsageLimitReached', message: 'Limit reached.' },
   })
-    .expectMount(editor(emptyMessage, false))
+    .expectMount(blankEditor)
     .expect(HtmlLocator.role('button', { name: 'Stop run' }))
     .toBeAbsent()
     .expect(continueRun)
@@ -290,7 +287,7 @@ test('leaves continuation of a usage limit pause to the band and keeps the reply
     failure: { reason: 'UsageLimitReached', message: 'Limit reached.' },
     quotaResume: { account: 'work', runId, stopSequence: 6 },
   })
-    .expectMount(editor(emptyMessage, false))
+    .expectMount(blankEditor)
     .expect(continueRun)
     .toBeAbsent()
     .expect(HtmlLocator.role('button', { name: 'Stop run' }))
@@ -324,14 +321,7 @@ const png = (name: string) => new File(['image'], name, { type: 'image/png' })
 
 const add = HtmlLocator.label('Add attachment')
 
-const imageScene = () =>
-  scene({ ...thread, imageInput: true }).expectMount(editor(emptyMessage, false, true))
-
-const uploaded = (name: string, hex: string) => ({
-  ...imageAttachment,
-  id: AttachmentId.make(hex.repeat(64)),
-  name,
-})
+const imageScene = () => scene({ ...thread, imageInput: true }).expectMount(imageEditor)
 
 test('tells the user to select the images again when their upload fails', () => {
   const image = png('image.png')
@@ -351,7 +341,7 @@ test('hides Continue while the only image of a blank draft uploads', () => {
   const image = png('chart.png')
 
   scene({ ...cancelledThread, imageInput: true })
-    .expectMount(editor(emptyMessage, false, true))
+    .expectMount(imageEditor)
     .expect(continueRun)
     .toBeDisabled(false)
     .change(add, { files: [image] })
@@ -359,7 +349,7 @@ test('hides Continue while the only image of a blank draft uploads', () => {
     .expectExact(UploadImage)
     .expect(continueRun)
     .toBeAbsent()
-    .resolve(UploadImage, uploaded(image.name, 'e'))
+    .resolve(UploadImage, namedImage(image.name, 'e'))
     .expect(continueRun)
     .toBeAbsent()
     .expect(send)
@@ -377,12 +367,12 @@ test('holds Enter and Send until the last image of the reply finishes uploading'
     .expectMount(PreviewImage({ file: last }))
     .expectExact(UploadImage, UploadImage)
     .keepPending(UploadImage)
-    .resolve(UploadImage, uploaded(first.name, 'a'))
+    .resolve(UploadImage, namedImage(first.name, 'a'))
     .keydown(draft, 'Enter')
     .expectExact(UploadImage)
     .expect(send)
     .toBeDisabled()
-    .resolve(UploadImage, uploaded(last.name, 'b'))
+    .resolve(UploadImage, namedImage(last.name, 'b'))
     .expect(send)
     .toBeDisabled(false)
     .keydown(draft, 'Enter')
@@ -391,7 +381,7 @@ test('holds Enter and Send until the last image of the reply finishes uploading'
 
   expect(view.pending.at(-1)?.command.args).toMatchObject({
     text: 'Compare these.',
-    attachmentIds: [uploaded(first.name, 'a').id, uploaded(last.name, 'b').id],
+    attachmentIds: [namedImage(first.name, 'a').id, namedImage(last.name, 'b').id],
   })
 })
 
@@ -399,7 +389,7 @@ test('keeps Stop for an open run until an image without text uploads, then sends
   const image = png('chart.png')
 
   const view = scene({ ...thread, status: 'Failed', runId, imageInput: true })
-    .expectMount(editor(emptyMessage, false, true))
+    .expectMount(imageEditor)
     .expect(send)
     .toBeAbsent()
     .change(add, { files: [image] })
@@ -409,7 +399,7 @@ test('keeps Stop for an open run until an image without text uploads, then sends
     .toBeDisabled(false)
     .expect(send)
     .toBeAbsent()
-    .resolve(UploadImage, uploaded(image.name, 'd'))
+    .resolve(UploadImage, namedImage(image.name, 'd'))
     .expect(send)
     .toBeDisabled(false)
     .expect(stop)
@@ -422,7 +412,7 @@ test('keeps Stop for an open run until an image without text uploads, then sends
     id,
     inputId: expect.any(String),
     text: '',
-    attachmentIds: [uploaded(image.name, 'd').id],
+    attachmentIds: [namedImage(image.name, 'd').id],
   })
 })
 
@@ -431,7 +421,7 @@ test('offers no image picker, paste, or drop on a worker thread opened directly'
   const worker = { ...thread, imageInput: true, coordinator: ThreadId.make('coordinator') }
 
   const view = scene(worker)
-    .expectMount(editor(emptyMessage, false, false))
+    .expectMount(blankEditor)
     .expect(HtmlLocator.label('Add attachment'))
     .toBeDisabled()
 
@@ -466,7 +456,7 @@ for (const limited of [false, true]) {
     const row = Locator.className('run-stop')
 
     view
-      .expectMount(editor(emptyMessage, false))
+      .expectMount(blankEditor)
       .expect(Locator.inside(row, Locator.tag('button')))
       .toHaveCount(1)
       .expect(Locator.inside(row, Locator.text('Run cancelled.')))

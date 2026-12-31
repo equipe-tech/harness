@@ -2,7 +2,6 @@ import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 import { rename } from 'node:fs/promises'
 
-import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect, Stream } from 'effect'
@@ -31,20 +30,10 @@ test('reopens the recorded request once after a crash and returns its answer onc
       const { database, directory, source, target } = yield* projectPair
       const request = InputId.make('recorded')
 
-      yield* ThreadStore.use((store) =>
-        store.appendBatch(source, [
-          {
-            _tag: 'ThreadRequested',
-            request,
-            target,
-            runId: RunId.make('sending'),
-            toolCallId: ToolCallId.make('ask'),
-            text: 'Get status',
-            notify: true,
-          },
-          { _tag: 'RunEnded', runId: RunId.make('sending') },
-        ]),
-      ).pipe(Effect.provide(ThreadStore.sqlite(database)))
+      yield* appendEvents(database, source, [
+        sent(RunId.make('sending'), target, 'recorded'),
+        ended(RunId.make('sending')),
+      ])
 
       const provider = scriptedProvider([
         () => Stream.make(assistantText('Compatible.'), responseEnded()),
@@ -59,7 +48,7 @@ test('reopens the recorded request once after a crash and returns its answer onc
             store.read(source),
             (history) =>
               history.filter((event) => event._tag === 'RunEnded').length === 2 &&
-              !execution.agentBusy?.(source),
+              !execution.agentBusy(source),
           )
 
           expect(events.filter((event) => event._tag === 'ThreadRequestClosed')).toMatchObject([
@@ -95,40 +84,34 @@ test('recovery checks sender access but needs no target for an accepted failed-s
       const inputId = InputId.make('outcome:start')
       const runId = RunId.make('follow-up')
 
-      yield* ThreadStore.use((store) =>
-        store.appendBatch(source, [
-          {
-            _tag: 'ThreadRequested',
-            runId: RunId.make('sending'),
-            toolCallId: ToolCallId.make('create'),
-            request,
-            target,
+      yield* appendEvents(database, source, [
+        {
+          _tag: 'ThreadRequested',
+          runId: RunId.make('sending'),
+          toolCallId: ToolCallId.make('create'),
+          request,
+          target,
+          text: 'Review.',
+          notify: true,
+          title: 'Review',
+          create: {
+            inputId: request,
+            project,
+            checkout: { _tag: 'Current' },
             text: 'Review.',
-            notify: true,
-            title: 'Review',
-            create: {
-              inputId: request,
-              project,
-              checkout: { _tag: 'Current' },
-              text: 'Review.',
-              model: 'missing',
-              thinking: 'low',
-              speed: 'standard',
-            },
+            model: 'missing',
+            thinking: 'low',
+            speed: 'standard',
           },
-          { _tag: 'ThreadRequestClosed', request, status: 'failed' },
-          {
-            _tag: 'InputQueued',
-            inputId,
-            text: JSON.stringify({ thread: target, request, status: 'failed' }),
-            origin: { thread: target, request, kind: 'Outcome' },
-            delivery: 'FollowUp',
-            mentions: [],
-            attachments: [],
-          },
-          { _tag: 'InputAccepted', inputId, runId },
-        ]),
-      ).pipe(Effect.provide(ThreadStore.sqlite(database)))
+        },
+        { _tag: 'ThreadRequestClosed', request, status: 'failed' },
+        queuedOutcome(
+          target,
+          'start',
+          JSON.stringify({ thread: target, request, status: 'failed' }),
+        ),
+        { _tag: 'InputAccepted', inputId, runId },
+      ])
 
       const provider = scriptedProvider([stop])
 
@@ -138,7 +121,7 @@ test('recovery checks sender access but needs no target for an accepted failed-s
         Effect.gen(function* () {
           const { execution, store } = yield* requestServer(database, directory, provider)
 
-          yield* pollUntil(store.read(source), () => !execution.agentBusy?.(source))
+          yield* pollUntil(store.read(source), () => !execution.agentBusy(source))
 
           expect(provider.requests).toHaveLength(0)
         }),
@@ -147,7 +130,7 @@ test('recovery checks sender access but needs no target for an accepted failed-s
       yield* allow(true)
 
       const { execution, store } = yield* requestServer(database, directory, provider)
-      const history = yield* pollUntil(store.read(source), () => !execution.agentBusy?.(source))
+      const history = yield* pollUntil(store.read(source), () => !execution.agentBusy(source))
 
       expect(provider.requests).toMatchObject([{ threadId: source, runId }])
 
@@ -168,23 +151,11 @@ test('an unreadable sender does not block startup or recovery for another sender
 
       const request = InputId.make('healthy')
 
-      const intent = {
-        _tag: 'ThreadRequested',
-        request,
-        runId: RunId.make('sender-run'),
-        target,
-        text: 'Check status',
-        toolCallId: ToolCallId.make('status'),
-        notify: false,
-      } as const
+      const intent = sent(RunId.make('sender-run'), target, 'healthy', false)
 
-      yield* ThreadStore.use((store) =>
-        Effect.gen(function* () {
-          yield* store.append(bad, { ...intent, request: InputId.make('unreadable') })
+      yield* appendEvents(database, bad, [{ ...intent, request: InputId.make('unreadable') }])
 
-          yield* store.append(source, intent)
-        }),
-      ).pipe(Effect.provide(ThreadStore.sqlite(database)))
+      yield* appendEvents(database, source, [intent])
 
       const db = new Database(database)
 
@@ -238,45 +209,27 @@ const recoverWait = (
       const responseId = ResponseId.make('response')
       const { runId, request, toolCallId } = wait
 
-      yield* ThreadStore.use((store) =>
-        store.appendBatch(source, [
-          {
-            _tag: 'InputQueued',
-            inputId,
-            text: 'Check progress.',
-            delivery: 'Interrupt',
-            mentions: [],
-            attachments: [],
-          },
-          { _tag: 'InputAccepted', inputId, runId },
-          {
-            _tag: 'ThreadRequested',
-            runId,
-            toolCallId: ToolCallId.make('ask'),
-            request,
-            target,
-            text: 'Review.',
-            notify: true,
-          },
-          {
-            _tag: 'ItemCompleted',
-            runId,
-            responseId,
-            item: { _tag: 'ToolCall', toolCallId, name: 'wait_thread', arguments: { request } },
-          },
-          {
-            _tag: 'ResponseEnded',
-            runId,
-            responseId,
-            decision: 'Continue',
-            model: 'stub',
-            usage: { input: 10, output: 2, cacheRead: 0, cacheWrite: 0 },
-            promptCharacters: 42,
-          },
-          { _tag: 'ToolCallStarted', runId, toolCallId },
-          ...saved,
-        ]),
-      ).pipe(Effect.provide(ThreadStore.sqlite(database)))
+      yield* appendEvents(database, source, [
+        ...startedInput(inputId, runId),
+        sent(runId, target, 'sent'),
+        {
+          _tag: 'ItemCompleted',
+          runId,
+          responseId,
+          item: { _tag: 'ToolCall', toolCallId, name: 'wait_thread', arguments: { request } },
+        },
+        {
+          _tag: 'ResponseEnded',
+          runId,
+          responseId,
+          decision: 'Continue',
+          model: 'stub',
+          usage: { input: 10, output: 2, cacheRead: 0, cacheWrite: 0 },
+          promptCharacters: 42,
+        },
+        { _tag: 'ToolCallStarted', runId, toolCallId },
+        ...saved,
+      ])
 
       const provider = scriptedProvider([stop])
       const { store, execution } = yield* requestServer(database, directory, provider)
@@ -284,7 +237,7 @@ const recoverWait = (
       const history = yield* pollUntil(
         store.read(source),
         (events) =>
-          events.some((event) => event._tag === 'RunEnded') && !execution.agentBusy?.(source),
+          events.some((event) => event._tag === 'RunEnded') && !execution.agentBusy(source),
       )
 
       expect(provider.requests).toHaveLength(1)
@@ -365,36 +318,22 @@ test.each([
       const { database, directory, source, target, allow } = yield* projectPair
       const inputId = InputId.make('outcome:sent')
 
-      yield* ThreadStore.use((store) =>
-        store.appendBatch(source, [
-          {
-            _tag: 'ThreadRequested',
-            runId: wait.runId,
-            toolCallId: ToolCallId.make('ask'),
-            request: wait.request,
-            target,
-            text: 'Review.',
-            notify: true,
-          },
-          { ...completed, answer: 'Private.' },
-          {
-            _tag: 'InputQueued',
-            inputId,
-            origin: { thread: target, request: wait.request, kind: 'Outcome' },
-            text: JSON.stringify({
-              thread: target,
-              request: 'sent',
-              status: 'completed',
-              run: 'client-run',
-              answer: 'Private.',
-            }),
-            delivery: 'FollowUp',
-            mentions: [],
-            attachments: [],
-          },
-          ...later,
-        ]),
-      ).pipe(Effect.provide(ThreadStore.sqlite(database)))
+      yield* appendEvents(database, source, [
+        sent(wait.runId, target, 'sent'),
+        { ...completed, answer: 'Private.' },
+        queuedOutcome(
+          target,
+          'sent',
+          JSON.stringify({
+            thread: target,
+            request: 'sent',
+            status: 'completed',
+            run: 'client-run',
+            answer: 'Private.',
+          }),
+        ),
+        ...later,
+      ])
 
       if (revoke) {
         yield* allow(false)

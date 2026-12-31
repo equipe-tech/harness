@@ -7,9 +7,10 @@ import { InputId, ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { Deferred, Effect, Fiber, FileSystem } from 'effect'
 
-import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
+import { serverDatabase } from './thread-database.ts'
 import { pendingInput } from './thread-projections.ts'
 import { ThreadStore } from './thread-store.ts'
+import { requiredDatabase, withServerStore } from './workspace-change-journal.fixture.ts'
 
 const thread = ThreadId.make('cached-thread')
 const runId = RunId.make('run-1')
@@ -32,12 +33,6 @@ const readLabels = Effect.gen(function* () {
 
   return (yield* store.read(thread)).map(label)
 })
-
-const withServerStore = <A, E>(filename: string, effect: Effect.Effect<A, E, ThreadStore>) =>
-  effect.pipe(
-    Effect.provide(ThreadStore.sqlite(filename)),
-    Effect.provide(threadDatabaseWorkers(filename)),
-  )
 
 const externalWrites = (filename: string) =>
   Effect.gen(function* () {
@@ -318,11 +313,7 @@ test('continues reading saved events when a live store loses its revision table'
       filename,
       Effect.gen(function* () {
         const store = yield* ThreadStore
-        const server = yield* serverDatabase(filename)
-
-        if (server === undefined) {
-          return yield* Effect.die('Missing server database')
-        }
+        const server = yield* requiredDatabase(filename)
 
         yield* store.append(thread, assistantText('before'))
 
@@ -355,12 +346,8 @@ test('an older read transaction cannot see a later watched tail or displace its 
       filename,
       Effect.scoped(
         Effect.gen(function* () {
-          const server = yield* serverDatabase(filename)
+          const server = yield* requiredDatabase(filename)
           const store = yield* ThreadStore
-
-          if (!server) {
-            return yield* Effect.die('Missing database')
-          }
 
           yield* server.history.watch(thread)
 

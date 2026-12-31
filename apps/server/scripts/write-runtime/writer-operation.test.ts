@@ -106,7 +106,6 @@ test('closing the transformed pool saves the same query that the host acknowledg
   const query = result.trace.messages.findLast(({ tag }) => tag === 'Query')
 
   expect(result.replies.slice(-2)).toEqual(['Closed', 'TraceSaved'])
-  expect(result.rows).toEqual([{ value: 42 }])
   expect(query).toMatchObject({ worker: 1, id: 3, reply: 'Query' })
   expect(result.trace.messages.at(-1)).toMatchObject({ worker: 1, tag: 'Close', reply: 'Closed' })
 

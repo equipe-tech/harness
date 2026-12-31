@@ -7,7 +7,7 @@ export type Record = (measure: string, nanoseconds: number) => void
 
 type StatementObserver = {
   readonly record: Record
-  readonly attempted?: (attempt: InsertAttempt) => void
+  readonly attempted: (attempt: InsertAttempt) => void
 }
 
 const statementKinds = [
@@ -53,7 +53,7 @@ export const observeDatabase = (db: Database, hints: boolean) => {
 
       return result
     } finally {
-      observer?.attempted?.({ threadId, failed })
+      observer?.attempted({ threadId, failed })
     }
   }
 

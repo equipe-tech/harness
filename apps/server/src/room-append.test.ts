@@ -1,15 +1,10 @@
 import { beforeAll, expect, test } from 'bun:test'
 
-import {
-  hasUnreadRoomPosts,
-  savePost,
-  savePostOfUser,
-  turnOffRoom,
-  turnOnRoom,
-} from '@harness/agent-loop/room-posts'
+import { savePost, savePostOfUser, turnOffRoom, turnOnRoom } from '@harness/agent-loop/room-posts'
 import { residentDatabaseWorkers, serverDatabase } from '@harness/agent-loop/thread-database'
 import { commitThreadInput } from '@harness/agent-loop/thread-input'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { hasUnreadRoomPosts } from '@harness/agent-loop/unread-room-posts'
 import { InputId, RunId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import { RoomId, RoomPostId } from '@harness/contracts/room'

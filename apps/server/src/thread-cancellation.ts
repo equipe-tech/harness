@@ -12,6 +12,7 @@ import type {
   AgentCancellation,
   AgentCancellationResult,
   CancelledRun,
+  RunTarget,
 } from '@harness/agent-loop/run-cancellation'
 import type { CoordinationGuard } from '@harness/agent-loop/thread-input'
 import { commitNotice } from '@harness/agent-loop/thread-notices'
@@ -33,7 +34,7 @@ type OwnerOperation<R = void> = Effect.Effect<R, ThreadStoreError | WorkspaceErr
 export type RunOwner = {
   readonly signalRead?: Effect.Effect<void>
   readonly cancelAgent?: (target: AgentCancellation) => OwnerOperation<AgentCancellationResult>
-  readonly cancel: (runId: RunId) => OwnerOperation
+  readonly cancel: (target: RunTarget) => OwnerOperation
   readonly cancelInput: (inputId: InputId) => OwnerOperation
   readonly withdrawInput: (inputId: InputId) => OwnerOperation
   readonly steer?: (
@@ -74,7 +75,7 @@ export const registerRunOwner = Effect.fnUntraced(function* (
 
   const owner: RunOwner = {
     signalRead: loop.signalRead(id),
-    cancel: (runId) => whileOwned(loop.cancel(id, runId)),
+    cancel: (target) => whileOwned(loop.cancel(id, target)),
     cancelInput: (inputId) => whileOwned(loop.cancelInput(id, inputId)),
     withdrawInput: (inputId) => whileOwned(loop.withdrawInput(id, inputId)),
     cancelAgent: (target) => whileOwned(loop.cancelAgent(id, target)),
@@ -229,12 +230,17 @@ export const makeThreadCancellation = <A>(options: {
         (owner) =>
           owner.cancelAgent?.(target) ?? Effect.fail(new WorkspaceError({ reason: 'Busy' })),
       ),
-    cancelRun: (id: ThreadId, runId: RunId) =>
+    cancelRun: (id: ThreadId, target: RunTarget) =>
       cancelIn(
         id,
-        cancelSavedRun(id, runId),
-        (owner) => owner.cancel(runId),
-        () => runId,
+        cancelSavedRun(id, target),
+        (owner) => owner.cancel(target),
+        typeof target === 'string' ? () => target : undefined,
+      ).pipe(
+        Effect.filterOrFail(
+          (result) => typeof target === 'string' || Option.isSome(result),
+          () => new WorkspaceError({ reason: options.isRunning(id) ? 'Busy' : 'InvalidInput' }),
+        ),
       ),
     cancelInput: (id: ThreadId, inputId: InputId) =>
       cancelIn(

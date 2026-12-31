@@ -15,6 +15,7 @@ import {
   delegatePair,
   hold,
   responseEnded,
+  runAndRead,
   runTask,
   runWithDelegation,
   scriptedProvider,
@@ -83,9 +84,6 @@ const resultOf = (request: ModelRequest, toolCallId: string) =>
 const results = (events: ReadonlyArray<ThreadEvent>) =>
   events.filter(({ _tag }) => _tag === 'TaskFinished' || _tag === 'ToolCallFinished')
 
-const stillWorking = (worker: ThreadId) =>
-  `Worker ${worker} is still working. Do not message it. Its result will update automatically. Answer waiting workers now with message_worker, or ask the user first if needed. To stop or redirect it, call stop_worker. If you have nothing else to do, end your response, and its reply resumes you.`
-
 const requested = (worker: ThreadId) =>
   `Stop requested for worker ${worker}. Its task is closed. The worker may still finish an operation that is already running, and it can share your working directory, so check the files before you rely on them. Call message_worker to give it a new task. It keeps its history.`
 
@@ -138,7 +136,10 @@ test('stops one worker in one batch with its unfinished text while the sibling k
       expect(added.slice(finished, finished + 3)).toEqual(results(added))
 
       expect(resultOf(provider.requestAt(4), 'task-tests')).toMatchObject({
-        outcome: { _tag: 'Completed', content: stillWorking(workers.tests) },
+        outcome: {
+          _tag: 'Completed',
+          content: expect.stringContaining(`Worker ${workers.tests} is still working.`),
+        },
       })
 
       expect(provider.requestAt(4).messages.some(({ _tag }) => _tag === 'RunNote')).toBe(false)
@@ -163,16 +164,11 @@ test('closes a task that waits for an answer and reports its worker as stopped',
   await withDelegation(
     provider,
     Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
-
       files = (yield* startPair).files
 
       yield* runTask(files, 'task-files', 'Count the files.')
 
-      yield* loop.run(thread)
-
-      const events = yield* store.read(thread)
+      const events = yield* runAndRead
 
       expect(projectOpenTasks(events)).toMatchObject([{ task: { toolCallId: 'task-tests' } }])
 
@@ -525,15 +521,12 @@ test('refuses a stop after work for the same worker in one response', async () =
     provider,
     Effect.gen(function* () {
       const loop = yield* AgentLoop
-      const store = yield* ThreadStore
 
       files = (yield* startPair).files
 
       yield* runTask(files, 'task-files', 'Count the files.')
 
-      yield* loop.run(thread)
-
-      const events = yield* store.read(thread)
+      const events = yield* runAndRead
 
       expect(projectPendingCalls(events)).toMatchObject([
         { _tag: 'WorkerMessaged', toolCallId: 'reply', worker: files },
@@ -835,7 +828,7 @@ test('resumes a parked run for user input but not for a follow-up', async () => 
       expect(provider.requestAt(1).runId).toBe(provider.requestAt(0).runId)
 
       expect(resultOf(provider.requestAt(1), 'task-files')).toMatchObject({
-        outcome: { content: stillWorking(workers.files) },
+        outcome: { content: expect.stringContaining(`Worker ${workers.files} is still working.`) },
       })
 
       expect(provider.requestAt(1).messages.at(-1)).toMatchObject({

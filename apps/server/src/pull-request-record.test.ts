@@ -6,17 +6,7 @@ import { Deferred, Effect, Fiber } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { PullRequestHostFailure } from './github-pull-requests.ts'
-import {
-  fakeGitHub,
-  follow,
-  gate,
-  pullRequest,
-  push,
-  scenario,
-  server,
-  start,
-  worktree,
-} from './pull-request.fixture.ts'
+import { follow, gate, pullRequest, scenario, server, start } from './pull-request.fixture.ts'
 
 const followed = Effect.gen(function* () {
   const fixture = yield* server()
@@ -122,13 +112,8 @@ test('reads a followed pull request again when a link reports another state', ()
 test('finds a pull request that a command created while the run continues', () =>
   scenario(
     Effect.gen(function* () {
-      const { database, project, thread } = yield* server()
-      const cwd = yield* worktree(project, 'feat/created')
-      const github = fakeGitHub()
-
-      yield* push(cwd, 'feat/created')
-
-      const id = yield* thread(cwd)
+      const { database, project, thread, pushedThread } = yield* server()
+      const { cwd, id, github } = yield* pushedThread('feat/created')
       const sibling = yield* thread(project)
       const authority = yield* makeThreadAuthority
       const { service, remoteCommands } = yield* start(database, github, authority)
@@ -199,22 +184,13 @@ test('reads a closed pull request again after another checkout reopens it', () =
     }),
   ))
 
-const layerOf = ({
-  owner: _owner,
-  name: _name,
-  checkRuns: _checkRuns,
-  queue: _queue,
-  observedAt: _observedAt,
-  ...layer
-}: PullRequest) => layer
-
 const stackedOn = (below: PullRequest, top: PullRequest): PullRequest => ({
   ...top,
   stack: {
     source: 'Native',
     base: 'main',
     position: 2,
-    layers: [layerOf(below), layerOf(top)],
+    layers: [below, top],
   },
 })
 
@@ -263,12 +239,8 @@ test('shows what the page of a layer without a thread read, and reads it after a
 test('updates the thread of a layer when the stack above it was read later', () =>
   scenario(
     Effect.gen(function* () {
-      const { service, github, head, project, thread, id } = yield* followed
-      const cwd = yield* worktree(project, 'feat/below')
-
-      yield* push(cwd, 'feat/below')
-
-      const lower = yield* thread(cwd)
+      const { service, github, head, pushedThread, id } = yield* followed
+      const { id: lower } = yield* pushedThread('feat/below')
       const below = pullRequest(20, 'feat/below', head)
       const top = pullRequest(21, 'feat/record', head)
 

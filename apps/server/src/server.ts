@@ -50,7 +50,7 @@ import { ThreadLifecycleStore } from './thread-lifecycle.ts'
 import { ThreadOrganization } from './thread-organization.ts'
 import { UsageHistory } from './usage-history.ts'
 import { webAssetResponse } from './web-asset.ts'
-import { browserAssets, staticAssets } from './web-assets.ts'
+import { browserAssets, browserEntries, staticAssets } from './web-assets.ts'
 import { WorkerLimitStore } from './worker-limit-settings.ts'
 import { workspaceHandlers } from './workspace-handlers.ts'
 import { WorkspaceMaintenance } from './workspace-maintenance.ts'
@@ -79,10 +79,7 @@ const headers = {
 }
 
 const revalidatedAssets = new Set([
-  '/main.js',
-  '/dither-worker.js',
-  '/highlight-worker.js',
-  '/visual-page.js',
+  ...browserEntries.map((entry) => `/${entry}.js`),
   ...staticAssets.map((path) => `/${basename(path)}`),
 ])
 
@@ -156,15 +153,7 @@ type BrowserSessions = Effect.Success<ReturnType<typeof browserSessions>>
 
 type Authorize = (authorization: string | undefined) => Effect.Effect<boolean>
 
-const scriptRoute = (
-  client: BrowserAssets['scripts'],
-  name:
-    | '/main.js'
-    | '/dither-worker.js'
-    | '/highlight-worker.js'
-    | '/visual-page.js'
-    | '/chunks/:name',
-) =>
+const scriptRoute = (client: BrowserAssets['scripts'], name: HttpRouter.PathInput) =>
   HttpRouter.add(
     'GET',
     name,
@@ -201,10 +190,7 @@ const pages = (sessions: BrowserSessions | undefined, { scripts, file }: Browser
           HttpRouter.add('POST', sessionPath, sessions.pair),
           HttpRouter.add('POST', pairingPath, Effect.map(sessions.link, HttpServerResponse.text)),
         ),
-    scriptRoute(scripts, '/main.js'),
-    scriptRoute(scripts, '/dither-worker.js'),
-    scriptRoute(scripts, '/highlight-worker.js'),
-    scriptRoute(scripts, '/visual-page.js'),
+    ...browserEntries.map((entry) => scriptRoute(scripts, `/${entry}.js`)),
     scriptRoute(scripts, '/chunks/:name'),
     ...staticAssets.map((path) => HttpRouter.add('GET', `/${basename(path)}`, fileResponse(path))),
   )

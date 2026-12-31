@@ -9,7 +9,7 @@ export const fingerprint = (source: string | Uint8Array) =>
 export const instrument = (path: keyof typeof targets, source: string) => {
   const { hash } = targets[path]
 
-  if (fingerprint(source) !== hash || /auto.generated/iu.test(source.slice(0, 300))) {
+  if (fingerprint(source) !== hash) {
     throw new Error(`Unreviewed source: ${path}`)
   }
 

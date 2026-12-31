@@ -1,8 +1,14 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import { RoomError } from '@harness/contracts/room'
-import type { RoomFailure } from '@harness/contracts/room'
+import { RoomError, RoomFailure } from '@harness/contracts/room'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
+
+import { unsavedMessage } from './message-draft.ts'
+
+export const RoomPostFailure = Schema.Union([
+  RoomFailure,
+  Schema.Struct({ reason: Schema.Literal('Unsaved') }),
+])
 
 export const RoomReason = Schema.Union([RoomError.fields.reason, WorkspaceError.fields.reason])
 
@@ -44,11 +50,15 @@ export const roomBudgetFailureText = (reason: Reason) =>
   reason === 'Changed' ? 'This room was replaced. Choose again.' : changeFailed
 
 export const roomPostFailureText = (
-  failure: RoomFailure | null,
+  failure: typeof RoomPostFailure.Type | null,
   title: (id: ThreadId) => string,
 ) => {
   if (failure === null) {
     return 'This post may not have been sent.'
+  }
+
+  if (failure.reason === 'Unsaved') {
+    return unsavedMessage
   }
 
   if (failure._tag === 'RoomError' && failure.reason === 'NotMember' && failure.threads?.length) {

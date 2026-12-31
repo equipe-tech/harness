@@ -7,8 +7,9 @@ import { threadStatusLabel } from '#components/ThreadStatus'
 import { AppMessage } from '../app-state.ts'
 import { openDrawer } from './components/ComposerDrawer.ts'
 import type { Drawer, DrawerContent } from './components/ComposerDrawer.ts'
-import { foldedName, nameRank } from './mention-catalog.ts'
+import { nameRank } from './mention-catalog.ts'
 import { ChipTarget } from './message-draft.ts'
+import { foldText } from './palette-ranking.ts'
 import { roomRecipients } from './room-draft.ts'
 import type { RoomDraft } from './room-panel.ts'
 
@@ -19,11 +20,11 @@ const rows = (
   members: ReadonlyArray<ThreadSummary>,
   query: string,
 ): DrawerContent<Message> => {
-  const folded = foldedName(query)
+  const folded = foldText(query)
 
   const ranked = members
     .flatMap((member) => {
-      const rank = nameRank(foldedName(member.title), folded)
+      const rank = nameRank(foldText(member.title), folded)
 
       return member.starting || rank === undefined ? [] : [{ member, rank }]
     })

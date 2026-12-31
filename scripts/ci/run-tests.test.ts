@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path'
 
 import { Schema } from 'effect'
 
+import { inheritedEnvironment } from './inherited-environment.test-utils.ts'
 import { withTemporaryFiles } from './run-tests.ts'
 
 const repository = resolve(import.meta.dirname, '../..')
@@ -33,46 +34,15 @@ type RunnerOutcome = {
 
 let checkout: string
 
-let outcomes: Readonly<
-  Record<
-    | 'first'
-    | 'cached'
-    | 'shard'
-    | 'afterShard'
-    | 'withExtra'
-    | 'extraFailure'
-    | 'afterFailure'
-    | 'partial'
-    | 'emptyShard'
-    | 'invalidShard'
-    | 'empty'
-    | 'direct'
-    | 'ci',
-    RunnerOutcome
-  >
->
+let outcomes: Awaited<ReturnType<typeof runScenarios>>
 
 const runRunner = async (
   args: ReadonlyArray<string>,
   env: Readonly<Record<string, string>> = {},
 ): Promise<RunnerOutcome> => {
-  const inherited = Object.fromEntries(
-    Object.entries(process.env).filter(
-      ([name]) =>
-        !name.startsWith('GIT_') &&
-        ![
-          'CI',
-          'HARNESS_FRESH_CHECKS',
-          'SELECT_BASE_SHA',
-          'VALIDATION_SAMPLE_DIR',
-          'VALIDATION_IPC',
-        ].includes(name),
-    ),
-  )
-
   const child = Bun.spawn([process.execPath, 'scripts/ci/run-tests.ts', ...args], {
     cwd: checkout,
-    env: { ...inherited, HOME: checkout, ...env },
+    env: { ...inheritedEnvironment, HOME: checkout, ...env },
     stdout: 'ignore',
     stderr: 'pipe',
   })
@@ -89,7 +59,7 @@ const runRunner = async (
   }
 }
 
-beforeAll(async () => {
+const runScenarios = async () => {
   checkout = await mkdtemp(join(tmpdir(), 'harness-run-tests-'))
 
   await cp(import.meta.dirname, join(checkout, 'scripts/ci'), {
@@ -145,7 +115,7 @@ beforeAll(async () => {
 
   const ci = await runRunner(['browser'], { CI: 'true' })
 
-  outcomes = {
+  return {
     first,
     cached,
     shard,
@@ -160,6 +130,10 @@ beforeAll(async () => {
     direct,
     ci,
   }
+}
+
+beforeAll(async () => {
+  outcomes = await runScenarios()
 })
 
 afterAll(() => rm(checkout, { recursive: true, force: true }))

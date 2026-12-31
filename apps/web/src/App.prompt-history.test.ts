@@ -6,7 +6,13 @@ import { Component } from 'effect/ui'
 import { HtmlLocator } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 
-import { threadScene, workspaceOf } from './app-scene.test-utils.ts'
+import {
+  threadDetail,
+  threadScene,
+  threadSummary,
+  userMessage,
+  workspaceOf,
+} from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
@@ -17,27 +23,13 @@ import { SaveDraft } from './workspace/saved-drafts.ts'
 
 const id = ThreadId.make('thread-history')
 
-const sent = (sequence: number, text: string) =>
-  ({ _tag: 'Message', sequence, role: 'User', text, sentAt: null }) as const
-
 const thread: ThreadDetail = {
-  id,
-  project: '/work/harness',
-  projectName: 'harness',
-  title: 'History',
-  provider: 'Codex',
-  status: 'Idle',
-  lastActivityAt: null,
-  sequence: 0,
-  runStartedAt: null,
+  ...threadDetail(threadSummary({ id, title: 'History' })),
   timeline: [
-    sent(1, 'Fix the rounding.'),
+    userMessage(1, 'Fix the rounding.'),
     { _tag: 'Message', sequence: 2, role: 'Assistant', text: 'Fixed.', sentAt: null },
-    sent(3, 'Add a test.'),
+    userMessage(3, 'Add a test.'),
   ],
-  model: 'gpt-6.2-sol',
-  thinking: 'medium',
-  speed: 'standard',
 }
 
 const workspace = workspaceOf(thread)
@@ -50,7 +42,7 @@ const editor = (value: MessageDraft) =>
 const plain = (text: string) => editor({ text, mentions: [] })
 
 test('recalls a sent command as text without opening its drawer, and resends it on Enter', () => {
-  const view = threadScene(workspace)({ ...thread, timeline: [sent(1, '/new')] })
+  const view = threadScene(workspace)({ ...thread, timeline: [userMessage(1, '/new')] })
     .expectMount(editor(emptyMessage))
     .keydown(draft, 'ArrowUp')
     .expectMount(plain('/new'))

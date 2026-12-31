@@ -1,43 +1,26 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
-import { join } from 'node:path'
 
-import { BunFileSystem } from '@effect/platform-bun'
-import { InputId } from '@harness/contracts/ids'
-import { Effect, FileSystem, Layer, Option } from 'effect'
+import { Effect, Layer, Option } from 'effect'
 
 import { ThreadCatalog, threadCatalogLayer } from './thread-runtime.ts'
+import { startProject } from './thread-starts.fixture.ts'
 
-const thread = {
-  cwd: '/worktree',
-  project: '/project',
-  systemPrompt: '',
-  model: 'fixture',
-  thinking: 'low',
-  speed: 'standard',
-} as const
-
+const cwd = '/worktree'
 const automaticBranch = { branch: 'harness/initial', head: 'abc', token: 'first' }
-
-const database = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem
-  const directory = yield* fs.makeTempDirectoryScoped()
-
-  return join(directory, 'threads.sqlite')
-})
 
 test('keeps renamed branch ownership after thread deletion until explicitly forgotten', async () => {
   const result = await Effect.gen(function* () {
-    const filename = yield* database
+    const { filename, thread } = yield* startProject
     const layer = threadCatalogLayer(filename)
 
     const owner = yield* ThreadCatalog.use((catalog) =>
-      catalog.create({ ...thread, automaticBranch }),
+      catalog.create({ ...thread, cwd, automaticBranch }),
     ).pipe(Effect.provide(layer))
 
     const catalog = yield* ThreadCatalog.pipe(Effect.provide(yield* Layer.build(layer)))
 
-    const visitor = yield* catalog.create(thread)
+    const visitor = yield* catalog.create({ ...thread, cwd, origin: undefined })
 
     yield* catalog.branches.rename('/worktree', 'first', 'fix/login')
 
@@ -50,12 +33,7 @@ test('keeps renamed branch ownership after thread deletion until explicitly forg
     yield* catalog.branches.forget('/worktree')
 
     return { owner, retained, forgotten: yield* catalog.branches.find('/worktree') }
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunFileSystem.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
 
   expect(result.retained).toEqual(
     Option.some({
@@ -73,7 +51,7 @@ test('keeps renamed branch ownership after thread deletion until explicitly forg
 
 test('replaces stale ownership on path reuse and refuses renames without a matching path and token', async () => {
   const result = await Effect.gen(function* () {
-    const filename = yield* database
+    const { filename, thread } = yield* startProject
     const layer = threadCatalogLayer(filename)
 
     yield* ThreadCatalog.use((catalog) => catalog.projects).pipe(Effect.provide(layer))
@@ -83,12 +61,14 @@ test('replaces stale ownership on path reuse and refuses renames without a match
     db.run('DROP TABLE automatic_branches')
 
     const catalog = yield* ThreadCatalog.pipe(Effect.provide(yield* Layer.build(layer)))
-    const first = yield* catalog.create({ ...thread, automaticBranch })
+    const first = yield* catalog.create({ ...thread, cwd, automaticBranch })
 
     yield* catalog.deletions.remove(first, [{ id: first, sequence: 0 }], null)
 
     const owner = yield* catalog.create({
       ...thread,
+      cwd,
+      origin: undefined,
       project: '/next',
       automaticBranch: { branch: 'harness/next', head: 'def', token: 'second' },
     })
@@ -97,12 +77,7 @@ test('replaces stale ownership on path reuse and refuses renames without a match
     const missing = yield* catalog.branches.rename('/other', 'second', 'wrong').pipe(Effect.flip)
 
     return { owner, stale, missing, current: yield* catalog.branches.find('/worktree') }
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunFileSystem.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
 
   expect(result.stale).toMatchObject({ _tag: 'ThreadCatalogError', operation: 'update' })
   expect(result.missing).toMatchObject({ _tag: 'ThreadCatalogError', operation: 'update' })
@@ -121,24 +96,16 @@ test('replaces stale ownership on path reuse and refuses renames without a match
 
 test('rolls back thread creation when SQLite rejects branch ownership', async () => {
   const result = await Effect.gen(function* () {
-    const filename = yield* database
-    const context = yield* Layer.build(threadCatalogLayer(filename))
-    const catalog = yield* ThreadCatalog.pipe(Effect.provide(context))
-    const origin = InputId.make('request')
+    const { catalog, filename, thread } = yield* startProject
     using db = new Database(filename)
 
     db.run(`CREATE TRIGGER refuse_ownership BEFORE INSERT ON automatic_branches
       BEGIN SELECT RAISE(ABORT, 'refused'); END`)
 
-    const error = yield* catalog.create({ ...thread, origin, automaticBranch }).pipe(Effect.flip)
+    const error = yield* catalog.create({ ...thread, cwd, automaticBranch }).pipe(Effect.flip)
 
-    return { error, created: yield* catalog.createdBy(origin) }
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunFileSystem.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+    return { error, created: yield* catalog.createdBy(thread.origin) }
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
 
   expect(result.error).toMatchObject({ _tag: 'ThreadCatalogError', operation: 'create' })
   expect(result.created).toEqual(Option.none())

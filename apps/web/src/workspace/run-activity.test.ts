@@ -22,18 +22,18 @@ const thread: ThreadDetail = {
   speed: 'standard',
 }
 
+const work = {
+  _tag: 'Work',
+  sequence: 1,
+  open: true,
+  startedAt: 1000,
+  finishedAt: null,
+  steps: [{ _tag: 'Retry', sequence: 2, reason: 'RateLimited', attempt: 1, retryAt: 9000 }],
+} as const
+
 const retrying: ThreadDetail = {
   ...thread,
-  timeline: [
-    {
-      _tag: 'Work',
-      sequence: 1,
-      open: true,
-      startedAt: 1000,
-      finishedAt: null,
-      steps: [{ _tag: 'Retry', sequence: 2, reason: 'RateLimited', attempt: 1, retryAt: 9000 }],
-    },
-  ],
+  timeline: [work],
 }
 
 const notice = {
@@ -45,10 +45,7 @@ const notice = {
   sentAt: null,
 } as const
 
-const [work] = retrying.timeline
-
-const closed =
-  work?._tag === 'Work' ? { ...work, open: false, finishedAt: 2000 } : expect.unreachable()
+const closed = { ...work, open: false, finishedAt: 2000 }
 
 test('a notice does not hide the retry, whether the run has read it or not', () => {
   const after = (...timeline: ThreadDetail['timeline']) => retryWait({ ...retrying, timeline })

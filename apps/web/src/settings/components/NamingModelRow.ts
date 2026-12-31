@@ -6,6 +6,7 @@ import { providerIcon } from '#components/Icon'
 
 import { modelName, modelPicker } from '../../workspace/model-picker.ts'
 import { pickerModels } from '../model-preferences.ts'
+import { rowText } from './RowText.ts'
 
 const inherit = 'Use conversation model'
 
@@ -49,15 +50,7 @@ export const namingModelRow = <M>(
   const disabled = options.disabled || (value === null && (choices.waiting || catalog.length === 0))
 
   return h.div.class('settings-row default-model-row').children(
-    h.div
-      .class('settings-row-text')
-      .children(
-        h.span.class('settings-row-title').attr('id', 'naming-model').children('Naming model'),
-        h.span
-          .class('settings-row-detail')
-          .attr('id', 'naming-model-detail')
-          .children(modelHint(choices)),
-      ),
+    rowText(h, { id: 'naming-model', title: 'Naming model', detail: modelHint(choices) }),
     modelPicker(h, {
       key: 'naming-model',
       models: pickerModels(catalog, options.picker),
@@ -76,7 +69,6 @@ export const namingModelRow = <M>(
       search: options.search,
       disabled,
       side: 'bottom',
-      align: 'end',
       picked: options.picked,
       requestedOpen: () => options.changedOpen(true),
       requestedClose: () => options.changedOpen(false),

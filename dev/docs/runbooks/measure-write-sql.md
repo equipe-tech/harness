@@ -149,7 +149,7 @@ Each replay deletes its database when it ends. The capture and the census never 
 
 | Symptom | Cause | Action |
 | --- | --- | --- |
-| `The benchmark ended without a writer trace` | The benchmark failed, or the writer did not close | Read the error above the message and capture again |
+| `The writer did not close successfully` | The benchmark failed, or the writer did not close | Read the error above the message and capture again |
 | `Expected 2` at `["version"]` | The capture predates the typed table digests | Capture again using this checkout |
 | `already exists` | A capture never replaces a file | Choose another path for `WRITE_SQL_CAPTURE` |
 | `The trace needs a second turn` | The capture has only the first turn of a thread | Capture with `--threads` and at least `--turns 1` |

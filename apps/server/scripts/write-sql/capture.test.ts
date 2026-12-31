@@ -34,7 +34,6 @@ const run = Effect.fnUntraced(function* (blockSnapshot: boolean) {
       env: {
         ...process.env,
         WRITE_SQL_CAPTURE: output,
-        ...(!blockSnapshot && { WRITE_SQL_STAGED: join(parent, 'decoy') }),
       },
       stdout: 'ignore',
       stderr: 'pipe',
@@ -86,7 +85,7 @@ test('a failed snapshot after the last warm turn publishes no writer trace', () 
   expect(results.failure.files).toEqual(['agent-loop-simulated-2-threads-1.sqlite'])
 })
 
-test('a successful capture ignores inherited staging paths and publishes only the trace and snapshot', () => {
+test('a successful capture publishes only the trace and snapshot', () => {
   expect(results.success).toMatchObject({
     code: 0,
     files: ['agent-loop-simulated-2-threads-1.sqlite', 'writer.trace'],

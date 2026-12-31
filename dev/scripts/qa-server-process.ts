@@ -64,7 +64,7 @@ const makeQaProviders = Effect.fnUntraced(function* (home: string) {
 const project = folder + '/project'
 
 const git = (...args: Array<string>) => {
-  const result = Bun.spawnSync(['/usr/bin/git', ...args], { cwd: project })
+  const result = Bun.spawnSync(['git', ...args], { cwd: project })
 
   if (!result.success) {
     throw new Error('QA project setup failed: ' + result.stderr.toString())

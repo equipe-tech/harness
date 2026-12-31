@@ -6,13 +6,9 @@ import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { Deferred, Effect, Fiber, FileSystem } from 'effect'
 
 import { canonicalDatabase } from './database-path.ts'
-import {
-  residentDatabaseWorkers,
-  serverDatabase,
-  threadDatabaseWorkers,
-} from './thread-database.ts'
+import { residentDatabaseWorkers, threadDatabaseWorkers } from './thread-database.ts'
 import { readInputReceiptEvents, ThreadStore } from './thread-store.ts'
-import { seedCatalog, withCatalog } from './workspace-change-journal.fixture.ts'
+import { requiredDatabase, seedCatalog, withCatalog } from './workspace-change-journal.fixture.ts'
 import { installWorkspaceJournal } from './workspace-change-journal.ts'
 
 test('the database path stays stable when missing directories below a symlink are created', () =>
@@ -56,11 +52,7 @@ test('an intervening schema change makes a waiting reopen repair the journal aga
     yield* Effect.void.pipe(Effect.provide(ThreadStore.sqlite(filename)))
 
     yield* Effect.gen(function* () {
-      const database = yield* serverDatabase(filename)
-
-      if (!database) {
-        return yield* Effect.die('Missing server database')
-      }
+      const database = yield* requiredDatabase(filename)
 
       const start = Effect.forkChild({ startImmediately: true })
       const release = yield* Deferred.make<void>()
@@ -88,11 +80,7 @@ test('an intervening schema change makes a waiting reopen repair the journal aga
 test('reading history on an open store does not certify a damaged journal for the next input', () =>
   withCatalog((filename) =>
     Effect.gen(function* () {
-      const database = yield* serverDatabase(filename)
-
-      if (!database) {
-        return yield* Effect.die('Missing server database')
-      }
+      const database = yield* requiredDatabase(filename)
 
       const store = yield* ThreadStore
       const id = ThreadId.make('warm')
@@ -116,11 +104,7 @@ test('reading history on an open store does not certify a damaged journal for th
 test('reopening a resident store repairs history triggers, the receipt index and journal coverage', () =>
   withCatalog((filename) =>
     Effect.gen(function* () {
-      const database = yield* serverDatabase(filename)
-
-      if (!database) {
-        return yield* Effect.die('Missing server database')
-      }
+      const database = yield* requiredDatabase(filename)
 
       const id = ThreadId.make('reopen')
       const sql = database.writer.sql
@@ -167,11 +151,7 @@ test('simultaneous first opens can initialize the event store beyond one reader 
     const filename = yield* seedCatalog
 
     yield* Effect.gen(function* () {
-      const database = yield* serverDatabase(filename)
-
-      if (!database) {
-        return yield* Effect.die('Missing server database')
-      }
+      const database = yield* requiredDatabase(filename)
 
       const pending = yield* Effect.scoped(
         Effect.gen(function* () {

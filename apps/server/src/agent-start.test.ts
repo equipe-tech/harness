@@ -28,30 +28,18 @@ import {
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { branchCandidates } from './branch-candidates.ts'
-import { git, localBranches } from './git-checkout.ts'
+import { createBranch, git, localBranches } from './git-checkout.ts'
 import { remoteBranch } from './remote-base.ts'
 import { trackRequest } from './request-delivery.ts'
 import { makeRequestTracker } from './request-reconciliation.ts'
 import { pollUntil, resultOf, run, tagged } from './scenario.test-utils.ts'
 import { makeServerTrace } from './server-trace.ts'
 import { makeThreadChanges } from './thread-changes.ts'
-import { projectPair, requestServer } from './thread-requests.fixture.ts'
+import { completed, projectPair, requestServer, threadReceipt } from './thread-requests.fixture.ts'
 import { commit, placement, restart } from './worktree-placement.fixture.ts'
 
 const start = (id: string, options: Record<string, string>) =>
   toolCall('start_thread', id, { title: id, task: 'Work on ' + id, checkout: 'new', ...options })
-
-const receipt = Schema.decodeUnknownSync(
-  Schema.fromJsonString(
-    Schema.Struct({ request: InputId, thread: ThreadId, status: Schema.String }),
-  ),
-)
-
-const completed = (request: ModelRequest, call: string) => {
-  const outcome = resultOf(request, call)?.outcome
-
-  return outcome?._tag === 'Completed' ? outcome.content : JSON.stringify(outcome)
-}
 
 const ended = (events: ReadonlyArray<ThreadEvent>) =>
   events.some((event) => event._tag === 'RunEnded')
@@ -142,7 +130,7 @@ test('starts threads from a remote branch that is ahead of the local and cached 
         ['sync', 'fix/sync'],
         ['waits', 'feat/waits'],
       ] as const) {
-        const { thread } = receipt(completed(sent ?? provider.requestAt(1), call))
+        const { thread } = threadReceipt(completed(sent ?? provider.requestAt(1), call))
         const { cwd } = Option.getOrThrow(yield* catalog.find(thread))
 
         expect(yield* git(cwd, ['rev-parse', 'HEAD'])).toBe(ahead)
@@ -233,7 +221,7 @@ test('a start that fails after its receipt tells the sender and the log why', ()
         (request) =>
           Stream.make(
             toolCall('exec', 'check', {
-              code: `text(await tools.thread_status({threads:["${receipt(completed(request, 'late')).thread}"]}))`,
+              code: `text(await tools.thread_status({threads:["${threadReceipt(completed(request, 'late')).thread}"]}))`,
             }),
             responseEnded('ToolUse'),
           ),
@@ -247,7 +235,7 @@ test('a start that fails after its receipt tells the sender and the log why', ()
         (history) => tagged(history, 'RunEnded').length === 2,
       )
 
-      const { request, thread } = receipt(completed(provider.requestAt(1), 'late'))
+      const { request, thread } = threadReceipt(completed(provider.requestAt(1), 'late'))
       const reason = 'The base branch is not on its remote.'
 
       expect(completed(provider.requestAt(1), 'late')).toContain(
@@ -299,6 +287,12 @@ const remoteCheckout = {
   source: { remote: 'origin', branch: 'main' },
 } as const
 
+const nextCheckout = {
+  ...remoteCheckout,
+  base: 'origin/next',
+  source: { remote: 'origin', branch: 'next' },
+} as const
+
 const decodeTrace = Schema.decodeUnknownSync(TraceLine)
 
 type FetchBase = Parameters<typeof makeRequestTracker>[3]['fetchBase']
@@ -342,11 +336,7 @@ const trackedStarts = Effect.fnUntraced(function* (
       create: {
         inputId: request,
         project,
-        checkout: {
-          ...remoteCheckout,
-          base: 'origin/next',
-          source: { remote: 'origin', branch: 'next' },
-        },
+        checkout: nextCheckout,
         text: id,
         model: 'stub',
         thinking: 'low',
@@ -618,11 +608,7 @@ test('a restart delivers a saved start without fetching its base again', () =>
       const create = {
         inputId: request,
         project,
-        checkout: {
-          ...remoteCheckout,
-          base: 'origin/next',
-          source: { remote: 'origin', branch: 'next' },
-        },
+        checkout: nextCheckout,
         text: 'Continue.',
         model: 'stub',
         thinking: 'low',
@@ -697,15 +683,9 @@ test('an offline restart recovers the worktree that a stopped start left behind'
 
       yield* git(project, ['remote', 'add', 'origin', join(project, 'offline.git')])
 
-      yield* git(project, [
-        'update-ref',
-        '--create-reflog',
-        '-m',
-        token,
-        'refs/heads/fix/late',
-        yield* git(project, ['rev-parse', 'main']),
-        '',
-      ])
+      const head = yield* git(project, ['rev-parse', 'main'])
+
+      yield* createBranch(project, 'refs/heads/fix/late', head, token)
 
       yield* git(project, [
         'worktree',

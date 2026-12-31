@@ -23,6 +23,17 @@ import {
 } from './thread-lifecycle.fixture.ts'
 import { setCollaboration } from './thread-starts.fixture.ts'
 
+const requested = (request: InputId, target: ThreadId) =>
+  ({
+    _tag: 'ThreadRequested',
+    request,
+    target,
+    runId,
+    toolCallId,
+    text: 'Review',
+    notify: true,
+  }) as const
+
 test('standalone completion respects queued and withdrawn inputs before the event index upgrade', () =>
   run(
     Effect.gen(function* () {
@@ -135,19 +146,7 @@ test('protects both sides of a request and the sender until the notification is 
       const target = yield* peer()
       const request = InputId.make('review')
 
-      yield* store.appendBatch(id, [
-        accepted,
-        {
-          _tag: 'ThreadRequested',
-          request,
-          target,
-          runId,
-          toolCallId,
-          text: 'Review',
-          notify: true,
-        },
-        ended,
-      ])
+      yield* store.appendBatch(id, [accepted, requested(request, target), ended])
 
       expect(yield* Effect.flip(change(complete(target)))).toMatchObject({ reason: 'OpenRun' })
       expect(yield* Effect.flip(change(complete(id, 3)))).toMatchObject({ reason: 'OpenRun' })
@@ -183,15 +182,7 @@ test('an outcome held by a cancelled sender does not block completion', () =>
 
       yield* store.appendBatch(id, [
         accepted,
-        {
-          _tag: 'ThreadRequested',
-          request,
-          target,
-          runId,
-          toolCallId,
-          text: 'Review',
-          notify: true,
-        },
+        requested(request, target),
         { _tag: 'RunCancelled', runId },
       ])
 
@@ -222,15 +213,7 @@ test.each([
 
       yield* store.appendBatch(id, [
         accepted,
-        {
-          _tag: 'ThreadRequested',
-          request,
-          target,
-          runId,
-          toolCallId,
-          text: 'Review',
-          notify: true,
-        },
+        requested(request, target),
         ended,
         { _tag: 'ThreadRequestClosed', request, status: 'completed' },
       ])
@@ -269,15 +252,7 @@ test('a skipped notification already queued blocks completion until its input is
 
       yield* store.appendBatch(id, [
         accepted,
-        {
-          _tag: 'ThreadRequested',
-          request,
-          target,
-          runId,
-          toolCallId,
-          text: 'Review',
-          notify: true,
-        },
+        requested(request, target),
         ended,
         { _tag: 'ThreadRequestClosed', request, status: 'completed' },
         {

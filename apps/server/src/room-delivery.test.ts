@@ -469,6 +469,7 @@ test('delivery skips a member who left and distinguishes checkout, settings and 
       const { room, delivery } = yield* rejectedDeliveries
       const { target, source } = room
 
+      expect(yield* delivery.settled('Queued')).toEqual({ thread: target, state: 'Sent' })
       expect(yield* delivery.settled('Checkout', source)).toEqual({ thread: source, state: 'Left' })
 
       expect(yield* delivery.settled('Checkout')).toEqual({
@@ -492,6 +493,7 @@ test('delivery skips a member who left and distinguishes checkout, settings and 
       expect(yield* delivery.settled('Recovered')).toEqual({ thread: target, state: 'Sent' })
 
       expect(tagged(yield* room.store.read(target), 'InputQueued')).toMatchObject([
+        { inputId: 'room:Queued' },
         { inputId: 'room:Recovered' },
       ])
     }),

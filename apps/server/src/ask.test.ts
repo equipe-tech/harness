@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test'
 
 import { BunServices } from '@effect/platform-bun'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
-import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, NoticeId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { replyText } from '@harness/contracts/question'
 import type { Question, QuestionReply } from '@harness/contracts/question'
@@ -11,7 +10,8 @@ import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect } from 'effect'
 
 import { scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { capture, threadProject } from './scenario.test-utils.ts'
+import { appendEvents, capture, run, serve, threadProject } from './scenario.test-utils.ts'
+import { savedEvents } from './thread-attempt.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 import { projectWork } from './timeline.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
@@ -86,9 +86,7 @@ const seed = (events: ReadonlyArray<ThreadEventData>) =>
   Effect.gen(function* () {
     const { id, database } = yield* threadProject
 
-    yield* Effect.flatMap(ThreadStore, (store) => store.appendBatch(id, events)).pipe(
-      Effect.provide(ThreadStore.sqlite(database)),
-    )
+    yield* appendEvents(database, id, events)
 
     return { id, database }
   })
@@ -134,29 +132,17 @@ test('rejects a retry of a typed answer that names a different question call', a
 })
 
 test('retries a saved answer after the original execution exited before resuming', async () => {
-  const result = await Effect.gen(function* () {
-    const { id, database } = yield* seed(answered)
-    const requested = yield* Deferred.make<ModelRequest>()
-
-    const provider = scriptedProvider([capture(requested)])
-
-    return yield* Effect.gen(function* () {
-      const execution = yield* ThreadExecution
+  const result = await run(
+    Effect.gen(function* () {
+      const { id, database } = yield* seed(answered)
+      const requested = yield* Deferred.make<ModelRequest>()
+      const execution = yield* serve(database, scriptedProvider([capture(requested)]))
       const receipt = yield* execution.submit({ id, inputId: answerId, text: 'green' })
 
       const request = yield* Deferred.await(requested)
 
       return { receipt, runId: request.runId, messages: request.messages }
-    }).pipe(
-      Effect.provide(
-        threadExecutionLayer(database, yield* makeThreadAuthority, () => provider.layer),
-      ),
-    )
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunServices.layer),
-    Effect.timeout('5 seconds'),
-    Effect.runPromise,
+    }),
   )
 
   expect(result.receipt).toBe(InputId.make('answer'))
@@ -203,14 +189,11 @@ test('keeps a skipped question in its place in the timeline answer', () => {
 })
 
 const answerForm = (reply: QuestionReply, answeredCall = toolCallId) =>
-  Effect.gen(function* () {
-    const { id, database } = yield* seed(asking(form))
-    const requested = yield* Deferred.make<ModelRequest>()
-
-    const provider = scriptedProvider([capture(requested)])
-
-    return yield* Effect.gen(function* () {
-      const execution = yield* ThreadExecution
+  run(
+    Effect.gen(function* () {
+      const { id, database } = yield* seed(asking(form))
+      const requested = yield* Deferred.make<ModelRequest>()
+      const execution = yield* serve(database, scriptedProvider([capture(requested)]))
 
       const receipt = yield* execution.submit({
         id,
@@ -221,20 +204,10 @@ const answerForm = (reply: QuestionReply, answeredCall = toolCallId) =>
 
       const request = yield* Deferred.await(requested)
 
-      const history = yield* Effect.flatMap(ThreadStore, (store) => store.read(id))
+      const history = yield* savedEvents(database, id)
 
       return { receipt, messages: request.messages, history }
-    }).pipe(
-      Effect.provide(
-        threadExecutionLayer(database, yield* makeThreadAuthority, () => provider.layer),
-      ),
-      Effect.provide(ThreadStore.sqlite(database)),
-    )
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunServices.layer),
-    Effect.timeout('5 seconds'),
-    Effect.runPromise,
+    }),
   )
 
 test('continues the run with every answer of a question form as the tool result', async () => {
@@ -261,15 +234,14 @@ test('continues the run with every answer of a question form as the tool result'
 })
 
 test('rejects a typed answer whose text names a different choice', async () => {
-  const { error, before, after } = await Effect.gen(function* () {
-    const { id, database } = yield* seed(asking(form))
+  const { error, before, after } = await run(
+    Effect.gen(function* () {
+      const { id, database } = yield* seed(asking(form))
+      const before = yield* savedEvents(database, id)
+      const execution = yield* serve(database, scriptedProvider([]))
 
-    return yield* Effect.gen(function* () {
-      const store = yield* ThreadStore
-      const before = yield* store.read(id)
-
-      const error = yield* Effect.flatMap(ThreadExecution, (execution) =>
-        execution.submit({
+      const error = yield* execution
+        .submit({
           id,
           inputId: answerId,
           text: replyText(form, {
@@ -283,48 +255,33 @@ test('rejects a typed answer whose text names a different choice', async () => {
               answers: [{ choices: ['blue'] }, { choices: [] }, { choices: [] }],
             },
           },
-        }),
-      ).pipe(
-        Effect.provide(
-          threadExecutionLayer(
-            database,
-            yield* makeThreadAuthority,
-            () => scriptedProvider([]).layer,
-          ),
-        ),
-        Effect.flip,
-      )
+        })
+        .pipe(Effect.flip)
 
-      return { error, before, after: yield* store.read(id) }
-    }).pipe(Effect.provide(ThreadStore.sqlite(database)))
-  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+      return { error, before, after: yield* savedEvents(database, id) }
+    }),
+  )
 
   expect(error).toMatchObject({ _tag: 'WorkspaceError', reason: 'InvalidInput' })
   expect(after).toEqual(before)
 })
 
 test('rejects an answer that does not fit the pending question form', async () => {
-  const error = await answerForm({
-    _tag: 'Answered',
-    answers: [{ choices: ['blue', 'green'] }, { choices: [] }, { choices: [] }],
-  }).then(
-    () => undefined,
-    (error: unknown) => error,
-  )
-
-  expect(error).toMatchObject({ _tag: 'WorkspaceError', reason: 'InvalidInput' })
+  await expect(
+    answerForm({
+      _tag: 'Answered',
+      answers: [{ choices: ['blue', 'green'] }, { choices: [] }, { choices: [] }],
+    }),
+  ).rejects.toMatchObject({ _tag: 'WorkspaceError', reason: 'InvalidInput' })
 })
 
 test('rejects an answer for a question that is no longer pending', async () => {
-  const error = await answerForm(
-    { _tag: 'Answered', answers: [{ choices: ['blue'] }, { choices: [] }, { choices: [] }] },
-    ToolCallId.make('ask-older'),
-  ).then(
-    () => undefined,
-    (error: unknown) => error,
-  )
-
-  expect(error).toMatchObject({ _tag: 'WorkspaceError', reason: 'InvalidInput' })
+  await expect(
+    answerForm(
+      { _tag: 'Answered', answers: [{ choices: ['blue'] }, { choices: [] }, { choices: [] }] },
+      ToolCallId.make('ask-older'),
+    ),
+  ).rejects.toMatchObject({ _tag: 'WorkspaceError', reason: 'InvalidInput' })
 })
 
 test('the session cursor includes the last tool result and clears an answered question', () =>
@@ -352,9 +309,7 @@ test('the session cursor includes the last tool result and clears an answered qu
       pendingQuestion: { runId: 'color-run', questions, toolCallId: 'ask-color' },
     })
 
-    yield* Effect.flatMap(ThreadStore, (store) =>
-      store.appendBatch(id, answered.slice(waiting.length)),
-    ).pipe(Effect.provide(ThreadStore.sqlite(database)))
+    yield* appendEvents(database, id, answered.slice(waiting.length))
 
     const resumed = yield* session
 

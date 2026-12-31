@@ -3,20 +3,13 @@ import { expect, test } from 'bun:test'
 import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 
+import { threadSummary } from '../app-scene.test-utils.ts'
 import { defaultPreferences } from './preferences.ts'
 import { observedThreads, threadAlerts, threadStatuses } from './thread-alerts.ts'
 import type { ThreadStatuses } from './thread-alerts.ts'
 
-const thread = (id: string, changes: Partial<ThreadSummary>): ThreadSummary => ({
-  id: ThreadId.make(id),
-  project: '/work/harness',
-  projectName: 'harness',
-  title: id,
-  provider: 'Codex',
-  status: 'Running',
-  lastActivityAt: 2000,
-  ...changes,
-})
+const thread = (id: string, changes: Partial<ThreadSummary>) =>
+  threadSummary({ id: ThreadId.make(id), status: 'Running', lastActivityAt: 2000, ...changes })
 
 const sound = { ...defaultPreferences, completionSound: 'Chime' as const }
 

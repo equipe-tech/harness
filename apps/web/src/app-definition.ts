@@ -34,11 +34,16 @@ export const AppDef = Html.component({
   queries: workspaceQueries,
 })
 
+const reader = AppDef.update(($) => $.model)
+
+export type AppUpdate = Parameters<typeof reader>[0]
+
 type Cases = typeof AppMessage.cases
 
-type Update = Parameters<ReturnType<typeof AppDef.update>>[0]
-
-type Handler<Tag extends keyof Cases, Result> = ($: Update, message: Cases[Tag]['Type']) => Result
+type Handler<Tag extends keyof Cases, Result> = (
+  $: AppUpdate,
+  message: Cases[Tag]['Type'],
+) => Result
 
 export const dispatchAppUpdates = <Results extends Record<keyof Cases, unknown>>(handlers: {
   readonly [Tag in keyof Results]: Tag extends keyof Cases ? Handler<Tag, Results[Tag]> : never
@@ -46,7 +51,7 @@ export const dispatchAppUpdates = <Results extends Record<keyof Cases, unknown>>
   const routes: { readonly [Tag in keyof Cases]: Handler<Tag, Results[Tag]> } = handlers
 
   return <Tag extends keyof Cases>(
-    $: Update,
+    $: AppUpdate,
     message: Cases[Tag]['Type'] & { readonly _tag: Tag },
   ) => routes[message._tag]($, message)
 }

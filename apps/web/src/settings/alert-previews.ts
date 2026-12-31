@@ -1,3 +1,4 @@
+import { threadAlertPreviewLimit } from '@harness/contracts/workspace-rpc'
 import type { ThreadAlertPreviewKey } from '@harness/contracts/workspace-rpc'
 import { Effect, Request, RequestResolver } from 'effect'
 
@@ -27,7 +28,7 @@ export const previewReader = Effect.map(WorkspaceClient, (client) => {
         Effect.orElseSucceed(() => keys.map(() => null)),
       )
     },
-  }).pipe(RequestResolver.batchN(16))
+  }).pipe(RequestResolver.batchN(threadAlertPreviewLimit))
 
   return (key: ThreadAlertPreviewKey) => Effect.request(Preview({ key }), resolver)
 })

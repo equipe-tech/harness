@@ -10,8 +10,8 @@ import type { CellValues } from './cell-values.ts'
 import type { CoordinationGuard } from './coordination-append.ts'
 import type { RetainedOutput } from './retained-output.ts'
 import type { RoomDeliveryGuard } from './room-deliveries.ts'
-import type { RoomGuard } from './room-posts.ts'
 import type { SavedRow } from './saved-thread-history.ts'
+import type { RoomGuard } from './unread-room-posts.ts'
 
 export type CellReceipt =
   | { readonly _tag: 'Started'; readonly snapshot: CellValues }
@@ -161,20 +161,8 @@ export type LookupResult =
 export type WorkerRequest =
   | { readonly _tag: 'Close'; readonly id: number }
   | { readonly _tag: 'Lookups'; readonly id: number; readonly group: ReadonlyArray<Lookup> }
-  | {
-      readonly _tag: 'Query'
-      readonly id: number
-      readonly text: string
-      readonly params: ReadonlyArray<unknown>
-      readonly safeIntegers: boolean
-    }
-  | {
-      readonly _tag: 'Values'
-      readonly id: number
-      readonly text: string
-      readonly params: ReadonlyArray<unknown>
-      readonly safeIntegers: boolean
-    }
+  | ({ readonly _tag: 'Query'; readonly id: number } & Lookup)
+  | ({ readonly _tag: 'Values'; readonly id: number } & Lookup)
   | {
       readonly _tag: 'TaskProgress'
       readonly stamp: string | null

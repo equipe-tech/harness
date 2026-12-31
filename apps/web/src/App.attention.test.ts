@@ -5,7 +5,7 @@ import type { ThreadDetail, ThreadSummary, Workspace } from '@harness/contracts/
 import { Head, Subscription } from 'effect/ui'
 import { Scene, Story } from 'effect/ui/testing'
 
-import { threadScene } from './app-scene.test-utils.ts'
+import { threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { AnnounceThread } from './settings/announce-thread.ts'
@@ -26,13 +26,8 @@ const summary = (key: string, changes: Partial<ThreadSummary>): ThreadSummary =>
 })
 
 const thread: ThreadDetail = {
-  ...summary(id, { title: 'Fix the composer', status: 'Done' }),
+  ...threadDetail(summary(id, { title: 'Fix the composer', status: 'Done' })),
   sequence: 4,
-  runStartedAt: null,
-  timeline: [],
-  model: 'gpt-6.2-sol',
-  thinking: 'medium',
-  speed: 'standard',
 }
 
 const workspace: Workspace = {

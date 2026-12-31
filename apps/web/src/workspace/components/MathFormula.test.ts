@@ -1,31 +1,16 @@
-import { beforeAll, expect, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 
-import { browserFixture, browserPage, waitFor } from '../../browser.test-utils.ts'
+import { serveBrowserFixture, waitFor } from '../../browser.test-utils.ts'
 
-let fixture: string
-let pageUrl: string
-
-beforeAll(async () => {
-  const [code, css] = await Promise.all([
-    browserFixture(import.meta.resolve('./MathFormula.fixture.ts')),
-    Bun.file(new URL('../../math.css', import.meta.url)).text(),
-  ])
-
-  pageUrl =
-    'data:text/html,' +
-    encodeURIComponent(`<!doctype html>
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-math'">
-    <style nonce="math">${css}</style><body>`)
-
-  fixture = code
+const openPage = serveBrowserFixture(import.meta.resolve('./MathFormula.fixture.ts'), {
+  stylesheets: ['math'],
 })
 
 test('renders native math, preserves selection and restores literal source on rejected updates', async () => {
-  await using page = browserPage(360)
-
-  await page.navigate(pageUrl)
-
-  await page.evaluate(`(() => { ${fixture} })()`)
+  const page = await openPage({
+    width: 360,
+    head: `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">`,
+  })
 
   const read = () =>
     page.evaluate(`(() => {
@@ -36,7 +21,7 @@ test('renders native math, preserves selection and restores literal source on re
     return {
       inline: inline.querySelector('math')?.namespaceURI ?? null,
       display: display.querySelector('math[display=block] mfrac')?.namespaceURI ?? null,
-      unsafe: [document.body, inline, display].some(root => root.querySelector('[style], [href], [src], script')),
+      unsafe: [document.querySelector('main'), inline, display].some(root => root.querySelector('[style], [href], [src], script')),
       selection: selection.toString()
     }
   })()`)

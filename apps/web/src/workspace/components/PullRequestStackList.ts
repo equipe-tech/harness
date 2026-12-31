@@ -78,7 +78,7 @@ export const layerRow = <M>(
           h.span
             .class('stack-text')
             .children(
-              h.span.class('stack-title truncate').children(pullRequestTitle(h, layer.title)),
+              h.span.class('truncate').children(pullRequestTitle(h, layer.title)),
               h.span.class('stack-branch truncate').children(`#${layer.number} · ${layer.branch}`),
             ),
           h.span.class('page-tone').attr('data-tone', status.tone).children(status.text),

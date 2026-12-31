@@ -14,7 +14,6 @@ test('aligns the chosen turn after tall preceding replies are measured with redu
   const page = await openPage({
     width: 1060,
     height: 720,
-    head: '<title>Reduced motion</title>',
     body: '<body data-tall>',
     reducedMotion: 'reduce',
   })
@@ -34,7 +33,7 @@ test('aligns the chosen turn after tall preceding replies are measured with redu
 })
 
 test('keeps the reading position when a mounted reply above it wraps onto more lines', async () => {
-  const page = await openPage({ width: 1060, height: 720, head: '<title>Reflow</title>' })
+  const page = await openPage({ width: 1060, height: 720 })
 
   await page.evaluate(`(() => {
     window.timeline = document.querySelector('.timeline')
@@ -67,7 +66,7 @@ test('keeps the reading position when a mounted reply above it wraps onto more l
 })
 
 test('keeps a scroll made in the same frame that a reply above the reader grows', async () => {
-  const page = await openPage({ width: 1060, height: 720, head: '<title>Scroll and grow</title>' })
+  const page = await openPage({ width: 1060, height: 720 })
 
   await page.evaluate(`(() => {
     window.timeline = document.querySelector('.timeline')
@@ -103,7 +102,7 @@ test.each([
     const page = await openPage({
       width: 1060,
       height: 720,
-      head: `<title>Shared viewport</title><style>.timeline { overflow-anchor: ${anchoring} }</style>`,
+      head: `<style>.timeline { overflow-anchor: ${anchoring} }</style>`,
       body: '<body data-paged>',
     })
 
@@ -147,7 +146,6 @@ test('keeps an expanded recent thought through both work range changes', async (
   const page = await openPage({
     width: 360,
     height: 640,
-    head: '<title>Range</title>',
     body: '<body data-count="54" data-thoughts>',
   })
 
@@ -192,7 +190,6 @@ test('keeps the focused thought when an append starts windowing the 49th step', 
   const page = await openPage({
     width: 360,
     height: 640,
-    head: '<title>Append</title>',
     body: '<body data-count="48" data-middle>',
   })
 
@@ -216,12 +213,7 @@ test('keeps the focused thought when an append starts windowing the 49th step', 
 })
 
 test('removes virtual gaps and set positions when the full list shrinks to 48 steps', async () => {
-  const page = await openPage({
-    width: 360,
-    height: 640,
-    head: '<title>Shrink</title>',
-    body: '<body data-count="49">',
-  })
+  const page = await openPage({ width: 360, height: 640, body: '<body data-count="49">' })
 
   await page.evaluate(`(() => {
     window.list = document.querySelector('.work-steps-full')
@@ -246,12 +238,7 @@ test('removes virtual gaps and set positions when the full list shrinks to 48 st
 })
 
 test('finds the first Tab stop past batches of short thoughts without scrolling', async () => {
-  const page = await openPage({
-    width: 360,
-    height: 640,
-    head: '<title>First thought</title>',
-    body: '<body data-middle>',
-  })
+  const page = await openPage({ width: 360, height: 640, body: '<body data-middle>' })
 
   await page.evaluate(`(() => {
     window.list = document.querySelector('.work-steps-full')
@@ -272,12 +259,7 @@ test('finds the first Tab stop past batches of short thoughts without scrolling'
 })
 
 test('tabs in both directions through sparse thought controls without mounting every work step', async () => {
-  const page = await openPage({
-    width: 360,
-    height: 640,
-    head: '<title>Thoughts</title>',
-    body: '<body data-thoughts>',
-  })
+  const page = await openPage({ width: 360, height: 640, body: '<body data-thoughts>' })
 
   await page.evaluate(`(() => {
     window.list = document.querySelector('.work-steps-full')
@@ -309,12 +291,7 @@ test('tabs in both directions through sparse thought controls without mounting e
 })
 
 test('keeps an explicit work expansion when a new prompt moves the block into history', async () => {
-  const page = await openPage({
-    width: 360,
-    height: 640,
-    head: '<title>New prompt</title>',
-    body: '<body data-completed>',
-  })
+  const page = await openPage({ width: 360, height: 640, body: '<body data-completed>' })
 
   await page.evaluate('document.querySelector(".turn-latest .work-summary").click()')
 
@@ -334,12 +311,7 @@ test('keeps an explicit work expansion when a new prompt moves the block into hi
 })
 
 test('keeps an expanded historical work block open when scrolled away and back without focus', async () => {
-  const page = await openPage({
-    width: 360,
-    height: 640,
-    head: '<title>Expansion</title>',
-    body: '<body data-worker>',
-  })
+  const page = await openPage({ width: 360, height: 640, body: '<body data-worker>' })
 
   await page.evaluate(`(() => {
     window.worker = document.querySelector('.timeline')
@@ -380,7 +352,7 @@ test('keeps an expanded historical work block open when scrolled away and back w
 })
 
 test('reaches an unmounted turn from the rail, then returns to live work without mounting the full history', async () => {
-  const page = await openPage({ width: 1060, height: 720, head: '<title>History</title>' })
+  const page = await openPage({ width: 1060, height: 720 })
 
   await page.evaluate(`(() => {
     window.timeline = document.querySelector('.timeline')
@@ -424,7 +396,7 @@ test('reaches an unmounted turn from the rail, then returns to live work without
 })
 
 test('scrolls full work on a narrow sheet, follows an append at the bottom and leaves a reader in place', async () => {
-  const page = await openPage({ width: 360, height: 640, head: '<title>Steps</title>' })
+  const page = await openPage({ width: 360, height: 640 })
 
   await page.evaluate(`(() => {
     window.list = document.querySelector('.work-steps-full')
@@ -455,7 +427,7 @@ test('scrolls full work on a narrow sheet, follows an append at the bottom and l
 })
 
 test('follows an append while a step above shrinks, and keeps a reader who scrolls in the same frame', async () => {
-  const page = await openPage({ width: 360, height: 640, head: '<title>Shrinking step</title>' })
+  const page = await openPage({ width: 360, height: 640 })
 
   await page.evaluate(`(() => {
     window.list = document.querySelector('.work-steps-full')
@@ -488,12 +460,7 @@ test('follows an append while a step above shrinks, and keeps a reader who scrol
 })
 
 test('keeps the middle of a work-only worker history reachable by scrolling without the turn rail', async () => {
-  const page = await openPage({
-    width: 360,
-    height: 640,
-    head: '<title>Worker</title>',
-    body: '<body data-worker>',
-  })
+  const page = await openPage({ width: 360, height: 640, body: '<body data-worker>' })
 
   await page.evaluate(`(() => {
     window.worker = document.querySelector('[aria-label="Worker conversation"]')

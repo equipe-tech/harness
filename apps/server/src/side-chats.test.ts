@@ -1,4 +1,4 @@
-import { expect, setDefaultTimeout, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { ProviderError } from '@harness/agent-loop/model-provider'
@@ -15,9 +15,8 @@ import {
 import { pollUntil, reply, run, startedInput, tagged } from './scenario.test-utils.ts'
 import { ask, reasonOf, sideProject, sideServer, working } from './side-chats.fixture.ts'
 
-setDefaultTimeout(30_000)
-
 const side = ThreadId.make('side')
+const settings = { model: 'stub', thinking: 'low', speed: 'standard' }
 
 const plan = `Plan the parser. ${'word '.repeat(1900)}`
 const write = 'await tools.exec_command({ cmd: "echo done > marker" })'
@@ -232,7 +231,6 @@ test('a first message that is rejected or lost leaves no side chat, and a retry 
     Effect.gen(function* () {
       const project = yield* sideProject
       const { threads, store } = project
-      const settings = { model: 'stub', thinking: 'low', speed: 'standard' }
       const replies = { Plan: reply('Planned.'), 'Why?': reply('Because.') }
 
       const create = (id: string, from: ThreadId, through: number) =>
@@ -318,7 +316,6 @@ test('a restart cancels an ownerless worker but keeps and continues a running si
     Effect.gen(function* () {
       const project = yield* sideProject
       const { threads, store, project: cwd } = project
-      const settings = { model: 'stub', thinking: 'low', speed: 'standard' }
       const parent = yield* threads.create({ cwd, systemPrompt: '', ...settings })
       const worker = ThreadId.make('worker')
 

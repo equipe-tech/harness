@@ -34,7 +34,7 @@ A thread group can have a room: an append-only log of short posts that its membe
 
 ### The tools
 
-6. `post_room({text, mention})` is a direct tool of a member run with the scope `Full` or `Notices` of [`run-authority.ts`](../../../packages/agent-loop/src/run-authority.ts). A run makes at most 32 posts. The result holds the sequence and, for each mentioned member, whether it is listening. It says that saved does not mean read.
+6. `post_room({text, mention})` is a direct tool of a member run with the scope `Full` or `Notices` of [`run-authority.ts`](../../../packages/agent-loop/src/run-authority.ts). A run makes at most 32 posts. The count covers all room logs that still exist. The result holds the sequence and, for each mentioned member, whether it is listening. It says that saved does not mean read.
 7. `tools.room` in code mode reads the log in pages of at most 50 posts and lists the members with their status and whether they listen.
 8. `tools.watch` takes the kind `room` with `until: "mention"` or `until: "post"` and a timeout. A thread holds one room watch at a time, and it counts toward the eight watches of the thread.
 

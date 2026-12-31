@@ -10,12 +10,8 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
     readonly name: string
   }>`SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events', 'thread_starts', 'thread_quota_resumes', 'provider_quota', 'background_waits', 'request_waits', 'thread_workspace_state')
     UNION ALL SELECT name FROM sqlite_schema WHERE type = 'index' AND name IN ('thread_events_lifecycle', 'thread_events_input_receipt', ${workspaceWaitIndex})
-    UNION ALL SELECT 'threads.read_only' FROM pragma_table_info('threads') WHERE name = 'read_only'
-    UNION ALL SELECT 'threads.inherited_through' FROM pragma_table_info('threads') WHERE name = 'inherited_through'
-    UNION ALL SELECT 'thread_events.recorded_at' FROM pragma_table_info('thread_events') WHERE name = 'recorded_at'
-    UNION ALL SELECT 'threads.thread_group' FROM pragma_table_info('threads') WHERE name = 'thread_group'
-    UNION ALL SELECT 'threads.lifecycle' FROM pragma_table_info('threads') WHERE name = 'lifecycle'
-    UNION ALL SELECT 'threads.position' FROM pragma_table_info('threads') WHERE name = 'position'`.pipe(
+    UNION ALL SELECT 'threads.' || name FROM pragma_table_info('threads')
+    UNION ALL SELECT 'thread_events.recorded_at' FROM pragma_table_info('thread_events') WHERE name = 'recorded_at'`.pipe(
     Effect.map((rows) => {
       const names = new Set(rows.map(({ name }) => name))
 
@@ -61,9 +57,7 @@ export const savedColumns = (
       ...projectFields(sql`json_extract(s.request, '$.project')`),
       threadGroup: saved(tables.threads && tables.groups, threadStartGroupSql),
     },
-    resume: tables.resumes
-      ? sql`(SELECT job FROM thread_quota_resumes WHERE thread_id = t.id)`
-      : unset,
+    resume: saved(tables.resumes, '(SELECT job FROM thread_quota_resumes WHERE thread_id = t.id)'),
     waits: saved(
       tables.waits,
       heldWaitsSql('t.id', tables.derivedTitles ? derivedNamesSql : savedNamesSql),

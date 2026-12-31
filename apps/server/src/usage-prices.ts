@@ -1,4 +1,4 @@
-import type { UsageCost } from '@harness/contracts/usage-report'
+import type { UsageCost, UsageTokens } from '@harness/contracts/usage-report'
 import { Effect, Schema } from 'effect'
 import { HttpClient, HttpClientResponse } from 'effect/http'
 
@@ -136,14 +136,10 @@ export const promptThresholds = (prices: PriceTable) => [
   ),
 ]
 
-type PricedUsage = {
+type PricedUsage = UsageTokens & {
   readonly model: string
   readonly speed: string
   readonly above: number
-  readonly input: number
-  readonly output: number
-  readonly cacheRead: number
-  readonly cacheWrite: number
   readonly cacheWriteHour: number
 }
 

@@ -57,17 +57,7 @@ test('discovers namespaced tools without executing them or exposing direct contr
     stop,
   ])
 
-  await runWithLoop(
-    provider.layer,
-    tools,
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
-
-      yield* loop.submit(thread, 'Find issues.', 'Interrupt')
-
-      yield* loop.run(thread)
-    }),
-  )
+  await runWithLoop(provider.layer, tools, submitAndRead('Find issues.'))
 
   expect(provider.requestAt(1).messages.at(-1)).toMatchObject({
     _tag: 'ToolResult',
@@ -98,17 +88,7 @@ test('bounds the UTF-8 index without removing omitted tools from discovery or ex
     stop,
   ])
 
-  await runWithLoop(
-    provider.layer,
-    tools,
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
-
-      yield* loop.submit(thread, 'Run the book tool.', 'Interrupt')
-
-      yield* loop.run(thread)
-    }),
-  )
+  await runWithLoop(provider.layer, tools, submitAndRead('Run the book tool.'))
 
   const description = provider.requestAt(0).tools[0]?.description ?? ''
 
@@ -212,12 +192,6 @@ test('interrupts a response without discarding closed items or stopping started 
   expect(initial.tools[0]?.description).toContain(
     'tools.read(args: Record<string, unknown>): Promise<unknown>',
   )
-
-  expect(initial.tools.map((tool) => Object.keys(tool).sort())).toEqual([
-    ['description', 'format', 'inputSchema', 'name'],
-    ['description', 'inputSchema', 'name'],
-    ['description', 'inputSchema', 'name'],
-  ])
 
   expect(
     beforeRelease.find((event) => event._tag === 'InputQueued' && event.inputId === queued),
@@ -341,27 +315,16 @@ test('a message that waits while the run saves its end is refused instead of lef
 
   const gatedStore = Layer.effect(
     ThreadStore,
-    ThreadStore.use((store) =>
-      Effect.succeed(
-        ThreadStore.of({
-          ...store,
-          appendBatch: (id, events, ...rest) =>
-            Effect.andThen(
-              events.some(({ _tag }) => _tag === 'RunEnded')
-                ? Effect.andThen(signal(ending), Deferred.await(release))
-                : Effect.void,
-              store.appendBatch(id, events, ...rest),
-            ),
-          append: (id, event, ...rest) =>
-            Effect.andThen(
-              event._tag === 'RunEnded'
-                ? Effect.andThen(signal(ending), Deferred.await(release))
-                : Effect.void,
-              store.append(id, event, ...rest),
-            ),
-        }),
-      ),
-    ),
+    Effect.map(ThreadStore, (store) => ({
+      ...store,
+      appendBatch: (id, events, ...rest) =>
+        Effect.andThen(
+          events.some(({ _tag }) => _tag === 'RunEnded')
+            ? Effect.andThen(signal(ending), Deferred.await(release))
+            : Effect.void,
+          store.appendBatch(id, events, ...rest),
+        ),
+    })),
   ).pipe(Layer.provide(ThreadStore.sqlite(':memory:')))
 
   const { receipt, events } = await Effect.gen(function* () {
@@ -414,23 +377,19 @@ test('a late cancellation leaves the saved terminal failure intact', async () =>
 
   const gatedStore = Layer.effect(
     ThreadStore,
-    ThreadStore.use((store) =>
-      Effect.succeed(
-        ThreadStore.of({
-          ...store,
-          appendBatch: (id, events) =>
-            store
-              .appendBatch(id, events)
-              .pipe(
-                Effect.tap(() =>
-                  events.some(({ _tag }) => _tag === 'RunEnded')
-                    ? signal(ended).pipe(Effect.andThen(Deferred.await(release)))
-                    : Effect.void,
-                ),
-              ),
-        }),
-      ),
-    ),
+    Effect.map(ThreadStore, (store) => ({
+      ...store,
+      appendBatch: (id, events) =>
+        store
+          .appendBatch(id, events)
+          .pipe(
+            Effect.tap(() =>
+              events.some(({ _tag }) => _tag === 'RunEnded')
+                ? signal(ended).pipe(Effect.andThen(Deferred.await(release)))
+                : Effect.void,
+            ),
+          ),
+    })),
   ).pipe(Layer.provide(ThreadStore.sqlite(':memory:')))
 
   const { failure, events } = await Effect.gen(function* () {

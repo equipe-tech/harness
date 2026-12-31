@@ -38,6 +38,12 @@ const release: ThreadSummary = {
 const audit = { ...release, id: ThreadId.make('audit'), title: 'Audit the release' }
 const workspace = { threads: [own, release, audit], preview: false }
 const thread = threadDetail(own)
+const trigger = Trigger.Open({ character: '@', start: 5, query: 'rele', active: null })
+
+const message = {
+  text: 'Compare @Release plan',
+  mentions: [{ start: 8, end: 21, target: { _tag: 'Thread' as const, thread: plan } }],
+}
 
 const scene = () =>
   threadScene(workspace)(thread)
@@ -217,8 +223,6 @@ test('decides an Enter from the latest edit when no drawer was drawn yet', () =>
 })
 
 test('sends the latest text on Enter when an edit closed the drawer that was drawn', () => {
-  const trigger = Trigger.Open({ character: '@', start: 5, query: 'rele', active: null })
-
   story()
     .send(typing('Read @rele'))
     .keepPending('files')
@@ -228,8 +232,6 @@ test('sends the latest text on Enter when an edit closed the drawer that was dra
 })
 
 test('keeps the draft when the row that was drawn is gone and no other is left', () => {
-  const trigger = Trigger.Open({ character: '@', start: 5, query: 'rele', active: null })
-
   const kept = story()
     .loaded('workspace', { ...workspace, threads: [own] })
     .send(typing('Read @rele'))
@@ -276,8 +278,6 @@ test('runs no command that replaced a mention before its drawer was drawn', () =
 })
 
 test('leaves the row alone when another one took its place under the same query', () => {
-  const trigger = Trigger.Open({ character: '@', start: 5, query: 'rele', active: null })
-
   const kept = story()
     .send(typing('Read @rele'))
     .keepPending('files')
@@ -396,11 +396,6 @@ test('offers no thread that is being archived', () => {
 })
 
 test('keeps the draft and its chips when an older server refuses a thread mention', () => {
-  const message = {
-    text: 'Compare @Release plan',
-    mentions: [{ start: 8, end: 21, target: { _tag: 'Thread' as const, thread: plan } }],
-  }
-
   const refused = story()
     .send(AppMessage.EditedDraft({ id, message, caret: null }))
     .send(AppMessage.SubmittedDraft({ id, newInputId: InputId.make('sent') }))
@@ -424,18 +419,11 @@ test('sends no draft with a mention while a question waits for an answer', () =>
     },
   }
 
-  const message = {
-    text: 'Compare @Release plan',
-    mentions: [{ start: 8, end: 21, target: { _tag: 'Thread' as const, thread: plan } }],
-  }
-
-  const story = Story.start(AppNoDeps, { selected: id })
-    .loaded('workspace', workspace)
-    .loaded('thread', thread)
+  const kept = story()
     .send(AppMessage.EditedDraft({ id, message, caret: null }))
     .loaded('thread', asking)
     .send(AppMessage.SubmittedDraft({ id, newInputId: InputId.make('sent') }))
     .expectNone()
 
-  expect(story.model.drafts[id]?.message).toEqual(message)
+  expect(kept.model.drafts[id]?.message).toEqual(message)
 })

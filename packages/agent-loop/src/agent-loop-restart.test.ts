@@ -3,7 +3,6 @@ import { beforeAll, describe, expect, test } from 'bun:test'
 import { mkdtempDisposable, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 
 import { ToolCallId } from '@harness/contracts/ids'
 import { ThreadEventData } from '@harness/contracts/thread-event'
@@ -11,6 +10,7 @@ import { Deferred, Effect, Fiber, Schema, Stream } from 'effect'
 
 import {
   assistantText,
+  crashChild,
   hold,
   loopScenario,
   responseEnded,
@@ -18,6 +18,7 @@ import {
   scriptedProvider,
   signal,
   stop,
+  submitAndRead,
   testTool,
   thread,
   toolCall,
@@ -42,6 +43,12 @@ const withDatabase = async <A>(
     ).pipe(Effect.timeout('30 seconds')),
   )
 }
+
+const markerTool = (marker: string) =>
+  testTool('write-marker', {
+    lockMode: 'exclusive',
+    run: () => writeMarker(marker).pipe(Effect.as('wrote marker')),
+  })
 
 test('commits cancellation before tool results and keeps the run closed', async () => {
   const observed = await withDatabase(function* (database) {
@@ -257,16 +264,7 @@ test('delivers input queued before restart exactly once', async () => {
     const events = yield* loopScenario(
       after.layer,
       [],
-      Effect.gen(function* () {
-        const loop = yield* AgentLoop
-        const store = yield* ThreadStore
-
-        yield* loop.run(thread)
-
-        yield* loop.run(thread)
-
-        return yield* store.read(thread)
-      }),
+      Effect.andThen(runAndRead, runAndRead),
       database,
     )
 
@@ -303,19 +301,8 @@ test('recovers a committed Stop response without another model request', async (
 
   const after = scriptedProvider([stop])
 
-  const { events, result } = await withDatabase(function* (database) {
-    yield* loopScenario(
-      before.layer,
-      [],
-      Effect.gen(function* () {
-        const loop = yield* AgentLoop
-
-        yield* loop.submit(thread, 'answer', 'Interrupt')
-
-        yield* Effect.result(loop.run(thread))
-      }),
-      database,
-    )
+  const events = await withDatabase(function* (database) {
+    yield* loopScenario(before.layer, [], submitAndRead('answer'), database)
 
     using sqlite = new Database(database)
 
@@ -325,23 +312,10 @@ test('recovers a committed Stop response without another model request', async (
       )
     `)
 
-    return yield* loopScenario(
-      after.layer,
-      [],
-      Effect.gen(function* () {
-        const loop = yield* AgentLoop
-        const store = yield* ThreadStore
-
-        const result = yield* Effect.result(loop.run(thread))
-
-        return { result, events: yield* store.read(thread) }
-      }),
-      database,
-    )
+    return yield* loopScenario(after.layer, [], runAndRead, database)
   })
 
   expect(after.requests).toHaveLength(0)
-  expect(result).toMatchObject({ _tag: 'Success' })
 
   expect(events.slice(-2)).toMatchObject([
     { _tag: 'ResponseEnded', responseId: before.requestAt(0).responseId },
@@ -422,12 +396,7 @@ test('rejects a repeated tool call ID after reopening SQLite', async () => {
       code: 'text(await tools["write-marker"]({}))',
     })
 
-    const tools = [
-      testTool('write-marker', {
-        lockMode: 'exclusive',
-        run: () => writeMarker(marker).pipe(Effect.as('wrote marker')),
-      }),
-    ]
+    const tools = [markerTool(marker)]
 
     const before = scriptedProvider([
       () =>
@@ -509,55 +478,17 @@ test('rejects a repeated tool call ID after reopening SQLite', async () => {
   expect(observed.marker).toBe('x')
 })
 
-const crashChild = (database: string, marker: string) => {
-  const fixture = fileURLToPath(new URL('./agent-loop-crash.fixture.ts', import.meta.url))
-
-  return Effect.acquireUseRelease(
-    Effect.sync(() =>
-      Bun.spawn([process.execPath, fixture, database, marker], {
-        stdin: 'ignore',
-        stdout: 'ignore',
-        stderr: 'inherit',
-      }),
-    ),
-    (child) =>
-      Effect.gen(function* () {
-        yield* Effect.promise(() => child.exited)
-
-        return {
-          marker: yield* Effect.promise(() => readFile(marker, 'utf8')),
-          signal: child.signalCode,
-        }
-      }),
-    (child) =>
-      Effect.promise(async () => {
-        if (child.exitCode === null && child.signalCode === null) {
-          child.kill('SIGKILL')
-        }
-
-        await child.exited
-      }),
-  )
-}
-
 const recoverAfterCrash = () =>
   withDatabase(function* (database, marker) {
     const crashed = yield* crashChild(database, marker)
 
-    const beforeRestart = yield* Effect.gen(function* () {
-      const store = yield* ThreadStore
-
-      return yield* store.read(thread)
-    }).pipe(Effect.provide(ThreadStore.sqlite(database)))
+    const beforeRestart = yield* ThreadStore.use((store) => store.read(thread)).pipe(
+      Effect.provide(ThreadStore.sqlite(database)),
+    )
 
     const provider = scriptedProvider([stop])
 
-    const tools = [
-      testTool('write-marker', {
-        lockMode: 'exclusive',
-        run: () => writeMarker(marker).pipe(Effect.as('wrote marker')),
-      }),
-    ]
+    const tools = [markerTool(marker)]
 
     const recovered = yield* loopScenario(provider.layer, tools, runAndRead, database)
 

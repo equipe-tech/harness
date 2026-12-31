@@ -87,7 +87,7 @@ export const UpdatePill = Html.component({
     const pill = updatePill(update)
 
     if (pill === null) {
-      return h.div.class('sidebar-update')
+      return h.div
     }
 
     const { description, action, percent } = pill
@@ -113,7 +113,7 @@ export const UpdatePill = Html.component({
         Settled: () => undefined,
       },
       view: (popover) =>
-        h.div.class('sidebar-update').children(
+        h.div.children(
           popover
             .trigger({
               element: h.button

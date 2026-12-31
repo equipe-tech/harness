@@ -1,3 +1,4 @@
+import type { RunTarget } from '@harness/agent-loop/run-cancellation'
 import { projectCallReply, taskInputs, workerInput } from '@harness/agent-loop/task-delegation'
 import { serverDatabase } from '@harness/agent-loop/thread-database'
 import { submittedInput } from '@harness/agent-loop/thread-projections'
@@ -254,23 +255,15 @@ export const makeDelegatedTasks = <E>(
       closed.set(JSON.stringify([id, runId]), { id, runId })
     }
 
-    const stopWorkers = (
-      coordinator: ThreadId,
-      events: ReadonlyArray<ThreadEvent>,
-      runId: RunId,
-    ) => {
-      return Effect.forEach(
+    const stopWorkers = (coordinator: ThreadId, events: ReadonlyArray<ThreadEvent>, runId: RunId) =>
+      Effect.forEach(
         stoppedTasks(events, runId),
         ([worker, task]) =>
           setups.settingUp(worker)
             ? Effect.sync(() => taskFinished(coordinator, runId))
             : stops.stopClosedTask(worker, { coordinator, reason: 'Closed', task }, events),
-        {
-          concurrency: 'unbounded',
-          discard: true,
-        },
+        { concurrency: 'unbounded', discard: true },
       )
-    }
 
     const stopCancelledTasks = (id: ThreadId, runId?: RunId) =>
       Effect.gen(function* () {
@@ -488,7 +481,7 @@ export const makeDelegatedTasks = <E>(
       })
 
     return {
-      cancel: (id: ThreadId, runId: RunId) => cancel(id, execution.cancel(id, runId)),
+      cancel: (id: ThreadId, target: RunTarget) => cancel(id, execution.cancel(id, target)),
       cancelInput: (id: ThreadId, inputId: InputId) =>
         cancel(id, execution.cancelInput(id, inputId)),
       taskFinished,

@@ -2,21 +2,13 @@ import { expect, spyOn, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer, Schema } from 'effect'
-import { FetchHttpClient } from 'effect/http'
+import { Effect, Schema } from 'effect'
 import { Html, MarkdownParser } from 'effect/ui/html'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
-import { Locator, TestHost } from 'effect/ui/testing'
+import { Locator } from 'effect/ui/testing'
 
-import { TimelinePositions } from '../services/TimelinePositions.ts'
-import { WorkspaceClient } from '../services/WorkspaceClient.ts'
+import { conversationPlatform } from './Conversation.play.test-utils.ts'
 import { conversation } from './Conversation.ts'
-
-const platform = Layer.mergeAll(
-  TimelinePositions.layer,
-  TestHost.layer(),
-  WorkspaceClient.layer.pipe(Layer.provideMerge(FetchHttpClient.layer)),
-)
 
 const replying: ThreadDetail = {
   id: ThreadId.make('sender'),
@@ -88,7 +80,7 @@ test('updates a thread chip in a streaming reply without parsing its text again'
   }).pipe(
     Effect.ensuring(Effect.sync(() => parse.mockRestore())),
     Effect.scoped,
-    Effect.provide(platform),
+    Effect.provide(conversationPlatform),
     Effect.runPromise,
   )
 })

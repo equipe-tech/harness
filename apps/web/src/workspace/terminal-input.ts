@@ -1,10 +1,8 @@
 import { terminalInputLimit } from '@harness/contracts/user-terminal'
 
-const splitsPair = (data: string, at: number) => {
-  const unit = data.charCodeAt(at - 1)
+import { isHighSurrogate } from './chip-text.ts'
 
-  return at < data.length && unit >= 0xd8_00 && unit <= 0xdb_ff
-}
+const splitsPair = (data: string, at: number) => at < data.length && isHighSurrogate(data, at - 1)
 
 export const inputChunks = (data: string, limit = terminalInputLimit) => {
   const chunks: Array<string> = []

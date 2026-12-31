@@ -5,6 +5,7 @@ import { RoomId, RoomPostId } from '@harness/contracts/room'
 import type { RoomPost } from '@harness/contracts/room'
 
 import { joinedOlderPosts, roomRows, withAcceptedPosts } from './room-log-rows.ts'
+import { roomPostIndex } from './room-post-index.ts'
 import type { WatchedRoom } from './services/RoomWatch.ts'
 
 const receipt = (sequence: number): RoomPost => ({
@@ -31,6 +32,19 @@ test('only receipts ahead of the stream join the log, in order, even after a pag
 
   expect(withAcceptedPosts(page, waiting).map(({ sequence }) => sequence)).toEqual([9, 10, 11, 12])
   expect(withAcceptedPosts(page, waiting)).toBe(withAcceptedPosts(page, waiting))
+})
+
+test('a late echo fills a sequence gap without changing a previous log index', () => {
+  const first = receipt(10)
+  const accepted = receipt(12)
+  const before = roomPostIndex([first, accepted])
+  const after = roomPostIndex([first, receipt(11), accepted, receipt(13)])
+
+  expect(after.keys).toEqual(['10', '11', '12', '13'])
+  expect(after.get('12')).toBe(2)
+  expect(before.keys).toEqual(['10', '12'])
+  expect(before.get('12')).toBe(1)
+  expect(before.get('11')).toBeUndefined()
 })
 
 test('a replacement room never joins history at the same cursor', () => {

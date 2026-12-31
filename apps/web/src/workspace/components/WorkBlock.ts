@@ -74,24 +74,22 @@ const noteRow = <M>(
   name: WorkMarkName,
   text: string,
   target = '',
+  proseTarget = false,
 ) =>
   h.li
     .key(String(sequence))
     .class('step')
-    .children(h.span.class('step-glyph').children(workMark(h, name)), stepLabel(h, text, target))
+    .children(
+      h.span.class('step-glyph').children(workMark(h, name)),
+      stepLabel(h, text, target, proseTarget),
+    )
 
 const stepRow = <M>(h: Html.H<M>, step: WorkStep, props: typeof WorkBlockProps.Type) => {
   switch (step._tag) {
     case 'Tool':
       return toolRow(h, step, props)
     case 'WorkerQuestion':
-      return h.li
-        .key(String(step.sequence))
-        .class('step')
-        .children(
-          h.span.class('step-glyph').children(workMark(h, 'Question')),
-          stepLabel(h, 'A worker asked', step.text, true),
-        )
+      return noteRow(h, step.sequence, 'Question', 'A worker asked', step.text, true)
     case 'Thought':
       return Thought(h, {
         key: `thought-${props.thread}-${step.sequence}`,
@@ -245,8 +243,6 @@ const workPanel = (
     .attrs({
       tabindex: '-1',
       'data-entry': String(props.work.sequence),
-      'data-view': view.toLowerCase(),
-      'data-live': live ? '' : undefined,
     })
     .children(
       summaryButton(h, props, expanded),

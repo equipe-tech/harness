@@ -29,7 +29,7 @@ import { defaultAccountsDirectory, makeClaudeAccounts } from './claude-accounts.
 import { billingError, importHistory, streamEpisode } from './claude-episode.ts'
 import { promptCacheTtl, supportsStructuredImport } from './claude-launch.ts'
 import { claudeModels } from './claude-models.ts'
-import { cachedCli, checkCli, startProcess, writeForResponse } from './claude-process.ts'
+import { checkCli, detectCli, startProcess, writeForResponse } from './claude-process.ts'
 import type { ClaudeCommand, ClaudeProcess } from './claude-process.ts'
 import { makeUsageProbe } from './claude-usage-probe.ts'
 import { invalidResponse, userLine } from './cli-protocol.ts'
@@ -50,6 +50,9 @@ export type ClaudeOptions = Partial<ClaudeCommand> & {
   readonly accountsDirectory?: string
   readonly sessionPool?: ReturnType<typeof makeClaudeSessionPool>
 }
+
+const refuseToolHistory = (message: string) =>
+  Effect.fail(new ProviderError({ reason: 'ProviderUnavailable', message }))
 
 const accountChanged = () =>
   new ProviderError({
@@ -258,11 +261,6 @@ const makeProvider = Effect.fnUntraced(function* (
     const toolResults = request.messages.some(({ _tag }) => _tag === 'ToolResult')
     const importUnsupported = toolResults && !supportsStructuredImport(installed)
 
-    const refuseToolHistory = (message: string) =>
-      retireActive.pipe(
-        Effect.andThen(Effect.fail(new ProviderError({ reason: 'ProviderUnavailable', message }))),
-      )
-
     const start = Effect.gen(function* () {
       if (importUnsupported) {
         return yield* refuseToolHistory(
@@ -381,7 +379,12 @@ const makeProvider = Effect.fnUntraced(function* (
       : scoped
   })
 
-  const cli = yield* cachedCli(spawner, command)
+  const cli = yield* detectCli(spawner, command).pipe(
+    Effect.cachedWithTTL((exit) =>
+      Exit.isSuccess(exit) && exit.value.compatible ? '10 minutes' : 0,
+    ),
+  )
+
   const probeUsage = makeUsageProbe(spawner, command, accounts, cli)
 
   return ModelProvider.of({

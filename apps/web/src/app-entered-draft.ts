@@ -4,6 +4,7 @@ import { hasInputContent } from '@harness/contracts/workspace-rpc'
 import { chatThread } from './app-chat-thread.ts'
 import { enteredDrawerRow, pickedMention, placedMention, ranCommand } from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
+import type { AppUpdate } from './app-definition.ts'
 import { changedDraft, submittedDraft } from './app-saved-drafts.ts'
 import { openThread } from './app-sheet.ts'
 import { namedSideChat } from './app-side-chat-name.ts'
@@ -28,16 +29,14 @@ const savedCommand = AppDef.update('RanCommand', ($, { id }) =>
   $.combine(ranCommand, changedDraft($.model, id)),
 )
 
-type Update = Parameters<typeof savedCommand>[0]
-
-const sideDraft = ($: Update, id: ThreadId) => {
+const sideDraft = ($: AppUpdate, id: ThreadId) => {
   const draft = $.model.drafts[id]
   const thread = openThread(chatThread($, id), id)
 
   return draft && thread && asksBeside(thread, draft.message) ? draft : undefined
 }
 
-const askedBeside = ($: Update, id: ThreadId, draft: ThreadDraft) => {
+const askedBeside = ($: AppUpdate, id: ThreadId, draft: ThreadDraft) => {
   if (!askableDraft($, id)) {
     return $.model
   }
@@ -55,7 +54,7 @@ const askedBeside = ($: Update, id: ThreadId, draft: ThreadDraft) => {
   )
 }
 
-const opensBeside = ({ model }: Update, id: ThreadId) => {
+const opensBeside = ({ model }: AppUpdate, id: ThreadId) => {
   const { workerPanel, sideChats, drafts } = model
   const { message, images } = drafts[id] ?? blankDraft
 

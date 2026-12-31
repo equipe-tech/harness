@@ -2,6 +2,8 @@ import { beforeAll, describe, expect, test } from 'bun:test'
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
+import { qaSystemPath } from './qa-server.ts'
+
 const sandbox = join(import.meta.dirname, 'qa-server.sb')
 const server = resolve(import.meta.dirname, '../../apps/server/src/local-server.ts')
 const bun = realpathSync(process.execPath)
@@ -17,18 +19,19 @@ const probe = async (root: string, allowed: number, denied: number, other: numbe
   const folder = join(root, 'temporary')
   const canary = join(root, 'canary')
   const outside = join(root, 'bin/gh')
+  const custom = join(root, 'custom.sqlite')
   const marker = join(checkout, 'marker')
 
   const env = {
     HOME: folder,
     TMPDIR: folder,
-    PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+    PATH: qaSystemPath,
     LANG: 'en_US.UTF-8',
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_SSH_COMMAND: '/usr/bin/false',
   }
 
-  const run = (...args: Array<string>) => {
+  const runFrom = (source: string, ...args: Array<string>) => {
     const timeout = Math.min(30_000, Math.floor(deadline - performance.now()))
 
     if (timeout <= 0) {
@@ -43,7 +46,7 @@ const probe = async (root: string, allowed: number, denied: number, other: numbe
         '-D',
         `HOME_FOLDER=${home}`,
         '-D',
-        `CHECKOUT=${checkout}`,
+        `CHECKOUT=${source}`,
         '-D',
         `FOLDER=${folder}`,
         '-D',
@@ -71,6 +74,7 @@ const probe = async (root: string, allowed: number, denied: number, other: numbe
     )
   }
 
+  const run = (...args: Array<string>) => runFrom(checkout, ...args)
   const evaluate = (code: string) => run(bun, '--no-env-file', '-e', code)
 
   const files = {
@@ -86,7 +90,7 @@ const probe = async (root: string, allowed: number, denied: number, other: numbe
 
   mkdirSync(folder)
 
-  for (const file of [...Object.values(files), marker, outside, join(home, 'other')]) {
+  for (const file of [...Object.values(files), marker, outside, custom, join(home, 'other')]) {
     mkdirSync(dirname(file), { recursive: true })
 
     writeFileSync(file, 'readable')
@@ -120,6 +124,8 @@ const probe = async (root: string, allowed: number, denied: number, other: numbe
     secrets: evaluate(
       'await Bun.secrets.get({ service: crypto.randomUUID(), name: crypto.randomUUID() })',
     ),
+    customRead: run('/bin/cat', custom),
+    customWrite: run('/bin/sh', '-c', 'echo changed > "$1"', 'probe', custom),
     other: run('/bin/cat', join(home, 'other')),
     write: run('/usr/bin/touch', join(checkout, 'write')),
     executable: run(outside),
@@ -135,7 +141,13 @@ const probe = async (root: string, allowed: number, denied: number, other: numbe
       console.log(child.signalCode)`),
     external: run('/usr/bin/nc', '-vz', '-G', '2', '192.0.2.1', '80'),
     checkout: run('/bin/cat', marker),
-    load: evaluate(`console.log(typeof (await import(${JSON.stringify(server)})).withLocalServer)`),
+    load: runFrom(
+      resolve(import.meta.dirname, '../..'),
+      bun,
+      '--no-env-file',
+      '-e',
+      `console.log(typeof (await import(${JSON.stringify(server)})).withLocalServer)`,
+    ),
     database: evaluate(`import { Database } from 'bun:sqlite'
       const db = new Database('qa.sqlite')
       db.run('CREATE TABLE probe (v TEXT)')
@@ -189,6 +201,11 @@ describe.skipIf(process.platform !== 'darwin')('V193: QA sandbox', () => {
 
     expect(result.security).toBe('SIGKILL')
     expect(result.secrets).toBe('SIGKILL')
+  })
+
+  test('denies reads and writes to a custom database outside the home and fixture', () => {
+    expect(result.customRead).toContain('Operation not permitted')
+    expect(result.customWrite).toContain('Operation not permitted')
   })
 
   test('denies other home files, checkout writes, external gh and 192.0.2.1', () => {

@@ -1,5 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import type { ThreadDetail, Workspace, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { Workspace } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 import { Command } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
@@ -14,6 +14,7 @@ import {
   threadListed,
 } from './app-queries.ts'
 import { isComposing } from './app-sheet.ts'
+import type { AppScope, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { linkedThread } from './app-thread-links.ts'
@@ -35,12 +36,7 @@ import { deletingThread, openedThreadChanges } from './workspace/thread-changes.
 import { hasParent, isArchived, isLifecycleHidden, isSideChat } from './workspace/thread-summary.ts'
 import { closedPanel, openedSideChat, returnedPanel } from './workspace/worker-panel.ts'
 
-type WorkspaceResult = AsyncResult.AsyncResult<Workspace, WorkspaceError>
-
-type Queries = {
-  readonly workspace: WorkspaceResult
-  readonly thread: AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>
-}
+export type Queries = Pick<AppScope['queries'], 'workspace' | 'thread'>
 
 export const navigated = {
   arrival: null,
@@ -324,17 +320,10 @@ export const pickedThread = AppDef.update('PickedThread', ($, { id, from }) => {
   )
 })
 
-const restoredThread = (
-  workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
-  { created, threadChanges }: AppModel,
-  id: ThreadId | null,
-) =>
-  !AsyncResult.isSuccess(workspace) ||
-  (id !== null &&
-    !deletingThread(threadChanges, id) &&
-    (id === created || threadListed(workspace, id)))
+const restoredThread = (workspace: WorkspaceResult, model: AppModel, id: ThreadId | null) =>
+  !AsyncResult.isSuccess(workspace) || (id !== null && selectableThread(workspace, model, id))
     ? id
-    : (defaultThread(workspace.value, threadChanges) ?? null)
+    : (defaultThread(workspace.value, model.threadChanges) ?? null)
 
 const restoredThreadFromHistory = AppDef.update('RestoredThreadFromHistory', ($, { id }) =>
   $.evolve({

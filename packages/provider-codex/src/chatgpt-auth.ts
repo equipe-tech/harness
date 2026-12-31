@@ -52,7 +52,9 @@ interface ChatGptAuthService {
   readonly setDefault: (
     accountId: ChatGptAccountId,
   ) => Effect.Effect<void, SignedOut | StoreUnavailable>
-  readonly signOut: (accountId?: ChatGptAccountId) => Effect.Effect<void, StoreUnavailable>
+  readonly signOut: (
+    accountId?: ChatGptAccountId,
+  ) => Effect.Effect<void, SignedOut | StoreUnavailable>
 }
 
 const access = ({ accountId, accessToken }: ChatGptCredential): ChatGptAccess => ({
@@ -72,9 +74,10 @@ const requireAccount = (credential: ChatGptCredential, accountId: ChatGptAccount
     : Effect.fail(new RefreshFailed({ reason: 'AccountChanged' }))
 
 const requireSaved = (stored: Option.Option<ChatGptCredential>) =>
-  Option.isSome(stored)
-    ? Effect.succeed(stored.value)
-    : Effect.fail(new SignedOut({ reason: 'NoCredential' }))
+  Effect.fromOption(stored, () => new SignedOut({ reason: 'NoCredential' }))
+
+const requireFound = (found: boolean) =>
+  found ? Effect.void : Effect.fail(new SignedOut({ reason: 'NoCredential' }))
 
 const signInTimeout = {
   duration: Duration.minutes(15),
@@ -145,13 +148,8 @@ const makeAuth = Effect.fn(function* (port: number) {
     return signedIn(credential)
   }, Effect.scoped)
 
-  const persistRotation = Effect.fn(function* (rotation: Rotation) {
-    const saved = yield* Effect.result(store.set(rotation.credential))
-
-    if (saved._tag === 'Success') {
-      yield* forgetRotation(rotation.credential.accountId)
-    }
-  })
+  const persistRotation = ({ credential }: Rotation) =>
+    store.set(credential).pipe(Effect.andThen(forgetRotation(credential.accountId)), Effect.ignore)
 
   const recoverRejected = Effect.fn(function* (rejected: ChatGptCredential) {
     const { accountId } = rejected
@@ -258,7 +256,10 @@ const makeAuth = Effect.fn(function* (port: number) {
   })
 
   const removeAccount = (accountId: ChatGptAccountId) =>
-    Effect.andThen(store.delete(accountId), forgetRotation(accountId))
+    store.delete(accountId).pipe(
+      Effect.tap(() => forgetRotation(accountId)),
+      Effect.flatMap(requireFound),
+    )
 
   return ChatGptAuth.of({
     signIn,
@@ -273,13 +274,7 @@ const makeAuth = Effect.fn(function* (port: number) {
         .exclusive(() => resolve(rejected.accountId, rejected))
         .pipe(Effect.forkIn(scope), Effect.flatMap(Fiber.join)),
     setDefault: (accountId) =>
-      lock
-        .exclusive(() => store.setDefault(accountId))
-        .pipe(
-          Effect.flatMap((found) =>
-            found ? Effect.void : Effect.fail(new SignedOut({ reason: 'NoCredential' })),
-          ),
-        ),
+      lock.exclusive(() => store.setDefault(accountId)).pipe(Effect.flatMap(requireFound)),
     signOut: (accountId) =>
       Effect.gen(function* () {
         yield* lock.exclusive(({ increment }) => increment)

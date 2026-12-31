@@ -154,7 +154,7 @@ test('links a pasted chip to the thumbnail whose upload it duplicates', () => {
 
 test('sends each uploaded chip as a mention whose label matches its attachment', () => {
   const named = { ...imageAttachment, name: 'chart.png' }
-  const renamed = { ...imageAttachment, id: AttachmentId.make('b'.repeat(64)), name: 'other.png' }
+  const renamed = { ...imageAttachment, id: AttachmentId.make('b'.repeat(64)), name: 'renamed.png' }
   const other = picked('other')
 
   const message = {
@@ -169,10 +169,7 @@ test('sends each uploaded chip as a mention whose label matches its attachment',
 
   expect(submittedMentions(draft)).toEqual([])
 
-  const ready = uploadedImage(uploadedImage(draft, chart.key, named), other.key, {
-    ...renamed,
-    name: 'renamed.png',
-  })
+  const ready = uploadedImage(uploadedImage(draft, chart.key, named), other.key, renamed)
 
   expect(submittedMentions(ready)).toEqual([
     { start: 0, end: 9, target: { _tag: 'Image', attachmentId: named.id } },

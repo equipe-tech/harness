@@ -98,10 +98,17 @@ export const locationOf = (
 ) =>
   model.location ?? (AsyncResult.isSuccess(defaults) ? folderOf(defaults.value.folder) : undefined)
 
-export const nameProblem = (name: string) =>
-  name.trim() === '' || isName(name.trim())
+export const nameProblem = (name: string) => {
+  const trimmed = name.trim()
+
+  if (trimmed.length > 100) {
+    return 'This name is longer than 100 characters. Choose a shorter name.'
+  }
+
+  return trimmed === '' || isName(trimmed)
     ? undefined
     : 'Use letters, numbers, dots, dashes, or underscores.'
+}
 
 const joinedTarget = (
   model: Pick<NewProjectModel, 'name' | 'location'>,

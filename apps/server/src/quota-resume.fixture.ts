@@ -8,6 +8,7 @@ import {
   threadCatalogLayer,
   makeThreadAuthority,
 } from '@harness/thread-runtime/thread-runtime'
+import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer, Stream } from 'effect'
 
 import {
@@ -25,7 +26,7 @@ export const runId = RunId.make('limited')
 export const inputId = InputId.make('initial')
 export const work = { id: 'work', label: 'Work', provider: 'Codex' } as const
 export const schedule = { _tag: 'Schedule', resetsAt: 2000 } as const
-const blocked = { window: 300, usedPercent: 100, resetsAt: 2000, observedAt: 0 }
+export const blocked = { window: 300, usedPercent: 100, resetsAt: 2000, observedAt: 0 }
 export const available = { window: 300, usedPercent: 3, resetsAt: 90_000, observedAt: 2000 }
 
 export const limited: ProviderUsage = {
@@ -48,6 +49,13 @@ export const fixture = Effect.fnUntraced(function* (
   provider: ReturnType<typeof scriptedProvider> = scriptedProvider([answer]),
   beforePause: ReadonlyArray<ThreadEventData> = [],
   kind: 'Thread' | 'SideChat' = 'Thread',
+  {
+    connecting = Effect.void,
+    intercept,
+  }: {
+    readonly connecting?: Effect.Effect<void>
+    readonly intercept?: (authority: ThreadAuthority) => Partial<ThreadAuthority>
+  } = {},
 ) {
   const { database, id: parent, cwd, fs, directory } = yield* threadProject
   const catalog = yield* Layer.build(threadCatalogLayer(database))
@@ -82,8 +90,14 @@ export const fixture = Effect.fnUntraced(function* (
   const start = Layer.build(
     threadExecutionLayer(
       database,
-      authority,
-      () => connected,
+      {
+        ...authority,
+        get revision() {
+          return authority.revision
+        },
+        ...intercept?.(authority),
+      },
+      () => Layer.unwrap(Effect.as(connecting, connected)),
       Layer.succeedContext(catalog),
       directory,
       undefined,
@@ -119,6 +133,7 @@ export const fixture = Effect.fnUntraced(function* (
 
   return {
     start,
+    authority,
     seed,
     target,
     request,

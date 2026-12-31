@@ -73,30 +73,30 @@ const workerHistory = Array.from({ length: 300 }, (_, index): TimelineEntry => (
       : [readStep(index + 1, `source-${index}.ts`)],
 }))
 
-const fixtureProps = Schema.Struct({
-  count: Schema.Natural,
-  lead: Schema.Natural,
-  completed: Schema.Boolean,
-  reading: Schema.Boolean,
-  paged: Schema.Boolean,
-  inline: Schema.Boolean,
-  returnZen: Schema.Boolean,
-  echo: Schema.Boolean,
-  narrated: Schema.Boolean,
-  code: Schema.Boolean,
-  worker: Schema.Boolean,
-  thoughts: Schema.Boolean,
-  middle: Schema.Boolean,
-  tall: Schema.Boolean,
-  short: Schema.Boolean,
-  zen: Schema.Boolean,
-  summary: Schema.Boolean,
-  intermediate: Schema.Natural,
-  answer: Schema.Natural,
-  trailing: Schema.Natural,
-  answers: Schema.Boolean,
-  progress: Schema.Boolean,
-})
+const fixtureProps = {
+  count: Number(document.body.dataset['count'] ?? 150),
+  lead: Number(document.body.dataset['lead'] ?? 0),
+  completed: document.body.hasAttribute('data-completed'),
+  reading: document.body.hasAttribute('data-reading'),
+  paged: document.body.hasAttribute('data-paged'),
+  inline: document.body.hasAttribute('data-inline'),
+  returnZen: document.body.hasAttribute('data-return-zen'),
+  echo: document.body.hasAttribute('data-echo'),
+  narrated: document.body.hasAttribute('data-narrated'),
+  code: document.body.hasAttribute('data-code'),
+  worker: document.body.hasAttribute('data-worker'),
+  thoughts: document.body.hasAttribute('data-thoughts'),
+  middle: document.body.hasAttribute('data-middle'),
+  tall: document.body.hasAttribute('data-tall'),
+  short: document.body.hasAttribute('data-short'),
+  zen: document.body.hasAttribute('data-zen'),
+  summary: document.body.hasAttribute('data-summary'),
+  intermediate: Number(document.body.dataset['intermediate'] ?? 1),
+  answer: Number(document.body.dataset['answer'] ?? 0),
+  trailing: Number(document.body.dataset['trailing'] ?? 0),
+  answers: document.body.hasAttribute('data-answers'),
+  progress: document.body.hasAttribute('data-progress'),
+}
 
 const thoughtStep = (index: number, long: boolean): WorkStep => ({
   _tag: 'Thought',
@@ -104,7 +104,7 @@ const thoughtStep = (index: number, long: boolean): WorkStep => ({
   text: `Step ${index + 1}` + '\nMore detail'.repeat(long ? 8 : 0),
 })
 
-const stepAt = (index: number, props: typeof fixtureProps.Type) => {
+const stepAt = (index: number, props: typeof fixtureProps) => {
   if (props.middle) {
     return thoughtStep(index, index === 24)
   }
@@ -134,7 +134,7 @@ const continuation = (lead: number): ReadonlyArray<TimelineEntry> => [
 
 const paragraphs = (count: number) => '\n\nMore detail.'.repeat(count)
 
-const narration = (count: number, props: typeof fixtureProps.Type) =>
+const narration = (count: number, props: typeof fixtureProps) =>
   Array.from({ length: props.intermediate + 1 }, (_, index): TimelineEntry => {
     const answer = index === props.intermediate
 
@@ -150,7 +150,7 @@ const narration = (count: number, props: typeof fixtureProps.Type) =>
     }
   })
 
-const trailingCommands = (count: number, props: typeof fixtureProps.Type) =>
+const trailingCommands = (count: number, props: typeof fixtureProps) =>
   Array.from({ length: props.trailing }, (_, index): TimelineEntry => ({
     _tag: 'BackgroundFinished',
     sequence: 603 + count + props.intermediate + index,
@@ -181,11 +181,7 @@ const answeredRun = (completed: boolean): ReadonlyArray<TimelineEntry> => {
 }
 
 const finalReply = (sequence: number): TimelineEntry => ({
-  _tag: 'Message',
-  role: 'Assistant',
-  text: 'All done.' + paragraphs(40),
-  sequence,
-  sentAt: null,
+  ...reply(sequence, 'All done.' + paragraphs(40)),
   final: true,
 })
 
@@ -216,27 +212,20 @@ const progressRun = (updates: number): ReadonlyArray<TimelineEntry> => [
   ]).flat(),
 ]
 
-const runReplies = (count: number, props: typeof fixtureProps.Type) =>
+const runReplies = (count: number, props: typeof fixtureProps) =>
   props.progress ? progressRun(count - props.count) : narration(count, props)
 
-const latestReplies = (
-  start: number,
-  props: typeof fixtureProps.Type,
-): ReadonlyArray<TimelineEntry> =>
+const latestReplies = (start: number, props: typeof fixtureProps): ReadonlyArray<TimelineEntry> =>
   props.paged
     ? Array.from({ length: 200 }, (_, index): TimelineEntry => ({
-        _tag: 'Message',
-        role: 'Assistant',
-        text: `Paragraph ${index}`,
-        sequence: start + index,
-        sentAt: null,
+        ...reply(start + index, `Paragraph ${index}`),
         final: true,
       }))
     : props.reading
       ? [finalReply(start)]
       : []
 
-const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail => {
+const detail = (count: number, props: typeof fixtureProps): ThreadDetail => {
   const replies = props.answers
     ? answeredRun(props.completed)
     : props.narrated
@@ -286,26 +275,14 @@ const codeReply = (thread: ThreadDetail, saved: boolean): ThreadDetail => {
   return {
     ...thread,
     sequence: thread.sequence + 1,
-    timeline: [
-      ...thread.timeline,
-      {
-        _tag: 'Message',
-        role: 'Assistant',
-        text: draft.replace('42', '99'),
-        sequence: thread.sequence + 1,
-        sentAt: null,
-      },
-    ],
+    timeline: [...thread.timeline, reply(thread.sequence + 1, draft.replace('42', '99'))],
     streaming: draft,
   }
 }
 
 const localPrompt = { inputId: InputId.make('local'), text: 'Next task' }
 
-const nextTurn = (
-  previous: ThreadDetail,
-  { reading, echo }: typeof fixtureProps.Type,
-): ThreadDetail => {
+const nextTurn = (previous: ThreadDetail, { reading, echo }: typeof fixtureProps): ThreadDetail => {
   const sequence = previous.sequence + 1
 
   return {
@@ -322,7 +299,7 @@ const nextTurn = (
 const pendingPrompt = (echo: boolean, prompted: boolean) =>
   echo && !prompted ? localPrompt : undefined
 
-const readingMode = (props: typeof fixtureProps.Type, returned: boolean) =>
+const readingMode = (props: typeof fixtureProps, returned: boolean) =>
   props.zen || (returned && props.returnZen) ? 'Zen' : props.summary ? 'Summary' : 'Full'
 
 const fixtureMessage = Schema.Literals(['Appended', 'Prompted', 'Removed', 'Switched', 'Finished'])
@@ -355,7 +332,6 @@ const isRetained = (returned: boolean, prompted: boolean) => returned && !prompt
 
 const Fixture = Html.component({
   name: 'ConversationFixture',
-  props: fixtureProps,
   model: Schema.Struct({
     count: Schema.Natural,
     prompted: Schema.Boolean,
@@ -365,8 +341,8 @@ const Fixture = Html.component({
   }),
   message: fixtureMessage,
 }).make({
-  init: ($) => ({
-    count: $.props.count,
+  init: () => ({
+    count: fixtureProps.count,
     prompted: false,
     finished: false,
     away: false,
@@ -386,7 +362,10 @@ const Fixture = Html.component({
       : $.evolve({ count: (count) => count + (message === 'Appended' ? 1 : -1) })
   },
   view: (h, { count, prompted, finished, away, returned }) => {
-    const previous = detail(count, { ...h.props, completed: finished || h.props.completed })
+    const previous = detail(count, {
+      ...fixtureProps,
+      completed: finished || fixtureProps.completed,
+    })
 
     if (away) {
       return h.main
@@ -397,7 +376,7 @@ const Fixture = Html.component({
         )
     }
 
-    if (h.props.code) {
+    if (fixtureProps.code) {
       return h.main
         .class('sheet')
         .children(
@@ -406,21 +385,21 @@ const Fixture = Html.component({
         )
     }
 
-    const thread = prompted ? nextTurn(previous, h.props) : previous
+    const thread = prompted ? nextTurn(previous, fixtureProps) : previous
 
-    if (h.props.worker) {
-      return workerView(h, thread, h.props.reading, count > h.props.count)
+    if (fixtureProps.worker) {
+      return workerView(h, thread, fixtureProps.reading, count > fixtureProps.count)
     }
 
     return h.main.class('sheet').children(
-      h.props.reading && h.button.id('switch').on('click', 'Switched').children('Switch'),
+      fixtureProps.reading && h.button.id('switch').on('click', 'Switched').children('Switch'),
       h.button.id('append').on('click', 'Appended').children('Append'),
-      h.props.count === 49 && h.button.id('remove').on('click', 'Removed').children('Remove'),
-      h.props.completed && h.button.id('prompt').on('click', 'Prompted').children('Prompt'),
-      h.props.narrated && h.button.id('finish').on('click', 'Finished').children('Finish'),
-      conversation(h, thread, false, [], readingMode(h.props, returned), {
+      fixtureProps.count === 49 && h.button.id('remove').on('click', 'Removed').children('Remove'),
+      fixtureProps.completed && h.button.id('prompt').on('click', 'Prompted').children('Prompt'),
+      fixtureProps.narrated && h.button.id('finish').on('click', 'Finished').children('Finish'),
+      conversation(h, thread, false, [], readingMode(fixtureProps, returned), {
         retained: isRetained(returned, prompted),
-        pending: pendingPrompt(h.props.echo, prompted),
+        pending: pendingPrompt(fixtureProps.echo, prompted),
       }),
       TurnNavigator(h, { props: { turns: turnPreviews(thread.timeline) } }),
       JumpToQuestion(h, { props: { questions: turnQuestions(thread.timeline) } }),
@@ -433,34 +412,7 @@ const Fixture = Html.component({
   },
 })
 
-BrowserHost.mount(
-  Fixture,
-  {
-    count: Number(document.body.dataset['count'] ?? 150),
-    lead: Number(document.body.dataset['lead'] ?? 0),
-    completed: document.body.hasAttribute('data-completed'),
-    reading: document.body.hasAttribute('data-reading'),
-    paged: document.body.hasAttribute('data-paged'),
-    inline: document.body.hasAttribute('data-inline'),
-    returnZen: document.body.hasAttribute('data-return-zen'),
-    echo: document.body.hasAttribute('data-echo'),
-    narrated: document.body.hasAttribute('data-narrated'),
-    code: document.body.hasAttribute('data-code'),
-    worker: document.body.hasAttribute('data-worker'),
-    thoughts: document.body.hasAttribute('data-thoughts'),
-    middle: document.body.hasAttribute('data-middle'),
-    tall: document.body.hasAttribute('data-tall'),
-    short: document.body.hasAttribute('data-short'),
-    zen: document.body.hasAttribute('data-zen'),
-    summary: document.body.hasAttribute('data-summary'),
-    intermediate: Number(document.body.dataset['intermediate'] ?? 1),
-    answer: Number(document.body.dataset['answer'] ?? 0),
-    trailing: Number(document.body.dataset['trailing'] ?? 0),
-    answers: document.body.hasAttribute('data-answers'),
-    progress: document.body.hasAttribute('data-progress'),
-  },
-  document.body,
-).pipe(
+BrowserHost.mount(Fixture, {}, document.body).pipe(
   Layer.provide(TimelinePositions.layer),
   Layer.provide(WorkspaceClient.layer),
   Layer.provide(FetchHttpClient.layer),

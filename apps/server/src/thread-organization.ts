@@ -11,7 +11,7 @@ import { Clock, Context, Effect, FileSystem, Layer } from 'effect'
 import { readCheckout } from './git-checkout.ts'
 import { makeMessageFiles } from './message-file.ts'
 import { catalogThread } from './project-folders.ts'
-import { unavailable } from './workspace-unavailable.ts'
+import { readOnly, unavailable } from './workspace-unavailable.ts'
 
 export class ThreadOrganization extends Context.Service<
   ThreadOrganization,
@@ -37,13 +37,13 @@ export class ThreadOrganization extends Context.Service<
   }
 >()('@harness/server/ThreadOrganization') {
   static readonly readOnly = Layer.succeed(ThreadOrganization, {
-    rename: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-    pin: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-    markUnread: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-    location: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-    reveal: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-    getMessageFile: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-    revealMessageFile: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    rename: readOnly,
+    pin: readOnly,
+    markUnread: readOnly,
+    location: readOnly,
+    reveal: readOnly,
+    getMessageFile: readOnly,
+    revealMessageFile: readOnly,
   })
 }
 
@@ -120,11 +120,8 @@ const makeThreadOrganization = (database: string) =>
         folder(id).pipe(
           Effect.tap((path) =>
             fs.stat(path).pipe(
-              Effect.map((info) => info.type === 'Directory'),
-              Effect.orElseSucceed(() => false),
-              Effect.flatMap((directory) =>
-                directory ? Effect.void : Effect.fail(new WorkspaceError({ reason: 'NotFound' })),
-              ),
+              Effect.filterOrFail(({ type }) => type === 'Directory'),
+              Effect.mapError(() => new WorkspaceError({ reason: 'NotFound' })),
             ),
           ),
           Effect.flatMap((path) => startReveal(path, 'Folder')),

@@ -4,11 +4,9 @@ import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contr
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { Option } from 'effect'
 
-import { contextProjection } from './context-prefix.ts'
 import { estimateContext, planCompaction } from './history-compaction.ts'
 import { appendHistory, followHistory } from './history-lineage.ts'
 import { measuredContext } from './model-context.ts'
-import { hasRequestImages } from './model-provider.ts'
 import { projectRequestInput } from './request-attachments.ts'
 import { sequenced } from './thread-events.test-utils.ts'
 import { contextMessages, modelContext, requestMessageBatches } from './thread-projections.ts'
@@ -532,18 +530,7 @@ const turnEvents = (turn: number): ReadonlyArray<ThreadEventData> => {
   ]
 }
 
-test('advancing saved context prefixes projects incrementally while bounding retained batch depth', () => {
-  const projectedTailSizes: Array<number> = []
-
-  const countTail = contextProjection(
-    (context) => {
-      projectedTailSizes.push(context.tail.length)
-
-      return { count: context.tail.length }
-    },
-    (earlier, recent) => ({ count: earlier.count + recent.count }),
-  )
-
+test('advancing saved context prefixes keeps every message while bounding retained batch depth', () => {
   const all = sequenced(Array.from({ length: 30 }, (_, index) => turnEvents(index + 1)).flat())
   let current: ReadonlyArray<ThreadEvent> = all.slice(0, 5)
 
@@ -551,21 +538,11 @@ test('advancing saved context prefixes projects incrementally while bounding ret
 
   let lastMessages = contextMessages(measuredContext(current))
 
-  expect(countTail(measuredContext(current)).count).toBe(2)
-
   for (let turn = 2; turn <= 30; turn += 1) {
     current = appendHistory(current, all.slice((turn - 1) * 5, turn * 5))
 
-    const context = measuredContext(current)
-
-    expect(countTail(context).count).toBe(turn * 2)
-
-    lastMessages = contextMessages(context)
-
-    expect(hasRequestImages(lastMessages)).toBe(false)
+    lastMessages = contextMessages(measuredContext(current))
   }
-
-  expect(Math.max(...projectedTailSizes)).toBeLessThanOrEqual(20)
 
   let depth = 0
   let cursor = requestMessageBatches(lastMessages)

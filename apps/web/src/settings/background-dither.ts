@@ -6,7 +6,7 @@ export const DitherSettings = Schema.Struct({
   contrast: Schema.Number,
 })
 
-export const DitherRequest = Schema.Struct({
-  image: Schema.instanceOf(Blob),
-  settings: DitherSettings,
-})
+export type DitherRequest = {
+  readonly image: Blob
+  readonly settings: typeof DitherSettings.Type
+}

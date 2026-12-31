@@ -15,6 +15,7 @@ import {
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import {
   appendEvents,
+  archive,
   createThread,
   pollUntil,
   reply,
@@ -26,7 +27,13 @@ import {
   threadProject,
 } from './scenario.test-utils.ts'
 import { savedEvents } from './thread-attempt.ts'
-import { ended, fromPeer, queuedOutcome, sent } from './thread-requests.events.fixture.ts'
+import {
+  ended,
+  fromPeer,
+  queuedOutcome,
+  sent,
+  startedTests,
+} from './thread-requests.events.fixture.ts'
 import { attemptOutcomes, names, projectPair, requestServer } from './thread-requests.fixture.ts'
 
 const user = RunId.make('user-run')
@@ -40,10 +47,11 @@ const closed = (request: string): ThreadEventData => ({
   answer: 'Private answer.',
 })
 
-const archive = (database: string, target: ThreadId) =>
-  Effect.flatMap(ThreadCatalog, (catalog) => catalog.archives.archive(target, 5)).pipe(
-    Effect.provide(threadCatalogLayer(database)),
-  )
+const openRequest = (target: ThreadId, request: string) => [
+  ...startedInput(InputId.make('start'), user),
+  sent(user, target, request),
+  ended(user),
+]
 
 const archiveAndRestore = (database: string, id: ThreadId) =>
   Effect.flatMap(ThreadCatalog, ({ archives }) =>
@@ -125,12 +133,7 @@ test('an outcome whose recipient was archived before delivery arrives without it
     Effect.gen(function* () {
       const { database, directory, source, target } = yield* projectPair
 
-      yield* appendEvents(database, source, [
-        ...startedInput(InputId.make('start'), user),
-        sent(user, target, 'check'),
-        ended(user),
-        closed('check'),
-      ])
+      yield* appendEvents(database, source, [...openRequest(target, 'check'), closed('check')])
 
       yield* archive(database, target)
 
@@ -153,12 +156,7 @@ test('turning collaboration off records the outcome without waking the sender', 
     Effect.gen(function* () {
       const { database, directory, source, target, allow } = yield* projectPair
 
-      yield* appendEvents(database, source, [
-        ...startedInput(InputId.make('start'), user),
-        sent(user, target, 'check'),
-        ended(user),
-        closed('check'),
-      ])
+      yield* appendEvents(database, source, [...openRequest(target, 'check'), closed('check')])
 
       yield* allow(false)
 
@@ -175,21 +173,6 @@ test('turning collaboration off records the outcome without waking the sender', 
     }),
   ))
 
-const command = (runId: RunId, sessionId: number): ThreadEventData => ({
-  _tag: 'CommandSessionOpened',
-  runId,
-  sessionId,
-  background: {
-    id: sessionId,
-    name: 'Build ' + sessionId,
-    command: 'true',
-    completion: 'resume',
-    status: 'running',
-    startedAt: 1,
-    lastLine: '',
-  },
-})
-
 test('background work of different authority continues the thread in separate runs', () =>
   run(
     Effect.gen(function* () {
@@ -197,10 +180,10 @@ test('background work of different authority continues the thread in separate ru
 
       yield* appendEvents(database, id, [
         ...startedInput(InputId.make('start'), user),
-        command(user, 900_001),
+        startedTests(user, 900_001),
         ended(user),
         ...fromPeer(InputId.make('incoming'), requested),
-        command(requested, 900_002),
+        startedTests(requested, 900_002),
         ended(requested),
       ])
 
@@ -265,20 +248,9 @@ test('woken runs stop at 32 requests until the user writes again', () =>
       const earlier = Array.from({ length: 32 }, (_, index) => 'earlier-' + index)
 
       yield* appendEvents(database, source, [
-        ...startedInput(InputId.make('start'), user),
-        sent(user, target, 'first'),
-        ended(user),
+        ...openRequest(target, 'first'),
         closed('first'),
-        {
-          _tag: 'InputQueued',
-          inputId: wake,
-          text: '{}',
-          origin: { thread: target, request: InputId.make('first'), kind: 'Outcome' },
-          mayCoordinate: true,
-          delivery: 'FollowUp',
-          attachments: [],
-          mentions: [],
-        },
+        { ...queuedOutcome(target, 'first', '{}'), mayCoordinate: true },
         { _tag: 'InputAccepted', inputId: wake, runId: woken },
         ...earlier.flatMap((request) => [sent(woken, target, request, false), closed(request)]),
         sent(woken, target, 'last'),
@@ -333,9 +305,7 @@ test('a restart withdraws a queued answer when its recipient was archived', () =
       const { database, directory, source, target } = yield* projectPair
 
       yield* appendEvents(database, source, [
-        ...startedInput(InputId.make('start'), user),
-        sent(user, target, 'check'),
-        ended(user),
+        ...openRequest(target, 'check'),
         closed('check'),
         queuedOutcome(target, 'check', '{"request":"check","answer":"Private answer."}'),
       ])
@@ -477,9 +447,7 @@ test('an account change does not lose an outcome that was already queued', () =>
       const later = RunId.make('later')
 
       yield* appendEvents(database, source, [
-        ...startedInput(InputId.make('start'), user),
-        sent(user, target, 'check'),
-        ended(user),
+        ...openRequest(target, 'check'),
         closed('check'),
         queuedOutcome(target, 'check', '{"request":"check"}'),
         ...startedInput(InputId.make('second'), changed),
@@ -518,12 +486,7 @@ test.each([
       Effect.gen(function* () {
         const { database, source, target, project } = yield* projectPair
 
-        yield* appendEvents(database, source, [
-          ...startedInput(InputId.make('start'), user),
-          sent(user, target, 'check'),
-          ended(user),
-          ...earlier,
-        ])
+        yield* appendEvents(database, source, [...openRequest(target, 'check'), ...earlier])
 
         yield* archiveAndRestore(database, source)
 
@@ -543,11 +506,7 @@ test('a restart does not wake a restored sender for a request that was open when
     Effect.gen(function* () {
       const { database, directory, source, target } = yield* projectPair
 
-      yield* appendEvents(database, source, [
-        ...startedInput(InputId.make('start'), user),
-        sent(user, target, 'check'),
-        ended(user),
-      ])
+      yield* appendEvents(database, source, [...openRequest(target, 'check')])
 
       yield* archiveAndRestore(database, source)
 
@@ -573,9 +532,7 @@ test('an outcome queued before an account change waits for new input', () =>
       const changed = RunId.make('changed')
 
       yield* appendEvents(database, source, [
-        ...startedInput(InputId.make('start'), user),
-        sent(user, target, 'check'),
-        ended(user),
+        ...openRequest(target, 'check'),
         closed('check'),
         queuedOutcome(target, 'check', '{"request":"check"}'),
         ...fromPeer(InputId.make('incoming'), changed),
@@ -615,11 +572,7 @@ test('a request queued before an account change waits for new input instead of f
       const { database, directory, source, target, project } = yield* projectPair
       const changed = RunId.make('changed')
 
-      yield* appendEvents(database, source, [
-        ...startedInput(InputId.make('start'), user),
-        sent(user, target, 'check'),
-        ended(user),
-      ])
+      yield* appendEvents(database, source, [...openRequest(target, 'check')])
 
       yield* appendEvents(database, target, [
         ...startedInput(InputId.make('own'), changed),

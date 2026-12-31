@@ -37,6 +37,7 @@ import { mountingHost as host } from './mounting-host.test-utils.ts'
 import { defaultPreferences, loadPreferences } from './settings/preferences.ts'
 import {
   interruptibleWatch,
+  live,
   workspaceHttp,
   workspaceProtocol,
   workspaceRequests,
@@ -89,12 +90,10 @@ const requests = workspaceRequests(
 const inboxShortcut = HtmlLocator.role('button', { name: /^Inbox/ })
 const transcript = HtmlLocator.role('region', { name: 'Conversation timeline' })
 
-const liveValue = <A>(value: A) => Stream.succeed(value).pipe(Stream.concat(Stream.never))
-
 const liveThen = <A>(first: A, next: Effect.Effect<A>) =>
   Stream.succeed(first).pipe(Stream.concat(Stream.fromEffect(next)), Stream.concat(Stream.never))
 
-const requestHttp = (groupStarts: 'Known' | 'Unknown' | undefined, before?: Effect.Effect<void>) =>
+const requestHttp = (groupStarts: 'Unknown' | undefined, before?: Effect.Effect<void>) =>
   groupStarts === 'Unknown'
     ? workspaceHttp(requests.omit('CreateThreadInGroup'), before)
     : workspaceHttp(requests, before)
@@ -108,8 +107,8 @@ const app = (
     previews,
     preview = false,
     usage,
-    workspace = liveValue({ threads: [snapshot], preview }),
-    watchThread = () => liveValue(snapshot),
+    workspace = live({ threads: [snapshot], preview }),
+    watchThread = () => live(snapshot),
     background,
     deleteCommand = unavailable,
     beforeRequest,
@@ -136,7 +135,7 @@ const app = (
     }) => Effect.Effect<void, WorkspaceError>
     readonly beforeRequest?: Effect.Effect<void>
     readonly create?: (request: CreateThread) => Effect.Effect<ThreadId, WorkspaceError>
-    readonly groupStarts?: 'Known' | 'Unknown'
+    readonly groupStarts?: 'Unknown'
     readonly upload?: (request: AttachmentUpload) => Effect.Effect<InputAttachment, WorkspaceError>
     readonly submit?: (input: SubmitThreadInput) => Effect.Effect<InputId, WorkspaceError>
     readonly archive?: (request: {
@@ -228,7 +227,7 @@ const pendingQuestionAlert = Effect.gen(function* () {
   const play = yield* HtmlPlay.make(
     app(() => Effect.void, {
       workspace: Stream.fromQueue(frames),
-      watchThread: (target) => liveValue(target === id ? snapshot : waiting),
+      watchThread: (target) => live(target === id ? snapshot : waiting),
       previews: (keys) =>
         Deferred.succeed(received, keys).pipe(Effect.andThen(Deferred.await(reply))),
     }),
@@ -340,8 +339,7 @@ test('opens commands from Overview in a closable tab without enabling deletion i
   await Effect.gen(function* () {
     const play = yield* HtmlPlay.make(
       app(unavailable, {
-        preview: true,
-        workspace: liveValue({
+        workspace: live({
           preview: true,
           threads: [
             snapshot,
@@ -421,7 +419,7 @@ test('links the pull request of a watch in the tray and in the open panel at onc
     const play = yield* HtmlPlay.make(
       app(() => Effect.void, {
         background: {
-          commands: () => liveValue([watch]),
+          commands: () => live([watch]),
           log: () => Stream.make({ output: 'acme/widgets#215', truncated: false }),
         },
       }),
@@ -457,7 +455,7 @@ test('stays in Overview after the open command disappears and returns', async ()
       app(() => Effect.void, {
         background: {
           commands: () => Stream.fromQueue(commands),
-          log: () => liveValue({ output: 'Bundling', truncated: false }),
+          log: () => live({ output: 'Bundling', truncated: false }),
         },
       }),
       { selected: id },
@@ -573,10 +571,10 @@ test('opens a tray row in the side panel and releases its log on close and threa
 
     const play = yield* HtmlPlay.make(
       app(() => Effect.void, {
-        workspace: liveValue({ threads: [snapshot, other], preview: false }),
-        watchThread: (thread) => liveValue(thread === id ? snapshot : other),
+        workspace: live({ threads: [snapshot, other], preview: false }),
+        watchThread: (thread) => live(thread === id ? snapshot : other),
         background: {
-          commands: () => liveValue([build]),
+          commands: () => live([build]),
           log: (thread, commandId) => {
             opened.push([thread, commandId])
 
@@ -741,7 +739,7 @@ test('skips a passing hover and releases the next speculative watch while still 
 
     const play = yield* HtmlPlay.make(
       app(() => Effect.void, {
-        workspace: liveValue({ threads: [snapshot, skipped, held], preview: false }),
+        workspace: live({ threads: [snapshot, skipped, held], preview: false }),
         watchThread: (thread) =>
           Stream.suspend(() => {
             const reopened = thread === held.id && watches.includes(held.id)
@@ -753,8 +751,8 @@ test('skips a passing hover and releases the next speculative watch while still 
             }
 
             return thread === held.id
-              ? liveValue(held).pipe(Stream.ensuring(Deferred.succeed(released, undefined)))
-              : liveValue(thread === id ? snapshot : skipped)
+              ? live(held).pipe(Stream.ensuring(Deferred.succeed(released, undefined)))
+              : live(thread === id ? snapshot : skipped)
           }),
       }),
       { selected: id },
@@ -815,13 +813,13 @@ test('opens the prepared successor before archive completes without reading it a
             read.push(seen)
           }),
         {
-          workspace: liveValue({ threads: [snapshot, other], preview: false }),
+          workspace: live({ threads: [snapshot, other], preview: false }),
           watchThread: (thread) =>
             thread === id
-              ? liveValue(snapshot).pipe(Stream.ensuring(Deferred.succeed(released, undefined)))
+              ? live(snapshot).pipe(Stream.ensuring(Deferred.succeed(released, undefined)))
               : Stream.unwrap(
                   Effect.map(Deferred.succeed(prepared, undefined), (first) =>
-                    first ? liveValue(other) : Stream.never,
+                    first ? live(other) : Stream.never,
                   ),
                 ),
           archive: () => Deferred.await(result),
@@ -880,7 +878,7 @@ const runningConversation = Effect.gen(function* () {
           acknowledged.push(request)
         }),
       {
-        workspace: liveValue({ threads: [running], preview: false }),
+        workspace: live({ threads: [running], preview: false }),
         watchThread: () => Stream.fromQueue(frames),
       },
     ),
@@ -1208,8 +1206,8 @@ test('updates sidebar row ages while the workspace list stays unchanged', async 
 
     const play = yield* HtmlPlay.make(
       app(() => Effect.void, {
-        workspace: liveValue({ threads: [active], preview: false }),
-        watchThread: () => liveValue(active),
+        workspace: live({ threads: [active], preview: false }),
+        watchThread: () => live(active),
       }),
       { selected: id },
     )
@@ -1248,8 +1246,8 @@ test('ends the retry wait on the working line when the retry time passes', async
 
     const play = yield* HtmlPlay.make(
       app(() => Effect.void, {
-        workspace: liveValue({ threads: [retrying], preview: false }),
-        watchThread: () => liveValue(retrying),
+        workspace: live({ threads: [retrying], preview: false }),
+        watchThread: () => live(retrying),
       }),
       { selected: id },
     )
@@ -1295,7 +1293,7 @@ test('opens the created thread before its pushed sidebar row arrives', async () 
             ? Stream.fromEffect(
                 Deferred.succeed(watched, thread).pipe(Effect.andThen(Deferred.await(detail))),
               ).pipe(Stream.concat(Stream.never))
-            : liveValue(snapshot),
+            : live(snapshot),
         create: (input) =>
           Deferred.succeed(request, input).pipe(Effect.andThen(Deferred.await(accepted))),
       }),
@@ -1445,8 +1443,6 @@ test('returning to New chat waits for the original upload without sending the fi
 })
 
 test('keeps the latest New chat draft through Settings and a visit to a thread before autosave', async () => {
-  const planned = { text: 'Plan the release', mentions: [] }
-
   await Effect.gen(function* () {
     const play = yield* HtmlPlay.make(
       app(() => Effect.void),
@@ -1457,13 +1453,13 @@ test('keeps the latest New chat draft through Settings and a visit to a thread b
 
     yield* play.click(HtmlLocator.role('button', { name: 'New chat' }))
 
-    yield* play.mounted(ChipEditor, { _tag: 'Edited', message: planned, caret: null })
+    yield* play.mounted(ChipEditor, edited('Plan the release'))
 
     yield* play.click(HtmlLocator.role('button', { name: 'Settings' }))
 
     yield* play.click(HtmlLocator.role('button', { name: 'Close Settings' }))
 
-    yield* play.expectMount(newChatEditor(planned, chatDraft))
+    yield* play.expectMount(draftEditor('Plan the release'))
 
     yield* play.mounted(ChipEditor, edited('Plan the release\nCheck the notes'))
 
@@ -1676,7 +1672,7 @@ test('restores a rejected New chat draft after reload and clears only its draft 
       app(() => Effect.void, {
         store,
         create: (input) => Deferred.succeed(received, input).pipe(Effect.as(created)),
-        watchThread: (thread) => liveValue({ ...snapshot, id: thread }),
+        watchThread: (thread) => live({ ...snapshot, id: thread }),
       }),
       { selected: id, initialNewChatDraft },
     )
@@ -2409,7 +2405,7 @@ test('desktop close waits for storage and drains edits made while a draft write 
     const play = yield* HtmlPlay.make(
       app(() => Effect.void, {
         store,
-        workspace: liveValue({ threads: [{ ...snapshot, group }], preview: false }),
+        workspace: live({ threads: [{ ...snapshot, group }], preview: false }),
       }),
       { selected: id },
     )
@@ -2574,11 +2570,9 @@ test.each([
               acknowledged.push({ sequence, visible })
             }),
           {
-            workspace: liveValue({ threads: [coordinator, worker], preview: false }),
+            workspace: live({ threads: [coordinator, worker], preview: false }),
             watchThread: (thread) =>
-              thread === workerId
-                ? liveValue(worker)
-                : liveThen(coordinator, Deferred.await(finished)),
+              thread === workerId ? live(worker) : liveThen(coordinator, Deferred.await(finished)),
           },
         ),
         { selected: id },
@@ -2630,8 +2624,8 @@ test('keeps a group draft and explains the refusal when an older server cannot p
 
     const play = yield* HtmlPlay.make(
       app(() => Effect.void, {
-        workspace: liveValue({ threads: [grouped], preview: false }),
-        watchThread: () => liveValue(grouped),
+        workspace: live({ threads: [grouped], preview: false }),
+        watchThread: () => live(grouped),
         store: Layer.succeed(KeyValueStore.KeyValueStore, store),
         groupStarts: 'Unknown',
         create: (request) =>
@@ -2693,8 +2687,8 @@ test('stops watching an open worker when a new thread takes over the default sel
         workspace,
         watchThread: (thread) =>
           thread === workerId
-            ? liveValue(worker).pipe(Stream.ensuring(Deferred.succeed(closed, undefined)))
-            : liveValue(thread === newer.id ? newer : coordinator),
+            ? live(worker).pipe(Stream.ensuring(Deferred.succeed(closed, undefined)))
+            : live(thread === newer.id ? newer : coordinator),
       }),
       { selected: null },
     )
@@ -2739,9 +2733,8 @@ test('stays on an answered thread when its question is cancelled before the serv
 
     const play = yield* HtmlPlay.make(
       app(() => Effect.void, {
-        workspace: liveValue({ preview: false, threads: [first, second] }),
-        watchThread: (thread) =>
-          thread === first.id ? Stream.fromQueue(details) : liveValue(second),
+        workspace: live({ preview: false, threads: [first, second] }),
+        watchThread: (thread) => (thread === first.id ? Stream.fromQueue(details) : live(second)),
         submit: (input) =>
           Deferred.succeed(received, input).pipe(Effect.andThen(Deferred.await(refusal))),
       }),
@@ -2782,8 +2775,8 @@ test('restores an answer typed before stepping to another question and back', as
 
     const play = yield* HtmlPlay.make(
       app(() => Effect.void, {
-        workspace: liveValue({ preview: false, threads: [first, second] }),
-        watchThread: (thread) => liveValue(thread === first.id ? first : second),
+        workspace: live({ preview: false, threads: [first, second] }),
+        watchThread: (thread) => live(thread === first.id ? first : second),
       }),
       { selected: first.id },
     )
@@ -2826,7 +2819,7 @@ test('renders the excerpt of the seventeenth Inbox result from a second request'
 
     const play = yield* HtmlPlay.make(
       app(() => Effect.void, {
-        workspace: liveValue({ preview: false, threads: [snapshot, ...threads] }),
+        workspace: live({ preview: false, threads: [snapshot, ...threads] }),
         previews: (keys) =>
           Effect.sync(() => {
             requested.push(keys)

@@ -62,7 +62,7 @@ const ThemeGalleryMessage = UiSchema.TaggedEnum({
   ChangedContrast: { contrast: Schema.Number },
   ClickedReset: {},
   ClickedImport: { mode: ColorMode },
-  ReviewedImport: { theme: ColorTheme, singleMode: Schema.NullOr(ColorMode) },
+  ReviewedImport: { theme: ColorTheme },
   OpenedEditor: { mode: ColorMode, duplicate: Schema.Boolean },
   SavedTheme: { theme: ColorTheme },
   ClickedExport: { mode: ColorMode },
@@ -161,8 +161,7 @@ const panelBody = (h: H, panel: Panel, themes: ReadonlyArray<ColorTheme>) => {
       return ThemeImport(h, {
         props: {},
         onEmit: {
-          Reviewed: ({ theme, singleMode }) =>
-            ThemeGalleryMessage.ReviewedImport({ theme, singleMode }),
+          Reviewed: ({ theme }) => ThemeGalleryMessage.ReviewedImport({ theme }),
           Cancelled: () => close,
         },
       })
@@ -271,7 +270,7 @@ export const ThemeGallery = Html.component({
         }),
       ),
     ClickedImport: ($, { mode }) => $.evolve({ popup: null, panel: Panel.Import({ mode }) }),
-    ReviewedImport: ($, { theme, singleMode }) => {
+    ReviewedImport: ($, { theme }) => {
       const { panel } = $.model
 
       if (panel?._tag !== 'Import') {
@@ -290,7 +289,7 @@ export const ThemeGallery = Html.component({
 
       return $.evolve({
         panel: Panel.Edit({
-          mode: singleMode ?? panel.mode,
+          mode: theme.appearance ?? panel.mode,
           original: original?.name ?? null,
           replacing: original !== undefined,
           seed: original ? theme : { ...theme, name: availableName(colors, theme.name) },

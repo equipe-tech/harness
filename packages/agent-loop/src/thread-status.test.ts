@@ -29,8 +29,7 @@ const interrupted = event(3, 200, {
   inputId: InputId.make('interrupt'),
 })
 
-const waiting = event(4, 300, {
-  _tag: 'QuestionAsked',
+const question = {
   runId,
   toolCallId,
   questions: [
@@ -40,7 +39,9 @@ const waiting = event(4, 300, {
       options: [{ label: 'blue' }, { label: 'green' }],
     },
   ],
-})
+}
+
+const waiting = event(4, 300, { _tag: 'QuestionAsked', ...question })
 
 const answered = event(5, 400, {
   _tag: 'QuestionAnswered',
@@ -71,18 +72,6 @@ const next = event(9, 800, {
 })
 
 const cancelled = event(7, 600, { _tag: 'RunCancelled', runId })
-
-const question = {
-  runId,
-  toolCallId,
-  questions: [
-    {
-      question: 'Which color?',
-      field: 'SingleChoice' as const,
-      options: [{ label: 'blue' }, { label: 'green' }],
-    },
-  ],
-}
 
 const waitingAlert = { kind: 'Waiting', sequence: 4, count: 1 } as const
 const endedAlert = { kind: 'Done', sequence: 7 } as const

@@ -1,5 +1,5 @@
+import { ProjectSummary } from '@harness/contracts/project-folders'
 import { ProjectChoice, projectNameLimit, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { ProjectSummary } from '@harness/contracts/workspace-rpc'
 import { Layer, Schema } from 'effect'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -45,8 +45,8 @@ type ProjectDetailModel = typeof ProjectDetailModel.Type
 
 const ProjectDetailProps = Schema.Struct({
   live: Schema.Boolean,
-  refreshing: Schema.optionalKey(Schema.Boolean),
-  project: Schema.Struct({ name: Schema.String, path: Schema.String, shown: Schema.String }),
+  refreshing: Schema.Boolean,
+  project: ProjectSummary,
 })
 
 const nextName = (model: ProjectDetailModel, project: Pick<ProjectSummary, 'name'>) => {

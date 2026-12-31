@@ -4,11 +4,13 @@ export const BackgroundEffect = Schema.Literals(['None', 'Grain', 'Vignette', 'D
 
 export type BackgroundEffect = typeof BackgroundEffect.Type
 
-const range = (minimum: number, maximum: number) =>
-  Schema.Number.check(Schema.isBetween({ minimum, maximum }))
+type Range = { readonly min: number; readonly max: number }
 
-const rangeOr = (minimum: number, maximum: number, fallback: number) =>
-  range(minimum, maximum).pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback)))
+const range = ({ min, max }: Range) =>
+  Schema.Number.check(Schema.isBetween({ minimum: min, maximum: max }))
+
+const rangeOr = (level: Range, fallback: number) =>
+  range(level).pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback)))
 
 export const backgroundLevels = {
   brightness: { label: 'Brightness', min: 0, max: 200, unit: '%' },
@@ -33,18 +35,18 @@ export const ditherLevels = {
 
 export const Background = Schema.Struct({
   effect: BackgroundEffect,
-  brightness: range(0, 200),
-  blur: range(0, 40),
-  imageOpacity: range(0, 100),
-  bottomFade: range(0, 100),
-  overlayOpacity: range(0, 100),
-  inputOpacity: range(0, 100),
-  zoom: range(100, 300),
-  focusX: range(0, 100),
-  focusY: range(0, 100),
-  ditherSize: rangeOr(1, 8, 2),
-  ditherStrength: rangeOr(0, 100, 100),
-  ditherContrast: rangeOr(0, 100, 55),
+  brightness: range(backgroundLevels.brightness),
+  blur: range(backgroundLevels.blur),
+  imageOpacity: range(backgroundLevels.imageOpacity),
+  bottomFade: range(backgroundLevels.bottomFade),
+  overlayOpacity: range(backgroundLevels.overlayOpacity),
+  inputOpacity: range(backgroundLevels.inputOpacity),
+  zoom: range(backgroundFraming.zoom),
+  focusX: range(backgroundFraming.focusX),
+  focusY: range(backgroundFraming.focusY),
+  ditherSize: rangeOr(ditherLevels.ditherSize, 2),
+  ditherStrength: rangeOr(ditherLevels.ditherStrength, 100),
+  ditherContrast: rangeOr(ditherLevels.ditherContrast, 55),
 })
 
 export type Background = typeof Background.Type

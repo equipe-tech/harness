@@ -1,13 +1,13 @@
 import { StartupProgress, startupSteps } from '@harness/contracts/thread-startup'
 import type { StartupStep } from '@harness/contracts/thread-startup'
 import { Checkout } from '@harness/contracts/workspace-rpc'
-import { Clock, Schedule, Schema, Stream } from 'effect'
+import { Schema, Stream } from 'effect'
 import { Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { threadStatus } from '#components/ThreadStatus'
 
-import { elapsedText, workDuration } from '../work-summary.ts'
+import { elapsedText, everySecond, workDuration } from '../work-summary.ts'
 
 const StartupStepsMessage = UiSchema.TaggedEnum({ UpdatedTime: { now: Schema.Number } })
 
@@ -22,10 +22,6 @@ type Props = typeof StartupStepsProps.Type
 type H = Html.H<typeof StartupStepsMessage.Type>
 
 type StepState = 'Running' | 'Failed' | 'Done' | 'Idle'
-
-const time = Stream.fromEffect(Clock.currentTimeMillis).pipe(
-  Stream.repeat(Schedule.spaced('1 second')),
-)
 
 const labels: Record<StartupStep, string> = {
   Project: 'Check project',
@@ -160,7 +156,7 @@ export const StartupSteps = Html.component({
       : [
           Subscription.make(
             'startup-clock',
-            Stream.map(time, (now) => StartupStepsMessage.UpdatedTime({ now })),
+            Stream.map(everySecond, (now) => StartupStepsMessage.UpdatedTime({ now })),
           ),
         ],
   view: (h, { now }) => {

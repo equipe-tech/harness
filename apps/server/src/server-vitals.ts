@@ -26,7 +26,7 @@ const serverVitalsLimits: VitalsLimits = { interval: '30 seconds', tickMs: 100, 
 const lowDiskBytes = 1024 ** 3
 
 export const cpuPercent = (used: NodeJS.CpuUsage, elapsedMs: number) =>
-  elapsedMs > 0 ? Math.round((used.user + used.system) / elapsedMs) / 10 : 0
+  Math.round((used.user + used.system) / elapsedMs) / 10
 
 const namedGroups = new Map<string, ChildGroup>([
   ['claude', 'provider'],
@@ -144,7 +144,7 @@ export const watchServerVitals = (
 
       yield* Effect.sleep(limits.tickMs)
 
-      const lagMs = Math.max(0, performance.now() - before - limits.tickMs)
+      const lagMs = performance.now() - before - limits.tickMs
 
       loopLagMaxMs = Math.max(loopLagMaxMs, lagMs)
 

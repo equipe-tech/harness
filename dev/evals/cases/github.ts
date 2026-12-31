@@ -1,9 +1,8 @@
 export const githubCommand = `#!/usr/bin/env bun
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 const args = Bun.argv.slice(2)
 const state = process.env.HOME + '/gh'
 mkdirSync(state, { recursive: true })
-appendFileSync(state + '/calls', JSON.stringify(args) + '\\n')
 const line = args.join(' ')
 const url = 'https://github.com/example/app/pull/42'
 const option = (name) => args.find((_, index) => args[index - 1] === name)

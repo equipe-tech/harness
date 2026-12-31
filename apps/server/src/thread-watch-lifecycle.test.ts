@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { InputId, ResponseId, RunId } from '@harness/contracts/ids'
-import type { ThreadEvent } from '@harness/contracts/thread-event'
+import { ResponseId } from '@harness/contracts/ids'
 import type { ThreadLifecycle } from '@harness/contracts/thread-lifecycle'
 import type { ThreadDetail, ThreadFrame } from '@harness/contracts/workspace-rpc'
 import { Effect, Stream } from 'effect'
@@ -9,21 +8,12 @@ import { TestClock } from 'effect/testing'
 
 import { runTimed } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
-import { threadDetail, threadRevision } from './thread-detail.fixture.ts'
+import { accepted, runId, threadDetail, threadRevision } from './thread-detail.fixture.ts'
 import { makeThreadOutputs } from './thread-outputs.ts'
 import { watchThread } from './thread-watch.ts'
 import { makeTimelineBases } from './timeline-bases.ts'
 
 const { id } = threadDetail
-const runId = RunId.make('run')
-
-const event: ThreadEvent = {
-  _tag: 'InputAccepted',
-  inputId: InputId.make('input'),
-  runId,
-  sequence: 1,
-  recordedAt: null,
-}
 
 const base: ThreadDetail = {
   ...threadDetail,
@@ -50,7 +40,7 @@ const observe = (patches: boolean) =>
 
           const detail = { ...base, ...(lifecycle && { lifecycle }) }
 
-          return { detail, events: [event], live: true }
+          return { detail, events: [accepted], live: true }
         }),
       revision: () =>
         Effect.sync(() => ({
@@ -68,7 +58,7 @@ const observe = (patches: boolean) =>
       yield* TestClock.adjust('1 millis')
     })
 
-    outputs.observe({ _tag: 'EventAppended', threadId: id, event })
+    outputs.observe({ _tag: 'EventAppended', threadId: id, event: accepted })
 
     yield* watchThread(reader, { changes, tail: outputs.tail }, id, {
       metadata: true,

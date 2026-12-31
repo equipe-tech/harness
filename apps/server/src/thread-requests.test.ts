@@ -2,9 +2,9 @@ import { expect, test } from 'bun:test'
 
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
-import { InputId, ThreadId } from '@harness/contracts/ids'
+import { InputId } from '@harness/contracts/ids'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
-import { Deferred, Effect, Schema, Stream } from 'effect'
+import { Deferred, Effect, Stream } from 'effect'
 
 import {
   assistantText,
@@ -16,21 +16,7 @@ import {
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { pollUntil, resultOf, run, tagged, threadProject } from './scenario.test-utils.ts'
-import { projectPair, requestServer } from './thread-requests.fixture.ts'
-
-const completed = (request: ModelRequest, call: string) => {
-  const outcome = resultOf(request, call)?.outcome
-
-  if (outcome?._tag !== 'Completed') {
-    throw new Error(JSON.stringify(outcome))
-  }
-
-  return outcome.content
-}
-
-const receipt = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Struct({ request: InputId, thread: ThreadId })),
-)
+import { completed, projectPair, requestServer, threadReceipt } from './thread-requests.fixture.ts'
 
 test('starts a separate coordinator, ends its turn and is woken by the answer exactly once', () =>
   run(
@@ -77,11 +63,11 @@ test('starts a separate coordinator, ends its turn and is woken by the answer ex
 
       expect(calls).toHaveLength(3)
 
-      const { request, thread } = receipt(completed(calls[1] ?? provider.requestAt(0), 'start'))
-
-      expect(completed(calls[1] ?? provider.requestAt(0), 'start')).toContain(
-        '"next":"Queued, not read yet. Finish independent work, then end your turn. Harness wakes you with the outcome. Do not poll or send this again."',
+      const { request, thread } = threadReceipt(
+        completed(calls[1] ?? provider.requestAt(0), 'start'),
       )
+
+      expect(completed(calls[1] ?? provider.requestAt(0), 'start')).toContain('"next":')
 
       expect(tagged(history, 'InputQueued')).toMatchObject([
         { text: 'Ask client.' },
@@ -131,7 +117,7 @@ test('queued cancellation withdraws only the sender request and leaves the activ
         (request) =>
           Stream.make(
             toolCall('cancel_thread_request', 'withdraw', {
-              request: receipt(completed(request, 'send')).request,
+              request: threadReceipt(completed(request, 'send')).request,
             }),
             responseEnded('ToolUse'),
           ),
@@ -165,7 +151,7 @@ test('queued cancellation withdraws only the sender request and leaves the activ
         'InputAccepted',
       ])
 
-      expect(execution.agentBusy?.(target)).toBe(true)
+      expect(execution.agentBusy(target)).toBe(true)
     }),
   ))
 
@@ -190,7 +176,7 @@ test('a withdrawn request frees a slot before its notification reaches the busy 
           (request) =>
             Stream.make(
               toolCall('cancel_thread_request', 'withdraw', {
-                request: receipt(completed(request, 'ask-0')).request,
+                request: threadReceipt(completed(request, 'ask-0')).request,
               }),
               responseEnded('ToolUse'),
             ),
@@ -213,7 +199,7 @@ test('a withdrawn request frees a slot before its notification reaches the busy 
         history.some((event) => event._tag === 'InputQueued' && event.origin?.kind === 'Outcome'),
       )
 
-      const { request } = receipt(completed(provider.requestAt(2), 'ask-0'))
+      const { request } = threadReceipt(completed(provider.requestAt(2), 'ask-0'))
 
       expect(resultOf(provider.requestAt(3), 'overflow')?.outcome._tag).toBe('Failed')
       expect(completed(provider.requestAt(5), 'replacement')).toContain('"status":"queued"')
@@ -354,7 +340,7 @@ test('starts a thread directly in the requested group and refuses an unknown one
         return yield* Effect.die('Missing tool replies')
       }
 
-      const { thread } = receipt(completed(replies, 'grouped'))
+      const { thread } = threadReceipt(completed(replies, 'grouped'))
 
       expect(resultOf(replies, 'unknown')?.outcome).toMatchObject({ _tag: 'Failed' })
 

@@ -35,11 +35,9 @@ const options = {
     Flag.withDescription('Read a JSON array of event batches from a file or - for stdin.'),
   ),
   reader: Flag.String('reader').pipe(Flag.withDefault(''), Flag.withHidden),
-  format: Flag.String('format').pipe(Flag.withDefault('outputs-zstd'), Flag.withHidden),
+  format: Flag.Literals('format', formats).pipe(Flag.withDefault('outputs-zstd'), Flag.withHidden),
   count: Flag.Int('count').pipe(positive, Flag.withDefault(1), Flag.withHidden),
 }
-
-const readFormat = Schema.decodeUnknownSync(Schema.Literals(formats))
 
 const readHistory = Schema.decodeUnknownSync(Schema.Literals(histories))
 
@@ -197,7 +195,7 @@ const benchmark = Command.make(
     const { turns, rounds, reader, fixture } = config
 
     if (reader) {
-      const memory = readMemory(reader, readFormat(config.format), config.count)
+      const memory = readMemory(reader, config.format, config.count)
 
       return yield* Console.log(JSON.stringify(memory))
     }

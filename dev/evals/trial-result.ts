@@ -1,7 +1,6 @@
 import { Schema } from 'effect'
 
 export const TrialResult = Schema.Struct({
-  name: Schema.String,
   checks: Schema.Record(Schema.String, Schema.Boolean),
   seconds: Schema.Finite,
   responses: Schema.Finite,

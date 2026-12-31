@@ -16,7 +16,7 @@ import {
   responseEnded,
   scriptedProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { observeActivity, run, serve, threadProject } from './scenario.test-utils.ts'
+import { observeActivity, run, serve, startedInput, threadProject } from './scenario.test-utils.ts'
 import { makeThreadWatchReads } from './thread-watch.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
@@ -232,17 +232,7 @@ test('run and input stops enter a separate queue when the command reader queue i
         const inputId = InputId.make('first')
         const runId = RunId.make('running')
 
-        yield* store.appendBatch(id, [
-          {
-            _tag: 'InputQueued',
-            inputId,
-            text: 'First',
-            delivery: 'Interrupt',
-            attachments: [],
-            mentions: [],
-          },
-          { _tag: 'InputAccepted', inputId, runId },
-        ])
+        yield* store.appendBatch(id, startedInput(inputId, runId))
 
         const pending = yield* Effect.gen(function* () {
           yield* reserve

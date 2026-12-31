@@ -4,7 +4,6 @@ import { Effect, Layer, Schema } from 'effect'
 import { Command } from 'effect/ui'
 
 import { WorkspaceClient, workspaceCall, workspaceFailure } from './services/WorkspaceClient.ts'
-import { markThreadRead } from './thread-read.ts'
 import { ThreadWriteOrder } from './thread-write-order.ts'
 
 export const ThreadAction = Schema.Literals([
@@ -100,13 +99,7 @@ export class MarkThreadRead extends Command.Service<MarkThreadRead>()('workspace
   args: { id: ThreadId, sequence: Schema.Natural },
   error: WorkspaceError,
 }) {
-  static readonly layer = this.toLayer(
-    Effect.map(
-      WorkspaceClient,
-      (client) => (request) =>
-        markThreadRead(request).pipe(Effect.provideService(WorkspaceClient, client)),
-    ),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.MarkThreadRead))
 }
 
 export class MarkThreadUnread extends Command.Service<MarkThreadUnread>()(

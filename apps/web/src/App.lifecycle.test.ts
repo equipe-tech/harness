@@ -64,17 +64,13 @@ const ask = (action: LifecycleAction, ids: ReadonlyArray<ThreadId> = [first.id])
 const confirm = AppMessage.ConfirmedLifecycle({ request: 1 })
 const undo = AppMessage.RequestedLifecycleUndo({ request: 1 })
 
-const command = (revision: string | null, change: LifecycleRequest['change']) =>
-  issued(ChangeThreadLifecycle.make({ id: first.id, revision, sequence: 7, change }))
+const command = (
+  revision: string | null,
+  change: LifecycleRequest['change'],
+  { id, sequence } = { id: first.id, sequence: 7 },
+) => issued(ChangeThreadLifecycle.make({ id, revision, sequence, change }))
 
-const completeSecond = issued(
-  ChangeThreadLifecycle.make({
-    id: second.id,
-    sequence: 9,
-    revision: 'active',
-    change: { _tag: 'Complete' },
-  }),
-)
+const completeSecond = command('active', { _tag: 'Complete' }, { id: second.id, sequence: 9 })
 
 const selected = () =>
   start()
@@ -160,16 +156,7 @@ test('undo targets only confirmed successes after mixed bulk results, even befor
 
   story
     .send(undo)
-    .expectExact(
-      issued(
-        ChangeThreadLifecycle.make({
-          id: second.id,
-          sequence: 9,
-          revision: 'done',
-          change: { _tag: 'Reopen' },
-        }),
-      ),
-    )
+    .expectExact(command('done', { _tag: 'Reopen' }, { id: second.id, sequence: 9 }))
     .resolve(ChangeThreadLifecycle, active)
     .send(undo)
     .send(AppMessage.RequestedLifecycleUndo({ request: 2 }))

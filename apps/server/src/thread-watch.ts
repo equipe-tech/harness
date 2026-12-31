@@ -12,7 +12,8 @@ import type { PendingChanges, ThreadChanges } from './thread-changes.ts'
 import { streamingText, unseenTextEvents } from './thread-outputs.ts'
 import type { ThreadTail } from './thread-outputs.ts'
 import type { TimelineBases } from './timeline-bases.ts'
-import type { ThreadRevision, WorkspaceReader } from './workspace.ts'
+import type { ThreadRevision } from './workspace-thread-revision.ts'
+import type { WorkspaceReader } from './workspace.ts'
 
 type Sent = {
   readonly revision: Omit<ThreadRevision, 'readSequence' | 'quotaCheck'>

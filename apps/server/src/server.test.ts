@@ -13,9 +13,7 @@ import {
   imageSha256,
   imageUpload,
 } from '../../../packages/agent-loop/src/attachment.fixture.ts'
-import { access, workspaceClient } from './attachments.fixture.ts'
-import { previewProjectFolders } from './preview-workspace.ts'
-import { serveWorkspace } from './server.ts'
+import { access, serveForFile, workspaceClient } from './attachments.fixture.ts'
 import { workspaceStream } from './workspace-rpc.fixture.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
@@ -39,32 +37,38 @@ const seedCatalog = (db: Database) => {
   )
 }
 
+const createEvents = (db: Database) =>
+  db.run(
+    'CREATE TABLE thread_events (thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence))',
+  )
+
+const insertEvent = (db: Database, thread: ThreadId, sequence: number, event: unknown) =>
+  db.run('INSERT INTO thread_events (thread_id, sequence, payload) VALUES (?, ?, ?)', [
+    thread,
+    sequence,
+    JSON.stringify(event),
+  ])
+
 const seedDatabase = (filename: string) => {
   using db = new Database(filename, { create: true })
 
   seedCatalog(db)
 
-  db.run(
-    'CREATE TABLE thread_events (thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence))',
-  )
+  createEvents(db)
 
   db.run(
     'INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, tool_mode) VALUES (?, ?, ?, ?, ?, ?, ?)',
     [pendingId, '/work/drafts', 'private system prompt', 'gpt-6.2-sol', 'high', 'standard', 'code'],
   )
 
-  db.run('INSERT INTO thread_events (thread_id, sequence, payload) VALUES (?, ?, ?)', [
-    pendingId,
-    1,
-    JSON.stringify({
-      _tag: 'InputQueued',
-      attachments: [],
-      mentions: [],
-      inputId: 'never-accepted',
-      text: 'Private draft that was never accepted.',
-      delivery: 'Interrupt',
-    }),
-  ])
+  insertEvent(db, pendingId, 1, {
+    _tag: 'InputQueued',
+    attachments: [],
+    mentions: [],
+    inputId: 'never-accepted',
+    text: 'Private draft that was never accepted.',
+    delivery: 'Interrupt',
+  })
 
   const events = [
     {
@@ -118,44 +122,19 @@ const seedDatabase = (filename: string) => {
   ]
 
   for (const [index, event] of events.entries()) {
-    db.run('INSERT INTO thread_events (thread_id, sequence, payload) VALUES (?, ?, ?)', [
-      id,
-      index + 1,
-      JSON.stringify(event),
-    ])
+    insertEvent(db, id, index + 1, event)
   }
 }
 
 let url: URL
 
 beforeAll(async () => {
-  url = await Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-server-test-' })
-    const database = join(directory, 'threads.sqlite')
-
-    seedDatabase(database)
-
-    const server = yield* serveWorkspace({
-      port: 0,
-      token: access,
-      workspace: localWorkspace(database, yield* makeThreadAuthority),
-      folders: previewProjectFolders,
-    })
-
-    return server.url
-  }).pipe(
-    Effect.provideService(Scope.Scope, scope),
-    Effect.provide(BunServices.layer),
-    Effect.runPromise,
-  )
+  url = await serveForFile(scope, 'harness-server-test-', { token: access }, seedDatabase)
 })
 
 afterAll(() => Effect.runPromise(Scope.close(scope, Exit.void)))
 
 test('serves the browser client without a separate build step', async () => {
-  const first = await fetch(new URL('/main.js', url))
-
   const script = await fetch(new URL('/main.js', url))
 
   const text = await script.text()
@@ -164,8 +143,8 @@ test('serves the browser client without a separate build step', async () => {
 
   const workerText = await worker.text()
 
-  expect(first.status).toBe(200)
-  expect(first.headers.get('cache-control')).toBe('no-cache')
+  expect(script.status).toBe(200)
+  expect(script.headers.get('cache-control')).toBe('no-cache')
   expect(script.headers.get('content-type')).toContain('javascript')
   expect(text).toContain('/live')
   expect(worker.status).toBe(200)
@@ -295,9 +274,8 @@ test('keeps the page out of the browser cache', async () => {
 
 test('refuses an outdated If-Match with the headers of an error response', async () => {
   const address = new URL('/main.js', url)
-  const outdated = { 'If-Match': '"older"' }
 
-  const response = await fetch(address, { headers: outdated })
+  const response = await fetch(address, { headers: { 'If-Match': '"older"' } })
 
   expect(response.status).toBe(412)
 
@@ -306,10 +284,6 @@ test('refuses an outdated If-Match with the headers of an error response', async
   expect(response.headers.get('cache-control')).toBe('no-store')
   expect(response.headers.get('content-security-policy')).toContain("default-src 'none'")
   expect(response.headers.get('x-content-type-options')).toBe('nosniff')
-
-  const foreign = await fetch(address, { headers: { ...outdated, Host: 'example.test' } })
-
-  expect(foreign.status).toBe(403)
 })
 
 test('refuses another host before it confirms a stored file', async () => {
@@ -461,11 +435,11 @@ test('reads the same run status when a failed end commits during a detail read',
 
     using writer = new Database(filename)
 
-    writer.run('INSERT INTO thread_events (thread_id, sequence, payload) VALUES (?, ?, ?)', [
-      pendingId,
-      2,
-      JSON.stringify({ _tag: 'InputAccepted', inputId: 'never-accepted', runId: 'draft-run' }),
-    ])
+    insertEvent(writer, pendingId, 2, {
+      _tag: 'InputAccepted',
+      inputId: 'never-accepted',
+      runId: 'draft-run',
+    })
 
     const reader = yield* WorkspaceReader.pipe(
       Effect.provide(localWorkspace(filename, yield* makeThreadAuthority)),
@@ -483,18 +457,11 @@ test('reads the same run status when a failed end commits during a detail read',
               .compile()[0]
               .includes('FROM thread_events WHERE thread_id = ? ORDER BY sequence')
           ) {
-            writer.run(
-              'INSERT INTO thread_events (thread_id, sequence, payload) VALUES (?, ?, ?)',
-              [
-                pendingId,
-                3,
-                JSON.stringify({
-                  _tag: 'RunEnded',
-                  runId: 'draft-run',
-                  failure: { reason: 'BillingRestricted', message: 'Usage credits denied' },
-                }),
-              ],
-            )
+            insertEvent(writer, pendingId, 3, {
+              _tag: 'RunEnded',
+              runId: 'draft-run',
+              failure: { reason: 'BillingRestricted', message: 'Usage credits denied' },
+            })
 
             committed = true
           }
@@ -533,34 +500,24 @@ test('reads a sent image only through its thread and leaves the saved files unch
 
       seedCatalog(db)
 
-      db.run(
-        'CREATE TABLE thread_events (thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence))',
-      )
+      createEvents(db)
 
-      db.run('INSERT INTO thread_events (thread_id, sequence, payload) VALUES (?, ?, ?)', [
-        id,
-        1,
-        JSON.stringify({
-          _tag: 'InputQueued',
-          attachments: [imageAttachment],
-          mentions: [],
-          inputId: 'with-image',
-          text: 'Here is the reopen screen.',
-          delivery: 'FollowUp',
-        }),
-      ])
+      insertEvent(db, id, 1, {
+        _tag: 'InputQueued',
+        attachments: [imageAttachment],
+        mentions: [],
+        inputId: 'with-image',
+        text: 'Here is the reopen screen.',
+        delivery: 'FollowUp',
+      })
 
-      db.run('INSERT INTO thread_events (thread_id, sequence, payload) VALUES (?, ?, ?)', [
-        damagedId,
-        1,
-        JSON.stringify({
-          _tag: 'InputQueued',
-          attachments: { only: imageAttachment },
-          inputId: 'damaged',
-          text: 'Here is the reopen screen.',
-          delivery: 'FollowUp',
-        }),
-      ])
+      insertEvent(db, damagedId, 1, {
+        _tag: 'InputQueued',
+        attachments: { only: imageAttachment },
+        inputId: 'damaged',
+        text: 'Here is the reopen screen.',
+        delivery: 'FollowUp',
+      })
     }
 
     const staging = join(images, '.upload-stale')

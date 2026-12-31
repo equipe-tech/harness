@@ -1,10 +1,8 @@
-import { Effect } from 'effect'
-import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
-import { inputClass } from '#components/Input'
+import { FocusField, inputClass } from '#components/Input'
 
 import { matchesText } from '../terminal-search.ts'
 import type { TerminalMatches, TerminalSearch } from '../terminal-search.ts'
@@ -14,16 +12,6 @@ type SearchActions<M> = {
   readonly stepped: (direction: TerminalSearch['direction']) => M
   readonly closed: M
 }
-
-const FocusSearch = Mount.make('FocusTerminalSearch', {}, (input: HTMLInputElement) =>
-  Effect.sync(() => {
-    input.focus()
-
-    input.select()
-
-    return Component.noop
-  }),
-)
 
 const iconButton = buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })
 
@@ -51,7 +39,7 @@ export const terminalSearchBar = <M>(
         .class(inputClass({ size: 'sm' }))
         .attrs({ type: 'text', 'aria-label': 'Find', placeholder: 'Find', spellcheck: 'false' })
         .value(query)
-        .onMount(FocusSearch())
+        .onMount(FocusField())
         .on('input', ({ value }) => edited(value))
         .on(
           'keydown',

@@ -7,6 +7,7 @@
     "./attachment-store": "./src/attachment-store.ts",
     "./background-waits": "./src/background-waits.ts",
     "./bounded-output": "./src/bounded-output.ts",
+    "./cell-collection": "./src/cell-collection.ts",
     "./code-mode-tools": "./src/code-mode-tools.ts",
     "./coordination-append": "./src/coordination-append.ts",
     "./coordination-tools": "./src/coordination-tools.ts",
@@ -49,6 +50,7 @@
     "./tool-output": "./src/tool-output.ts",
     "./tool-pipeline": "./src/tool-pipeline.ts",
     "./tool-registry": "./src/tool-registry.ts",
+    "./unread-room-posts": "./src/unread-room-posts.ts",
     "./worker-delegation": "./src/worker-delegation.ts",
     "./worker-role": "./src/worker-role.ts"
   },

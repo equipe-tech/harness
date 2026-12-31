@@ -49,7 +49,6 @@ import { changedNewChatDraft, newChatDraft, startedDraft } from '../new-chat-dra
 import { chatImages, uploadImages } from '../new-chat-images.ts'
 import {
   branchMenu,
-  machineMenu,
   modelChoiceMenu,
   offersBranches,
   projectMenu,
@@ -86,7 +85,7 @@ import {
   acceptedImages,
   sendButton,
 } from './Composer.ts'
-import { composerContext } from './ComposerContext.ts'
+import { composerContext, contextFact } from './ComposerContext.ts'
 import { fieldDrawer, shownRow } from './ComposerDrawer.ts'
 import { startingChatView } from './DisabledComposer.ts'
 import { sidebarTime } from './Sidebar.ts'
@@ -279,7 +278,10 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
           projectMenu(h, data, model, project, availableFolders(h.queries.folders), target),
           loaded && offersBranches(loaded, checkout) && branchMenu(h, loaded, model, checkout),
         ],
-        run: [modelChoiceMenu(h, data, model, chosen), machineMenu(h, data, model)],
+        run: [
+          modelChoiceMenu(h, data, model, chosen),
+          contextFact(h, 'screen', data.host).class('host-context'),
+        ],
       }),
     }),
     h.slots.recovery,

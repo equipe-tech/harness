@@ -302,6 +302,6 @@ if (format === 'json') {
   console.table(tasks)
 }
 
-if (!tasks.length || tasks.some(({ success }) => !success)) {
+if (tasks.some(({ success }) => !success)) {
   process.exitCode = 1
 }

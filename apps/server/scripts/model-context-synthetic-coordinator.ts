@@ -1,5 +1,6 @@
 import type { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
 
+import { askAndAnswer } from './model-context-synthetic-queue.ts'
 import type { SyntheticScenario } from './model-context-synthetic.ts'
 
 const work = 'work@example.test'
@@ -13,19 +14,7 @@ const olderRun = (s: SyntheticScenario) => {
 
   s.steps(run, 21)
 
-  const asking = s.open(run)
-
-  s.think(asking, 300)
-
-  s.ask(asking, s.question())
-
-  s.end(asking)
-
-  s.mark()
-
-  s.answer(run)
-
-  s.mark()
+  askAndAnswer(s, run, 300)
 
   s.steps(run, 15)
 

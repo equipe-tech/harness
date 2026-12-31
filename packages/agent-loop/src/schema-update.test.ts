@@ -54,11 +54,11 @@ const savedNames = (filename: string, name: string) => {
 
 const updateIndex = (filename: string) => savedNames(filename, 'thread_events_requests')
 
+const openOnce = (filename: string) =>
+  openEventDatabase(filename).pipe(Effect.provide(threadDatabaseWorkers(filename)), Effect.scoped)
+
 const saveEarlierHistory = Effect.fnUntraced(function* (filename: string) {
-  yield* openEventDatabase(filename).pipe(
-    Effect.provide(threadDatabaseWorkers(filename)),
-    Effect.scoped,
-  )
+  yield* openOnce(filename)
 
   using db = new Database(filename)
 
@@ -178,10 +178,7 @@ const interruptUpdate = Effect.fnUntraced(function* (filename: string) {
   const code = yield* Effect.promise(() => child.exited)
   const index = updateIndex(filename)
 
-  yield* openEventDatabase(filename).pipe(
-    Effect.provide(threadDatabaseWorkers(filename)),
-    Effect.scoped,
-  )
+  yield* openOnce(filename)
 
   return { output, code, index, reopened: updateIndex(filename) }
 })
@@ -245,16 +242,7 @@ const readWholeFile = Effect.fnUntraced(function* (pipe: string) {
   return yield* Effect.promise(() => writer.exited)
 }, Effect.scoped)
 
-const succeeds = (action: () => void) =>
-  Effect.sync(() => {
-    try {
-      action()
-
-      return true
-    } catch {
-      return false
-    }
-  })
+const succeeds = (action: () => void) => Effect.isSuccess(Effect.try(action))
 
 const stalledRead = Effect.fnUntraced(
   function* (pipe: string) {
@@ -339,10 +327,7 @@ const replaceOutdatedIndex = Effect.fnUntraced(function* (filename: string) {
       .values()
   }
 
-  yield* openEventDatabase(filename).pipe(
-    Effect.provide(threadDatabaseWorkers(filename)),
-    Effect.scoped,
-  )
+  yield* openOnce(filename)
 
   using db = new Database(filename)
 
@@ -386,13 +371,13 @@ const scenario = Effect.gen(function* () {
       retried,
       indexes: Effect.forEach(
         [
+          'thread_events_accepted_run',
           'thread_events_requests',
           'thread_events_workspace_waits',
           'thread_events_cell_lifecycle_case',
         ],
         (name) => readsBefore(directory, 'INDEX', name),
       ),
-      accepted: readsBefore(directory, 'INDEX', 'thread_events_accepted_run'),
       trigger: readsBefore(directory, 'TRIGGER', 'thread_cell_values_delete'),
       written: readWholeFile(join(directory, 'pipe')),
       stalled: stalledRead(join(directory, 'stalled')),
@@ -466,9 +451,8 @@ const updated = (name: string) => ({
 })
 
 test('an update that builds an event index first reads the saved history, once', () => {
-  expect(observed.accepted).toEqual(updated('thread_events_accepted_run'))
-
   expect(observed.indexes).toEqual([
+    updated('thread_events_accepted_run'),
     updated('thread_events_requests'),
     updated('thread_events_workspace_waits'),
     updated('thread_events_cell_lifecycle_case'),

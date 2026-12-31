@@ -5,7 +5,7 @@ import { BunServices } from '@effect/platform-bun'
 import type { ModelCapability } from '@harness/agent-loop/model-provider'
 import { AgentDefinitions } from '@harness/agent-loop/worker-role'
 import type { ThreadSettings } from '@harness/contracts/thread-settings'
-import { Effect, FileSystem, Result } from 'effect'
+import { Effect, FileSystem } from 'effect'
 
 import { agentCatalog } from './agent-catalog.ts'
 import { agentDefinitionsLayer } from './agent-definitions.ts'
@@ -111,11 +111,11 @@ test.each([
 ])('refuses a definition with a %s instead of using the personal one', async (_, text, reason) => {
   const found = await scenario(
     { 'project/reviewer.md': text, 'home/reviewer.md': 'Personal review.' },
-    (roots) => Effect.result(find('reviewer')(roots)),
+    (roots) => Effect.flip(find('reviewer')(roots)),
   )
 
-  expect(Result.isFailure(found) ? found.failure.message : found).toContain(reason)
-  expect(Result.isFailure(found) ? found.failure.message : found).toContain('project/.agents')
+  expect(found.message).toContain(reason)
+  expect(found.message).toContain('project/.agents')
 })
 
 test('lists the usable definitions of a new thread with the project file first', async () => {
@@ -213,7 +213,7 @@ const findThrough = (wrap: Wrap) => (roots: Roots) =>
     const fs = yield* FileSystem.FileSystem
 
     return yield* find('reviewer')(roots).pipe(
-      Effect.result,
+      Effect.flip,
       Effect.provide(agentDefinitionsLayer(roots.home)),
       Effect.provideService(FileSystem.FileSystem, { ...fs, ...wrap(fs, roots) }),
     )
@@ -228,7 +228,7 @@ test('refuses a definition that grows past the limit after the handle size check
     })),
   )
 
-  expect(Result.isFailure(found) ? found.failure.message : found).toContain('larger than 64 KiB')
+  expect(found.message).toContain('larger than 64 KiB')
 })
 
 const agentFile = join('.agents', 'agents', 'reviewer.md')
@@ -272,15 +272,13 @@ test.each([
       yield* fs.symlink(join(outside, linked), link)
 
       return {
-        found: yield* Effect.result(find('reviewer')(roots)),
+        found: yield* Effect.flip(find('reviewer')(roots)),
         catalog: yield* catalogOf(fs, roots.project, roots.home),
       }
     }),
   )
 
-  expect(Result.isFailure(result.found) ? result.found.failure.message : result.found).toContain(
-    'links outside',
-  )
+  expect(result.found.message).toContain('links outside')
 
   expect(listedNames(result.catalog)).toEqual([...listed])
 })
@@ -359,7 +357,7 @@ test('refuses a parent link restored between the identity and path checks', asyn
     outsideOf(roots.project).pipe(Effect.andThen(findThrough(swapDuringOpen)(roots))),
   )
 
-  expect(Result.isFailure(found)).toBe(true)
+  expect(found).toMatchObject({ _tag: 'AgentDefinitionError' })
 })
 
 test('refuses a different file at the same path after opening a definition', async () => {
@@ -376,9 +374,7 @@ test('refuses a different file at the same path after opening a definition', asy
     })),
   )
 
-  expect(Result.isFailure(found) ? found.failure.message : found).toContain(
-    'changed while it was opened',
-  )
+  expect(found.message).toContain('changed while it was opened')
 })
 
 test('refuses a definition that is a directory', async () => {
@@ -388,11 +384,11 @@ test('refuses a definition that is a directory', async () => {
 
       yield* fs.makeDirectory(join(roots.project, agentFile), { recursive: true })
 
-      return yield* Effect.result(find('reviewer')(roots))
+      return yield* Effect.flip(find('reviewer')(roots))
     }),
   )
 
-  expect(Result.isFailure(found) ? found.failure.message : found).toContain('It is not a file')
+  expect(found.message).toContain('It is not a file')
 })
 
 test.each([

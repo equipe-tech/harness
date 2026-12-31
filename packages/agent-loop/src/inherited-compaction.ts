@@ -1,10 +1,11 @@
 import type { RunId, ThreadId } from '@harness/contracts/ids'
 import { threadReferenceId } from '@harness/contracts/mention'
-import type { SummaryExcerpt, ThreadEventData } from '@harness/contracts/thread-event'
+import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Option } from 'effect'
 
 import { latestCompaction } from './history-scan.ts'
 import { compileSummary } from './history-summary.ts'
+import type { StoredExcerpts } from './history-summary.ts'
 import { inheritedContext } from './inherited-context.ts'
 import type { InheritedCut } from './inherited-context.ts'
 import type { InheritedCompaction } from './operational-state.ts'
@@ -16,18 +17,13 @@ import type { FileOperations } from './tool-registry.ts'
 
 type InheritedCompactionData = Extract<ThreadEventData, { _tag: 'InheritedHistoryCompacted' }>
 
-type Excerpts = {
-  readonly excerpts: ReadonlyArray<SummaryExcerpt>
-  readonly dropped: number
-}
-
-type Recorded = InheritedCut & Excerpts
+type Recorded = InheritedCut & StoredExcerpts
 
 type SummaryOptions = { readonly budget: number; readonly fileOperations: FileOperations }
 
 const threadLabel = '(from thread '
 
-const fromThread = (from: ThreadId, { excerpts, dropped }: Excerpts): Excerpts => ({
+const fromThread = (from: ThreadId, { excerpts, dropped }: StoredExcerpts): StoredExcerpts => ({
   dropped,
   excerpts: excerpts.map((excerpt) =>
     excerpt.text.startsWith(threadLabel)
@@ -42,7 +38,7 @@ const fromThread = (from: ThreadId, { excerpts, dropped }: Excerpts): Excerpts =
 const earlierExcerpts = (
   { earlier, link, summarized }: InheritedHistory,
   options: SummaryOptions,
-): Excerpts => {
+): StoredExcerpts => {
   if (!link) {
     return { excerpts: [], dropped: 0 }
   }

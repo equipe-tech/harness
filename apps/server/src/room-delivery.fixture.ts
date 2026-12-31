@@ -223,6 +223,10 @@ export const rejectedDeliveries = Effect.gen(function* () {
   const room = yield* deliveryRoom
   const { source, project, policy } = room
 
+  yield* room.save('Queued')
+
+  yield* room.store.append(room.target, queued(room.target, 'Queued'))
+
   yield* room.save('Checkout', { both: true })
 
   yield* room.save('Account')
@@ -234,6 +238,7 @@ export const rejectedDeliveries = Effect.gen(function* () {
   yield* policy.group({ action: 'remove', project, threads: [source] })
 
   const failures: Array<WorkspaceError['reason']> = [
+    'WorktreeMissing',
     'WorktreeMissing',
     'InvalidAccount',
     'InvalidInput',

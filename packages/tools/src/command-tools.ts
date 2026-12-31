@@ -11,9 +11,8 @@ import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect, Schema } from 'effect'
 
 import { backgroundNameLimit } from './background-commands.ts'
+import type { CommandResult } from './command-session.ts'
 import { CommandSessions } from './command-sessions.ts'
-
-type CommandResult = Effect.Success<ReturnType<typeof CommandSessions.Service.exec>>
 
 const maxOutput = Schema.optionalKey(
   Schema.Natural.annotate({

@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -20,7 +20,6 @@ import {
   PinThread,
   RevealThreadFolder,
 } from './workspace/thread-organization.ts'
-import { pinnedFirst } from './workspace/thread-summary.ts'
 
 const active: ThreadSummary = {
   id: ThreadId.make('thread-active'),
@@ -255,31 +254,6 @@ test('ignores a location from an earlier menu opening and reports a refused copy
     .fail(RevealThreadFolder, new WorkspaceError({ reason: 'NotFound' }))
     .expect(alert)
     .toHaveText('The thread folder no longer exists.')
-})
-
-const ranked = (title: string, pinnedAt?: number): ThreadSummary => ({
-  ...active,
-  id: ThreadId.make(title),
-  title,
-  ...(pinnedAt !== undefined && { pinnedAt }),
-})
-
-test('lists the pins first and keeps the saved order in both parts', () => {
-  const ordered = pinnedFirst([
-    ranked('newest'),
-    ranked('raised-pin', 10),
-    ranked('newer'),
-    ranked('later-pin', 20),
-    ranked('oldest'),
-  ])
-
-  expect(ordered.map(({ title }) => title)).toEqual([
-    'raised-pin',
-    'later-pin',
-    'newest',
-    'newer',
-    'oldest',
-  ])
 })
 
 test('copies the chosen thread reference even while its folder is loading', () => {

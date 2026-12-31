@@ -51,7 +51,6 @@ import type { ThreadDeletions } from './thread-deletions.ts'
 import { storedThreadOrganization } from './thread-organization.ts'
 import type { ThreadOrganization } from './thread-organization.ts'
 import { storedThreadPlacement } from './thread-placement.ts'
-import type { StoredThread as PlacedThread } from './thread-placement.ts'
 import { markSavedThreadRead } from './thread-read-sequence.ts'
 import { workerRow } from './thread-relation.ts'
 import { storedThreadSettings } from './thread-settings.ts'
@@ -61,8 +60,6 @@ import { storedThreadStorage } from './thread-storage.ts'
 import { storedWorkspaceSettings } from './workspace-settings.ts'
 import { storedWorktreeRemovals } from './worktree-removals.ts'
 import type { WorktreeRemovals } from './worktree-removals.ts'
-
-export type StoredThread = typeof PlacedThread.Type
 
 export { isWorker, readStoredThread }
 
@@ -139,9 +136,6 @@ type WorkerCheckout = {
   readonly project: string
 }
 
-const checkoutColumns = (checkout: WorkerCheckout | undefined) =>
-  checkout ?? { cwd: null, systemPrompt: null, project: null }
-
 const workerColumns = ({
   settings,
   role,
@@ -156,7 +150,7 @@ const workerColumns = ({
     speed,
     prompt: workerPrompt(role),
     readOnly: role?.readOnly ? 1 : 0,
-    ...checkoutColumns(checkout),
+    ...(checkout ?? { cwd: null, systemPrompt: null, project: null }),
   }
 }
 

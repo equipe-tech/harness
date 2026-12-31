@@ -13,7 +13,7 @@ import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay, HtmlScene } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
 
-import { button } from '../../projects/components/project-dialog-play.test-utils.ts'
+import { button } from '../../button-locator.fixture.ts'
 import { GetStorage } from '../../queries/GetStorage.ts'
 import { CleanWorktree, SetStoragePolicy, WorktreesPageNoDeps } from './WorktreesPage.ts'
 

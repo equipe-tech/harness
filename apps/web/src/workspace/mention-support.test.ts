@@ -118,13 +118,13 @@ test('reports a defect of a server that read the reference as a send that could 
 })
 
 test('reports any other defect as a send that could not be confirmed', async () => {
-  const image: SubmittedMention = {
+  const skill: SubmittedMention = {
     start: 6,
     end: 11,
     target: { _tag: 'Skill', name: 'plan', source: 'Project' },
   }
 
-  const reasons = await answered(Effect.all([reply([file]), reply([image]), start([file])]))
+  const reasons = await answered(Effect.all([reply([file]), reply([skill]), start([file])]))
 
   expect(reasons).toEqual(['Unavailable', 'Unavailable', 'Unavailable'])
 })

@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test'
 
-import { BunServices } from '@effect/platform-bun'
 import { InputId, NoticeId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { RoomId } from '@harness/contracts/room'
 import { ThreadSequence } from '@harness/contracts/thread-event'
@@ -12,6 +11,7 @@ import { MarkdownParser } from 'effect/ui/html'
 
 import { access, setup } from './attachments.fixture.ts'
 import { olderClient } from './legacy-thread-requests.ts'
+import { run } from './scenario.test-utils.ts'
 import { makeTimelineBases } from './timeline-bases.ts'
 import { projectWork } from './timeline.ts'
 import { workspaceStream } from './workspace-rpc.fixture.ts'
@@ -103,14 +103,6 @@ const setupHistory = Effect.gen(function* () {
 
   return scenario
 })
-
-const run = <A, E>(program: Effect.Effect<A, E, Effect.Services<typeof setupHistory>>) =>
-  program.pipe(
-    Effect.scoped,
-    Effect.provide(BunServices.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
 
 test('an older client reads agent input and notices as attributed text', () =>
   run(

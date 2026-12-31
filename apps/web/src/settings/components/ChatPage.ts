@@ -5,6 +5,7 @@ import { makeSelect } from 'effect/ui/kit'
 
 import { ChatWidth, ComposerStyle, Preferences, WorkDisplay } from '../preferences.ts'
 import { segments } from './Segments.ts'
+import { settingsSection } from './SettingsSection.ts'
 import { settingsSelectRow } from './SettingsSelect.ts'
 import { switchRow } from './SwitchRow.ts'
 import { workDisplaySection } from './WorkDisplaySection.ts'
@@ -62,60 +63,53 @@ export const ChatPage = Html.component({
 
     return h.div.class('settings-page').children(
       h.h1.class('settings-title').children('Chat'),
-      h.section
-        .class('settings-section')
-        .attr('aria-labelledby', 'settings-conversation')
-        .children(
-          h.h2
-            .class('settings-section-title')
-            .attr('id', 'settings-conversation')
-            .children('Conversation'),
-          h.div.class('settings-rows').children(
-            settingsSelectRow(h, 'Chat width', ChatWidthSelect, {
-              key: 'chat-width',
-              open: widthMenu,
-              value: preferences.chatWidth,
-              items: widths,
-              picked: (chatWidth) => ChatPageMessage.PickedChatWidth({ chatWidth }),
-              changedOpen: (open) => ChatPageMessage.ChangedWidthMenu({ open }),
-            }),
-          ),
+      settingsSection(
+        h,
+        { id: 'settings-conversation', title: 'Conversation' },
+        h.div.class('settings-rows').children(
+          settingsSelectRow(h, 'Chat width', ChatWidthSelect, {
+            key: 'chat-width',
+            open: widthMenu,
+            value: preferences.chatWidth,
+            items: widths,
+            picked: (chatWidth) => ChatPageMessage.PickedChatWidth({ chatWidth }),
+            changedOpen: (open) => ChatPageMessage.ChangedWidthMenu({ open }),
+          }),
         ),
+      ),
       workDisplaySection(h, preferences.workDisplay, (workDisplay) =>
         ChatPageMessage.PickedWorkDisplay({ workDisplay }),
       ),
-      h.section
-        .class('settings-section')
-        .attr('aria-labelledby', 'settings-composer')
-        .children(
-          h.h2.class('settings-section-title').attr('id', 'settings-composer').children('Composer'),
-          h.div.class('settings-rows').children(
-            h.div
-              .class('settings-row')
-              .children(
-                h.span
-                  .class('settings-row-title')
-                  .attr('id', 'composer-style')
-                  .children('Composer style'),
-                composerStyles(h, preferences.composerStyle),
-              ),
-            switchRow(h, {
-              id: 'skills-in-slash-menu',
-              title: 'Show skills in slash menu',
-              detail: 'Also list skills in the / menu. Type $ to list only skills.',
-              checked: preferences.skillsInSlashMenu,
-              toggled: (skillsInSlashMenu) => ChatPageMessage.ToggledSkills({ skillsInSlashMenu }),
-            }),
-            switchRow(h, {
-              id: 'escape-stops-run',
-              title: 'Esc stops the running agent',
-              detail:
-                'Press Esc in the composer, or outside any field, to stop the run of the open thread.',
-              checked: preferences.escapeStopsRun,
-              toggled: (escapeStopsRun) => ChatPageMessage.ToggledEscape({ escapeStopsRun }),
-            }),
-          ),
+      settingsSection(
+        h,
+        { id: 'settings-composer', title: 'Composer' },
+        h.div.class('settings-rows').children(
+          h.div
+            .class('settings-row')
+            .children(
+              h.span
+                .class('settings-row-title')
+                .attr('id', 'composer-style')
+                .children('Composer style'),
+              composerStyles(h, preferences.composerStyle),
+            ),
+          switchRow(h, {
+            id: 'skills-in-slash-menu',
+            title: 'Show skills in slash menu',
+            detail: 'Also list skills in the / menu. Type $ to list only skills.',
+            checked: preferences.skillsInSlashMenu,
+            toggled: (skillsInSlashMenu) => ChatPageMessage.ToggledSkills({ skillsInSlashMenu }),
+          }),
+          switchRow(h, {
+            id: 'escape-stops-run',
+            title: 'Esc stops the running agent',
+            detail:
+              'Press Esc in the composer, or outside any field, to stop the run of the open thread.',
+            checked: preferences.escapeStopsRun,
+            toggled: (escapeStopsRun) => ChatPageMessage.ToggledEscape({ escapeStopsRun }),
+          }),
         ),
+      ),
     )
   },
 })

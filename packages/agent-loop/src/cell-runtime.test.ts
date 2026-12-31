@@ -6,13 +6,8 @@ import { Effect } from 'effect'
 import type { RetainedText } from './cell-output.ts'
 import { workerFlag } from './cell-protocol.ts'
 import type { HostMessage, WorkerMessage } from './cell-protocol.ts'
-import {
-  CellStream,
-  CellWorkerFactory,
-  compileCellRuntime,
-  openCellWorker,
-} from './cell-runtime.ts'
-import { CellWorkerPool } from './cell-worker-pool.ts'
+import { CellStream, compileCellRuntime, openCellWorker } from './cell-runtime.ts'
+import { CellWorkerFactory, CellWorkerPool } from './cell-worker-pool.ts'
 
 const hangGuard = Effect.timeout('30 seconds')
 

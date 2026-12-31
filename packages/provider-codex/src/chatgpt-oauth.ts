@@ -26,32 +26,23 @@ const tokenResponse = Schema.Struct({
   id_token: Schema.optionalKey(Schema.String),
 })
 
-const emailPayload = Schema.StringFromBase64Url.pipe(
-  Schema.decodeTo(
-    Schema.fromJsonString(
-      Schema.Struct({
-        email: Schema.optionalKey(Schema.NonEmptyString),
-        [profileClaim]: Schema.optionalKey(
-          Schema.Struct({ email: Schema.optionalKey(Schema.NonEmptyString) }),
-        ),
-      }),
+const jwtClaims = <S extends Schema.ConstraintDecoder<unknown>>(claims: S) =>
+  Schema.decodeUnknownOption(
+    Schema.StringFromBase64Url.pipe(Schema.decodeTo(Schema.fromJsonString(claims))),
+  )
+
+const decodeEmail = jwtClaims(
+  Schema.Struct({
+    email: Schema.optionalKey(Schema.NonEmptyString),
+    [profileClaim]: Schema.optionalKey(
+      Schema.Struct({ email: Schema.optionalKey(Schema.NonEmptyString) }),
     ),
-  ),
+  }),
 )
 
-const decodeEmail = Schema.decodeUnknownOption(emailPayload)
-
-const jwtPayload = Schema.StringFromBase64Url.pipe(
-  Schema.decodeTo(
-    Schema.fromJsonString(
-      Schema.Struct({
-        [accountClaim]: Schema.Struct({ chatgpt_account_id: ChatGptAccountId }),
-      }),
-    ),
-  ),
+const decodePayload = jwtClaims(
+  Schema.Struct({ [accountClaim]: Schema.Struct({ chatgpt_account_id: ChatGptAccountId }) }),
 )
-
-const decodePayload = Schema.decodeUnknownOption(jwtPayload)
 
 const deviceCode = Schema.Struct({
   device_auth_id: secret,

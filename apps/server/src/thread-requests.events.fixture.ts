@@ -8,6 +8,16 @@ export const peer = ThreadId.make('peer')
 
 export const userStops = (runId: RunId) => ({ _tag: 'RunCancelled', runId }) as const
 
+export const fails = (
+  runId: RunId,
+  reason: 'OutputLimitReached' | 'BillingRestricted' | 'AccountChanged' = 'OutputLimitReached',
+): ThreadEventData => ({ _tag: 'RunEnded', runId, failure: { reason, message: 'Stopped.' } })
+
+export const changesAccount = (runId: RunId): ReadonlyArray<ThreadEventData> => [
+  { _tag: 'ProviderAccountChanged', runId },
+  fails(runId, 'AccountChanged'),
+]
+
 export const peerCancels = (runId: RunId): ThreadEventData => ({
   ...userStops(runId),
   source: peer,
@@ -45,7 +55,7 @@ export const queuedOutcome = (
   target: ThreadId,
   request: string,
   text: string,
-): ThreadEventData => ({
+): Extract<ThreadEventData, { _tag: 'InputQueued' }> => ({
   _tag: 'InputQueued',
   inputId: InputId.make('outcome:' + request),
   text,
@@ -55,13 +65,13 @@ export const queuedOutcome = (
   mentions: [],
 })
 
-export const startedTests = (runId: RunId, sessionId: number): ThreadEventData => ({
+export const startedTests = (runId: RunId, sessionId: number, name = 'Tests'): ThreadEventData => ({
   _tag: 'CommandSessionOpened',
   runId,
   sessionId,
   background: {
     id: sessionId,
-    name: 'Tests',
+    name,
     command: 'true',
     completion: 'resume',
     status: 'running',

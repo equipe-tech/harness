@@ -101,7 +101,7 @@ const nested = <M>(
   { menu }: ThreadRowMenu,
   { changedSubmenu }: ThreadRowMenuActions<M>,
   submenu: ThreadSubmenu,
-  icon: Choice<M>['icon'],
+  icon: NonNullable<Choice<M>['icon']>,
   choices: ReadonlyArray<Choice<M>>,
 ): ReadonlyArray<Choice<M>> =>
   choices.length < 2
@@ -110,7 +110,7 @@ const nested = <M>(
         {
           value: submenu,
           label: submenu,
-          ...(icon !== undefined && { icon }),
+          icon,
           message: undefined,
           submenu: {
             open: menu?.submenu === submenu,

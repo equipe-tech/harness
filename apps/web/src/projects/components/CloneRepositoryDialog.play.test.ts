@@ -7,9 +7,10 @@ import { TestClock } from 'effect/testing'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
+import { button } from '../../button-locator.fixture.ts'
 import { ProjectDialogEvents } from '../project-dialog.ts'
 import { dialog, receiving, repositories, repository } from './CloneRepositoryDialog.test-utils.ts'
-import { button, run } from './project-dialog-play.test-utils.ts'
+import { run } from './project-dialog-play.test-utils.ts'
 
 const search = HtmlLocator.role('textbox', { name: 'Search repositories' })
 

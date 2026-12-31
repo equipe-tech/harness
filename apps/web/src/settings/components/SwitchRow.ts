@@ -1,6 +1,8 @@
 import type { Html } from 'effect/ui/html'
 import { Switch } from 'effect/ui/kit'
 
+import { rowText } from './RowText.ts'
+
 type SwitchRow<M> = {
   readonly id: string
   readonly title: string
@@ -16,12 +18,7 @@ export const switchRow = <M>(h: Html.H<M>, row: SwitchRow<M>) =>
     .class('settings-row')
     .attr('data-disabled', row.dimmed === true ? '' : undefined)
     .children(
-      h.div
-        .class('settings-row-text')
-        .children(
-          h.span.class('settings-row-title').attr('id', row.id).children(row.title),
-          h.span.class('settings-row-detail').attr('id', `${row.id}-detail`).children(row.detail),
-        ),
+      rowText(h, row),
       Switch(h, {
         props: { checked: row.checked, disabled: row.disabled },
         onToggle: ({ checked }) => row.toggled(checked),

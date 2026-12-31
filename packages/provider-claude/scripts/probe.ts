@@ -5,13 +5,14 @@ import type { Schema } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 
 import { checkCli, startProcess } from '../src/claude-process.ts'
-import type { ClaudeLaunch, ClaudeProcess } from '../src/claude-process.ts'
+import type { ClaudeProcess } from '../src/claude-process.ts'
 import { interruptLine, userLine } from '../src/cli-protocol.ts'
 import type { ApiEvent, CliMessage } from '../src/cli-protocol.ts'
 import { textBlock } from '../src/history-import.ts'
 import { makeToolAliases, respondToControl, toolReply } from '../src/mcp-inband.ts'
 import type { McpCall } from '../src/mcp-inband.ts'
 import { readUsage } from '../src/response-reducer.ts'
+import { command } from './claude-command.ts'
 
 const model = 'claude-haiku-4-5-20251001'
 
@@ -28,14 +29,6 @@ const tools = ['alpha', 'beta'].map((label) => ({
 }))
 
 const noTools = new Map()
-
-const command: ClaudeLaunch = {
-  command: 'claude',
-  args: [],
-  cwd: process.cwd(),
-  env: {},
-  cacheTtl: '1h',
-}
 
 const round = (ms: number) => Number(ms.toFixed(2))
 

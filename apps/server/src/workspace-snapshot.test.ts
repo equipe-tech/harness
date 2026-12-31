@@ -2,7 +2,6 @@ import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
-import { BunFileSystem } from '@effect/platform-bun'
 import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
@@ -14,109 +13,112 @@ import {
 import { Effect, FileSystem } from 'effect'
 
 import { workspaceCatalogTables } from '../../../packages/agent-loop/src/workspace-catalog.fixture.ts'
-import { observeActivity } from './scenario.test-utils.ts'
+import { observeActivity, run } from './scenario.test-utils.ts'
 import { noMeterSources } from './workspace-meters.ts'
 import { makeWorkspaceProjectionCache } from './workspace-projection-cache.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
-test('worker-backed workspace list refreshes the derived title when queued input arrives out of order', async () => {
-  const observed = await Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-ws-snapshot-' })
-    const filename = join(directory, 'threads.sqlite')
-    const threadId = ThreadId.make('late-queued')
+const seededDatabase = Effect.fnUntraced(function* (
+  events: ReadonlyArray<readonly [string, number, Readonly<Record<string, string>>, number]>,
+) {
+  const fs = yield* FileSystem.FileSystem
+  const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
+  using seed = new Database(filename)
 
-    {
-      using seed = new Database(filename)
+  seed.exec(`
+    PRAGMA journal_mode = WAL;
+    ${workspaceCatalogTables}
+    CREATE TABLE thread_events (
+      thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence)
+    ) WITHOUT ROWID;
+    INSERT INTO projects (path, name) VALUES ('/project', 'Alpha');
+  `)
 
-      seed.exec(`
-        PRAGMA journal_mode = WAL;
-        ${workspaceCatalogTables}
-        CREATE TABLE thread_events (
-          thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence)
-        ) WITHOUT ROWID;
-      `)
-
-      seed.run(
-        "INSERT INTO threads (id, cwd, model, thinking, speed, system_prompt) VALUES (?, '/project', 'gpt-6.2-sol', 'medium', 'standard', '')",
-        [threadId],
-      )
-
-      seed.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
-        threadId,
-        2,
-        JSON.stringify({ _tag: 'InputAccepted', inputId: 'in-1', runId: 'run-1' }),
-        110,
-      ])
-
-      seed.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
-        threadId,
-        3,
-        JSON.stringify({ _tag: 'RunEnded', runId: 'run-1' }),
-        120,
-      ])
-    }
-
-    return yield* Effect.gen(function* () {
-      yield* ThreadStore
-
-      const database = yield* serverDatabase(filename)
-
-      if (!database) {
-        return yield* Effect.die('Missing database')
-      }
-
-      yield* database.reader.reserve
-
-      const reader = yield* WorkspaceReader
-      const before = yield* reader.readWorkspace()
-
-      using external = new Database(filename)
-
-      const text = `  Restored initial prompt  \n${'x'.repeat(4_194_304)}`
-
-      external.run(
-        'INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES (?, ?, ?, ?)',
-        [
-          threadId,
-          1,
-          JSON.stringify({
-            _tag: 'InputQueued',
-            inputId: 'in-1',
-            text,
-            delivery: 'Interrupt',
-            attachments: [],
-            mentions: [],
-          }),
-          100,
-        ],
-      )
-
-      const snapshot = yield* database.workspaceSnapshot()
-      const after = yield* reader.readWorkspace()
-      const again = yield* database.workspaceSnapshot()
-      const detail = yield* reader.GetThread({ id: threadId })
-
-      return {
-        retained: snapshot === again,
-        snapshotTitle: snapshot?.rows[0]?.title,
-        checkpoint: snapshot?.checkpoint?.sequence,
-        fullText: detail.timeline.some((item) => item._tag === 'Message' && item.text === text),
-        beforeTitle: before.threads[0]?.title,
-        afterListTitle: after.threads[0]?.title,
-        afterDetailTitle: detail.title,
-      }
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(ThreadStore.sqlite(filename)),
-      Effect.provide(localWorkspace(filename, yield* makeThreadAuthority)),
-      Effect.provide(threadDatabaseWorkers(filename)),
+  for (const id of new Set(events.map(([thread]) => thread))) {
+    seed.run(
+      "INSERT INTO threads (id, cwd, project, model, thinking, speed, system_prompt) VALUES (?, '/project', '/project', 'gpt-6.2-sol', 'medium', 'standard', '')",
+      [id],
     )
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunFileSystem.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
+  }
+
+  for (const [id, sequence, payload, recordedAt] of events) {
+    seed.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
+      id,
+      sequence,
+      JSON.stringify(payload),
+      recordedAt,
+    ])
+  }
+
+  return filename
+})
+
+test('worker-backed workspace list refreshes the derived title when queued input arrives out of order', async () => {
+  const observed = await run(
+    Effect.gen(function* () {
+      const threadId = ThreadId.make('late-queued')
+
+      const filename = yield* seededDatabase([
+        [threadId, 2, { _tag: 'InputAccepted', inputId: 'in-1', runId: 'run-1' }, 110],
+        [threadId, 3, { _tag: 'RunEnded', runId: 'run-1' }, 120],
+      ])
+
+      return yield* Effect.gen(function* () {
+        yield* ThreadStore
+
+        const database = yield* serverDatabase(filename)
+
+        if (!database) {
+          return yield* Effect.die('Missing database')
+        }
+
+        yield* database.reader.reserve
+
+        const reader = yield* WorkspaceReader
+        const before = yield* reader.readWorkspace()
+
+        using external = new Database(filename)
+
+        const text = `  Restored initial prompt  \n${'x'.repeat(4_194_304)}`
+
+        external.run(
+          'INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES (?, ?, ?, ?)',
+          [
+            threadId,
+            1,
+            JSON.stringify({
+              _tag: 'InputQueued',
+              inputId: 'in-1',
+              text,
+              delivery: 'Interrupt',
+              attachments: [],
+              mentions: [],
+            }),
+            100,
+          ],
+        )
+
+        const snapshot = yield* database.workspaceSnapshot()
+        const after = yield* reader.readWorkspace()
+        const again = yield* database.workspaceSnapshot()
+        const detail = yield* reader.GetThread({ id: threadId })
+
+        return {
+          retained: snapshot === again,
+          snapshotTitle: snapshot?.rows[0]?.title,
+          checkpoint: snapshot?.checkpoint?.sequence,
+          fullText: detail.timeline.some((item) => item._tag === 'Message' && item.text === text),
+          beforeTitle: before.threads[0]?.title,
+          afterListTitle: after.threads[0]?.title,
+          afterDetailTitle: detail.title,
+        }
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(ThreadStore.sqlite(filename)),
+        Effect.provide(localWorkspace(filename, yield* makeThreadAuthority)),
+        Effect.provide(threadDatabaseWorkers(filename)),
+      )
+    }),
   )
 
   expect(observed).toEqual({
@@ -131,90 +133,51 @@ test('worker-backed workspace list refreshes the derived title when queued input
 })
 
 test('renaming a project during active resolution keeps one consistent snapshot project name', async () => {
-  const observed = await Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-ws-rename-' })
-    const filename = join(directory, 'threads.sqlite')
-
-    {
-      using seed = new Database(filename)
-
-      seed.exec(`
-        PRAGMA journal_mode = WAL;
-        ${workspaceCatalogTables}
-        CREATE TABLE thread_events (
-          thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence)
-        ) WITHOUT ROWID;
-      `)
-
-      seed.run("INSERT INTO projects (path, name) VALUES ('/project', 'Alpha')")
-
-      seed.run(
-        "INSERT INTO threads (id, cwd, project, model, thinking, speed, system_prompt) VALUES ('settled-1', '/project', '/project', 'gpt-6.2-sol', 'medium', 'standard', '')",
-      )
-
-      seed.run(
-        "INSERT INTO threads (id, cwd, project, model, thinking, speed, system_prompt) VALUES ('active-1', '/project', '/project', 'gpt-6.2-sol', 'medium', 'standard', '')",
-      )
-
-      seed.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
-        'settled-1',
-        1,
-        JSON.stringify({ _tag: 'RunEnded', runId: 'run-1' }),
-        100,
+  const observed = await run(
+    Effect.gen(function* () {
+      const filename = yield* seededDatabase([
+        ['settled-1', 1, { _tag: 'RunEnded', runId: 'run-1' }, 100],
+        ['active-1', 1, { _tag: 'InputAccepted', inputId: 'in-1', runId: 'run-2' }, 110],
       ])
 
-      seed.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
-        'active-1',
-        1,
-        JSON.stringify({ _tag: 'InputAccepted', inputId: 'in-1', runId: 'run-2' }),
-        110,
-      ])
-    }
+      let renamed = false
 
-    let renamed = false
+      const probeActivity = () =>
+        Effect.sync(() => {
+          if (!renamed) {
+            renamed = true
 
-    const probeActivity = () =>
-      Effect.sync(() => {
-        if (!renamed) {
-          renamed = true
+            using external = new Database(filename)
 
-          using external = new Database(filename)
+            external.run("UPDATE projects SET name = 'Beta' WHERE path = '/project'")
+          }
 
-          external.run("UPDATE projects SET name = 'Beta' WHERE path = '/project'")
+          return true
+        })
+
+      return yield* Effect.gen(function* () {
+        yield* ThreadStore
+
+        const reader = yield* WorkspaceReader
+        const first = yield* reader.readWorkspace()
+        const second = yield* reader.readWorkspace()
+
+        return {
+          firstNames: first.threads.map((thread) => [thread.id, thread.projectName, thread.status]),
+          secondNames: second.threads.map((thread) => [
+            thread.id,
+            thread.projectName,
+            thread.status,
+          ]),
         }
-
-        return true
-      })
-
-    return yield* Effect.gen(function* () {
-      yield* ThreadStore
-
-      const reader = yield* WorkspaceReader
-      const first = yield* reader.readWorkspace()
-      const second = yield* reader.readWorkspace()
-
-      return {
-        firstNames: first.threads.map((thread) => [thread.id, thread.projectName, thread.status]),
-        secondNames: second.threads.map((thread) => [thread.id, thread.projectName, thread.status]),
-      }
-    }).pipe(
-      Effect.provide(ThreadStore.sqlite(filename)),
-      Effect.provide(
-        localWorkspace(
-          filename,
-          observeActivity(yield* makeThreadAuthority, probeActivity),
-          threadCatalogLayer(filename),
-          noMeterSources,
+      }).pipe(
+        Effect.provide(ThreadStore.sqlite(filename)),
+        Effect.provide(
+          localWorkspace(filename, observeActivity(yield* makeThreadAuthority, probeActivity)),
         ),
-      ),
-      Effect.provide(threadDatabaseWorkers(filename)),
-    )
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunFileSystem.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
+        Effect.provide(threadDatabaseWorkers(filename)),
+      )
+    }),
   )
 
   expect(observed).toEqual({
@@ -230,149 +193,147 @@ test('renaming a project during active resolution keeps one consistent snapshot 
 })
 
 test('adding the catalog on live event workers requires a new journal epoch before project replay', () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
+  run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
 
-    yield* Effect.gen(function* () {
-      const database = yield* serverDatabase(filename)
-      const reopen = Effect.void.pipe(Effect.provide(ThreadStore.sqlite(filename)))
+      yield* Effect.gen(function* () {
+        const database = yield* serverDatabase(filename)
+        const reopen = Effect.void.pipe(Effect.provide(ThreadStore.sqlite(filename)))
 
-      yield* reopen
+        yield* reopen
 
-      const before = database && (yield* database.workspaceChanges())
+        const before = database && (yield* database.workspaceChanges())
 
-      if (!before || !database) {
-        return yield* Effect.die('Missing initial journal')
-      }
+        if (!before || !database) {
+          return yield* Effect.die('Missing initial journal')
+        }
 
-      yield* ThreadCatalog.use((catalog) =>
-        Effect.gen(function* () {
-          yield* catalog.addProject('/early')
+        yield* ThreadCatalog.use((catalog) =>
+          Effect.gen(function* () {
+            yield* catalog.addProject('/early')
 
-          expect(yield* database.workspaceChanges(before.cursor)).toBeNull()
+            expect(yield* database.workspaceChanges(before.cursor)).toBeNull()
 
-          yield* reopen
+            yield* reopen
 
-          const repaired = yield* database.workspaceChanges(before.cursor)
+            const repaired = yield* database.workspaceChanges(before.cursor)
 
-          if (!repaired) {
-            return yield* Effect.die('Missing repaired journal')
-          }
+            if (!repaired) {
+              return yield* Effect.die('Missing repaired journal')
+            }
 
-          expect(repaired.cursor.epoch).not.toBe(before.cursor.epoch)
-          expect(repaired.changes).toBeNull()
+            expect(repaired.cursor.epoch).not.toBe(before.cursor.epoch)
+            expect(repaired.changes).toBeNull()
 
-          yield* catalog.addProject('/next')
+            yield* catalog.addProject('/next')
 
-          expect((yield* database.workspaceChanges(repaired.cursor))?.changes).toEqual([
-            { kind: 'Project', id: '/next' },
-          ])
-        }),
-      ).pipe(Effect.provide(threadCatalogLayer(filename)))
-    }).pipe(Effect.provide(threadDatabaseWorkers(filename)))
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunFileSystem.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
+            expect((yield* database.workspaceChanges(repaired.cursor))?.changes).toEqual([
+              { kind: 'Project', id: '/next' },
+            ])
+          }),
+        ).pipe(Effect.provide(threadCatalogLayer(filename)))
+      }).pipe(Effect.provide(threadDatabaseWorkers(filename)))
+    }),
   ))
 
 test('readers share settled summaries but reject reused revision and checkpoint values after restart', () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
-    using external = new Database(filename)
+  run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
+      using external = new Database(filename)
 
-    external.exec(`
+      external.exec(`
       ${workspaceCatalogTables}
       INSERT INTO threads (id, cwd, model, thinking, title) VALUES ('one', '/repo', 'stub', 'medium', 'Original');
     `)
 
-    const { project, checkpoint } = makeWorkspaceProjectionCache(
-      noMeterSources,
-      () => Effect.succeed(new Map()),
-      1024,
-    )
+      const { project, checkpoint } = makeWorkspaceProjectionCache(
+        noMeterSources,
+        () => Effect.succeed(new Map()),
+        1024,
+      )
 
-    const read = Effect.gen(function* () {
-      const database = yield* serverDatabase(filename)
-      const snapshot = database && (yield* database.workspaceSnapshot())
+      const read = Effect.gen(function* () {
+        const database = yield* serverDatabase(filename)
+        const snapshot = database && (yield* database.workspaceSnapshot())
 
-      if (!snapshot) {
-        return yield* Effect.die('Missing snapshot')
-      }
+        if (!snapshot) {
+          return yield* Effect.die('Missing snapshot')
+        }
 
-      return snapshot
-    })
+        return snapshot
+      })
 
-    const { second, hot } = yield* Effect.gen(function* () {
-      const database = yield* serverDatabase(filename)
+      const { second, hot } = yield* Effect.gen(function* () {
+        const database = yield* serverDatabase(filename)
 
-      if (!database) {
-        return yield* Effect.die('Missing database')
-      }
+        if (!database) {
+          return yield* Effect.die('Missing database')
+        }
 
-      const first = yield* read
-      const hot = yield* project(first)
+        const first = yield* read
+        const hot = yield* project(first)
 
-      yield* database.reader.reserve
+        yield* database.reader.reserve
 
-      const second = yield* read
+        const second = yield* read
 
-      expect(second).not.toBe(first)
-      expect(yield* project(second)).toBe(hot)
-      expect(yield* project(first)).toBe(hot)
+        expect(second).not.toBe(first)
+        expect(yield* project(second)).toBe(hot)
+        expect(yield* project(first)).toBe(hot)
 
-      external.run("UPDATE threads SET title = 'Changed'")
+        external.run("UPDATE threads SET title = 'Changed'")
 
-      const changed = yield* project(yield* read)
+        const changed = yield* project(yield* read)
 
-      expect(changed.threads[0]?.title).toBe('Changed')
-      expect(checkpoint(changed)?.sequence).toBe(1)
+        expect(changed.threads[0]?.title).toBe('Changed')
+        expect(checkpoint(changed)?.sequence).toBe(1)
 
-      external.run('UPDATE threads SET title = ?', [`  ${'長'.repeat(200)}`])
+        external.run('UPDATE threads SET title = ?', [`  ${'長'.repeat(200)}`])
 
-      external.run('DELETE FROM workspace_changes')
+        external.run('DELETE FROM workspace_changes')
 
-      external.run('UPDATE workspace_change_cursor SET epoch = ?', [checkpoint(hot)?.epoch ?? null])
+        external.run('UPDATE workspace_change_cursor SET epoch = ?', [
+          checkpoint(hot)?.epoch ?? null,
+        ])
 
-      return { second, hot }
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(ThreadStore.sqlite(filename)),
-      Effect.provide(threadDatabaseWorkers(filename)),
-    )
+        return { second, hot }
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(ThreadStore.sqlite(filename)),
+        Effect.provide(threadDatabaseWorkers(filename)),
+      )
 
-    yield* Effect.gen(function* () {
-      const restarted = yield* read
+      yield* Effect.gen(function* () {
+        const restarted = yield* read
 
-      expect(restarted.revision).toBe(second.revision)
-      expect(restarted.checkpoint).toEqual(checkpoint(hot))
-      expect(restarted.rows[0]?.title).toBe('長'.repeat(120))
-      expect((yield* project(restarted)).threads[0]?.title).toBe('長'.repeat(120))
+        expect(restarted.revision).toBe(second.revision)
+        expect(restarted.checkpoint).toEqual(checkpoint(hot))
+        expect(restarted.rows[0]?.title).toBe('長'.repeat(120))
+        expect((yield* project(restarted)).threads[0]?.title).toBe('長'.repeat(120))
 
-      external.run("UPDATE workspace_change_cursor SET epoch = 'broken'")
+        external.run("UPDATE workspace_change_cursor SET epoch = 'broken'")
 
-      const unjournaled = yield* read
+        const unjournaled = yield* read
 
-      expect(unjournaled.checkpoint).toBeUndefined()
-      expect(unjournaled.revision).toBeUndefined()
+        expect(unjournaled.checkpoint).toBeUndefined()
+        expect(unjournaled.revision).toBeUndefined()
 
-      external.run("UPDATE workspace_change_cursor SET epoch = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'")
+        external.run(
+          "UPDATE workspace_change_cursor SET epoch = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'",
+        )
 
-      expect((yield* read).revision).toBeDefined()
+        expect((yield* read).revision).toBeDefined()
 
-      external.run('DROP TRIGGER workspace_change_threads_update')
+        external.run('DROP TRIGGER workspace_change_threads_update')
 
-      const fallback = yield* read
+        const fallback = yield* read
 
-      expect(fallback.revision).toBeUndefined()
-      expect(yield* project(fallback)).not.toBe(yield* project(restarted))
-    }).pipe(Effect.provide(threadDatabaseWorkers(filename)))
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunFileSystem.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
+        expect(fallback.revision).toBeUndefined()
+        expect(yield* project(fallback)).not.toBe(yield* project(restarted))
+      }).pipe(Effect.provide(threadDatabaseWorkers(filename)))
+    }),
   ))
