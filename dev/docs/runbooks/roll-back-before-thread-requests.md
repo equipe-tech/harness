@@ -1,6 +1,6 @@
 # Roll back before thread requests, notices or room posts
 
-Return to a Harness build older than [thread requests](../adr/0107-coordinate-independent-threads-through-requests.md), [thread notices](../adr/0130-send-one-way-notices-between-threads.md) or [room posts](../adr/0135-share-a-room-between-the-threads-of-a-group.md) after a newer build used the thread database.
+Return to a Harness build older than [thread requests](../adr/0107-coordinate-independent-threads-through-requests.md), [thread notices](../adr/0130-send-one-way-notices-between-threads.md) or [room posts](../adr/0137-share-a-room-between-the-threads-of-a-group.md) after a newer build used the thread database.
 The first event that the older build cannot read is a one-way boundary: the first request, the first notice or the first `RoomPostsRead` event, depending on what the older build supports. The only supported rollback after it restores a backup taken before it.
 The local user owns the database.
 

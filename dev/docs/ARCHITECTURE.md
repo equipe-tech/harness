@@ -786,7 +786,7 @@ The [directory](../../apps/server/src/coordination-operations.ts) filters the ot
 
 ### Rooms
 
-A [room](adr/0135-share-a-room-between-the-threads-of-a-group.md) gives one thread group a shared log. The user turns it on for a project and group. The [database](../../packages/agent-loop/src/room-schema.ts) derives membership from the group at each read and write. Only unarchived coordinators belong. Workers and side chats do not. A thread that leaves keeps its earlier posts in the log but loses its unread rows. A thread that joins or returns starts at the end.
+A [room](adr/0137-share-a-room-between-the-threads-of-a-group.md) gives one thread group a shared log. The user turns it on for a project and group. The [database](../../packages/agent-loop/src/room-schema.ts) derives membership from the group at each read and write. Only unarchived coordinators belong. Workers and side chats do not. A thread that leaves keeps its earlier posts in the log but loses its unread rows. A thread that joins or returns starts at the end.
 
 A member can call `post_room` to save a post and `tools.room` to read the log or list members. Looking up a post does not mark it read. The [writer](../../packages/agent-loop/src/room-posts.ts) assigns the next sequence, saves the post and records unread copies for its recipients in one transaction. A broadcast reaches every member except its author. Only the mentioned members receive an addressed post, though all members can look it up. A member's post never starts a run, grants authority or counts as input.
 

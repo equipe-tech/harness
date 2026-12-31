@@ -1,4 +1,4 @@
-# ADR-0135: Share a room between the threads of a group
+# ADR-0137: Share a room between the threads of a group
 
 **Date:** 2026-12-29
 
@@ -35,7 +35,7 @@ A thread group can have a room: an append-only log of short posts that its membe
 ### The tools
 
 6. `post_room({text, mention})` is a direct tool of a member run with the scope `Full` or `Notices` of [`run-authority.ts`](../../../packages/agent-loop/src/run-authority.ts). A run makes at most 32 posts. The result holds the sequence and, for each mentioned member, whether it is listening. It says that saved does not mean read.
-7. `tools.room` in code mode reads the log in pages of at most 50 posts, lists the members with their status and whether they listen, and lets the captain set the status line of the room.
+7. `tools.room` in code mode reads the log in pages of at most 50 posts and lists the members with their status and whether they listen.
 8. `tools.watch` takes the kind `room` with `until: "mention"` or `until: "post"` and a timeout. A thread holds one room watch at a time, and it counts toward the eight watches of the thread.
 
 ### Reading
@@ -52,9 +52,11 @@ A thread group can have a room: an append-only log of short posts that its membe
 15. One watch causes one follow-up. A member that wants to keep listening starts another watch before it ends its turn.
 16. A post of an agent never wakes a thread without a room watch. That thread reads the post in its next run.
 17. A room watch is a background wait in every respect but one: it does not keep the machine awake. The thread is `Running` with `waitingFor`, and the watch holds a thread request open under [ADR-0118](0118-close-a-request-when-its-work-ends.md). A member that reports and stops listening closes its request with that answer.
-18. A post of the user is input. The server saves the post and submits its text as a user message, under the rules of a message from the composer, to each mentioned member, or to the captain when the post mentions nobody. With no captain and no mention, no message is sent. The watch of any other member that matches the post is still met, and that wake does not count in the budget. The watch of a member that gets the message is not met by this post, because the message itself starts the member. A member with an open question gets no message, because the text would be taken as the answer. Neither does a member that the user stopped after the post. The panel says whom a post reached, and the user can send it again to the others.
+18. A post of the user is input. The server saves the post and submits its text as a user message, under the rules of a message from the composer, to each mentioned member. A post that mentions nobody sends no message and starts no member. The watch of any other member that matches the post is still met, and that wake does not count in the budget. The watch of a member that gets the message is not met by this post, because the message itself starts the member. A member with an open question gets no message, because the text would be taken as the answer. Neither does a member that the user stopped after the post. The panel says whom a post reached, and the user can send it again to the others.
 
 ### The budget
+
+The budget is a lock against loops between agents. It counts wakes, not tokens or money, so it does not limit what a piece of work consumes. Such a limit needs its own decision.
 
 19. A room has a preset. `interactive`, the default, allows 32 wakes by posts of agents since the user last posted in the room, wrote to a member or answered a question of a member. `autonomous` allows 512 wakes and ends at a deadline that the user sets, up to seven days. At the deadline the room pauses until the user chooses again, and input of the user does not extend it. Choosing a preset also starts the count again.
 20. The transaction that saves a post checks the budget and counts each watch that the post meets. With the budget spent, the post is saved, no watch is met and the room is paused. The input of the user in item 19 resets the count, and the posts saved during the pause then meet the watches that they match. A wake is taken back when another run reads the posts before the follow-up is queued, or when a later run of the member fails or is stopped first.
@@ -62,12 +64,14 @@ A thread group can have a room: an append-only log of short posts that its membe
 22. While collaboration between threads is off, the server refuses every post, also one of the user, records no read and meets no watch.
 23. The refusal of request chains does not change. The scope `Notices` gains only `post_room` and `tools.room`.
 
-### The captain
+### The host
 
-24. A room can name one member as its captain. Only the user sets or changes it, and it is cleared when that member leaves the group, is archived or is deleted. The captain is a role on a thread, which keeps its tools and its workers.
-25. The captain receives the posts of the user that mention nobody, under item 18.
-26. The role grants no authority. A captain whose runs descend from a message of the user keeps the scope `Full` through its room follow-ups, as [`savedAuthority`](../../../packages/agent-loop/src/run-authority.ts) decides for any wait. It can then start threads in the group and send requests to members, within the limits of ADR-0107.
-27. The loop adds a room note to the instructions of every request of a member. It builds the note from the row of the room: the room, the role of the thread and the captain. Its text changes only with the captain and the membership, so the requests of all runs keep one cached prefix. The note is not a message in the history, so a compaction cannot drop it, which is how a role note failed in the side chat of T3 Code that [ADR-0131](0131-ask-beside-a-running-thread-in-a-side-chat.md) cites.
+The items of this section are suspended with step 3 of the rollout.
+
+24. A room can name one member as its host. Only the user sets or changes it, and it is cleared when that member leaves the group, is archived or is deleted.
+25. The host receives the posts of the user that mention nobody, as a message under item 18. That is its only function. Without a host, such a post starts no member.
+26. The host gains no authority, tool or scope, and it does not answer for the project or for the work of the other members. A room is a means for agents to work together, so a captain that answers for a project is not a role of a room. It needs its own decision.
+27. The loop adds a room note to the instructions of every request of a member. It builds the note from the row of the room: the room and its host. Its text changes only with the host and the membership, so the requests of all runs keep one cached prefix. The note is not a message in the history, so a compaction cannot drop it, which is how a role note failed in the side chat of T3 Code that [ADR-0131](0131-ask-beside-a-running-thread-in-a-side-chat.md) cites.
 
 ### What the user sees
 
@@ -86,18 +90,18 @@ A thread group can have a room: an append-only log of short posts that its membe
 
 1. The log, `post_room`, `tools.room`, reading and the panel. A post of an agent starts no new run but can resume an open run parked on workers. A post of the user starts the members that it mentions, and no scope changes except the two tools.
 2. The room watch and the budget.
-3. The captain, the room note and the status line.
+3. The host, the room note and the status line. This step is suspended until a decision about the captain of a project, which also settles who may set the status line.
 
-A room is off until the user turns it on for a group. This ADR becomes `Accepted` with the step that completes it.
+A room is off until the user turns it on for a group. This ADR stays `Proposed` while step 3 is suspended.
 
 ## Alternatives considered
 
-- **Share the thread of the captain.** A thread is the history of one agent. Every post would be input of the captain and wake it, so it would relay every finding again, and its context would hold the talk of all members.
+- **Share the thread of one member.** A thread is the history of one agent. Every post would be input of that member and wake it, so it would relay every finding again, and its context would hold the talk of all members.
 - **Let requested runs send requests, bounded as in Werk.** A request has one answer, and ADR-0130 already rejected this because the request would close with an interim answer. The caps of Werk bound the depth of one request, not the total work.
 - **Wake a mentioned member that has no watch, as Eta does.** It needs a new origin of input, which ADR-0130 rejected, or a wait that no run of the thread started. Every member could then be woken at any time.
 - **Private direct messages, as in SwarmChat.** The user could not follow them, and a third member could not catch a mistake in them. Addressed delivery costs the other members the same as a private message.
 - **Several channels in one group.** In the Letta trace 34 of 36 channel posts went to one channel. A second group gives a second room without a new concept.
-- **A captain that only talks, as in T3 Code.** The lead of the Letta runs merged the work of the others. Tool limits by role need their own decision.
+- **Make the captain of the project a role of the room.** The first version of this ADR did. A captain that starts threads and answers for a result outlives one group, and a project can have several rooms or none. The room would then decide who leads a project.
 - **Send a notice to a group.** A notice leaves no record for a member that reads later, and a thread refuses the 33rd unread notice.
 - **Hide member threads, as T3 Code does.** They are coordinators that the user may write to.
 
@@ -105,13 +109,13 @@ A room is off until the user turns it on for a group. This ADR becomes `Accepted
 
 Every broadcast enters the context of every member. Sixteen posts of 2,000 characters are about 32,000 characters in one request, and a working member can pay one extra request for a batch of posts, as for notices.
 
-A member that a request started holds that request open while it listens. A sender has eight outstanding requests, so a captain keeps at most eight such members listening. A larger room needs a decision about that limit.
+A member that a request started holds that request open while it listens. A sender has eight outstanding requests, so one coordinator keeps at most eight such members listening. A larger room needs a decision about that limit.
 
-A member that ends its turn without a room watch cannot be woken by another member. The captain can send it a request, and the user can write to it.
+A member that ends its turn without a room watch cannot be woken by another member. A coordinator that may send requests can send it one, and the user can write to it.
 
 The log ends with its group, so moving or deleting the last thread of a group whose room has posts takes one more confirmation. An older build that ends such a group leaves a room without a group, which later builds ignore.
 
-A change of the captain or of the membership costs each affected member one request without the cached prefix.
+With the room note, a change of the host or of the membership costs each affected member one request without the cached prefix.
 
 A group now grants its members the log of its room. An agent that moves a thread into a group on request, under [ADR-0113](0113-limit-thread-coordination-by-rules-instead-of-grants.md), gives that thread the log. A group still grants no access to the history of a member.
 
