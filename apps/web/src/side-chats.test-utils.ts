@@ -126,6 +126,7 @@ type StartOutcome = 'Reply' | 'Lose' | 'Refuse' | 'Down' | 'Gone'
 type Answers = {
   readonly starts?: ((request: StartSideChat) => Effect.Effect<StartOutcome>) | undefined
   readonly prepares?: Effect.Effect<void> | undefined
+  readonly beforeThreadWatch?: ((id: ThreadId) => Effect.Effect<void>) | undefined
   readonly changes?: Effect.Effect<void, WorkspaceError> | undefined
   readonly deletes?: ((id: ThreadId) => Effect.Effect<void, WorkspaceError>) | undefined
 }
@@ -137,6 +138,7 @@ export const sideChatServer = (
   {
     starts = () => Effect.succeed('Reply'),
     prepares,
+    beforeThreadWatch,
     changes = Effect.void,
     deletes = () => Effect.void,
   }: Answers = {},
@@ -256,13 +258,15 @@ export const sideChatServer = (
       workspaceProtocol(
         Stream.map(watched, (current) => ({ preview: false, threads: current })),
         (id) =>
-          Stream.flatMap(watched, (current) => {
-            const thread = current.find((entry) => entry.id === id)
+          (beforeThreadWatch ? watched.pipe(Stream.onStart(beforeThreadWatch(id))) : watched).pipe(
+            Stream.flatMap((current) => {
+              const thread = current.find((entry) => entry.id === id)
 
-            return thread === undefined
-              ? Stream.fail(new WorkspaceError({ reason: 'NotFound' }))
-              : Stream.succeed(thread)
-          }),
+              return thread === undefined
+                ? Stream.fail(new WorkspaceError({ reason: 'NotFound' }))
+                : Stream.succeed(thread)
+            }),
+          ),
       ),
       { token: () => undefined, lock: () => undefined },
     )

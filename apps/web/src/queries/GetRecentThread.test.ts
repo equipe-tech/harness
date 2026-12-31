@@ -202,6 +202,10 @@ test('a workspace reconnect drops earlier words even when the summary keeps its 
 
     expect(yield* pull).toMatchObject([{ reconnecting: true }])
 
+    yield* recent.rememberExcerpt(detail, { prompt: 'Late prompt', answer: 'Late answer' })
+
+    expect(yield* recent.getExcerpt(detail.id, 7)).toBeNull()
+
     yield* Deferred.succeed(resume, undefined)
 
     expect(yield* pull).toMatchObject([{ threads: [{ lifecycleSequence: 7 }] }])

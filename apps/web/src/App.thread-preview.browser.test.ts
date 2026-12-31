@@ -114,33 +114,25 @@ test('showing a fresh branch after reusing the words leaves the card height unch
 
   await until(besideRow(2))
 
-  await page.evaluate(`(() => {
-    const heights = document.body.dataset
-    const observer = new MutationObserver(() => {
-      const preview = ${card}
-      if (!preview?.textContent.includes('Ask 0.')) return
-      const height = preview.getBoundingClientRect().height
-      if (preview.textContent.includes('preview-topic')) {
-        heights.livePreviewHeight = String(height)
-        observer.disconnect()
-      } else {
-        heights.cachedPreviewHeight = String(height)
-      }
-    })
-    observer.observe(document.body, { subtree: true, childList: true, characterData: true })
-  })()`)
+  await page.evaluate("document.body.setAttribute('data-hold-preview-reply', '')")
 
   await point(0)
 
-  await until('document.body.dataset.livePreviewHeight !== undefined')
+  await until(
+    `document.body.hasAttribute('data-preview-reply-held') && ${besideRow(0)} && !${card}.textContent.includes('preview-topic')`,
+  )
 
-  const [cached, live] = await page.evaluate<ReadonlyArray<number>>(`[
-    Number(document.body.dataset.cachedPreviewHeight),
-    Number(document.body.dataset.livePreviewHeight)
-  ]`)
+  const height = () => page.evaluate<number>(`${card}.getBoundingClientRect().height`)
+
+  const cached = await height()
 
   expect(cached).toBeGreaterThan(0)
-  expect(live).toBe(cached)
+
+  await page.evaluate("document.dispatchEvent(new Event('release-preview-reply'))")
+
+  await until(`${besideRow(0)} && ${card}.textContent.includes('preview-topic')`)
+
+  expect(await height()).toBe(cached)
 })
 
 const scrollFromFirstRow = async (distance: string) => {
