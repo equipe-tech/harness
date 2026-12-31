@@ -669,7 +669,7 @@ test('lists saved threads before the event table exists', async () => {
     sideAccess: null,
     sideFinishedAt: null,
     quota: undefined,
-    memory: 0,
+    memory: { characters: 0, decide: false },
     quotaCheck: undefined,
   })
 })

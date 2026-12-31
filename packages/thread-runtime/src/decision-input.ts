@@ -6,8 +6,6 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect, Option, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
-import { proposedByAgent } from './decision-agent-source.ts'
-
 const decodeMessage = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Union([ThreadEventData.cases.InputQueued, ThreadEventData.cases.QuestionAnswered]),
@@ -126,9 +124,7 @@ export const observationInput = Effect.fnUntraced(function* (
   const found = yield* inputs(sql, thread, end, since)
   const [first] = found
 
-  const latest = found.at(-1)
-
-  if (!first || !latest || (yield* proposedByAgent(sql, thread, latest.message.sequence, end))) {
+  if (!first) {
     return undefined
   }
 

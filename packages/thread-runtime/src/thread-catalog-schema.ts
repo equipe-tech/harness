@@ -38,6 +38,7 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
         AND EXISTS (SELECT 1 FROM pragma_table_info('memory_settings') WHERE name='access_version')
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='forget_thread_memory')
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name IN ('decision_projects', 'project_decisions')) = 2
+        AND (SELECT COUNT(*) FROM pragma_table_info('project_decisions') WHERE name IN ('author')) = 1
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type='trigger' AND name IN ('detach_decision_sources', 'detach_observations')) = 2
         AND (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('thread_group', 'origin_group', 'lifecycle', 'lifecycle_touched_at', 'position')) = 5
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'trigger' AND name IN ('place_new_thread', 'raise_thread')) = 2

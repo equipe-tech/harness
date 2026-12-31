@@ -470,6 +470,47 @@ test('answers a later serial MCP claim with image content only on its matching r
   expect(log.split(imageBase64)).toHaveLength(2)
 })
 
+test('holds back the next serial tool result once authorization ends and rebuilds on a new process', async () => {
+  const { output, log } = await withStubLog((path) =>
+    run(
+      Effect.gen(function* () {
+        const first = request([user('serial')])
+
+        yield* readEvents(first)
+
+        const authorize = Effect.promise(() => Bun.file(path).text()).pipe(
+          Effect.flatMap((saved) =>
+            saved.includes('"toolReply":"mcp-10"')
+              ? Effect.fail(
+                  new ProviderError({ reason: 'ProviderFailed', message: 'Guidance changed' }),
+                )
+              : Effect.void,
+          ),
+        )
+
+        const messages = [
+          ...first.messages,
+          assistant(first, [toolResponse(0), toolResponse(1)]),
+          outcome(0, 'first'),
+          outcome(1, 'second'),
+        ]
+
+        const held = yield* readEvents(request(messages, { authorize })).pipe(Effect.result)
+
+        yield* readEvents(request([...messages, user('follow-up')]))
+
+        return held
+      }),
+      stubLayer({ env: { STUB_LOG: path } }),
+    ),
+  )
+
+  expect(output).toMatchObject({ _tag: 'Failure', failure: { message: 'Guidance changed' } })
+  expect(log).toContain('"toolReply":"mcp-10"')
+  expect(log).not.toContain('"toolReply":"mcp-11"')
+  expect(log.match(/"launch":/gu)).toHaveLength(2)
+})
+
 const imageOnlyScenarios = Effect.gen(function* () {
   const fresh = withImages([imageOnly])
   const freshEvents = yield* readEvents(fresh)

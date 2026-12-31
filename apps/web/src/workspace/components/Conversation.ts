@@ -1,7 +1,7 @@
 import { ThreadId } from '@harness/contracts/ids'
 import type { InputId } from '@harness/contracts/ids'
 import { attachmentWithholdingNotice } from '@harness/contracts/input-attachment'
-import type { ProjectDecision, ProjectDecisions } from '@harness/contracts/project-decisions'
+import type { ProjectDecisions } from '@harness/contracts/project-decisions'
 import type { ThreadDetail, ThreadSummary, TimelineEntry } from '@harness/contracts/workspace-rpc'
 import { Effect, Schedule, Schema, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
@@ -12,7 +12,7 @@ import { icon } from '#components/Icon'
 import type { WorkDisplay } from '../../settings/preferences.ts'
 import { commandOutcome } from '../background-commands.ts'
 import { conversationPages, pageEntries, visibleStep } from '../conversation-pages.ts'
-import type { ConversationEntry } from '../conversation-pages.ts'
+import type { ConversationEntry, InlineDecisions } from '../conversation-pages.ts'
 import { decisionIndex } from '../decision-index.ts'
 import { limitPause, quotaPaused } from '../quota-pause.ts'
 import { retryWait, runActivity, runActivityMark } from '../run-activity.ts'
@@ -90,7 +90,7 @@ type Workers = ReadonlyArray<ThreadSummary>
 type Participants<M> = {
   readonly workers: Workers
   readonly links: ThreadLinks<M> | undefined
-  readonly decisions: ReadonlyMap<number | undefined, ReadonlyArray<ProjectDecision>> | undefined
+  readonly decisions: InlineDecisions | undefined
 }
 
 const noWorkers: Workers = []
@@ -268,7 +268,7 @@ const pageList = <M>(
   thread: ThreadDetail,
   participants: Participants<M>,
   display: WorkDisplay,
-  { items, keys, candidates, withRetry }: Pages['history'],
+  { items, keys, candidatesFor }: Pages['history'],
   first: Message | undefined,
   kind: 'History' | 'Latest',
   retry: StopRetry<M> | undefined,
@@ -295,7 +295,7 @@ const pageList = <M>(
       count: items.length,
       keys,
       entries: pageEntries(items),
-      candidates: retry ? withRetry(retry.stop) : candidates,
+      candidates: candidatesFor(retry?.stop, participants.decisions),
     },
     view: ({ list, indices }) =>
       list(h.div.class('turn').attrs({ role: 'list', 'data-history-window': kind })).children(

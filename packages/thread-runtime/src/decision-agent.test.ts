@@ -223,7 +223,7 @@ test('proposals require a successful matching call and the latest recorded succe
     }),
   ))
 
-test('a draft survives only automatic continuations of the waiting turn, without an observer replay', () =>
+test('a draft survives only automatic continuations of the waiting turn', () =>
   run(
     Effect.gen(function* () {
       const { id, decisions, append, finish, stage } = yield* start
@@ -243,8 +243,6 @@ test('a draft survives only automatic continuations of the waiting turn, without
       yield* append({ ...accepted, inputId, runId: resume })
 
       const end = yield* finish({ ...ended, runId: resume })
-
-      expect(yield* decisions.observation(id, end)).toBeUndefined()
 
       expect(yield* decisions.agentProposal(id, end, draft)).toMatchObject({
         through: 8,
@@ -386,6 +384,10 @@ test('an agent choice does not duplicate a standing observer decision', () =>
       expect(
         yield* decisions.agentProposal(id, end, { ...fresh, ...text, why: 'Match the export.' }),
       ).toBeUndefined()
+
+      expect((yield* decisions.observation(id, end))?.messages).toEqual([
+        { sequence: 2, text: 'Next', questions: [] },
+      ])
 
       expect(
         yield* decisions.agentProposal(id, end, {

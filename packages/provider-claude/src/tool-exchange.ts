@@ -1,5 +1,5 @@
 import { toolResult } from '@harness/agent-loop/event-text'
-import type { RequestImages } from '@harness/agent-loop/model-provider'
+import type { ProviderError, RequestImages } from '@harness/agent-loop/model-provider'
 import type { ResponseItem } from '@harness/agent-loop/thread-projections'
 import type { ToolCallId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
@@ -14,10 +14,15 @@ import type { ToolResult } from './session-plan.ts'
 
 type ToolCall = Extract<ResponseItem, { _tag: 'ToolCall' }>
 
+type Supply = {
+  readonly images: RequestImages
+  readonly checkDispatch: Effect.Effect<void, ProviderError>
+}
+
 type CallState =
   | { readonly _tag: 'Waiting' }
   | { readonly _tag: 'Claimed'; readonly call: McpCall }
-  | { readonly _tag: 'Supplied'; readonly result: ToolResult; readonly images: RequestImages }
+  | { readonly _tag: 'Supplied'; readonly result: ToolResult; readonly supply: Supply }
   | { readonly _tag: 'Answered' }
 
 type ExpectedCall = {
@@ -71,7 +76,7 @@ export const makeExchange = (process: ClaudeProcess, tools: ToolAliases) => {
     entry: ExpectedCall,
     claim: McpCall,
     result: ToolResult,
-    images: RequestImages,
+    { images, checkDispatch }: Supply,
   ) {
     const { text, isError } = toolResult(result.outcome)
 
@@ -79,6 +84,8 @@ export const makeExchange = (process: ClaudeProcess, tools: ToolAliases) => {
       mimeType: image.mediaType,
       data: images(image),
     }))
+
+    yield* checkDispatch
 
     lastReplyAt = yield* writeForResponse(process, toolReply(claim, text, isError, blocks))
 
@@ -97,7 +104,7 @@ export const makeExchange = (process: ClaudeProcess, tools: ToolAliases) => {
     }
 
     if (entry.state._tag === 'Supplied') {
-      yield* answer(entry, action, entry.state.result, entry.state.images)
+      yield* answer(entry, action, entry.state.result, entry.state.supply)
     } else {
       entry.state = { _tag: 'Claimed', call: action }
     }
@@ -130,10 +137,7 @@ export const makeExchange = (process: ClaudeProcess, tools: ToolAliases) => {
     return false
   })
 
-  const supply = Effect.fnUntraced(function* (
-    results: ReadonlyArray<ToolResult>,
-    images: RequestImages,
-  ) {
+  const supply = Effect.fnUntraced(function* (results: ReadonlyArray<ToolResult>, supply: Supply) {
     for (const result of results) {
       const entry = calls.get(result.toolCallId)
 
@@ -142,9 +146,9 @@ export const makeExchange = (process: ClaudeProcess, tools: ToolAliases) => {
       }
 
       if (entry.state._tag === 'Claimed') {
-        yield* answer(entry, entry.state.call, result, images)
+        yield* answer(entry, entry.state.call, result, supply)
       } else {
-        entry.state = { _tag: 'Supplied', result, images }
+        entry.state = { _tag: 'Supplied', result, supply }
       }
     }
   })

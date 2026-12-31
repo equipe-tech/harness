@@ -6,6 +6,7 @@ import { Html } from 'effect/ui/html'
 
 import { icon } from '#components/Icon'
 
+import { showsDecisions } from '../conversation-pages.ts'
 import type { ConversationEntry } from '../conversation-pages.ts'
 import { decisionIndex } from '../decision-index.ts'
 import { overviewHeading } from './ActivityRow.ts'
@@ -20,7 +21,7 @@ export const inlineDecisions = <M>(
   entry: ConversationEntry,
 ) =>
   rows &&
-  (entry._tag === 'Message' || entry._tag === 'Answer' || entry._tag === 'RunContinued') &&
+  showsDecisions(entry) &&
   h.div
     .key(`decisions-${entry.sequence}`)
     .class('decision-callouts')

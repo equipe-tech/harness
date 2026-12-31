@@ -35,7 +35,7 @@ export type ThreadRevision = typeof SavedRevision.Type & {
   readonly branch: string | null
   readonly live: boolean | null
   readonly quota: Quota | undefined
-  readonly memory?: number
+  readonly memory?: { readonly characters: number; readonly decide: boolean }
 }
 
 export const emptyRevision: ThreadRevision = {

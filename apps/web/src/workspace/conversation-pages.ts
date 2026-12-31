@@ -1,3 +1,4 @@
+import type { ProjectDecision } from '@harness/contracts/project-decisions'
 import type { ThreadDetail, TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
 import { Function } from 'effect'
 
@@ -50,6 +51,9 @@ const mayHaveControls = (entry: ConversationEntry) =>
   (entry._tag === 'Answer' && entry.previews !== undefined) ||
   (entry._tag === 'Work' && standaloneTool(entry) === undefined)
 
+export const showsDecisions = ({ _tag }: ConversationEntry) =>
+  _tag === 'Message' || _tag === 'Answer' || _tag === 'RunContinued'
+
 const allSteps = ({ steps }: Extract<TimelineEntry, { _tag: 'Work' }>) => steps
 
 const visibleSteps = ({ steps }: Extract<TimelineEntry, { _tag: 'Work' }>) => {
@@ -62,6 +66,23 @@ const rowSequences = Function.memoize(({ rows }: Page) => rows.map(({ sequence }
 
 export const pageEntries = Function.memoize((items: ReadonlyArray<Page>) => items.map(rowSequences))
 
+export type InlineDecisions = ReadonlyMap<number | undefined, ReadonlyArray<ProjectDecision>>
+
+const noDecisions: InlineDecisions = new Map()
+
+const withDecisionPages = (items: ReadonlyArray<Page>, controls: ReadonlyArray<number>) =>
+  Function.memoize((decisions: InlineDecisions) => {
+    const known = new Set(controls)
+
+    const added = items.flatMap(({ rows }, index) =>
+      !known.has(index) && rows.some((row) => showsDecisions(row) && decisions.has(row.sequence))
+        ? [index]
+        : [],
+    )
+
+    return added.length > 0 ? [...controls, ...added].sort((a, b) => a - b) : controls
+  })
+
 const groupPages = (items: ReadonlyArray<Page>) => {
   const candidates = items.flatMap(({ rows }, index) => (rows.some(mayHaveControls) ? [index] : []))
   const index = items.findLastIndex(({ rows }) => rows.some((row) => row._tag === 'RunStopped'))
@@ -72,9 +93,13 @@ const groupPages = (items: ReadonlyArray<Page>) => {
       ? candidates
       : [...candidates, index].sort((a, b) => a - b)
 
-  const withRetry = (stop: number) => (last?.sequence === stop ? active : candidates)
+  const settled = withDecisionPages(items, candidates)
+  const retried = withDecisionPages(items, active)
 
-  return { items, keys: items.map(({ key }) => key), candidates, withRetry }
+  const candidatesFor = (stop: number | undefined, decisions = noDecisions) =>
+    (stop !== undefined && last?.sequence === stop ? retried : settled)(decisions)
+
+  return { items, keys: items.map(({ key }) => key), candidates, candidatesFor }
 }
 
 const paginate = (

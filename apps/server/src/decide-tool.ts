@@ -71,11 +71,13 @@ export const agentDrafts = (store: Store) => {
               })
             }
 
-            if (!previous && drafts.size >= 64) {
-              return yield* unavailable()
-            }
+            drafts.delete(threadId)
 
             drafts.set(threadId, { ...receipt, choice, instead, why })
+
+            for (const [oldest] of [...drafts].slice(0, -64)) {
+              drafts.delete(oldest)
+            }
 
             return 'Draft staged for review after this run succeeds. Not approved or saved.'
           }),
@@ -128,13 +130,30 @@ export const agentDrafts = (store: Store) => {
     return undefined
   }
 
+  const release = Effect.fnUntraced(function* (project: string | null) {
+    for (const [thread, draft] of drafts) {
+      if (project && draft.project !== project) {
+        continue
+      }
+
+      const gone = yield* store.read({ project: draft.project, thread }).pipe(
+        Effect.as(false),
+        Effect.catch(({ reason }) => Effect.succeed(reason === 'NotFound')),
+      )
+
+      if (gone && drafts.get(thread) === draft) {
+        drafts.delete(thread)
+      }
+    }
+  })
+
   const clear = () => {
     drafts.clear()
 
     verifying.clear()
   }
 
-  return { tool, take, clear }
+  return { tool, take, release, clear }
 }
 
 const invalidatesDraft = (event: ThreadEvent) =>

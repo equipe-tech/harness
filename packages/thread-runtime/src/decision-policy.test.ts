@@ -121,6 +121,52 @@ test('upgrading never treats a project opt-in as global consent and preserves it
     }),
   ))
 
+test('upgrading a decisions table without authors keeps its rows and records new authors', () =>
+  run(
+    Effect.gen(function* () {
+      const { filename, id } = yield* fixture
+
+      {
+        using db = new Database(filename)
+
+        db.exec(`
+          ALTER TABLE project_decisions DROP COLUMN author;
+          INSERT INTO decision_projects (project,version,next_number) VALUES ('/project','v',2);
+          INSERT INTO project_decisions (project,number,choice,created_at)
+            VALUES ('/project',1,'Keep the older choice.',0);
+        `)
+      }
+
+      const open = ThreadCatalog.pipe(Effect.provide(threadCatalogLayer(filename)))
+      const { decisions } = yield* open
+      const scope = { project, thread: id }
+
+      yield* decisions.configure({ version: 'initial', observer })
+
+      const upgraded = yield* decisions.read(scope)
+
+      expect(upgraded.decisions).toMatchObject([{ number: 1, choice: 'Keep the older choice.' }])
+      expect(upgraded.decisions[0]?.author).toBeUndefined()
+
+      yield* decisions.update({
+        ...scope,
+        version: upgraded.version,
+        change: {
+          _tag: 'Replace',
+          number: 1,
+          text: { choice: 'Use the new choice.', instead: null, why: null },
+        },
+      })
+
+      const reopened = yield* open
+
+      expect((yield* reopened.decisions.read(scope)).decisions).toMatchObject([
+        { number: 2, author: 'User', retired: false },
+        { number: 1, retired: true },
+      ])
+    }),
+  ))
+
 test('a message whose run waits for background work is reviewed once, when that work ends', () =>
   run(
     Effect.gen(function* () {

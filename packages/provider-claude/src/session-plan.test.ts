@@ -1,17 +1,20 @@
 import { expect, test } from 'bun:test'
 
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
+import type { VisibleMemory } from '@harness/agent-loop/context-memory'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { ThreadId } from '@harness/contracts/ids'
-import { Effect } from 'effect'
+import { Effect, Option } from 'effect'
 
 import {
   answer,
   runWithLoop,
   scriptedProvider,
   stop,
+  stubModel,
   thread,
 } from '../../agent-loop/src/agent-loop.fixture.ts'
+import { requestMemory } from '../../agent-loop/src/request-memory.ts'
 import { assistant, definition, request, toolResponse, user } from './provider-claude.fixture.ts'
 import { acknowledge, planRequest } from './session-plan.ts'
 
@@ -155,6 +158,46 @@ test('does not continue a worker session across consent scopes', () => {
   const history = [first, user('Continue.')]
 
   expect(planRequest(ready, workerRequest(history, 'Use wax.', 'consent-2'), 'launch')).toEqual({
+    _tag: 'Fresh',
+  })
+})
+
+const truncatedRequest = (history: ModelRequest['messages'], workerScope: string) => {
+  const visible: VisibleMemory = {
+    history: 'Private',
+    workerScope,
+    entries: Array.from({ length: 8 }, (_, index) => ({
+      id: `decision-${index + 1}`,
+      topic: `D${index + 1}`,
+      text: 'd'.repeat(960),
+      kind: 'Decision',
+      scope: 'project',
+      available: true,
+      source: null,
+      updatedAt: 0,
+    })),
+  }
+
+  const model = { ...stubModel, provider: 'Claude' as const, contextWindow: 100_000 }
+
+  return requestMemory(thread, Option.some(model), () => Effect.succeed(visible), true).pipe(
+    Effect.flatMap((memory) => memory.refresh(history)),
+    Effect.map(({ context }) => request(context.messages, context)),
+    Effect.runSync,
+  )
+}
+
+test('continues a session with truncated decisions only under the same consent scope', () => {
+  const first = user('Check the finish.')
+  const ready = acknowledge(truncatedRequest([first], 'consent-1'), 'launch', [], new Set())
+  const next = user('Continue.')
+
+  expect(planRequest(ready, truncatedRequest([first, next], 'consent-1'), 'launch')).toMatchObject({
+    _tag: 'Continue',
+    input: { _tag: 'User', messages: [next] },
+  })
+
+  expect(planRequest(ready, truncatedRequest([first, next], 'consent-2'), 'launch')).toEqual({
     _tag: 'Fresh',
   })
 })

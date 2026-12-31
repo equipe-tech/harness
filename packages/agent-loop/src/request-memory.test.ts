@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { Deferred, Duration, Effect, Fiber, Layer, Stream } from 'effect'
+import { Deferred, Duration, Effect, Fiber, Layer, Option, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import {
@@ -16,6 +16,7 @@ import {
   stubModel,
   submitAndRead,
   testTool,
+  thread,
   toolCall,
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
@@ -23,6 +24,7 @@ import { MemoryReader } from './context-memory.ts'
 import type { VisibleMemory } from './context-memory.ts'
 import { ProviderError } from './model-provider.ts'
 import type { ModelRequest } from './model-provider.ts'
+import { requestMemory } from './request-memory.ts'
 import { TaskDelegation } from './task-delegation.ts'
 import { ThreadStore } from './thread-store.ts'
 import { ToolFailure } from './tool-registry.ts'
@@ -113,6 +115,122 @@ const changeDuringRetry = <E>(
 
 const dispatch = (request: ModelRequest) =>
   Stream.fromEffectDrain(request.authorize ?? Effect.die('Missing dispatch check'))
+
+const history: ModelRequest['messages'] = [
+  { _tag: 'UserMessage', text: 'Check the draft.', attachments: [], mentions: [] },
+]
+
+test('retiring the last decision keeps the worker grant with no records and no note', () =>
+  Effect.gen(function* () {
+    let visible = snapshot
+
+    const memory = yield* requestMemory(
+      thread,
+      Option.some(model),
+      () => Effect.sync(() => visible),
+      true,
+    )
+
+    const { context: before } = yield* memory.include(history, false)
+
+    expect(before.messages).toHaveLength(2)
+
+    visible = { ...snapshot, entries: [] }
+
+    const { context } = yield* memory.refresh(history)
+
+    expect(context.workerDecisions).toEqual({ scope: 'project-grant', records: [] })
+    expect(context.memory).toBeUndefined()
+    expect(context.messages).toEqual(history)
+  }).pipe(Effect.runPromise))
+
+test('a truncated worker snapshot keeps its grant but offers no records for an update', () =>
+  Effect.gen(function* () {
+    const visible: VisibleMemory = {
+      ...snapshot,
+      entries: Array.from({ length: 8 }, (_, index) => ({
+        id: `decision-${index + 1}`,
+        topic: `D${index + 1}`,
+        text: 'd'.repeat(960),
+        kind: 'Decision',
+        scope: 'project',
+        available: true,
+        source: null,
+        updatedAt: 0,
+      })),
+    }
+
+    const memory = yield* requestMemory(
+      thread,
+      Option.some({ ...model, contextWindow: 100_000 }),
+      () => Effect.succeed(visible),
+      true,
+    )
+
+    const { context } = yield* memory.include(history, false)
+
+    expect(context.workerDecisions).toEqual({ scope: 'project-grant' })
+    expect(context.memory?.decisions).toBe(5)
+
+    expect(context.messages[0]).toMatchObject({
+      _tag: 'RunNote',
+      memory: true,
+      text: expect.stringContaining('Some approved context was omitted.'),
+    })
+  }).pipe(Effect.runPromise))
+
+test('a delayed retry refreshes its request even when preparing it outlasts the delay', async () => {
+  let visible = decisionMemory('before', 'Follow the old style.')
+  let retrying = false
+
+  const provider = scriptedProvider(
+    [
+      () => {
+        retrying = true
+
+        return transient(Duration.seconds(2))
+      },
+      (request) => Stream.concat(dispatch(request), Stream.make(responseEnded())),
+      stop,
+    ],
+    [model],
+  )
+
+  const read = () =>
+    Effect.gen(function* () {
+      const current = visible
+
+      if (retrying) {
+        retrying = false
+
+        visible = decisionMemory('after', 'Follow the new style.')
+
+        yield* TestClock.adjust('3 seconds')
+      }
+
+      return current
+    })
+
+  const events = await submitAndRead('Check the draft.').pipe(
+    Effect.provide(TestClock.layer()),
+    Effect.scoped,
+    Effect.provide(
+      coordinatorLayer(
+        provider,
+        () => read,
+        proposalTool(() => visible),
+      ),
+    ),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+
+  expect(
+    events.flatMap((event) => (event._tag === 'ResponseRetryScheduled' ? [event.reason] : [])),
+  ).toEqual(['StreamFailed'])
+
+  expect(JSON.stringify(provider.requestAt(1).messages)).toContain('Follow the new style.')
+})
 
 test('the last retry dispatches and runs decide against the new coordinator snapshot', async () => {
   const prepared = Deferred.makeUnsafe<void>()

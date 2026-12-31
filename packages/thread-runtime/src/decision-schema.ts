@@ -32,6 +32,16 @@ export const migrateDecisions = Effect.fnUntraced(function* (sql: SqlClient.SqlC
     PRIMARY KEY(project, number)
   ) WITHOUT ROWID`
 
+  const columns = yield* sql<{
+    readonly name: string
+  }>`SELECT name FROM pragma_table_info('project_decisions')`
+
+  const named = (name: string) => columns.some((column) => column.name === name)
+
+  if (!named('author')) {
+    yield* sql`ALTER TABLE project_decisions ADD COLUMN author TEXT`
+  }
+
   yield* sql`CREATE INDEX IF NOT EXISTS decision_sources ON project_decisions(thread_id)
     WHERE thread_id IS NOT NULL`
 

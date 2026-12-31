@@ -106,30 +106,6 @@ const sameTurn = Effect.fnUntraced(function* (
   return current === end.runId
 })
 
-export const proposedByAgent = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  thread: ThreadId,
-  after: number,
-  end: RunEnd,
-) {
-  const [call] = yield* sql`
-    SELECT 1 FROM thread_events c
-    WHERE c.thread_id=${thread} AND c.sequence>${after} AND c.sequence<${end.sequence}
-      AND json_extract(c.payload,'$._tag')='ItemCompleted'
-      AND json_extract(c.payload,'$.item._tag')='ToolCall'
-      AND json_extract(c.payload,'$.item.name')='decide'
-      AND EXISTS (
-        SELECT 1 FROM thread_events f WHERE f.thread_id=c.thread_id
-          AND f.sequence>c.sequence AND f.sequence<${end.sequence}
-          AND json_extract(f.payload,'$._tag')='ToolCallFinished'
-          AND json_extract(f.payload,'$.runId')=json_extract(c.payload,'$.runId')
-          AND json_extract(f.payload,'$.toolCallId')=json_extract(c.payload,'$.item.toolCallId')
-          AND json_extract(f.payload,'$.outcome._tag')='Completed'
-      ) LIMIT 1`
-
-  return call !== undefined
-})
-
 export const agentSource = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   draft: AgentDecisionReceipt,

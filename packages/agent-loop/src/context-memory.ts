@@ -99,17 +99,22 @@ const noteLine = (note: Note) => {
 }
 
 export const workerDecisions = (memory: VisibleMemory | undefined, included: number) => {
+  if (!memory?.workerScope) {
+    return undefined
+  }
+
+  const scope = memory.workerScope
+
   if (
-    !memory?.workerScope ||
     memory.history !== 'Private' ||
     included !== memory.entries.length ||
     !memory.entries.every(isDecision)
   ) {
-    return undefined
+    return { scope }
   }
 
   return {
-    scope: memory.workerScope,
+    scope,
     records: memory.entries.map((note) => ({
       number: Number(note.id.slice('decision-'.length)),
       line: noteLine(note).line.slice(1),

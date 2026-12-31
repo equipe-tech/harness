@@ -205,7 +205,7 @@ export const makeResponseRunner = (
           yield* Effect.raceFirst(Effect.sleep(Duration.millis(remaining)), Deferred.await(stop))
         }
 
-        const phase = remaining > 0 ? { ...opened, ...(yield* refresh) } : opened
+        const phase = startAt > 0 ? { ...opened, ...(yield* refresh) } : opened
         const { request } = phase
         const tools: Array<ToolFiber> = []
         let ended = Option.none<ReturnType<typeof responseEndEvent>>()

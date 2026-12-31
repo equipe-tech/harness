@@ -117,7 +117,7 @@ export type ModelRequest = ModelConfiguration & {
   readonly firstAcceptedSequence?: number | undefined
   readonly workerDecisions?: {
     readonly scope: string
-    readonly records: ReadonlyArray<{ readonly number: number; readonly line: string }>
+    readonly records?: ReadonlyArray<{ readonly number: number; readonly line: string }>
   }
   readonly memory?: {
     readonly characters: number

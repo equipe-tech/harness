@@ -177,84 +177,206 @@ test('a human interruption during receipt lookup cannot reserve the next proposa
     }),
   ))
 
+const waitingDraft = Effect.fnUntraced(function* ({
+  database,
+  decisions,
+  enable,
+  scope,
+  service,
+}: Effect.Success<ReturnType<typeof setup>>) {
+  const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
+  const { thread: threadId, project } = scope
+  const runId = RunId.make('original')
+  const toolCallId = ToolCallId.make('proposal')
+  const inputId = InputId.make('request')
+
+  const append = Effect.fnUntraced(function* (data: ThreadEventData) {
+    const event = yield* store.append(threadId, data)
+
+    decisions.observe({ _tag: 'EventAppended', threadId, event })
+  })
+
+  const queued = {
+    _tag: 'InputQueued',
+    inputId,
+    text: 'Review measurements.',
+    delivery: 'Interrupt',
+    attachments: [],
+    mentions: [],
+  } as const
+
+  yield* enable
+
+  const { version } = yield* service.get(scope)
+  const tool = decisions.decide.bind({ project, version })
+  const call = yield* tool.prepare(draft)
+
+  yield* append(queued)
+
+  yield* append({ _tag: 'InputAccepted', runId, inputId })
+
+  yield* append({
+    _tag: 'ItemCompleted',
+    runId,
+    responseId: ResponseId.make('turn'),
+    item: { _tag: 'ToolCall', name: 'decide', toolCallId, arguments: {} },
+  })
+
+  yield* call.run({ threadId, runId, toolCallId, workingDirectory: project })
+
+  yield* append({
+    _tag: 'ToolCallFinished',
+    runId,
+    toolCallId,
+    outcome: { _tag: 'Completed', content: 'Staged' },
+  })
+
+  const followUp = InputId.make('follow-up')
+
+  yield* append({ ...queued, inputId: followUp, text: '', continuation: true })
+
+  yield* append({ _tag: 'InputAccepted', inputId: followUp, runId })
+
+  yield* append({ _tag: 'RunEnded', runId, waits: [{ id: 1, runId }] })
+
+  return Effect.gen(function* () {
+    const final = RunId.make('final')
+    const automatic = InputId.make('automatic')
+
+    yield* append({ ...queued, inputId: automatic, text: '', continuation: true })
+
+    yield* append({ _tag: 'InputAccepted', inputId: automatic, runId: final })
+
+    yield* append({ _tag: 'RunEnded', runId: final })
+  })
+})
+
+const reviewed = (launched: Deferred.Deferred<void>) => () =>
+  Stream.fromEffectDrain(Deferred.succeed(launched, undefined)).pipe(
+    Stream.concat(answer('{"proposal":null}')()),
+  )
+
 test('the card waits for automatic follow-ups and retains the original completed tool source', () =>
   run(
     Effect.gen(function* () {
-      const { database, decisions, enable, scope, secondary, service, pending } = yield* setup([])
-      const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
-      const { thread: threadId, project } = scope
-      const runId = RunId.make('original')
-      const toolCallId = ToolCallId.make('proposal')
-      const inputId = InputId.make('request')
-
-      const append = Effect.fnUntraced(function* (data: ThreadEventData) {
-        const event = yield* store.append(threadId, data)
-
-        decisions.observe({ _tag: 'EventAppended', threadId, event })
-      })
-
-      const queued = {
-        _tag: 'InputQueued',
-        inputId,
-        text: 'Review measurements.',
-        delivery: 'Interrupt',
-        attachments: [],
-        mentions: [],
-      } as const
-
-      yield* enable
-
-      const { version } = yield* service.get(scope)
-      const tool = decisions.decide.bind({ project, version })
-      const call = yield* tool.prepare(draft)
-
-      yield* append(queued)
-
-      yield* append({ _tag: 'InputAccepted', runId, inputId })
-
-      yield* append({
-        _tag: 'ItemCompleted',
-        runId,
-        responseId: ResponseId.make('turn'),
-        item: { _tag: 'ToolCall', name: 'decide', toolCallId, arguments: {} },
-      })
-
-      yield* call.run({ threadId, runId, toolCallId, workingDirectory: project })
-
-      yield* append({
-        _tag: 'ToolCallFinished',
-        runId,
-        toolCallId,
-        outcome: { _tag: 'Completed', content: 'Staged' },
-      })
-
-      const followUp = InputId.make('follow-up')
-
-      yield* append({ ...queued, inputId: followUp, text: '', continuation: true })
-
-      yield* append({ _tag: 'InputAccepted', inputId: followUp, runId })
-
-      yield* append({ _tag: 'RunEnded', runId, waits: [{ id: 1, runId }] })
+      const fixture = yield* setup([])
+      const { scope, secondary, service, pending } = fixture
+      const resume = yield* waitingDraft(fixture)
 
       expect((yield* service.get(scope)).proposal).toBeNull()
 
-      const final = RunId.make('final')
-      const automatic = InputId.make('automatic')
-
-      yield* append({ ...queued, inputId: automatic, text: '', continuation: true })
-
-      yield* append({ _tag: 'InputAccepted', inputId: automatic, runId: final })
-
-      yield* append({ _tag: 'RunEnded', runId: final })
+      yield* resume
 
       expect((yield* pending).proposal).toMatchObject({
         author: 'Agent',
         ...draft,
-        source: { thread: threadId, sequence: 4, revision: 0 },
+        source: { thread: scope.thread, sequence: 4, revision: 0 },
       })
 
       expect(secondary.requests).toEqual([])
     }),
+  ))
+
+test('archiving a waiting thread drops its draft and leaves the turn to the observer', () =>
+  run(
+    Effect.gen(function* () {
+      const launched = Deferred.makeUnsafe<void>()
+      const fixture = yield* setup([], [reviewed(launched)])
+      const { scope, service, threads } = fixture
+      const resume = yield* waitingDraft(fixture)
+
+      yield* threads.archives.archive(scope.thread, 1)
+
+      yield* service.refresh(null)
+
+      yield* threads.archives.unarchive(scope.thread)
+
+      yield* resume
+
+      yield* Deferred.await(launched)
+
+      expect((yield* service.get(scope)).proposal).toBeNull()
+    }).pipe(Effect.timeout('4 seconds')),
+  ))
+
+test('the oldest unfinished draft makes room for a new one', () =>
+  run(
+    Effect.gen(function* () {
+      const { threads, scope } = yield* setup([])
+      const { project } = scope
+      const runId = RunId.make('waiting')
+      const grant = { version: 'current', project }
+
+      const drafts = agentDrafts({
+        ...threads.decisions,
+        agentDraft: (thread, runId, toolCallId) =>
+          Effect.succeed({ ...grant, thread, runId, toolCallId, revision: 0, sequence: 2 }),
+      })
+
+      const call = yield* drafts.tool.bind(grant).prepare(draft)
+      const toolCallId = ToolCallId.make('suggest')
+
+      const stage = (key: number) =>
+        call
+          .run({
+            threadId: ThreadId.make(`thread-${key}`),
+            runId,
+            toolCallId,
+            workingDirectory: project,
+          })
+          .pipe(Effect.result)
+
+      const staged = yield* Effect.forEach(
+        Array.from({ length: 65 }, (_, key) => key),
+        stage,
+      )
+
+      expect(staged.filter(({ _tag }) => _tag === 'Failure')).toEqual([])
+
+      const finish = (key: number) =>
+        drafts.take(ThreadId.make(`thread-${key}`), {
+          _tag: 'RunEnded',
+          runId,
+          sequence: 3,
+          recordedAt: 0,
+        })
+
+      expect(finish(0)).toBeUndefined()
+      expect(finish(1)).toMatchObject({ thread: 'thread-1', ...draft })
+      expect(finish(64)).toMatchObject({ thread: 'thread-64', ...draft })
+    }),
+  ))
+
+test('a draft that repeats a standing decision leaves its turn to the observer', () =>
+  run(
+    Effect.gen(function* () {
+      const launched = Deferred.makeUnsafe<void>()
+
+      const { enable, turn, scope, service, pending, secondary } = yield* setup(
+        [propose, stop, propose, stop],
+        [reviewed(launched)],
+      )
+
+      yield* enable
+
+      yield* turn()
+
+      const view = yield* pending
+      const proposal = Option.getOrThrow(Option.fromNullOr(view.proposal))
+
+      yield* service.update({
+        ...scope,
+        version: view.version,
+        change: { _tag: 'Accept', id: proposal.id, text: { ...draft, instead: null } },
+      })
+
+      yield* turn()
+
+      yield* Deferred.await(launched)
+
+      expect(secondary.requests).toHaveLength(1)
+      expect((yield* service.get(scope)).proposal).toBeNull()
+    }).pipe(Effect.timeout('4 seconds')),
   ))
 
 test('decide stages a single private agent draft and shares only the text a human approves', () =>
@@ -302,8 +424,6 @@ test('decide stages a single private agent draft and shares only the text a huma
       if (!end) {
         throw new Error('Expected a committed run end')
       }
-
-      expect(yield* threads.decisions.observation(scope.thread, end)).toBeUndefined()
 
       const edit = { ...draft, choice: 'Keep full precision until display.', instead: null }
 

@@ -95,7 +95,7 @@ const maple = decision(3, 'Use maple.')
 const workerTurn = Effect.fnUntraced(function* (
   history: ModelRequest['messages'],
   input: string,
-  records: NonNullable<ModelRequest['workerDecisions']>['records'],
+  records: NonNullable<NonNullable<ModelRequest['workerDecisions']>['records']>,
 ) {
   const next = [...history, user(input)]
 

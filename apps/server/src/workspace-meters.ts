@@ -65,11 +65,16 @@ export const memoryCharacters = (
   memory: VisibleMemory | undefined,
 ) => approvedContext(memory, compactionWindow(model), tools.hasRecall ?? false)?.characters ?? 0
 
-const meteredTools = (row: MeteredRow, { tools }: MeterSources, memory?: VisibleMemory) => {
+export const offeredDecide = ({ tools }: MeterSources, memory: VisibleMemory | undefined) =>
+  memory?.decisionAccess && tools.decide
+
+const meteredTools = (row: MeteredRow, sources: MeterSources, memory?: VisibleMemory) => {
+  const { tools } = sources
+
   if (!isWorkerRow(row)) {
-    return tools.decide && memory?.decisionAccess
-      ? withDecide(tools.decide)(tools.coordinator)
-      : tools.coordinator
+    const decide = offeredDecide(sources, memory)
+
+    return decide ? withDecide(decide)(tools.coordinator) : tools.coordinator
   }
 
   return row.readOnly ? tools.readOnlyWorker : tools.worker

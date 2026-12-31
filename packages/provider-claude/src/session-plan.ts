@@ -11,10 +11,9 @@ export type ToolResult = Extract<ModelMessage, { _tag: 'ToolResult' }>
 
 export type Checkpoint = { readonly length: number; readonly hash: string }
 
-type WorkerDecisions = NonNullable<ModelRequest['workerDecisions']>
+type DecisionRecords = NonNullable<NonNullable<ModelRequest['workerDecisions']>['records']>
 
 type DecisionCheckpoint = {
-  readonly scope: string
   readonly noteHash: string | undefined
   readonly hashes: ReadonlyMap<number, string>
 }
@@ -22,6 +21,7 @@ type DecisionCheckpoint = {
 type ActiveSession = {
   readonly signature: string
   readonly prefix: Checkpoint
+  readonly scope?: string
   readonly decisions?: DecisionCheckpoint
 } & (
   | { readonly _tag: 'Ready' }
@@ -74,14 +74,10 @@ export const extendsCheckpoint = (
   { length, hash: prefix }: Checkpoint,
 ) => messages.length >= length && checkpoint(messages.slice(0, length)).hash === prefix
 
-const decisionProjection = (
-  messages: ReadonlyArray<ModelMessage>,
-  { scope, records }: WorkerDecisions,
-) => {
+const decisionProjection = (messages: ReadonlyArray<ModelMessage>, records: DecisionRecords) => {
   const note = records.length ? messages[0] : undefined
 
   const decisions: DecisionCheckpoint = {
-    scope,
     noteHash: note && hash(note),
     hashes: new Map(records.map(({ number, line }) => [number, hash(line)])),
   }
@@ -100,11 +96,12 @@ export const acknowledge = (
     : request.messages
 
   const worker = request.workerDecisions
-  const projection = worker && decisionProjection(history, worker)
+  const projection = worker?.records && decisionProjection(history, worker.records)
 
   const state = {
     signature,
     prefix: checkpoint(projection?.messages ?? history),
+    ...(worker && { scope: worker.scope }),
     ...(projection && { decisions: projection.decisions }),
   }
 
@@ -176,15 +173,15 @@ const decisionUpdateNote = (lines: ReadonlyArray<string>, retired: ReadonlyArray
 
 const planWorkerRequest = (session: ActiveSession, request: ModelRequest): RequestPlan => {
   const previous = session.decisions
-  const worker = request.workerDecisions
+  const records = request.workerDecisions?.records
 
-  if (!previous || !worker || previous.scope !== worker.scope) {
+  if (!previous || !records) {
     return fresh
   }
 
-  const { decisions: current, messages } = decisionProjection(request.messages, worker)
+  const { decisions: current, messages } = decisionProjection(request.messages, records)
 
-  const changed = worker.records
+  const changed = records
     .filter(({ number }) => previous.hashes.get(number) !== current.hashes.get(number))
     .map(({ line }) => line)
 
@@ -202,11 +199,17 @@ export const planRequest = (
   request: ModelRequest,
   signature: string,
 ): RequestPlan => {
-  if (session._tag === 'Retired' || session.signature !== signature) {
+  const worker = request.workerDecisions
+
+  if (
+    session._tag === 'Retired' ||
+    session.signature !== signature ||
+    session.scope !== worker?.scope
+  ) {
     return fresh
   }
 
-  return session.decisions || request.workerDecisions
+  return session.decisions || worker?.records
     ? planWorkerRequest(session, request)
     : planFromPrefix(session, request.messages)
 }

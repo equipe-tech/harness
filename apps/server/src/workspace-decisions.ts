@@ -100,6 +100,8 @@ export const makeWorkspaceDecisions = Effect.fnUntraced(function* (
 
     yield* forget(yield* Effect.filter(affected, outdated))
 
+    yield* drafts.release(project)
+
     yield* notify(project)
   })
 
