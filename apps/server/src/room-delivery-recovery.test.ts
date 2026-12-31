@@ -306,7 +306,7 @@ test('a persistently busy recovery gives newer pending input its turn after thir
     }),
   ))
 
-test('deleting a recipient preserves queued and accepted deliveries but not an unsent one', () =>
+test('deleting a recipient preserves queued and accepted deliveries but not withdrawn or unsent ones', () =>
   timed(
     Effect.gen(function* () {
       const room = yield* deliveryRoom
@@ -317,6 +317,8 @@ test('deleting a recipient preserves queued and accepted deliveries but not an u
 
       yield* room.save('Queued')
 
+      yield* room.save('Withdrawn')
+
       yield* room.save('Pending')
 
       yield* store.appendBatch(target, [
@@ -324,12 +326,21 @@ test('deleting a recipient preserves queued and accepted deliveries but not an u
         { _tag: 'InputAccepted', inputId: InputId.make('room:Accepted'), runId },
         { _tag: 'RunEnded', runId },
         queued(target, 'Queued'),
+        queued(target, 'Withdrawn'),
+        { _tag: 'InputWithdrawn', inputId: InputId.make('room:Withdrawn') },
       ])
 
       yield* catalog.deletions.remove(target, yield* catalog.deletions.snapshot(target), null)
 
       expect(yield* room.state('Accepted')).toEqual({ thread: target, state: 'Sent' })
       expect(yield* room.state('Queued')).toEqual({ thread: target, state: 'Sent' })
+
+      expect(yield* room.state('Withdrawn')).toEqual({
+        thread: target,
+        state: 'Failed',
+        reason: 'Withdrawn',
+      })
+
       expect(yield* room.state('Pending')).toEqual({ thread: target, state: 'Left' })
     }),
   ))

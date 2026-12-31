@@ -127,13 +127,33 @@ export const roomDeliveryMember = (sql: Sql, row: RoomDeliveryGuard) =>
   sql.unsafe(roomDeliverySql, roomDeliveryBindings(row)).pipe(Effect.map((rows) => rows.length > 0))
 
 export const preserveRoomReceipts = (sql: Sql, removed: ReadonlyArray<ThreadId>) => sql`
-  UPDATE room_deliveries AS d SET state = 'Sent'
-  WHERE d.state = 'Sending' AND d.thread_id IN ${sql.in(removed)}
-    AND EXISTS (
-      SELECT 1 FROM thread_events WHERE thread_id = d.thread_id AND ${receiptEvent(sql)}
+  WITH queued AS (
+    SELECT d.room, d.sequence, d.thread_id, d.input_id, (
+      SELECT sequence FROM thread_events
+      WHERE thread_id = d.thread_id AND ${receiptEvent(sql)}
         AND json_extract(payload, '$.inputId') = d.input_id
         AND json_extract(payload, '$._tag') = 'InputQueued'
-    )
+      ORDER BY sequence LIMIT 1
+    ) AS queued_at
+    FROM room_deliveries d
+    WHERE d.state = 'Sending' AND d.thread_id IN ${sql.in(removed)}
+  ), receipts AS (
+    SELECT room, sequence, thread_id, (
+      SELECT json_extract(payload, '$._tag') FROM thread_events
+      WHERE thread_id = queued.thread_id AND sequence > queued.queued_at
+        AND CASE WHEN json_valid(payload) THEN
+          json_extract(payload, '$.inputId') = queued.input_id
+          AND json_extract(payload, '$._tag') IN ('InputAccepted', 'InputWithdrawn')
+        END
+      ORDER BY sequence LIMIT 1
+    ) AS outcome
+    FROM queued WHERE queued_at IS NOT NULL
+  )
+  UPDATE room_deliveries AS d
+  SET state = CASE WHEN outcome = 'InputWithdrawn' THEN 'Failed' ELSE 'Sent' END,
+    reason = CASE WHEN outcome = 'InputWithdrawn' THEN 'Withdrawn' END
+  FROM receipts
+  WHERE d.room = receipts.room AND d.sequence = receipts.sequence AND d.thread_id = receipts.thread_id
 `
 
 export const finishRoomDelivery = (
