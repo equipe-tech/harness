@@ -4,6 +4,7 @@ import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { InputId } from '@harness/contracts/ids'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Stream } from 'effect'
 
 import {
@@ -17,6 +18,7 @@ import {
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { pollUntil, resultOf, run, tagged, threadProject } from './scenario.test-utils.ts'
 import { completed, projectPair, requestServer, threadReceipt } from './thread-requests.fixture.ts'
+import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 test('starts a separate coordinator, ends its turn and is woken by the answer exactly once', () =>
   run(
@@ -275,6 +277,69 @@ test('revoking contact while a target is busy blocks queued delivery and notific
 
         expect(provider.requests).toHaveLength(3)
       }).pipe(Effect.scoped, Effect.provide(threadDatabaseWorkers(database)))
+    }),
+  ))
+
+test('names a thread that an agent starts from its task and keeps a title that the user asked for', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, directory, source, target } = yield* projectPair
+      const named: Array<string> = []
+
+      const provider = scriptedProvider(
+        Array.from({ length: 6 }, (_, index) => () => {
+          if (index > 0) {
+            return stop()
+          }
+
+          return Stream.make(
+            toolCall('start_thread', 'automatic', {
+              task: 'Export invoices as PDF files',
+              checkout: 'current',
+            }),
+            toolCall('start_thread', 'requested', {
+              title: 'My release audit',
+              task: 'Audit the release',
+              checkout: 'current',
+            }),
+            responseEnded('ToolUse'),
+          )
+        }),
+      )
+
+      const { execution } = yield* requestServer(
+        database,
+        directory,
+        provider,
+        undefined,
+        undefined,
+        ({ text }) =>
+          Effect.sync(() => {
+            named.push(text)
+
+            return 'Invoice PDF export'
+          }),
+      )
+
+      const reader = yield* WorkspaceReader.pipe(
+        Effect.provide(localWorkspace(database, yield* makeThreadAuthority)),
+      )
+
+      yield* execution.submit({ id: source, inputId: InputId.make('first'), text: 'Start both.' })
+
+      const started = yield* pollUntil(
+        reader
+          .readWorkspace()
+          .pipe(
+            Effect.map(({ threads }) =>
+              threads.flatMap(({ id, title }) => (id === source || id === target ? [] : [title])),
+            ),
+          ),
+        (titles) => titles.length === 2 && titles.includes('Invoice PDF export'),
+      )
+
+      expect(started.toSorted()).toEqual(['Invoice PDF export', 'My release audit'])
+      expect(named).toEqual(['Start both.', 'Export invoices as PDF files'])
     }),
   ))
 

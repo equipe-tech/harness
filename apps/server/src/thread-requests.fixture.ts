@@ -35,6 +35,8 @@ import { ThreadArchive } from './thread-archive.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
+import { automaticThreadTitle } from './thread-naming.ts'
+import type { NameSuggestion } from './thread-naming.ts'
 import { ThreadOrganization } from './thread-organization.ts'
 import { makeThreadRequests } from './thread-requests.ts'
 import { saveRule } from './thread-rules.ts'
@@ -114,10 +116,13 @@ export const requestServer = Effect.fnUntraced(function* (
   provider: ReturnType<typeof scriptedProvider>,
   worktrees?: (project: string) => string,
   afterCheck: Effect.Effect<void> = Effect.void,
+  suggest: NameSuggestion = () => Effect.succeed(null),
 ) {
   const authority = yield* makeThreadAuthority
   const manager = yield* makeThreadRequests(database, authority)
-  const catalog = threadCatalogLayer(database)
+  const catalogContext = yield* Layer.build(threadCatalogLayer(database))
+  const catalog = Layer.succeedContext(catalogContext)
+  const { organization } = Context.get(catalogContext, ThreadCatalog)
 
   const execution = threadExecutionLayer(
     database,
@@ -125,7 +130,7 @@ export const requestServer = Effect.fnUntraced(function* (
     () => provider.layer,
     catalog,
     home,
-    undefined,
+    automaticThreadTitle(organization, suggest, () => Effect.succeed([])),
     undefined,
     undefined,
     undefined,
