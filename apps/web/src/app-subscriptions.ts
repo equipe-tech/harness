@@ -16,7 +16,11 @@ import { retiredAlerts, threadStatusSubscription } from './app-notifications.ts'
 import { pullRequestSubscriptions } from './app-pull-request-watch.ts'
 import { selectedId, startingThread, threadListed } from './app-queries.ts'
 import { roomSubscriptions } from './app-room-subscriptions.ts'
-import { draftEchoSubscription, draftSaveSubscription } from './app-saved-drafts.ts'
+import {
+  draftEchoSubscription,
+  draftSaveSubscription,
+  roomSaveSubscription,
+} from './app-saved-drafts.ts'
 import { quotaAlertSubscription, quotaObservationSubscription } from './app-settings.ts'
 import type { AppScope } from './app-sheet.ts'
 import { dockedCoordinator } from './app-shell.ts'
@@ -192,6 +196,7 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
   attentionSubscription({ model, props, queries }),
   staleSelectionMenu({ model, props, queries }),
   draftSaveSubscription(model),
+  roomSaveSubscription(model.rooms),
   repeatedClicks,
   draftConnectionSubscription(model, queries),
   draftEchoSubscription(model, queries.thread),

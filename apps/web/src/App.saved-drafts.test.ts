@@ -15,17 +15,20 @@ import {
 import { threadDetail } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
+import { roomStory, apiMember, releaseRoom } from './room-posts.fixture.ts'
 import { ImageKey } from './workspace/attachment-draft.ts'
 import { SendThreadInput } from './workspace/components/Composer.ts'
 import { UploadImage } from './workspace/components/UploadImage.ts'
 import { ChipTarget, emptyMessage } from './workspace/message-draft.ts'
 import { blankNewChatDraft } from './workspace/new-chat-draft.ts'
+import { roomKey } from './workspace/room-panel.ts'
 import {
   loadSavedDrafts,
   SaveDraft,
   SavedDraft,
   SaveNewChatDraft,
 } from './workspace/saved-drafts.ts'
+import { SaveRoomDraft } from './workspace/saved-room-drafts.ts'
 
 const id = ThreadId.make('thread-saved')
 const file = ChipTarget.File({ path: 'src/app.ts' })
@@ -63,6 +66,28 @@ const newChatEdit = (text: string) =>
   AppMessage.ChangedNewChatDraft({
     draft: { ...blankNewChatDraft, message: { text, mentions: [] } },
   })
+
+test('room edits leave the thread and New chat save deadline in place', () => {
+  const key = roomKey(releaseRoom)
+  const edit = AppMessage.EditedRoomDraft({ key, message: restored, caret: null, base: null })
+
+  const story = roomStory()
+    .send(AppMessage.EditedDraft({ id: apiMember.id, message: restored, caret: null }))
+    .send(newChatEdit('First'))
+    .send(edit)
+
+  expect(story.subscriptions).toContain('draft-save')
+
+  story
+    .subscription('draft-save', AppMessage.ElapsedDraftSaveDelay())
+    .expectExact(SaveNewChatDraft, SaveDraft)
+    .resolve(SaveDraft, Component.noop)
+    .resolve(SaveNewChatDraft, Component.noop)
+    .send(AppMessage.RequestedDraftFlush())
+    .expectExact(SaveRoomDraft)
+    .resolve(SaveRoomDraft, Component.noop)
+    .emitted({ _tag: 'FlushedDrafts', saved: true })
+})
 
 test('desktop close remembers a failed thread autosave until that thread saves again', () => {
   const edit = AppMessage.EditedDraft({ id, message: restored, caret: null })

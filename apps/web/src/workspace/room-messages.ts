@@ -54,6 +54,7 @@ export const roomMessages = {
   RejectedRoomPost: { ...post, reason: RoomFailure },
   CheckedRoomPost: { ...post, page: Schema.NullOr(RoomPage) },
   EchoedRoomPost: post,
+  ElapsedRoomSaveDelay: {},
   CaughtUpRoom: { key, room: Schema.NullOr(RoomId), total: Schema.NullOr(Schema.Natural) },
   MissedRoomPost: post,
   RetriedRoomPost: post,
