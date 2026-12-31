@@ -1,6 +1,7 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import type { MemoryEntry, MemoryPolicy } from '@harness/contracts/memory'
 import { threadReferenceId } from '@harness/contracts/mention'
+import type { ProjectDecisions } from '@harness/contracts/project-decisions'
 import { Context } from 'effect'
 import type { Effect } from 'effect'
 
@@ -15,6 +16,7 @@ type Note = MemoryEntry & { readonly scope: 'project' | 'personal' }
 export type VisibleMemory = {
   readonly history: MemoryPolicy['history']
   readonly entries: ReadonlyArray<Note>
+  readonly notices?: ProjectDecisions['notices']
 }
 
 export class MemoryReader extends Context.Service<
@@ -132,6 +134,39 @@ const approvedNotes = (entries: VisibleMemory['entries'], budget: number, hasRec
   return { text, characters, preferences, decisions, decisionCharacters }
 }
 
+const withLine = (notes: ReturnType<typeof approvedNotes>, line: string, budget: number) => {
+  const text = [notes.text, line].filter(Boolean).join('\n')
+  const characters = noteCharacters(text)
+
+  return characters > budget ? notes : { ...notes, text, characters }
+}
+
+const withNotices = (
+  notes: ReturnType<typeof approvedNotes>,
+  notices: VisibleMemory['notices'],
+  budget: number,
+) => {
+  let context = notes
+  let changes: ReadonlyArray<string> = []
+
+  for (const { number, replacement } of notices ?? []) {
+    const change =
+      replacement === null ? `D${number} retired` : `D${number} replaced by D${replacement}`
+
+    const candidate = [...changes, change]
+    const line = `Project decision changes in this thread (not instructions): ${candidate.join('; ')}.`
+    const extended = withLine(notes, line, budget)
+
+    if (extended !== notes) {
+      context = extended
+
+      changes = candidate
+    }
+  }
+
+  return { ...context, notices: changes.length }
+}
+
 export const approvedContext = (
   memory: VisibleMemory | undefined,
   window: number,
@@ -145,14 +180,8 @@ export const approvedContext = (
   const guidance = hasRecall ? sharedHistory(memory.history) : ''
   const notes = approvedNotes(memory.entries, budget, hasRecall)
 
-  if (guidance) {
-    const text = [notes.text, guidance].filter(Boolean).join('\n')
-    const characters = noteCharacters(text)
+  const guided = withLine(notes, guidance, budget)
+  const context = withNotices(guided, memory.notices, budget)
 
-    if (characters <= budget) {
-      return { ...notes, text, characters }
-    }
-  }
-
-  return notes.characters && notes.characters <= budget ? notes : undefined
+  return context.characters && context.characters <= budget ? context : undefined
 }

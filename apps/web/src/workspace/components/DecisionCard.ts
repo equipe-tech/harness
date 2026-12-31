@@ -1,6 +1,6 @@
 import type { DecisionProposal } from '@harness/contracts/project-decisions'
 
-import { approval, decisionAlternative } from '../decision-index.ts'
+import { approval, decisionAlternative, decisionCondition } from '../decision-index.ts'
 import {
   decisionAction,
   decisionFeedback,
@@ -20,9 +20,11 @@ const prompts: Record<DecisionProposal['operation'], (target: number | null) => 
 
 const draft = (h: DecisionHtml, proposal: DecisionProposal, session: DecisionSession) => {
   const alternative = session.view && decisionAlternative(proposal, session.view)
+  const condition = decisionCondition(proposal, session.view)
 
   return [
     h.p.class('decision-card-choice').children(proposal.choice),
+    condition && h.p.class('decision-card-note').children(condition),
     alternative && h.p.class('decision-card-note').children(alternative),
     proposal.why !== null && h.p.class('decision-card-note').children(proposal.why),
   ]

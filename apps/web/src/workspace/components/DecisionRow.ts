@@ -9,7 +9,12 @@ import { Html } from 'effect/ui/html'
 
 import { icon } from '#components/Icon'
 
-import { decisionAlternative, decisionStatus } from '../decision-index.ts'
+import {
+  decisionAlternative,
+  decisionAppliesWhen,
+  decisionCondition,
+  decisionStatus,
+} from '../decision-index.ts'
 import { decisionCard } from './DecisionCard.ts'
 import {
   changeFor,
@@ -117,6 +122,7 @@ const rowHeader = (
   canAsk: boolean,
 ) => {
   const note = decisionAlternative(item, view)
+  const condition = decisionCondition(item, view)
   const state = decisionStatus(item, view)
   const ask = `Reference D${item.number} in your message`
 
@@ -132,6 +138,7 @@ const rowHeader = (
           .children(
             state && h.span.class('decision-state').children(state),
             h.span.class('decision-choice').children(item.choice),
+            condition && h.span.class('decision-alternative').children(condition),
             note && h.span.class('decision-alternative').children(note),
           ),
         icon(h, expanded ? 'chevronDown' : 'chevronRight'),
@@ -171,17 +178,23 @@ const DecisionRow = DecisionRowDef.make({
       const session = $.reads.session
       const { choice, instead, why } = $.props.item
 
-      return session?.view && !session.pending && !session.refreshing
-        ? $.evolve({
-            edit: {
-              version: session.view.version,
-              retire,
-              choice,
-              instead: instead ?? '',
-              why: why ?? '',
-            },
-          })
-        : $.model
+      if (!session?.view || session.pending || session.refreshing) {
+        return $.model
+      }
+
+      const condition = decisionAppliesWhen($.props.item, session.view)
+
+      const edit = {
+        version: session.view.version,
+        retire,
+        choice,
+        instead: instead ?? '',
+        why: why ?? '',
+      }
+
+      return $.evolve({
+        edit: condition === undefined ? edit : { ...edit, appliesWhen: condition ?? '' },
+      })
     },
     ChangedText: ($, { field, value }) => {
       const { edit } = $.model

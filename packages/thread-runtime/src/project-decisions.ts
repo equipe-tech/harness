@@ -19,6 +19,7 @@ import type { SqlClient } from 'effect/sql'
 
 import { currentProposal, observationInput } from './decision-input.ts'
 import type { PendingDecision } from './decision-input.ts'
+import { acknowledgeDecision, decisionNotices, eligibleOrigin } from './decision-notices.ts'
 import { closeSuggestions, reviewSuggestions, saveObservation } from './decision-observations.ts'
 import type { Observation } from './decision-observations.ts'
 
@@ -92,7 +93,7 @@ const readEntries = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, proje
   }
 
   const records = yield* sql`
-    SELECT number, choice, instead, why, replaces, retired, created_at AS at,
+    SELECT number, choice, instead, why, applies_when AS appliesWhen, replaces, retired, created_at AS at,
       CASE WHEN d.thread_id IS NOT NULL AND EXISTS (
         SELECT 1 FROM threads t LEFT JOIN thread_history_revisions r ON r.thread_id=t.id
         WHERE t.id=d.thread_id AND t.archived_at IS NULL AND COALESCE(t.project,t.cwd)=d.project
@@ -122,10 +123,11 @@ const configure = Effect.fnUntraced(function* (
 
 const retire = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
-  project: string,
+  { project, thread }: DecisionScope,
   number: number,
 ) {
-  const rows = yield* sql`UPDATE project_decisions SET retired=1
+  const rows = yield* sql`UPDATE project_decisions AS d SET retired=1,
+      notify_origin=CASE WHEN d.thread_id<>${thread} AND ${eligibleOrigin(sql)} THEN 1 ELSE 0 END
     WHERE project=${project} AND number=${number} AND retired=0 RETURNING number`
 
   if (!rows.length) {
@@ -133,10 +135,26 @@ const retire = Effect.fnUntraced(function* (
   }
 })
 
+const scopedText = (
+  { choice, instead, why, appliesWhen }: DecisionText,
+  fallback?: DecisionText,
+) => ({
+  choice,
+  instead,
+  why,
+  appliesWhen: appliesWhen === undefined ? (fallback?.appliesWhen ?? null) : appliesWhen,
+})
+
+const sameChoice = (left: DecisionText, right: DecisionText) =>
+  left.choice === right.choice && (left.appliesWhen ?? null) === (right.appliesWhen ?? null)
+
+const sameText = (left: DecisionText, right: DecisionText) =>
+  sameChoice(left, right) && left.instead === right.instead && left.why === right.why
+
 const record = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   state: ProjectDecisions,
-  text: DecisionText,
+  text: ReturnType<typeof scopedText>,
   replaces: number | null,
   source: DecisionProposal['source'] | null,
 ) {
@@ -147,10 +165,7 @@ const record = Effect.fnUntraced(function* (
   }
 
   const duplicate = decisions.some(
-    (d) =>
-      !d.retired &&
-      d.choice === text.choice &&
-      (d.number !== replaces || (d.instead === text.instead && d.why === text.why)),
+    (d) => !d.retired && (d.number === replaces ? sameText(d, text) : sameChoice(d, text)),
   )
 
   if (duplicate) {
@@ -158,22 +173,19 @@ const record = Effect.fnUntraced(function* (
   }
 
   if (replaces !== null) {
-    yield* retire(sql, project, replaces)
+    yield* retire(sql, state, replaces)
   }
 
   const now = yield* Clock.currentTimeMillis
 
   yield* sql`INSERT INTO project_decisions
-      (project,number,choice,instead,why,replaces,thread_id,sequence,revision,created_at)
-    SELECT project,next_number,${text.choice},${text.instead},${text.why},${replaces},
+      (project,number,choice,instead,why,applies_when,replaces,thread_id,sequence,revision,created_at)
+    SELECT project,next_number,${text.choice},${text.instead},${text.why},${text.appliesWhen},${replaces},
       ${source?.thread ?? null},${source?.sequence ?? null},${source?.revision ?? null},${now}
     FROM decision_projects WHERE project=${project}`
 
   yield* sql`UPDATE decision_projects SET next_number=next_number+1 WHERE project=${project}`
 })
-
-const sameText = (left: DecisionText, right: DecisionText) =>
-  left.choice === right.choice && left.instead === right.instead && left.why === right.why
 
 const review = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
@@ -192,21 +204,21 @@ const review = Effect.fnUntraced(function* (
     return
   }
 
-  yield* reviewSuggestions(
-    sql,
-    [proposal.id],
-    sameText(change.text, proposal) ? 'Approved' : 'Edited',
-  )
+  const target = state.decisions.find((d) => d.number === proposal.target)
+  const proposed = scopedText(proposal, target)
+  const text = scopedText(change.text, proposed)
+
+  yield* reviewSuggestions(sql, [proposal.id], sameText(text, proposed) ? 'Approved' : 'Edited')
 
   if (proposal.operation === 'Retire') {
     if (!proposal.target) {
       return yield* invalid()
     }
 
-    return yield* retire(sql, state.project, proposal.target)
+    return yield* retire(sql, state, proposal.target)
   }
 
-  yield* record(sql, state, change.text, proposal.target, proposal.source)
+  yield* record(sql, state, text, proposal.target, proposal.source)
 })
 
 const forget = Effect.fnUntraced(function* (
@@ -237,16 +249,23 @@ const modify = Effect.fnUntraced(function* (
     return yield* review(sql, state, change)
   }
 
+  if (change._tag === 'Acknowledge') {
+    return yield* acknowledgeDecision(sql, state, change.number)
+  }
+
   yield* sql`INSERT INTO decision_projects(project,version) VALUES (${project},${crypto.randomUUID()})
     ON CONFLICT(project) DO UPDATE SET version=excluded.version`
 
   switch (change._tag) {
     case 'Accept':
       return yield* review(sql, state, change)
-    case 'Replace':
-      return yield* record(sql, state, change.text, change.number, null)
+    case 'Replace': {
+      const target = state.decisions.find((d) => d.number === change.number)
+
+      return yield* record(sql, state, scopedText(change.text, target), change.number, null)
+    }
     case 'Retire':
-      return yield* retire(sql, project, change.number)
+      return yield* retire(sql, state, change.number)
     case 'Forget':
       return yield* forget(sql, project, change.number)
   }
@@ -268,13 +287,15 @@ export const storedDecisions = (sql: SqlClient.SqlClient) => {
     const { version, permitted } = policy
     const { observer } = settings
     const visible = permitted && observer.enabled
+    const decisions = visible ? yield* readEntries(sql, project) : []
 
     return {
       ...scope,
       version,
       permitted,
       observer,
-      decisions: visible ? yield* readEntries(sql, project) : [],
+      decisions,
+      ...(yield* decisionNotices(sql, { project, thread, decisions })),
       proposal: visible ? yield* currentProposal(sql, scope, version, pending) : null,
     } satisfies ProjectDecisions
   })
@@ -290,7 +311,7 @@ export const storedDecisions = (sql: SqlClient.SqlClient) => {
 
     yield* modify(sql, state, change)
 
-    return yield* read(scope)
+    return yield* read(scope, change._tag === 'Acknowledge' ? pending : undefined)
   })
 
   const observation = Effect.fnUntraced(function* (

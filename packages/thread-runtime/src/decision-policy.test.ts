@@ -121,6 +121,66 @@ test('upgrading never treats a project opt-in as global consent and preserves it
     }),
   ))
 
+test('an older decision table gains its missing columns once and keeps its rows', () =>
+  run(
+    Effect.gen(function* () {
+      const { filename, id } = yield* fixture
+      const scope = { project, thread: id }
+
+      {
+        using db = new Database(filename)
+
+        db.exec(`
+          ALTER TABLE project_decisions DROP COLUMN applies_when;
+          ALTER TABLE project_decisions DROP COLUMN notify_origin;
+          INSERT INTO project_decisions (project,number,choice,instead,why,replaces,retired,created_at)
+            VALUES ('/project',1,'Use feet.',NULL,NULL,NULL,1,3),
+              ('/project',2,'Use metres.','feet','One unit',1,0,4);
+        `)
+      }
+
+      const reopened = ThreadCatalog.pipe(Effect.provide(threadCatalogLayer(filename)))
+      const { decisions } = yield* reopened
+
+      yield* decisions.configure({ version: 'initial', observer })
+
+      const kept = [
+        {
+          number: 2,
+          choice: 'Use metres.',
+          instead: 'feet',
+          why: 'One unit',
+          appliesWhen: null,
+          replaces: 1,
+          retired: false,
+          source: null,
+          at: 4,
+        },
+        {
+          number: 1,
+          choice: 'Use feet.',
+          instead: null,
+          why: null,
+          appliesWhen: null,
+          replaces: null,
+          retired: true,
+          source: null,
+          at: 3,
+        },
+      ]
+
+      expect((yield* decisions.read(scope)).decisions).toEqual(kept)
+      expect((yield* (yield* reopened).decisions.read(scope)).decisions).toEqual(kept)
+
+      using db = new Database(filename, { readonly: true })
+
+      expect(db.query('SELECT notify_origin FROM project_decisions').all()).toEqual([
+        { notify_origin: 0 },
+        { notify_origin: 0 },
+      ])
+    }),
+  ))
+
 test('a message whose run waits for background work is reviewed once, when that work ends', () =>
   run(
     Effect.gen(function* () {

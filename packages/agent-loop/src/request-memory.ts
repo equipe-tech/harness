@@ -32,7 +32,10 @@ export const replayableMemory = Effect.fnUntraced(function* (
   return Effect.fnUntraced(function* (thread: ThreadId) {
     const memory = yield* read(thread)
 
-    if (!memory || (!memory.entries.length && memory.history === 'Private')) {
+    if (
+      !memory ||
+      (!memory.entries.length && !memory.notices?.length && memory.history === 'Private')
+    ) {
       return memory
     }
 

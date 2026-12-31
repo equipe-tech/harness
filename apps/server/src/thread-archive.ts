@@ -98,7 +98,10 @@ export const coordinatorThread = (id: ThreadId) =>
     return thread
   })
 
-export const threadArchiveLayer = (authority: ThreadAuthority) =>
+export const threadArchiveLayer = (
+  authority: ThreadAuthority,
+  refreshDecisions: Effect.Effect<void> = Effect.void,
+) =>
   Layer.effect(
     ThreadArchive,
     Effect.gen(function* () {
@@ -202,6 +205,8 @@ export const threadArchiveLayer = (authority: ThreadAuthority) =>
             if (!archived) {
               return yield* new WorkspaceError({ reason: 'Busy' })
             }
+
+            yield* refreshDecisions
           }
 
           yield* catalog.archives
@@ -228,6 +233,8 @@ export const threadArchiveLayer = (authority: ThreadAuthority) =>
                 error.cause instanceof WorkspaceError ? error.cause : unavailable(),
               ),
             )
+
+          yield* refreshDecisions
         })
 
       const reopen = (id: ThreadId) =>

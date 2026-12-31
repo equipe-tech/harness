@@ -1,10 +1,17 @@
 import { ThreadId } from '@harness/contracts/ids'
-import { MemoryEntry, MemoryPolicy, MemorySource, privateMemory } from '@harness/contracts/memory'
+import {
+  MemoryEntry,
+  MemoryPolicy,
+  MemorySource,
+  memoryTextLimit,
+  privateMemory,
+} from '@harness/contracts/memory'
 import type { MemoryScope } from '@harness/contracts/memory'
 import { Effect, Predicate, Schema } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
 
+import { decodeNotices, memoryNotices } from './decision-notices.ts'
 import { ordinaryRow, workerRow } from './thread-relation.ts'
 
 const StoredPolicy = Schema.Struct({
@@ -109,23 +116,49 @@ export const memoryOwner = Effect.fnUntraced(function* (
   return owner
 })
 
-const ownerNotes = (sql: SqlClient.SqlClient, caller: ThreadId, available: Statement.Fragment) =>
-  sql<{ readonly id: string | null; readonly source: string | null }>`
+type NoteRow = {
+  readonly id: string | null
+  readonly source: string | null
+  readonly text: string | null
+  readonly number: number | null
+  readonly replacement: number | null
+}
+
+const ownerNotes = (sql: SqlClient.SqlClient, caller: ThreadId, history: boolean) =>
+  sql<NoteRow>`
     WITH owner AS (${ownerRow(sql, caller)})
-    SELECT owner.*, ${noteColumns(sql, available)}
+    SELECT owner.*, ${noteColumns(sql, history ? sourceVisible(sql) : unlinked(sql))},
+      NULL AS number,NULL AS replacement
     FROM owner
     LEFT JOIN memory_settings s ON owner.enabled=1 AND s.scope IN (owner.project,'') AND s.enabled=1
     LEFT JOIN memory_entries m ON m.scope=s.scope
     UNION ALL
     SELECT owner.*,owner.project AS scope,'decision-' || d.number AS id,'Decision' AS kind,
       'D' || d.number AS topic,
-      d.choice || COALESCE(' Instead of: ' || d.instead, '') || COALESCE(' Why: ' || d.why, '') AS text,
-      d.created_at AS updatedAt,NULL AS source,1 AS available
+      d.choice || COALESCE(' Applies when: ' || d.applies_when, '') ||
+        COALESCE(' Instead of: ' || d.instead, '') || COALESCE(' Why: ' || d.why, '') AS text,
+      d.created_at AS updatedAt,NULL AS source,1 AS available,NULL,NULL
     FROM owner JOIN workspace_settings s ON s.name='decision_observer' AND json_extract(s.value,'$.observer.enabled')=1
     JOIN project_decisions d ON d.project=owner.project AND d.retired=0
     WHERE owner.enabled=1 AND EXISTS (
       SELECT 1 FROM threads t WHERE t.id=${caller} AND t.coordinator IS NULL)
-    ORDER BY updatedAt DESC,id`
+    ${history ? memoryNotices(sql, caller) : sql``}
+    ORDER BY updatedAt DESC,id,number DESC`
+
+const formatNote = (note: NoteRow) => {
+  const { text } = note
+
+  if (text === null || text.length <= memoryTextLimit) {
+    return note
+  }
+
+  const prefix = text
+    .slice(0, memoryTextLimit - 1)
+    .replace(/\p{Surrogate}$/u, '')
+    .trimEnd()
+
+  return { ...note, text: `${prefix}…` }
+}
 
 const missingHistory = ({ reason }: SqlError) =>
   reason._tag === 'UnknownError' &&
@@ -137,9 +170,9 @@ export const visibleMemorySnapshot = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   caller: ThreadId,
 ) {
-  const rows = yield* ownerNotes(sql, caller, sourceVisible(sql)).pipe(
+  const rows = yield* ownerNotes(sql, caller, true).pipe(
     Effect.catchIf(missingHistory, () =>
-      Effect.filterOrFail(ownerNotes(sql, caller, unlinked(sql)), (saved) =>
+      Effect.filterOrFail(ownerNotes(sql, caller, false), (saved) =>
         saved.every(({ source }) => source === null),
       ),
     ),
@@ -151,7 +184,8 @@ export const visibleMemorySnapshot = Effect.fnUntraced(function* (
     return { value: undefined, cacheable: true }
   }
 
-  const saved = yield* decodeEntries(rows.filter(({ id }) => id !== null))
+  const saved = yield* decodeEntries(rows.filter(({ id }) => id !== null).map(formatNote))
+  const notices = yield* decodeNotices(rows.filter(({ number }) => number !== null))
   const notes = saved.filter(({ available }) => available)
   const local = notes.filter(({ scope }) => scope === owner.project)
   const overrides = new Set(local.map(({ topic }) => topicIdentity(topic)))
@@ -163,6 +197,7 @@ export const visibleMemorySnapshot = Effect.fnUntraced(function* (
   return {
     value: {
       history: owner.history,
+      ...(notices.length && { notices }),
       entries: [
         ...local.map((note) => ({ ...note, scope: 'project' as const })),
         ...personal.map((note) => ({ ...note, scope: 'personal' as const })),

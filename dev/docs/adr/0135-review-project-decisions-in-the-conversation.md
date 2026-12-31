@@ -20,6 +20,16 @@ Use one workspace-wide opt-in for observation. Keep the decisions themselves loc
 6. With the experiment and project memory enabled, the [memory reader](../../../packages/thread-runtime/src/memory-views.ts) includes standing decisions for coordinators, but not for their side chats or workers, under the [approved context budget](0094-include-approved-notes-in-model-requests.md). A decision cannot authorize an action. The original messages stay behind their existing access checks. Manual notes retain their existing lifecycle.
 7. Each review leaves a [record](../../../packages/thread-runtime/src/decision-observations.ts) of its model, duration, tokens, outcome and what the user did with the suggestion, never the message or the suggested text. Deleting the thread detaches the record. The [usage index](../../../apps/server/src/observer-usage.ts) counts these tokens as Harness work and compares them with a thread, including its workers, and with all Harness work since the first review or the first request that carried a decision. Each response also records how many characters of approved decisions it carried. Their tokens are an estimate at four characters per token.
 
+### Conditions, changes and export
+
+The optional **Applies when** field records a condition the user stated, not one inferred from the thread or project. An omitted field preserves the proposed or existing condition on edit. An explicit `null` clears it. The same choice can apply under different conditions. The choice and its condition stay together in guidance, ahead of the alternative and rationale.
+
+The browser saves through `UpdateProjectDecisions` and retains the edit if the server rejects the request. The receipt is the full view, with conditions and notices.
+
+Replacing or retiring a decision from another thread marks the retired number in the same transaction. A [passive notice](../../../packages/thread-runtime/src/decision-notices.ts) belongs only to its active source coordinator in the same project, with collaboration enabled and the cited event and revision still present. The normal decision watch shows one notice at a time. [Archiving](../../../apps/server/src/thread-archive.ts) the source ends its open watches. While pending, only the numbers and status can accompany normal model requests, as many as fit after approved notes and guidance. A request with a notice reads memory again right before it goes to the provider. A notice does not count as use of an approved decision. Dismissal clears that mark without invalidating proposals. No thread event, model call, wake or observer run is scheduled for a notice.
+
+**Export Markdown** in the Board checks the project, thread, version and current permissions again before downloading the numbered standing choices, their conditions, alternatives and reasons. It excludes proposals, retired choices, evidence, thread metadata and review history. The user decides where to save the snapshot and whether to commit it. Later edits and revocations cannot change an exported file.
+
 ## Alternatives considered
 
 - **Have the chat model save decisions directly.** This would make capture depend on the chat model and turn inference into a durable write.

@@ -27,6 +27,7 @@ import { glassEnabled } from './settings/window-appearance.ts'
 import { pickedImages } from './workspace/attachment-draft.ts'
 import { composer, imageDropArea } from './workspace/components/Composer.ts'
 import type { ImageControls } from './workspace/components/Composer.ts'
+import { DecisionNotice } from './workspace/components/DecisionNotice.ts'
 import { decisionSuggestion } from './workspace/components/DecisionRow.ts'
 import { disabledComposer, startingChatView } from './workspace/components/DisabledComposer.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
@@ -192,7 +193,12 @@ const threadArea = (
   decisions: ProjectDecisions | null,
 ) => {
   const live = !retained && isLive(workspace)
-  const slots = composerSlots(h, data, state, mentions.workers, live)
+  const { above, tray } = composerSlots(h, data, state, mentions.workers, live)
+
+  const notice =
+    decisions && DecisionNotice(h, { props: { thread: data.id, project: data.project } })
+
+  const slots = { above: [above, notice], tray }
 
   const question = pendingQuestion(data)
 
@@ -209,7 +215,7 @@ const threadArea = (
 
   return composer(h, data, controls, {
     ...slots,
-    above: [slots.above, suggestion && decisionSuggestion(h, suggestion)],
+    above: [...slots.above, suggestion && decisionSuggestion(h, suggestion)],
   })
 }
 

@@ -10,7 +10,7 @@ import { Effect, Schema, Stream } from 'effect'
 import { Command, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { decisionIndex } from '../decision-index.ts'
+import { decisionCondition, decisionIndex } from '../decision-index.ts'
 import { DecisionWatch } from '../services/DecisionWatch.ts'
 import { requireServerSupport, WorkspaceClient } from '../services/WorkspaceClient.ts'
 
@@ -43,6 +43,7 @@ const ThreadDecisionsModel = Schema.Struct({
   pending: Schema.NullOr(DecisionUpdate),
   failure: Schema.NullOr(Failure),
   replaced: Schema.NullOr(Schema.String),
+  acknowledged: Schema.Array(Schema.Natural),
   serial: Schema.Natural,
   refresh: Schema.Natural,
   refreshing: Schema.Boolean,
@@ -75,14 +76,37 @@ const current = (
 const visible = (view: ProjectDecisions | null) =>
   view?.observer.enabled && view.permitted ? view : null
 
+const withoutNotices = (view: ProjectDecisions, acknowledged: ReadonlyArray<number>) =>
+  view.notices
+    ? { ...view, notices: view.notices.filter(({ number }) => !acknowledged.includes(number)) }
+    : view
+
+const confirmedView = (
+  previous: ProjectDecisions,
+  saved: ProjectDecisions,
+  change: DecisionUpdate['change'],
+) => {
+  if (change._tag === 'Dismiss') {
+    return previous.proposal?.id === change.id ? { ...previous, proposal: null } : previous
+  }
+
+  if (change._tag === 'Acknowledge') {
+    return withoutNotices(previous, [change.number])
+  }
+
+  return saved
+}
+
 const editable = (
-  { proposal, decisions }: ProjectDecisions,
+  { proposal, decisions, notices }: ProjectDecisions,
   { change, thread }: DecisionUpdate,
 ) => {
   switch (change._tag) {
     case 'Accept':
     case 'Dismiss':
       return proposal?.id === change.id && proposal.source.thread === thread
+    case 'Acknowledge':
+      return notices?.some(({ number }) => number === change.number)
     case 'Forget':
       return decisions.some(({ number, retired }) => number === change.number && retired)
     case 'Replace':
@@ -91,14 +115,19 @@ const editable = (
   }
 }
 
-export const decisionReference = ({ number, choice }: ProjectDecision) =>
-  `About D${number}: “${choice}”\n`
+export const decisionReference = (item: ProjectDecision) => {
+  const condition = decisionCondition(item)
+  const reference = `About D${item.number}: “${item.choice}”\n`
+
+  return condition ? `${reference}${condition}\n` : reference
+}
 
 const fresh = {
   view: null,
   pending: null,
   failure: null,
   replaced: null,
+  acknowledged: [],
   refreshing: false,
 }
 
@@ -134,9 +163,15 @@ export const ThreadDecisions = Html.component({
   shares: {
     schema: Schema.Struct({
       ...ThreadDecisionsModel.fields,
+      live: ThreadDecisionsProps.fields.live,
       room: ThreadDecisionsProps.fields.room,
     }),
-    value: ({ props, model }) => ({ ...model, view: current(props, model), room: props.room }),
+    value: ({ props, model }) => ({
+      ...model,
+      view: current(props, model),
+      live: props.live,
+      room: props.room,
+    }),
     receives: ['RequestedChange', 'RequestedReference', 'RequestedSource'],
   },
 }).make({
@@ -162,13 +197,18 @@ export const ThreadDecisions = Html.component({
         return $.model
       }
 
-      return $.evolve({ view: snapshot, refreshing: false, replaced: null })
+      return $.evolve({
+        view: withoutNotices(snapshot, $.model.acknowledged),
+        refreshing: false,
+        replaced: null,
+      })
     },
     RequestedChange: ($, { request }) => {
       const view = current($.props, $.model)
 
       if (
         !view ||
+        !$.props.live ||
         $.model.pending ||
         $.model.refreshing ||
         !belongsTo($.props.scope, request) ||
@@ -201,14 +241,12 @@ export const ThreadDecisions = Html.component({
         return $.evolve({ pending: null })
       }
 
-      if (request.change._tag === 'Dismiss' && previous.proposal?.id !== request.change.id) {
-        return $.evolve({ pending: null })
-      }
-
       return $.evolve({
         pending: null,
-        view: visible(view),
+        view: visible(confirmedView(previous, view, request.change)),
         replaced: request.version === view.version ? null : request.version,
+        acknowledged: (numbers) =>
+          request.change._tag === 'Acknowledge' ? [...numbers, request.change.number] : numbers,
       })
     },
     FailedSave: ($, { serial, reason }) => {

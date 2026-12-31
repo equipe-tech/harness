@@ -307,7 +307,9 @@ export const makeResponseRunner = (
 
         if (remaining > 0) {
           yield* Effect.raceFirst(Effect.sleep(Duration.millis(remaining)), Deferred.await(stop))
+        }
 
+        if (remaining > 0 || request.memory?.notices) {
           request = yield* refresh
         }
 

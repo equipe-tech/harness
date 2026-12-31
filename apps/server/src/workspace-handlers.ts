@@ -158,7 +158,13 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           ...sideChatHandlers(sideChats, creation.ensureReady),
           ChangeThreadLifecycle: lifecycle.change,
           GetThreadRules: () => lifecycle.get,
-          UpdateThreadRule: ({ change }) => lifecycle.update(change).pipe(Effect.tap(published)),
+          UpdateThreadRule: ({ change }) =>
+            lifecycle.update(change).pipe(
+              Effect.tap(published),
+              Effect.tap(() =>
+                change.field === 'coordination' ? decisions.refresh(null) : Effect.void,
+              ),
+            ),
           EditThreadGroup: (request) =>
             threadGroups
               .group(request)

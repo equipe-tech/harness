@@ -25,10 +25,11 @@ const instruction = [
   'Questions are context only. Do not infer a decision from a vague agreement or from a question.',
   'Return {"proposal":null} unless the change should alter a different future task.',
   'Ignore progress, requests for a single task, temporary exceptions, secrets, permissions, drafts, and unchanged decisions.',
-  'Otherwise return {"proposal":{"operation":"Add","target":null,"choice":"...","instead":null,"why":null,"sequence":1,"quote":"..."}}.',
+  'Otherwise return {"proposal":{"operation":"Add","target":null,"choice":"...","appliesWhen":null,"instead":null,"why":null,"sequence":1,"quote":"..."}}.',
   'Use Replace or Retire only for an explicit change to an existing decision, with its numeric target. Retire means it no longer applies.',
   'For a partial withdrawal use Replace, preserving what still applies and making the withdrawal explicit.',
   'Write short actionable text in the user’s language, preserving terminology, scope and exceptions.',
+  'Use appliesWhen only for a condition the user established (e.g. "writing release notes"). On Replace preserve the standing condition unless the user changes it. Use null for no condition.',
   'Never turn examples into an exhaustive list. Use at most 320 characters per field.',
   'Include an alternative (instead) or rationale (why) only if stated, otherwise null.',
   'Cite the supporting sequence and an exact nonempty quote from its text, at most 320 characters.',
@@ -49,11 +50,18 @@ const decode = Schema.decodeUnknownOption(
 
 const repeats = (
   { decisions }: Input,
-  { choice, instead, why, target }: typeof ProposedChange.Type,
-) =>
-  decisions.some(
-    (d) => d.choice === choice && (d.number !== target || (d.instead === instead && d.why === why)),
+  { choice, appliesWhen, instead, why, target }: typeof ProposedChange.Type,
+  previous: Input['decisions'][number] | undefined,
+) => {
+  const condition = appliesWhen === undefined ? (previous?.appliesWhen ?? null) : appliesWhen
+
+  return decisions.some(
+    (d) =>
+      d.choice === choice &&
+      (d.appliesWhen ?? null) === condition &&
+      (d.number !== target || (d.instead === instead && d.why === why)),
   )
+}
 
 const proposalFor = (input: Input, change: typeof ProposedChange.Type): DecisionProposal | null => {
   const { sequence, target, operation, ...fields } = change
@@ -67,11 +75,13 @@ const proposalFor = (input: Input, change: typeof ProposedChange.Type): Decision
     return null
   }
 
-  if (target !== null && !input.decisions.some((d) => d.number === target)) {
+  const previous = target === null ? undefined : input.decisions.find((d) => d.number === target)
+
+  if (target !== null && !previous) {
     return null
   }
 
-  if (operation !== 'Retire' && repeats(input, change)) {
+  if (operation !== 'Retire' && repeats(input, change, previous)) {
     return null
   }
 
@@ -119,11 +129,12 @@ export const observerSelection = (
 
 const requestText = ({ decisions, messages }: Input) =>
   JSON.stringify({
-    decisions: decisions.map(({ number, choice, instead, why }) => ({
+    decisions: decisions.map(({ number, choice, instead, why, appliesWhen }) => ({
       number,
       choice,
       instead,
       why,
+      appliesWhen: appliesWhen ?? null,
     })),
     messages,
   })

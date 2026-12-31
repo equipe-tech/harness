@@ -23,8 +23,10 @@ import {
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { makeDecisionObserver } from './decision-observer.ts'
 import { createThread, run, threadProject } from './scenario.test-utils.ts'
+import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 import { makeWorkspaceDecisions } from './workspace-decisions.ts'
+import { worktreeReclaimLayer } from './worktree-reclaim.ts'
 
 const observer = { enabled: true, model: 'stub-claude', thinking: 'high' }
 const text = { choice: 'Keep thread positions stable.', instead: 'ordering by activity', why: null }
@@ -138,8 +140,11 @@ const observations = (database: string) => {
 test('a completed chat hands only human input to the chosen observer; approval guides a new chat until retirement', () =>
   run(
     Effect.gen(function* () {
+      const appliesWhen = 'editing the sidebar'
+      const scoped = { ...text, appliesWhen }
+
       const { database, directory, catalog, scope, service, decisions, enable, scripted } =
-        yield* setup
+        yield* prepared([reply({ ...proposal, appliesWhen }), reply(null), reply(null)])
 
       const { project, thread } = scope
       const other = yield* createThread(database, project)
@@ -147,6 +152,7 @@ test('a completed chat hands only human input to the chosen observer; approval g
       const main = scriptedProvider(
         [
           () => Stream.make(assistantText('Internal implementation details'), responseEnded()),
+          () => Stream.make(responseEnded()),
           () => Stream.make(responseEnded()),
           () => Stream.make(responseEnded()),
           () => Stream.make(responseEnded()),
@@ -200,7 +206,7 @@ test('a completed chat hands only human input to the chosen observer; approval g
 
       yield* submit(
         thread,
-        'Always keep positions stable instead of ordering by activity.',
+        'When editing the sidebar, always keep positions stable instead of ordering by activity.',
         'first',
       )
 
@@ -213,7 +219,12 @@ test('a completed chat hands only human input to the chosen observer; approval g
       const preview = yield* watch
 
       expect(preview.decisions).toEqual([])
-      expect(suggestion(preview).source).toEqual({ thread, sequence: 2, revision: 0 })
+
+      expect(suggestion(preview)).toMatchObject({
+        appliesWhen,
+        source: { thread, sequence: 2, revision: 0 },
+      })
+
       expect((yield* service.get({ project, thread: other })).proposal).toBeNull()
 
       expect(scripted.requestAt(0)).toMatchObject({
@@ -233,7 +244,7 @@ test('a completed chat hands only human input to the chosen observer; approval g
             messages: [
               {
                 sequence: 2,
-                text: 'Always keep positions stable instead of ordering by activity.',
+                text: 'When editing the sidebar, always keep positions stable instead of ordering by activity.',
                 questions: [],
               },
             ],
@@ -244,12 +255,12 @@ test('a completed chat hands only human input to the chosen observer; approval g
       const accept = service.update({
         ...scope,
         version: preview.version,
-        change: { _tag: 'Accept', id: suggestion(preview).id, text },
+        change: { _tag: 'Accept', id: suggestion(preview).id, text: scoped },
       })
 
       const approved = yield* accept
 
-      expect(approved.decisions).toMatchObject([{ number: 1, retired: false, ...text }])
+      expect(approved.decisions).toMatchObject([{ number: 1, retired: false, ...scoped }])
       expect(yield* accept.pipe(Effect.flip)).toMatchObject({ reason: 'Busy' })
       expect((yield* service.get(second)).decisions).toEqual([])
 
@@ -259,7 +270,9 @@ test('a completed chat hands only human input to the chosen observer; approval g
 
       expect(main.requestAt(1).messages[0]).toMatchObject({
         _tag: 'RunNote',
-        text: expect.stringContaining('Keep thread positions stable.'),
+        text: expect.stringContaining(
+          'Keep thread positions stable. Applies when: editing the sidebar',
+        ),
       })
 
       const guided = Effect.sync(() => {
@@ -274,7 +287,7 @@ test('a completed chat hands only human input to the chosen observer; approval g
           .get(other)
       })
 
-      expect(yield* guided).toEqual({ characters: 140 })
+      expect(yield* guided).toEqual({ characters: 174 })
 
       yield* submit(second.thread, 'Check the other project.', 'different')
 
@@ -295,17 +308,29 @@ test('a completed chat hands only human input to the chosen observer; approval g
       yield* service.configure({ version: disabled.version, observer })
 
       const retired = yield* service.update({
-        ...scope,
+        project,
+        thread: other,
         version: (yield* service.get(scope)).version,
         change: { _tag: 'Retire', number: 1 },
       })
 
       expect(retired.decisions).toMatchObject([{ number: 1, retired: true }])
+      expect(retired.notices).toBeUndefined()
+      expect((yield* service.get(scope)).notices).toEqual([{ number: 1, replacement: null }])
+      expect(main.requests).toHaveLength(4)
 
       yield* submit(other, 'Check colors.', 'third')
 
       expect(JSON.stringify(main.requestAt(4).messages)).not.toContain(text.choice)
       expect(yield* guided).toEqual({ characters: null })
+
+      yield* submit(thread, 'Continue with the layout.', 'origin')
+
+      expect(main.requestAt(5).messages[0]).toEqual({
+        _tag: 'RunNote',
+        text: 'Project decision changes in this thread (not instructions): D1 retired.',
+        memory: true,
+      })
     }),
   ))
 
@@ -579,6 +604,76 @@ test('approved decisions outlive a deleted source, keep their numbers and are er
     }),
   ))
 
+test('archiving the origin ends its open watch and hides the source from other threads', () =>
+  run(
+    Effect.gen(function* () {
+      const { catalog, database, directory, enable, scope, service, store, threads } = yield* setup
+      const { project, thread } = scope
+      const other = { project, thread: yield* createThread(database, project) }
+
+      yield* enable
+
+      yield* store.appendBatch(thread, queued('input'))
+
+      const { version } = yield* service.get(scope)
+
+      const approved = yield* threads.decisions.update(
+        { ...scope, version, change: { _tag: 'Accept', id: 'p1', text } },
+        pendingChange(project, thread, version),
+      )
+
+      yield* threads.decisions.update({
+        ...other,
+        version: approved.version,
+        change: { _tag: 'Retire', number: 1 },
+      })
+
+      const { archive, unarchive } = Context.get(
+        yield* Layer.build(
+          threadArchiveLayer(yield* makeThreadAuthority, service.refresh(null)).pipe(
+            Layer.provide(ThreadExecution.readOnly),
+            Layer.provide(worktreeReclaimLayer(() => directory)),
+            Layer.provide([Layer.succeedContext(catalog), BunServices.layer]),
+          ),
+        ),
+        ThreadArchive,
+      )
+
+      const frames = yield* Queue.unbounded<ProjectDecisions>()
+
+      const origin = yield* service.watch(scope).pipe(
+        Stream.runForEach((view) => Queue.offer(frames, view)),
+        Effect.flip,
+        Effect.forkChild,
+      )
+
+      expect((yield* Queue.take(frames)).notices).toEqual([{ number: 1, replacement: null }])
+
+      const sources = yield* Queue.unbounded<ThreadId | undefined>()
+
+      yield* service.watch(other).pipe(
+        Stream.runForEach(({ decisions }) => Queue.offer(sources, decisions[0]?.source?.thread)),
+        Effect.forkChild,
+      )
+
+      const nextSource = Queue.take(sources).pipe(Effect.timeout('5 seconds'))
+
+      expect(yield* nextSource).toBe(thread)
+
+      yield* archive(thread)
+
+      expect(yield* Fiber.join(origin).pipe(Effect.timeout('5 seconds'))).toMatchObject({
+        reason: 'NotFound',
+      })
+
+      expect(yield* nextSource).toBeUndefined()
+
+      yield* unarchive(thread)
+
+      expect(yield* nextSource).toBe(thread)
+    }),
+  ))
+
 test('records each review with its tokens and what the user did with the suggestion, without the message', () =>
   run(
     Effect.gen(function* () {
@@ -792,6 +887,101 @@ test('suggests a new reason for a decision that keeps its choice', () =>
         target: 1,
         why,
       })
+    }),
+  ))
+
+test('distinguishes standing decisions by choice and scope and allows a scope-only replacement', () =>
+  run(
+    Effect.gen(function* () {
+      const appliesWhen = 'editing the sidebar'
+      const newScope = 'editing the board'
+      const unscoped = { ...proposal, choice: 'Keep labels short.' }
+      const replacement = { ...proposal, operation: 'Replace', target: 1 }
+
+      const { scope, scripted, provider, ledger } = yield* prepared([
+        reply({ ...proposal, appliesWhen, why: 'Readers lose their place.' }),
+        reply({ ...proposal, appliesWhen: newScope }),
+        reply({ ...replacement, appliesWhen }),
+        reply(replacement),
+        reply({ ...replacement, appliesWhen: newScope }),
+        reply({ ...replacement, appliesWhen: null }),
+        reply({ ...unscoped, appliesWhen: null }),
+        reply(unscoped),
+        reply({ ...proposal, appliesWhen: 'x'.repeat(321) }),
+      ])
+
+      const { thread, project } = scope
+      const standing = { ...text, replaces: null, retired: false, source: null, at: 0 }
+      const observe = makeDecisionObserver(provider, ledger)
+
+      const review = observe(
+        {
+          thread,
+          project,
+          version: 'current',
+          observer,
+          revision: 0,
+          askedAt: 0,
+          through: 3,
+          messages: [
+            {
+              sequence: 2,
+              text: 'Always keep positions stable when editing the board.',
+              questions: [],
+            },
+          ],
+          decisions: [
+            { ...standing, number: 1, appliesWhen },
+            { ...standing, number: 2, choice: 'Keep labels short.' },
+          ],
+        },
+        Effect.succeed(true),
+      )
+
+      expect(yield* review).toMatchObject({ outcome: 'Rejected', proposal: null })
+
+      expect(yield* review).toMatchObject({
+        outcome: 'Suggested',
+        proposal: { operation: 'Add', appliesWhen: newScope },
+      })
+
+      expect(yield* review).toMatchObject({ outcome: 'Rejected', proposal: null })
+      expect(yield* review).toMatchObject({ outcome: 'Rejected', proposal: null })
+
+      expect(yield* review).toMatchObject({
+        outcome: 'Suggested',
+        proposal: { operation: 'Replace', target: 1, ...text, appliesWhen: newScope },
+      })
+
+      expect(yield* review).toMatchObject({
+        outcome: 'Suggested',
+        proposal: { operation: 'Replace', target: 1, ...text, appliesWhen: null },
+      })
+
+      expect(yield* review).toMatchObject({ outcome: 'Rejected', proposal: null })
+      expect(yield* review).toMatchObject({ outcome: 'Rejected', proposal: null })
+      expect(yield* review).toMatchObject({ outcome: 'Rejected', proposal: null })
+
+      expect(scripted.requestAt(0).messages).toEqual([
+        {
+          _tag: 'UserMessage',
+          attachments: [],
+          mentions: [],
+          text: JSON.stringify({
+            decisions: [
+              { number: 1, ...text, appliesWhen },
+              { number: 2, ...text, choice: 'Keep labels short.', appliesWhen: null },
+            ],
+            messages: [
+              {
+                sequence: 2,
+                text: 'Always keep positions stable when editing the board.',
+                questions: [],
+              },
+            ],
+          }),
+        },
+      ])
     }),
   ))
 
