@@ -1,49 +1,48 @@
 import { InputId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { hasChoices, Questions } from '@harness/contracts/question'
+import { ProjectDecisions } from '@harness/contracts/project-decisions'
+import { Questions } from '@harness/contracts/question'
 import type { Question, QuestionReply } from '@harness/contracts/question'
-import { threadInputLength, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Layer, Schema } from 'effect'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { buttonClass } from '#components/Button'
-import { icon } from '#components/Icon'
-
-import { answerFailureText } from '../answer-failure.ts'
-import { arrivalAttributes, FocusArrival } from '../arrival-focus.ts'
+import { answerFailureText, decisionFailureOf } from '../answer-failure.ts'
 import { BoardPick } from '../board-state.ts'
 import {
+  clearedDecision,
+  confirmedReply,
+  decisionCandidate,
+  decisionCount,
+  decisionNeedingReview,
+  decisionReviewAt,
+  reconciledDecisions,
+  sameConsent,
+  staleDecisions,
+  withDecisionConsent,
+} from '../question-decision.ts'
+import {
   AnswerDraft,
-  answeredAt,
   blankDraft,
+  DecisionSubmission,
   draftedReply,
   editedDraft,
   exceedsInput,
   pickedDraft,
-  proposedText,
+  repeatableSubmission,
+  submissionOf,
 } from '../question-draft.ts'
 import type { QuestionDraft } from '../question-draft.ts'
 import { WorkspaceClient } from '../services/WorkspaceClient.ts'
 import { DockedPreview } from '../worker-panel.ts'
 import { AnswerThreadQuestion } from './AnswerThreadQuestion.ts'
 import { checkoutRecovery } from './CheckoutRecovery.ts'
-import { previewAt, questionOptions, splitsPreviews } from './QuestionOptions.ts'
-import { visualPreview } from './VisualPreview.ts'
-
-const pickedOnBoard = { question: Schema.Number, label: Schema.String }
-
-export const QuestionCardMessage = UiSchema.TaggedEnum({
-  PickedTab: { index: Schema.Number },
-  PickedOption: { label: Schema.String },
-  PickedOnBoard: pickedOnBoard,
-  EditedText: { text: Schema.String },
-  PressedDigit: { digit: Schema.Number },
-  PointedOption: { label: Schema.String },
-  ToggledPreviewPanel: {},
-  PressedPrimary: { newInputId: InputId },
-  PressedDismiss: { newInputId: InputId },
-  SettledAnswer: { inputId: InputId, failure: Schema.NullOr(WorkspaceError.fields.reason) },
-})
+import { digitMessage, pickedOnBoard, QuestionCardMessage } from './question-card-message.ts'
+import { questionActions } from './QuestionActions.ts'
+import { decisionNotice, questionDecision } from './QuestionDecision.ts'
+import { questionFields, questionTabs } from './QuestionFields.ts'
+import { previewAt } from './QuestionOptions.ts'
+import { ThreadDecisions, ThreadDecisionsMessage } from './ThreadDecisions.ts'
 
 export const QuestionCardEvents = UiSchema.TaggedEnum({
   Edited: { draft: AnswerDraft },
@@ -59,6 +58,7 @@ const QuestionCardDef = Html.component({
     toolCallId: ToolCallId,
     questions: Questions,
     live: Schema.Boolean,
+    decisions: Schema.optionalKey(Schema.NullOr(ProjectDecisions)),
     saved: Schema.optionalKey(AnswerDraft),
     pick: Schema.optionalKey(BoardPick),
     next: Schema.optionalKey(Schema.String),
@@ -68,13 +68,16 @@ const QuestionCardDef = Html.component({
   }),
   model: Schema.Struct({
     ...AnswerDraft.fields,
+    submission: Schema.NullOr(DecisionSubmission),
     pointed: Schema.NullOr(Schema.String),
     sending: Schema.Boolean,
     failure: Schema.NullOr(WorkspaceError.fields.reason),
+    decisionFailure: Schema.NullOr(Schema.Literals(['Conflict', 'Uncertain'])),
     held: Schema.NullOr(Schema.Struct(pickedOnBoard)),
   }),
   message: QuestionCardMessage,
   events: QuestionCardEvents,
+  reads: { decisionSession: { provider: ThreadDecisions, optional: true } },
 })
 
 type Props = typeof QuestionCardDef.props.Type
@@ -123,25 +126,97 @@ const boardDraft = (
 ) => ({
   active: question,
   pointed: null,
-  ...redrafted(props, { ...model, active: question }, pickedDraft, label),
+  ...redrafted(
+    props,
+    { ...model, drafts: reconciledDecisions(props, model.drafts), active: question },
+    pickedDraft,
+    label,
+  ),
 })
 
-const answer = ({ id, toolCallId, questions }: Props, inputId: InputId, reply: QuestionReply) =>
+const answer = (
+  { id, toolCallId, questions }: Props,
+  inputId: InputId,
+  reply: QuestionReply,
+  withDecisions = false,
+) =>
   AnswerThreadQuestion.make({ id, inputId, toolCallId, questions, reply }).pipe(
     Command.match({
-      onSuccess: () => QuestionCardMessage.SettledAnswer({ inputId, failure: null }),
-      onFailure: ({ reason }) => QuestionCardMessage.SettledAnswer({ inputId, failure: reason }),
+      onSuccess: () => QuestionCardMessage.SettledAnswer({ inputId, failure: null, withDecisions }),
+      onFailure: ({ reason }) =>
+        QuestionCardMessage.SettledAnswer({ inputId, failure: reason, withDecisions }),
     }),
   )
 
-const noticeOf = (props: Props, model: Model) => {
-  if (model.failure !== null) {
-    return answerFailureText(model.failure, model.dismissed)
+type DecisionSession = Component.Shared.Value<typeof ThreadDecisions>
+
+const sameDecisionScope = (snapshot: ProjectDecisions | null, decisions: Props['decisions']) =>
+  !snapshot || !decisions
+    ? !snapshot && !decisions
+    : snapshot.thread === decisions.thread &&
+      snapshot.project === decisions.project &&
+      snapshot.version === decisions.version
+
+const capturePaused = ({ decisions }: Props, session: DecisionSession | undefined) =>
+  session !== undefined &&
+  (!session.live ||
+    session.refreshing ||
+    session.pending !== null ||
+    !sameDecisionScope(session.view, decisions))
+
+const savesPaused = (props: Props, { drafts }: Model, session: DecisionSession | undefined) =>
+  decisionCount(drafts) > 0 && capturePaused(props, session)
+
+const questionFeedback = (h: H, props: Props, model: Model, reviewAt: number, paused: boolean) => {
+  const recovery = props.live && checkoutRecovery(h, props.id, model.failure)
+
+  const notice =
+    answerNotice(model) ??
+    decisionNotice(model, reviewAt, paused) ??
+    (exceedsInput(props.questions, model.drafts) ? 'Shorten your answers to send them.' : undefined)
+
+  return [
+    recovery,
+    (!recovery || model.decisionFailure !== null) &&
+      notice &&
+      h.p.class('composer-notice').attr('role', 'alert').children(notice),
+  ]
+}
+
+const answerNotice = ({ failure, decisionFailure, dismissed }: Model) =>
+  failure !== null && decisionFailure === null ? answerFailureText(failure, dismissed) : undefined
+
+const outgoing = (model: Model, reply: QuestionReply, newInputId: InputId, only: boolean) => {
+  const repeated = only ? undefined : repeatableSubmission(model)
+  const changed = only && decisionCount(model.drafts) > 0
+  const inputId = changed || model.dismissed ? newInputId : (model.inputId ?? newInputId)
+
+  return repeated ?? { inputId, reply }
+}
+
+const submission = (props: Props, model: Model, newInputId: InputId, only: boolean) => {
+  const drafts = only ? model.drafts.map(clearedDecision) : model.drafts
+  const reply = draftedReply(props.questions, drafts)
+
+  if (reply === undefined || !props.live || model.sending) {
+    return undefined
   }
 
-  return exceedsInput(props.questions, model.drafts)
-    ? 'Shorten your answers to send them.'
-    : undefined
+  const withDecisions = decisionCount(drafts) > 0
+  const sent = outgoing(model, confirmedReply(reply, drafts), newInputId, only)
+
+  return {
+    model: {
+      drafts,
+      inputId: sent.inputId,
+      submission: withDecisions ? sent : null,
+      dismissed: false,
+      sending: true,
+      failure: null,
+      decisionFailure: null,
+    },
+    command: answer(props, sent.inputId, sent.reply, withDecisions),
+  }
 }
 
 const kept = <A>(step: {
@@ -149,27 +224,51 @@ const kept = <A>(step: {
   readonly emit: (event: typeof QuestionCardEvents.Type) => A
 }) => {
   const { active, drafts, inputId, dismissed } = step.model
+  const submission = submissionOf(step.model)
 
-  return step.emit(QuestionCardEvents.Edited({ draft: { active, drafts, inputId, dismissed } }))
+  return step.emit(
+    QuestionCardEvents.Edited({
+      draft: { active, drafts, inputId, dismissed, ...(submission && { submission }) },
+    }),
+  )
+}
+
+const changedDecisionDrafts = (props: Props, { drafts }: Model) => {
+  const checked = reconciledDecisions(props, drafts)
+
+  return checked.some((draft, index) => draft !== drafts[index]) ? checked : undefined
+}
+
+const initialDrafts = (props: Props) => {
+  const drafts = props.saved?.drafts ?? props.questions.map(() => blankDraft)
+
+  return props.decisions ? reconciledDecisions(props, drafts) : drafts
 }
 
 export const QuestionCardNoDeps = QuestionCardDef.make({
   init: ($) =>
     $.set({
       active: 0,
-      drafts: $.props.questions.map(() => blankDraft),
       inputId: null,
       dismissed: false,
+      submission: null,
       ...$.props.saved,
+      drafts: initialDrafts($.props),
       pointed: null,
       sending: false,
       failure: null,
+      decisionFailure: $.props.saved?.submission ? 'Uncertain' : null,
       held: null,
     }),
-  onPropsChange: ({ pick }, previous) =>
-    pick && pick.serial !== previous.pick?.serial
-      ? QuestionCardMessage.PickedOnBoard({ question: pick.question, label: pick.label })
-      : undefined,
+  onPropsChange: ({ pick, decisions }, previous) => {
+    if (pick && pick.serial !== previous.pick?.serial) {
+      return QuestionCardMessage.PickedOnBoard({ question: pick.question, label: pick.label })
+    }
+
+    return decisions !== previous.decisions
+      ? QuestionCardMessage.ChangedDecisionContext()
+      : undefined
+  },
   update: {
     PickedTab: ($, { index }) =>
       index >= 0 && index < $.props.questions.length
@@ -177,10 +276,59 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
         : $.model,
     PickedOption: ($, { label }) =>
       $.model.sending ? $.model : kept($.evolve(redrafted($.props, $.model, pickedDraft, label))),
-    PickedOnBoard: ($, { question, label }) =>
-      $.model.sending
-        ? $.evolve({ held: { question, label } })
-        : kept($.evolve(boardDraft($.props, $.model, { question, label }))),
+    PickedOnBoard: ($, { question, label }) => {
+      const held = { question, label }
+
+      if (!$.model.sending) {
+        return kept($.evolve(boardDraft($.props, $.model, held)))
+      }
+
+      const drafts = changedDecisionDrafts($.props, $.model)
+
+      return drafts ? kept($.evolve({ held, drafts })) : $.evolve({ held })
+    },
+    ChangedDecisionContext: ($) => {
+      const drafts = changedDecisionDrafts($.props, $.model)
+
+      return drafts ? kept($.evolve({ drafts })) : $.model
+    },
+    ToggledDecision: ($, { index, checked, consent }) => {
+      const draft = $.model.drafts[index]
+
+      if (draft === undefined || index !== $.model.active || $.model.sending || !$.props.live) {
+        return $.model
+      }
+
+      const candidate = decisionCandidate($.props, $.props.questions[index], draft)
+
+      if (
+        !candidate ||
+        !sameConsent(consent, candidate) ||
+        capturePaused($.props, $.reads.decisionSession)
+      ) {
+        return $.model
+      }
+
+      const drafts = withDecisionConsent($.model.drafts, index, checked ? candidate : undefined)
+
+      return kept($.evolve({ drafts, inputId: null }))
+    },
+    DiscardedDecision: ($, { index, consent }) => {
+      const draft = $.model.drafts[index]
+
+      if (!draft || index !== $.model.active || $.model.sending) {
+        return $.model
+      }
+
+      const pending = decisionNeedingReview(
+        draft,
+        decisionCandidate($.props, $.props.questions[index], draft),
+      )
+
+      return pending && sameConsent(consent, pending)
+        ? kept($.evolve({ drafts: withDecisionConsent($.model.drafts, index), inputId: null }))
+        : $.model
+    },
     EditedText: ($, { text }) =>
       $.model.sending ? $.model : kept($.evolve(redrafted($.props, $.model, editedDraft, text))),
     PressedDigit: ($, { digit }) => {
@@ -210,19 +358,35 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
         return moved($.evolve({ active: $.model.active + 1, pointed: null }), $.props)
       }
 
-      const reply = draftedReply($.props.questions, $.model.drafts)
+      const repeats = repeatableSubmission($.model) !== undefined
+      const reviewAt = repeats ? -1 : decisionReviewAt($.props, $.model.drafts)
 
-      if (reply === undefined || !$.props.live || $.model.sending) {
+      if (reviewAt >= 0) {
+        return reviewAt === $.model.active || $.model.sending
+          ? $.model
+          : moved($.evolve({ active: reviewAt, pointed: null }), $.props)
+      }
+
+      if (!repeats && savesPaused($.props, $.model, $.reads.decisionSession)) {
         return $.model
       }
 
-      const inputId = $.model.dismissed ? newInputId : ($.model.inputId ?? newInputId)
+      const attempt = submission($.props, $.model, newInputId, false)
 
-      return kept(
-        $.evolve({ inputId, dismissed: false, sending: true, failure: null }).run(
-          answer($.props, inputId, reply),
-        ),
-      ).emit(QuestionCardEvents.Submitted({ inputId }))
+      return attempt === undefined
+        ? $.model
+        : kept($.evolve(attempt.model).run(attempt.command)).emit(
+            QuestionCardEvents.Submitted({ inputId: attempt.model.inputId }),
+          )
+    },
+    PressedAnswerOnly: ($, { newInputId }) => {
+      const attempt = submission($.props, $.model, newInputId, true)
+
+      return attempt === undefined
+        ? $.model
+        : kept($.evolve(attempt.model).run(attempt.command)).emit(
+            QuestionCardEvents.Submitted({ inputId: attempt.model.inputId }),
+          )
     },
     PressedDismiss: ($, { newInputId }) => {
       if (!$.props.live || $.model.sending) {
@@ -232,12 +396,16 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
       const inputId = $.model.dismissed ? ($.model.inputId ?? newInputId) : newInputId
 
       return kept(
-        $.evolve({ inputId, dismissed: true, sending: true, failure: null }).run(
-          answer($.props, inputId, { _tag: 'Dismissed' }),
-        ),
+        $.evolve({
+          inputId,
+          dismissed: true,
+          sending: true,
+          failure: null,
+          decisionFailure: null,
+        }).run(answer($.props, inputId, { _tag: 'Dismissed' })),
       ).emit(QuestionCardEvents.Submitted({ inputId }))
     },
-    SettledAnswer: ($, { inputId, failure }) => {
+    SettledAnswer: ($, { inputId, failure, withDecisions }) => {
       const { held } = $.model
       const settled = QuestionCardEvents.Settled({ accepted: failure === null })
 
@@ -249,11 +417,30 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
         return $.emit(settled)
       }
 
-      const reopened = { sending: false, failure, held: null }
+      const decisionFailure = withDecisions ? decisionFailureOf(failure) : null
+      const conflicted = decisionFailure === 'Conflict'
+      const drafts = conflicted ? staleDecisions($.model.drafts) : $.model.drafts
+      const updates = held ? boardDraft($.props, { ...$.model, drafts }, held) : { drafts }
 
-      return held === null
-        ? $.evolve(reopened).emit(settled)
-        : kept($.evolve({ ...boardDraft($.props, $.model, held), ...reopened })).emit(settled)
+      const reopened = $.evolve({
+        ...updates,
+        sending: false,
+        failure,
+        decisionFailure,
+        submission: conflicted ? null : $.model.submission,
+        held: null,
+      })
+
+      const step = held || conflicted ? kept(reopened) : reopened
+
+      return (
+        conflicted
+          ? step.send(
+              ThreadDecisions,
+              ThreadDecisionsMessage.RequestedRefresh({ thread: $.props.id }),
+            )
+          : step
+      ).emit(settled)
     },
   },
   view: (h, model) => {
@@ -266,221 +453,40 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
       return h.div.class('question-area')
     }
 
-    const recovery = h.props.live && checkoutRecovery(h, h.props.id, model.failure)
-    const notice = noticeOf(h.props, model)
+    const reviewAt = decisionReviewAt(h.props, model.drafts)
+    const paused = capturePaused(h.props, h.reads.decisionSession)
 
     return h.div.class('question-area').children(
-      recovery || (notice && h.p.class('composer-notice').attr('role', 'alert').children(notice)),
+      questionFeedback(h, h.props, model, reviewAt, paused),
       h.div
         .class('question-card')
         .attr('aria-busy', `${model.sending}`)
         .on('keydown', digitMessage, { preventDefault: true })
         .children(
           questions.length > 1 && questionTabs(h, questions, model.drafts, model.active),
-          h.div.class('question-body').children(
-            questionPrompt(h, h.props, question, docked !== undefined),
-            hasChoices(question)
-              ? [
-                  questionContext(h, h.props, question, false),
-                  questionOptions(h, optionMessages, {
-                    thread: h.props.id,
-                    index: model.active,
-                    question,
-                    draft,
-                    sending: model.sending,
-                    pointed: docked ?? model.pointed,
-                    docked: docked !== undefined,
-                  }),
-                ]
-              : answerField(h, h.props, question, draft, model.sending),
-          ),
-          questionActions(h, h.props, model),
+          h.div
+            .class('question-body')
+            .children(
+              questionFields(
+                h,
+                h.props,
+                { question, draft, active: model.active },
+                { sending: model.sending, pointed: model.pointed, docked },
+              ),
+              questionDecision(
+                h,
+                h.props,
+                { question, draft, index: model.active },
+                { sending: model.sending, paused: !h.props.live || paused },
+              ),
+            ),
+          questionActions(h, model, { reviewAt, paused }),
         ),
     )
   },
 })
 
-const freshInputId = () => InputId.make(crypto.randomUUID())
-
-const digitMessage = ({
-  key,
-  editable,
-  ctrl,
-  meta,
-  alt,
-  composing,
-}: {
-  readonly key: string
-  readonly editable: boolean
-  readonly ctrl: boolean
-  readonly meta: boolean
-  readonly alt: boolean
-  readonly composing: boolean
-}) =>
-  !editable && !ctrl && !meta && !alt && !composing && /^[1-9]$/u.test(key)
-    ? QuestionCardMessage.PressedDigit({ digit: Number(key) })
-    : undefined
-
-const primaryLabel = (last: boolean, answered: boolean) => {
-  if (last) {
-    return 'Submit'
-  }
-
-  return answered ? 'Next' : 'Skip'
-}
-
 type H = Html.H<typeof QuestionCardMessage.Type>
-
-const optionMessages = {
-  picked: (label: string) => QuestionCardMessage.PickedOption({ label }),
-  pointed: (label: string) => QuestionCardMessage.PointedOption({ label }),
-  edited: (text: string) => QuestionCardMessage.EditedText({ text }),
-}
-
-const questionContext = (h: H, { id }: Props, question: Question, answerable: boolean) =>
-  question.preview !== undefined &&
-  visualPreview(
-    h,
-    id,
-    `question-${question.question}`,
-    question.preview,
-    answerable
-      ? (text) => QuestionCardMessage.EditedText({ text: proposedText(question, text) })
-      : undefined,
-  ).class('question-context')
-
-const previewToggle = (h: H, docked: boolean) => {
-  const label = docked ? 'Close the preview panel' : 'Open the preview in the side panel'
-
-  return h.button
-    .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-    .attrs({ type: 'button', 'aria-label': label, 'aria-pressed': `${docked}` })
-    .on('click', QuestionCardMessage.ToggledPreviewPanel())
-    .children(icon(h, 'panelRight'))
-}
-
-const questionPrompt = (h: H, props: Props, question: Question, docked: boolean) => {
-  const arrived = props.arrived === true
-
-  const text = h.p
-    .class('question-text')
-    .attrs({ id: h.id('question-text'), ...arrivalAttributes(arrived) })
-    .children(question.question)
-
-  return h.div
-    .class('question-prompt')
-    .children(
-      arrived ? text.onMount(FocusArrival({ target: 'Question' })) : text,
-      question.field === 'MultipleChoice' &&
-        h.p.class('question-hint').children('Choose any that apply'),
-      props.inline !== true && splitsPreviews(question) && previewToggle(h, docked),
-    )
-}
-
-const nextThread = (h: H, title: string | undefined) =>
-  title !== undefined && h.span.class('question-next').children(`Next: ${title}`)
-
-const questionActions = (h: H, props: Props, model: Model) => {
-  const { live } = props
-  const last = model.active === props.questions.length - 1
-  const answered = answeredAt(model.drafts, model.active)
-  const dismissing = model.sending && model.dismissed
-  const submitting = last && model.sending && !model.dismissed
-
-  return h.div.class('question-actions').children(
-    nextThread(h, props.next),
-    h.button
-      .class(buttonClass({ variant: 'ghost' }))
-      .attrs({ type: 'button', 'aria-busy': `${dismissing}` })
-      .disabled(!live || model.sending)
-      .on('click', () => QuestionCardMessage.PressedDismiss({ newInputId: freshInputId() }))
-      .children(dismissing ? 'Dismissing…' : 'Dismiss'),
-    h.button
-      .class(buttonClass({}))
-      .attrs({ type: 'button', 'aria-busy': `${submitting}` })
-      .disabled(
-        last &&
-          (!live || model.sending || draftedReply(props.questions, model.drafts) === undefined),
-      )
-      .on('click', () => QuestionCardMessage.PressedPrimary({ newInputId: freshInputId() }))
-      .children(submitting ? 'Submitting…' : primaryLabel(last, answered)),
-  )
-}
-
-const questionTabs = (
-  h: H,
-  questions: ReadonlyArray<Question>,
-  drafts: ReadonlyArray<QuestionDraft>,
-  active: number,
-) =>
-  h.div.class('question-tabs').children(
-    h.div
-      .class('question-tab-list')
-      .attrs({ role: 'tablist', 'aria-label': 'Questions' })
-      .children(
-        questions.map((question, index) => {
-          const answered = answeredAt(drafts, index)
-
-          return h.button
-            .key(String(index))
-            .class('question-tab')
-            .attrs({
-              type: 'button',
-              role: 'tab',
-              'aria-selected': `${index === active}`,
-              'data-answered': `${answered}`,
-            })
-            .on('click', QuestionCardMessage.PickedTab({ index }))
-            .children(
-              icon(h, answered ? 'circleCheck' : 'circle'),
-              question.header ?? `Question ${index + 1}`,
-            )
-        }),
-      ),
-    h.span.class('question-count').children(`${active + 1} of ${questions.length}`),
-  )
-
-const edited = ({ value }: { readonly value: string }) =>
-  QuestionCardMessage.EditedText({ text: value })
-
-const answerField = (
-  h: H,
-  props: Props,
-  question: Question,
-  draft: QuestionDraft,
-  sending: boolean,
-) => {
-  const attributes = {
-    placeholder: 'Your answer',
-    'aria-labelledby': h.id('question-text'),
-    maxlength: String(threadInputLength),
-    readonly: sending ? '' : undefined,
-  }
-
-  return h.div
-    .key(question.question)
-    .class('question-field')
-    .children(
-      questionContext(h, props, question, !sending),
-      question.field === 'LongText'
-        ? h.textarea
-            .attrs({ ...attributes, rows: '5' })
-            .value(draft.text)
-            .on('input', edited)
-        : h.input
-            .attrs({ ...attributes, type: 'text' })
-            .value(draft.text)
-            .on('input', edited)
-            .on(
-              'keydown',
-              ({ key, shift, composing }) =>
-                key === 'Enter' && !shift && !composing
-                  ? QuestionCardMessage.PressedPrimary({ newInputId: freshInputId() })
-                  : undefined,
-              { preventDefault: true },
-            ),
-    )
-}
 
 export const QuestionCard = QuestionCardNoDeps.pipe(
   Component.provide(AnswerThreadQuestion.layer.pipe(Layer.provide(WorkspaceClient.layer))),

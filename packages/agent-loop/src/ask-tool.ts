@@ -4,10 +4,11 @@ import {
   previewText,
   previewsFit,
   previewsLength,
+  Question,
   questionLimit,
   yesNoOptions,
 } from '@harness/contracts/question'
-import type { Question, QuestionField } from '@harness/contracts/question'
+import type { QuestionField } from '@harness/contracts/question'
 import { Result, Schema, SchemaIssue } from 'effect'
 
 import { toolDefinition } from './tool-registry.ts'
@@ -78,7 +79,21 @@ const AskQuestion = Schema.Struct({
         'small puts the option previews side by side. large, the default, shows one at a time beside the list.',
     }),
   ),
-})
+  decision: Question.fields.decision.annotate({
+    description:
+      'Coordinator only, not in side chats. Set true only for a durable project decision that should guide future work. The user chooses whether to save the answer. Never use it to request permission or save automatically.',
+  }),
+  replaces: Question.fields.replaces.annotate({
+    description:
+      'With decision: true, give the positive number of a standing project decision that this answer would replace if the user confirms saving it.',
+  }),
+}).check(
+  Schema.makeFilter(({ decision, replaces }) =>
+    replaces === undefined || decision === true
+      ? undefined
+      : 'A replacement requires decision: true.',
+  ),
+)
 
 const askArguments = <Question extends Schema.Top>(question: Question) =>
   Schema.Struct({
@@ -114,11 +129,15 @@ const choiceTypes = new Set<AskType>(['single_choice', 'multiple_choice'])
 const sharedFields = ({
   header,
   question,
+  decision,
+  replaces,
   preview: context,
   preview_size: size,
 }: typeof AskQuestion.Type) => ({
   ...(header !== undefined && { header }),
   question,
+  ...(decision !== undefined && { decision }),
+  ...(replaces !== undefined && { replaces }),
   ...(context !== undefined && { preview: context }),
   ...(size !== undefined && { previewSize: previewSizes[size] }),
 })
@@ -150,7 +169,7 @@ const toQuestion = (asked: typeof AskQuestion.Type): Result.Result<Question, str
   return Result.succeed({ ...shared, field, options })
 }
 
-export const decodeAsk = (input: Schema.Json) =>
+export const decodeAsk = (input: Schema.Json, allowDecision = false) =>
   Result.flatMap(
     Result.mapError(
       decodeArguments(input),
@@ -158,6 +177,10 @@ export const decodeAsk = (input: Schema.Json) =>
     ),
     ({ questions }) => Result.all(questions.map(toQuestion)),
   ).pipe(
+    Result.filterOrFail(
+      (questions) => allowDecision || !questions.some(({ decision }) => decision),
+      () => 'Only a coordinator can mark a question as a project decision.',
+    ),
     Result.filterOrFail(
       previewsFit,
       () => `The previews of one ask can have at most ${previewsLength} characters in total.`,

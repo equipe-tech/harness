@@ -1,4 +1,4 @@
-import type { DecisionProposal } from '@harness/contracts/project-decisions'
+import type { DecisionProposal, ProjectDecisions } from '@harness/contracts/project-decisions'
 
 import { approval, decisionAlternative } from '../decision-index.ts'
 import {
@@ -18,8 +18,8 @@ const prompts: Record<DecisionProposal['operation'], (target: number | null) => 
   Retire: (target) => `Retire D${target}?`,
 }
 
-const draft = (h: DecisionHtml, proposal: DecisionProposal, session: DecisionSession) => {
-  const alternative = session.view && decisionAlternative(proposal, session.view)
+const draft = (h: DecisionHtml, proposal: DecisionProposal, view: ProjectDecisions) => {
+  const alternative = decisionAlternative(proposal, view)
 
   return [
     h.p.class('decision-card-choice').children(proposal.choice),
@@ -28,9 +28,13 @@ const draft = (h: DecisionHtml, proposal: DecisionProposal, session: DecisionSes
   ]
 }
 
-const reviewActions = (h: DecisionHtml, proposal: DecisionProposal, session: DecisionSession) => {
+const reviewActions = (
+  h: DecisionHtml,
+  proposal: DecisionProposal,
+  session: DecisionSession,
+  { version }: ProjectDecisions,
+) => {
   const busy = session.pending !== null || session.refreshing
-  const version = session.view?.version ?? ''
   const submit = (dismiss: boolean) => DecisionRowMessage.SubmittedChange({ version, dismiss })
   const edit = DecisionRowMessage.StartedEdit({ retire: false })
 
@@ -59,15 +63,16 @@ const cardParts = (
   h: DecisionHtml,
   proposal: DecisionProposal,
   session: DecisionSession,
+  view: ProjectDecisions,
   edit: DecisionEdit | null,
 ) => {
   const body = h.div.class('decision-card-body')
 
   if (!edit) {
     return {
-      body: body.children(draft(h, proposal, session)),
+      body: body.children(draft(h, proposal, view)),
       feedback: decisionFeedback(h, proposal, session, edit),
-      actions: reviewActions(h, proposal, session),
+      actions: reviewActions(h, proposal, session, view),
     }
   }
 
@@ -87,9 +92,10 @@ export const decisionCard = (
   h: DecisionHtml,
   proposal: DecisionProposal,
   session: DecisionSession,
+  view: ProjectDecisions,
   edit: DecisionEdit | null,
 ) => {
-  const { body, feedback, actions } = cardParts(h, proposal, session, edit)
+  const { body, feedback, actions } = cardParts(h, proposal, session, view, edit)
 
   return h.section
     .class('question-card decision-card')

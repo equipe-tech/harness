@@ -25,6 +25,7 @@ import { CommandSessions } from '@harness/tools/command-sessions'
 import { Context, Effect, FileSystem, Layer, Option, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
+import { makeDecisionAnswerWriter } from './decision-answer.ts'
 import { parentThreads } from './parent-threads.ts'
 import { storedDecisions } from './project-decisions.ts'
 import { makeResidentThreads } from './resident-threads.ts'
@@ -391,6 +392,7 @@ export const makeThreadRuntime = Effect.fnUntraced(function* (
   loop: RuntimeLoop = workLoop,
 ) {
   const store = yield* onDemand(ThreadStore, ThreadStore.sqlite(filename))
+  const appendDecisionAnswer = yield* makeDecisionAnswerWriter(filename)
   const attachments = yield* Layer.build(attachmentStorage(filename))
   const quota = yield* Layer.build(quotaStorage(filename))
   const spill = yield* onDemand(ToolOutputSpill, ToolOutputSpill.forDatabase(filename))
@@ -398,7 +400,7 @@ export const makeThreadRuntime = Effect.fnUntraced(function* (
 
   return Effect.fnUntraced(function* (cwd: string, configuration: typeof ModelSettings.Service) {
     const observed = yield* Layer.build(observeRun).pipe(
-      Effect.provideService(ThreadStore, yield* store),
+      Effect.provideService(ThreadStore, { ...(yield* store), appendDecisionAnswer }),
     )
 
     const sessions = Context.make(ThreadStore, Context.get(observed, ThreadStore)).pipe(

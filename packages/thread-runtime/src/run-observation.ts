@@ -48,13 +48,29 @@ export const observeRun = Layer.effectContext(
     const committed = (threadId: ThreadId, event: ThreadEvent) =>
       Effect.sync(() => observe({ _tag: 'EventAppended', threadId, event }))
 
-    const append = <A extends ThreadEvent, E>(threadId: ThreadId, write: Effect.Effect<A, E>) =>
+    const publish = <A, E>(
+      threadId: ThreadId,
+      write: Effect.Effect<A, E>,
+      saved: (written: A) => ReadonlyArray<ThreadEvent>,
+    ) =>
       appends.withPermit(
         write.pipe(
-          Effect.tap((event) => committed(threadId, event)),
+          Effect.tap((written) =>
+            Effect.forEach(saved(written), (event) => committed(threadId, event), {
+              discard: true,
+            }),
+          ),
           Effect.uninterruptible,
         ),
       )
+
+    const append = <A extends ThreadEvent, E>(threadId: ThreadId, write: Effect.Effect<A, E>) =>
+      publish(threadId, write, (event) => [event])
+
+    const batch = <E>(threadId: ThreadId, write: Effect.Effect<ReadonlyArray<ThreadEvent>, E>) =>
+      publish(threadId, write, (events) => events)
+
+    const { appendDecisionAnswer } = store
 
     const withHandoff = (request: ModelRequest) => {
       const stream = provider.stream(request)
@@ -114,23 +130,14 @@ export const observeRun = Layer.effectContext(
       wakesOnOutcome: store.wakesOnOutcome,
       append: (threadId, data, output) => append(threadId, store.append(threadId, data, output)),
       startCell: (threadId, data) =>
-        appends.withPermit(
-          store.startCell(threadId, data).pipe(
-            Effect.tap(({ event }) => committed(threadId, event)),
-            Effect.uninterruptible,
-          ),
-        ),
+        publish(threadId, store.startCell(threadId, data), ({ event }) => [event]),
       commitCell: (threadId, data, writes, stopped) =>
         append(threadId, store.commitCell(threadId, data, writes, stopped)),
       appendBatch: (threadId, events, lastOutput, unless) =>
-        appends.withPermit(
-          store
-            .appendBatch(threadId, events, lastOutput, unless)
-            .pipe(
-              Effect.tap(Effect.forEach((event) => committed(threadId, event), { discard: true })),
-              Effect.uninterruptible,
-            ),
-        ),
+        batch(threadId, store.appendBatch(threadId, events, lastOutput, unless)),
+      ...(appendDecisionAnswer && {
+        appendDecisionAnswer: (id, answer) => batch(id, appendDecisionAnswer(id, answer)),
+      }),
     }).pipe(
       Context.add(ModelProvider, {
         ...provider,

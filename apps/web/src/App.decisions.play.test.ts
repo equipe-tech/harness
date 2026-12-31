@@ -11,16 +11,14 @@ import type {
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Layer, Queue, Stream } from 'effect'
-import { KeyValueStore } from 'effect/persistence'
 import { TestClock } from 'effect/testing'
-import { Component } from 'effect/ui'
-import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
+import { HtmlLocator } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
 
+import { mountApp } from './app-mount.test-utils.ts'
 import { run, settled } from './app-play.test-utils.ts'
 import { edited, threadDetail } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
-import { App } from './App.ts'
 import { button } from './button-locator.fixture.ts'
 import {
   live,
@@ -28,8 +26,6 @@ import {
   workspaceProtocol,
   workspaceRequests,
 } from './workspace-rpc.test-utils.ts'
-import { RememberThread } from './workspace/remember-thread.ts'
-import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 
 const thread = ThreadId.make('units')
 const project = '/work/shop'
@@ -148,18 +144,7 @@ const mountWith = Effect.fnUntraced(function* (workspace = live(listed)) {
     },
   )
 
-  const app = App.pipe(
-    Component.provide(
-      Layer.mergeAll(
-        client,
-        workspaceWatches(protocol, { token: () => undefined, lock: () => undefined }),
-        RememberThread.toLayer(() => Effect.void),
-        KeyValueStore.layerMemory,
-      ),
-    ),
-  )
-
-  const play = yield* HtmlPlay.make(app, { selected: thread })
+  const play = yield* mountApp(client, protocol, thread)
 
   const openBoard = Effect.suspend(() => {
     play.root.send(AppMessage.OpenedBoard())
@@ -511,6 +496,33 @@ test('a late dismissal receipt keeps a newer suggestion of the same version on s
       expect(updates.map(({ change }) => change)).toEqual([{ _tag: 'Dismiss', id: 'proposal' }])
     }),
   ))
+
+test.each([
+  ['Settings', AppMessage.OpenedSettings(), AppMessage.ClosedSettings()],
+  ['the Inbox', AppMessage.OpenedInbox(), AppMessage.ClosedInbox()],
+])('keeps the text of an edit while %s covers the thread', (_name, opened, closed) =>
+  run(
+    Effect.gen(function* () {
+      const { play, push, watches } = yield* mount
+
+      yield* push(snapshot)
+
+      yield* play.click(button('Edit'))
+
+      yield* play.type(choice, 'Use millimetres')
+
+      play.root.send(opened)
+
+      yield* TestHost.settle
+
+      play.root.send(closed)
+
+      yield* play.expect(choice).toHaveValue('Use millimetres')
+
+      expect(watches).toEqual([{ project, thread }])
+    }),
+  ),
+)
 
 test('keeps the text of an edit through a lost connection and saves only after the decisions return', () =>
   run(

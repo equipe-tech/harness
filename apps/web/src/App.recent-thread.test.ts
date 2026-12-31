@@ -23,8 +23,8 @@ import { FitComposerContext } from './workspace/components/ComposerContext.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
+import type { WatchedWorkspace } from './workspace/services/thread-frames.ts'
 import { WorkspaceWatch, workspaceWatches } from './workspace/services/WorkspaceClient.ts'
-import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
 
 const detail = (name: string, sequence: number, text: string): ThreadDetail => ({
   ...threadDetail({

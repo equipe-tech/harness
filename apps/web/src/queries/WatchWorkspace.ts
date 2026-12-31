@@ -2,7 +2,8 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Stream } from 'effect'
 import { Query } from 'effect/ui'
 
-import { WatchedWorkspace, WorkspaceWatch } from '../workspace/services/WorkspaceClient.ts'
+import { WatchedWorkspace } from '../workspace/services/thread-frames.ts'
+import { WorkspaceWatch } from '../workspace/services/WorkspaceClient.ts'
 import { RecentThreads } from './GetRecentThread.ts'
 
 export class WatchWorkspace extends Query.StreamService<WatchWorkspace>()(

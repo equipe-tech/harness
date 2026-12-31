@@ -14,7 +14,6 @@ import type { H, ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { ThreadDecisions } from './workspace/components/ThreadDecisions.ts'
-import { coversThread } from './workspace/inbox.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { isArchived, isWorker } from './workspace/thread-summary.ts'
@@ -36,12 +35,7 @@ const referenceRoom = (thread: ThreadDetail, draft: ThreadDraft) => {
 }
 
 const shownThread = (workspace: WorkspaceResult, thread: ThreadResult, state: AppModel) => {
-  if (
-    !AsyncResult.isSuccess(workspace) ||
-    workspace.value.preview ||
-    state.composing ||
-    coversThread(state)
-  ) {
+  if (!AsyncResult.isSuccess(workspace) || workspace.value.preview || state.composing) {
     return
   }
 

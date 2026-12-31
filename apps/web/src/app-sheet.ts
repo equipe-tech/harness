@@ -36,12 +36,11 @@ import { PassageAction } from './workspace/components/PassageAction.ts'
 import { TurnNavigator } from './workspace/components/TurnNavigator.ts'
 import { decisionIndex } from './workspace/decision-index.ts'
 import { unrecordedStopText } from './workspace/run-stop.ts'
-import type { PartialThread } from './workspace/services/thread-frames.ts'
-import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
+import type { PartialThread, WatchedWorkspace } from './workspace/services/thread-frames.ts'
 import { hostsSideChats } from './workspace/side-chats.ts'
 import { openedInput, sendingInput, startupBranch } from './workspace/starting-chat.ts'
 import { acceptsImages, blankDraft, pendingMessage } from './workspace/thread-draft.ts'
-import { isSideChat, isWorker } from './workspace/thread-summary.ts'
+import { activeCoordinator, isSideChat, isWorker } from './workspace/thread-summary.ts'
 import { turnQuestions } from './workspace/turn-questions.ts'
 import { hasMultipleTurns, turnPreviews } from './workspace/turns.ts'
 import { coversCoordinator } from './workspace/worker-panel.ts'
@@ -197,7 +196,9 @@ const threadArea = (
   const question = pendingQuestion(data)
 
   if (question !== undefined) {
-    return questionArea(h, data, question, live, state, slots, next)
+    const capture = summary && activeCoordinator(summary, state.archives[data.id])
+
+    return questionArea(h, data, question, live, state, slots, next, capture ? decisions : null)
   }
 
   if (retained) {

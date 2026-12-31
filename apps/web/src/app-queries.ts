@@ -112,16 +112,8 @@ export const titledWorkspace = (
     : AsyncResult.map(workspace, (value) => changedWorkspace(value, titles))
 }
 
-export const deletionThread = (
-  workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
-  prompt: AppModel['deletion'],
-) =>
-  (prompt !== null &&
-    AsyncResult.isSuccess(workspace) &&
-    workspace.value.threads.find(({ id }) => id === prompt.id)) || {
-    title: 'This thread',
-    status: 'Idle' as const,
-  }
+export const deletionThread = (workspace: WorkspaceResult, prompt: AppModel['deletion']) =>
+  listedThread(workspace, prompt?.id ?? null) ?? { title: 'This thread', status: 'Idle' as const }
 
 export const shownThread = (thread: AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>) =>
   AsyncResult.isSuccess(thread) ? thread.value.id : null

@@ -66,9 +66,25 @@ const editTotals = (calls: ReadonlyArray<ScriptedCall>) => {
 
 const runner = String.raw`\b(?:bun|npm|pnpm|yarn|deno|cargo|go|make)\s+(?:run\s+)?`
 
+const shellWord = String.raw`(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|[^\s"'\\;|&])+`
+
+const valueOption = '(?:-[Cc]|--(?:git-dir|work-tree|namespace|config-env|attr-source))'
+
+const gitOption = String.raw`\s+(?:${valueOption}\s+${shellWord}|(?!${valueOption}\s)-${shellWord})`
+
+const gitCommand = new RegExp(String.raw`\bgit(?:${gitOption})*(?:\s+(push|commit)\b)?`, 'gu')
+
+const gitIntent = (command: string): CommandIntent | undefined => {
+  const subcommands = new Set(command.matchAll(gitCommand).map(([, subcommand]) => subcommand))
+
+  if (subcommands.has('push')) {
+    return 'Push'
+  }
+
+  return subcommands.has('commit') ? 'Commit' : undefined
+}
+
 const commandIntents: ReadonlyArray<readonly [RegExp, CommandIntent]> = [
-  [/\bgit\b[^|;&]*\spush\b/u, 'Push'],
-  [/\bgit\b[^|;&]*\scommit\b/u, 'Commit'],
   [new RegExp(String.raw`${runner}test\b|\b(?:vitest|jest|pytest)\b`, 'u'), 'Test'],
   [new RegExp(String.raw`${runner}(?:lint|check|verify|typecheck|clippy)\b|\btsc\b`, 'u'), 'Check'],
   [new RegExp(String.raw`${runner}build\b`, 'u'), 'Build'],
@@ -80,7 +96,10 @@ const decodeCommand = Schema.decodeUnknownOption(Schema.Struct({ cmd: Schema.Str
 const commandIntent = ({ name, arguments: input }: ScriptedCall) => {
   const command = name === 'exec_command' ? Option.getOrUndefined(decodeCommand(input)) : undefined
 
-  return command && commandIntents.find(([pattern]) => pattern.test(command.cmd))?.[1]
+  return (
+    command &&
+    (gitIntent(command.cmd) ?? commandIntents.find(([pattern]) => pattern.test(command.cmd))?.[1])
+  )
 }
 
 const currentStep = (call: ScriptedCall) => {

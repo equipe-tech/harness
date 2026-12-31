@@ -4293,7 +4293,9 @@ textarea:focus-visible {
   line-height: var(--type-small-leading);
 }
 .question-options,
-.question-field {
+.question-field,
+.question-decision,
+.decision-card-body {
   border-radius: calc(var(--question-radius) - var(--composer-tray-inset));
   background: var(--composer-field);
   box-shadow: 0 0 0 var(--edge-hairline-width) var(--edge-default);

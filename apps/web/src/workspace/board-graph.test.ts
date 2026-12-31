@@ -48,14 +48,14 @@ test('a worker sets the state of the lane it names, and work outside the plan st
   ])
 })
 
+const profiles = ['first', 'second'].map((name) => ({
+  id: ThreadId.make(name),
+  name: 'worker',
+  lane: 'Fix API',
+}))
+
 test('a second attempt takes over its lane, and two active workers of one lane both stay visible', () => {
   const board = planned([{ title: 'Fix API' }])
-
-  const profiles = ['first', 'second'].map((name) => ({
-    id: ThreadId.make(name),
-    name: 'worker',
-    lane: 'Fix API',
-  }))
 
   const retried = boardLanes(
     board,
@@ -91,11 +91,7 @@ test('a settled lane belongs to the worker that got its latest task, whatever th
   const [lane] = boardLanes(
     { ...board, workers: [activity('first', 9), activity('second', 5)] },
     [worker('first', 'Failed'), worker('second', 'Done')],
-    ['first', 'second'].map((name) => ({
-      id: ThreadId.make(name),
-      name: 'worker',
-      lane: 'Fix API',
-    })),
+    profiles,
   )
 
   expect(lane).toMatchObject({ state: 'Failed', worker: { id: 'first' } })

@@ -1,5 +1,7 @@
 import { Schema, Struct } from 'effect'
 
+import { decisionNumber, decisionPhrase } from './decision-fields.ts'
+
 export const questionLimit = 4
 export const optionLimit = 6
 export const headerLength = 24
@@ -40,6 +42,8 @@ export const Question = Schema.Struct({
   options: Schema.Array(QuestionOption),
   preview: Schema.optionalKey(previewText),
   previewSize: Schema.optionalKey(PreviewSize),
+  decision: Schema.optionalKey(Schema.Literal(true)),
+  replaces: Schema.optionalKey(decisionNumber),
 })
 
 export type Question = typeof Question.Type
@@ -49,9 +53,19 @@ export const Questions = Schema.Array(Question).check(
   Schema.isMaxLength(questionLimit),
 )
 
+export const QuestionDecision = Schema.Struct({
+  project: Schema.NonEmptyString,
+  version: Schema.NonEmptyString,
+  choice: decisionPhrase,
+  replaces: Schema.NullOr(decisionNumber),
+})
+
+export type QuestionDecision = typeof QuestionDecision.Type
+
 export const QuestionAnswer = Schema.Struct({
   choices: Schema.Array(questionText),
   text: Schema.optionalKey(questionText),
+  saveDecision: Schema.optionalKey(QuestionDecision),
 })
 
 export type QuestionAnswer = typeof QuestionAnswer.Type
@@ -62,6 +76,11 @@ export const QuestionReply = Schema.TaggedUnion({
 })
 
 export type QuestionReply = typeof QuestionReply.Type
+
+export const confirmedDecisions = (reply: QuestionReply | undefined) =>
+  reply?._tag === 'Answered'
+    ? reply.answers.flatMap(({ saveDecision }) => (saveDecision ? [saveDecision] : []))
+    : []
 
 export const yesNoOptions: ReadonlyArray<QuestionOption> = [{ label: 'Yes' }, { label: 'No' }]
 
@@ -99,6 +118,27 @@ const fitsQuestion = (question: Question, { choices, text }: QuestionAnswer) => 
   )
 }
 
+const isDecisionChoice = Schema.is(QuestionDecision.fields.choice)
+
+export const decisionChoice = (question: Question, answer: QuestionAnswer): string | undefined => {
+  if (question.decision !== true || !isAnswered(answer) || !fitsQuestion(question, answer)) {
+    return undefined
+  }
+
+  const choice = `${question.question} ${decisionAnswer(answer)}`
+
+  return isDecisionChoice(choice) ? choice : undefined
+}
+
+const fitsAnswer = (question: Question, answer: QuestionAnswer) => {
+  const { saveDecision } = answer
+
+  return saveDecision === undefined
+    ? fitsQuestion(question, answer)
+    : saveDecision.replaces === (question.replaces ?? null) &&
+        saveDecision.choice === decisionChoice(question, answer)
+}
+
 export const fitsQuestions = (questions: ReadonlyArray<Question>, reply: QuestionReply) =>
   reply._tag === 'Dismissed' ||
   (reply.answers.length === questions.length &&
@@ -106,7 +146,7 @@ export const fitsQuestions = (questions: ReadonlyArray<Question>, reply: Questio
     questions.every((question, index) => {
       const answer = reply.answers[index]
 
-      return answer !== undefined && fitsQuestion(question, answer)
+      return answer !== undefined && fitsAnswer(question, answer)
     }))
 
 export const previewsFit = (questions: ReadonlyArray<Question>) =>
@@ -132,10 +172,22 @@ export const chosenPreviews = (questions: ReadonlyArray<Question>, reply: Questi
         ),
       )
 
-export const answerLine = ({ choices, text }: QuestionAnswer) =>
-  [...choices, ...(text === undefined ? [] : [text])].join(', ')
+const answerParts = ({ choices, text }: QuestionAnswer) => [
+  ...choices,
+  ...(text === undefined ? [] : [text]),
+]
+
+export const answerLine = (answer: QuestionAnswer) => answerParts(answer).join(', ')
 
 const quoted = (value: string) => JSON.stringify(value)
+
+const decisionAnswer = (answer: QuestionAnswer) => {
+  const parts = answerParts(answer)
+
+  return parts.length > 1 || parts[0]?.startsWith('"')
+    ? parts.map(quoted).join(', ')
+    : parts.join('')
+}
 
 const answerLines = (answer: QuestionAnswer | undefined) => {
   if (answer === undefined || !isAnswered(answer)) {

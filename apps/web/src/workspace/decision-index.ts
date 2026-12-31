@@ -46,13 +46,30 @@ export const decisionAlternative = (item: Item, view: ProjectDecisions) => {
   return instead && `instead of ${instead}`
 }
 
+const standingSuccessor = (item: ProjectDecision, view: ProjectDecisions) => {
+  const { successors } = decisionIndex(view)
+  let current = item
+
+  while (current.retired) {
+    const next = successors.get(current.number)
+
+    if (!next || next.number <= current.number) {
+      return undefined
+    }
+
+    current = next
+  }
+
+  return current
+}
+
 export const decisionStatus = (item: Item, view: ProjectDecisions) => {
   if ('operation' in item) {
     return item.operation === 'Add' ? 'Suggested' : `Suggested · ${approval(item)}`
   }
 
   if (item.retired) {
-    const next = decisionIndex(view).successors.get(item.number)
+    const next = standingSuccessor(item, view)
 
     return next ? `Changed · Now D${next.number}` : 'Retired'
   }

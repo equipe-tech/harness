@@ -16,6 +16,14 @@ const failureCopy = new Map<Reason, string>([
   ['ReadOnly', 'This workspace is read-only.'],
 ])
 
+export const decisionFailureOf = (reason: Reason) => {
+  if (reason === 'Busy' || reason === 'InvalidInput') {
+    return 'Conflict'
+  }
+
+  return reason === 'Unavailable' ? 'Uncertain' : null
+}
+
 export const answerFailureText = (reason: Reason, dismissed: boolean) =>
   checkoutFailureText(reason) ??
   failureCopy.get(reason) ??

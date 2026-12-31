@@ -5,7 +5,7 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
-import { dialogFrame } from '#components/DialogFrame'
+import { confirmFooter, dialogFrame } from '#components/DialogFrame'
 import { fieldKeys } from '#components/Input'
 
 import { RemoveProject, RenameProject } from '../../projects/project-commands.ts'
@@ -177,27 +177,14 @@ const removalDialog = (
                   ),
               ),
           ),
-        h.div.class('dialog-footer').children(
-          h.div
-            .class('dialog-status')
-            .children(
-              removal !== null &&
-                removal.error !== null &&
-                h.p.attr('role', 'alert').children(removalFailureText(removal.error)),
-            ),
-          h.div.class('dialog-actions').children(
-            dialog
-              .initialFocus(dialog.close(h.button.class(buttonClass({ variant: 'ghost' }))))
-              .disabled(removal?.removing === true)
-              .children('Cancel'),
-            h.button
-              .class(buttonClass({ variant: 'destructive' }))
-              .attrs({ type: 'button', 'aria-busy': `${removal?.removing === true}` })
-              .disabled(!editable || removal?.removing === true)
-              .on('click', ProjectDetailMessage.ConfirmedRemoval())
-              .children('Remove project'),
-          ),
-        ),
+        confirmFooter(h, dialog, {
+          status:
+            removal?.error && h.p.attr('role', 'alert').children(removalFailureText(removal.error)),
+          sending: removal?.removing === true,
+          disabled: !editable,
+          label: 'Remove project',
+          confirmed: ProjectDetailMessage.ConfirmedRemoval(),
+        }),
       ),
   })
 

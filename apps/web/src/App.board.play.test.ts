@@ -5,15 +5,13 @@ import type { ThreadBoard } from '@harness/contracts/thread-board'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Layer } from 'effect'
-import { KeyValueStore } from 'effect/persistence'
-import { Component } from 'effect/ui'
-import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
+import { HtmlLocator } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
 
+import { mountApp } from './app-mount.test-utils.ts'
 import { run } from './app-play.test-utils.ts'
 import { threadDetail } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
-import { App } from './App.ts'
 import { button } from './button-locator.fixture.ts'
 import {
   live,
@@ -21,8 +19,6 @@ import {
   workspaceProtocol,
   workspaceRequests,
 } from './workspace-rpc.test-utils.ts'
-import { RememberThread } from './workspace/remember-thread.ts'
-import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 
 const thread = ThreadId.make('rounding')
 const worker = ThreadId.make('api')
@@ -49,6 +45,7 @@ const detail: ThreadDetail = {
         question: 'Where should the total round?',
         field: 'SingleChoice',
         options: [{ label: 'After tax' }, { label: 'Per line' }],
+        decision: true,
       },
     ],
   },
@@ -85,7 +82,7 @@ const requests = workspaceRequests(
   'SubmitThreadInput',
 )
 
-const mount = (enabled: boolean) =>
+const mount = (enabled: boolean, decision = false) =>
   Effect.gen(function* () {
     const answers: Array<unknown> = []
     const watched: Array<ThreadId> = []
@@ -112,7 +109,15 @@ const mount = (enabled: boolean) =>
       () => live(detail),
       undefined,
       undefined,
-      undefined,
+      (scope) =>
+        live({
+          ...scope,
+          permitted: true,
+          observer: { enabled: decision, model: 'fixture', thinking: 'low' },
+          decisions: [],
+          proposal: null,
+          version: 'v1',
+        }),
       (id) => {
         watched.push(id)
 
@@ -120,18 +125,7 @@ const mount = (enabled: boolean) =>
       },
     )
 
-    const app = App.pipe(
-      Component.provide(
-        Layer.mergeAll(
-          client,
-          workspaceWatches(protocol, { token: () => undefined, lock: () => undefined }),
-          RememberThread.toLayer(() => Effect.void),
-          KeyValueStore.layerMemory,
-        ),
-      ),
-    )
-
-    const play = yield* HtmlPlay.make(app, { selected: thread })
+    const play = yield* mountApp(client, protocol, thread)
 
     play.root.send(AppMessage.OpenedWorkerOverview())
 
@@ -146,6 +140,82 @@ const mount = (enabled: boolean) =>
 
 const work = HtmlLocator.role('region', { name: 'Board' })
 const onBoard = (name: string) => Locator.inside(work, HtmlLocator.role('radio', { name }))
+
+test('board edits never grant or reuse permission to save a project decision', () =>
+  run(
+    Effect.gen(function* () {
+      const { play, answers } = yield* mount(true, true)
+      const save = HtmlLocator.role('checkbox', { name: 'Also save as a project decision' })
+
+      yield* play.click(button('Board'))
+
+      yield* play.click(onBoard('After tax'))
+
+      yield* play.expect(save).toBeChecked(false)
+
+      yield* play.click(save)
+
+      yield* play.expect(button('Submit and save 1 decision')).toExist()
+
+      yield* play.click(onBoard('Per line'))
+
+      yield* play.expect(save).toBeChecked(false)
+
+      expect(answers).toEqual([])
+
+      yield* play.click(save)
+
+      yield* play.click(button('Submit and save 1 decision'))
+
+      expect(answers).toEqual([
+        {
+          toolCallId: 'ask',
+          reply: {
+            _tag: 'Answered',
+            answers: [
+              {
+                choices: ['Per line'],
+                saveDecision: {
+                  project: '/work/shop',
+                  version: 'v1',
+                  choice: 'Where should the total round? Per line',
+                  replaces: null,
+                },
+              },
+            ],
+          },
+        },
+      ])
+    }),
+  ))
+
+test.each([
+  ['Settings', AppMessage.OpenedSettings(), AppMessage.ClosedSettings()],
+  ['the Inbox', AppMessage.OpenedInbox(), AppMessage.ClosedInbox()],
+])('keeps a decision confirmation while %s covers the thread', (_name, opened, closed) =>
+  run(
+    Effect.gen(function* () {
+      const { play } = yield* mount(true, true)
+      const save = HtmlLocator.role('checkbox', { name: 'Also save as a project decision' })
+
+      yield* play.click(HtmlLocator.role('radio', { name: 'After tax' }))
+
+      yield* play.click(save)
+
+      yield* play.expect(save).toBeChecked(true)
+
+      play.root.send(opened)
+
+      yield* TestHost.settle
+
+      play.root.send(closed)
+
+      yield* play.expect(save).toBeChecked(true)
+
+      yield* play.expect(button('Submit and save 1 decision')).toExist()
+    }),
+  ),
+)
 
 test('answers the question of the thread from the board through the question card', () =>
   run(

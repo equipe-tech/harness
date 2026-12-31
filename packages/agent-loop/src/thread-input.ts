@@ -4,7 +4,13 @@ import { attachmentCountLimit } from '@harness/contracts/input-attachment'
 import type { AttachmentId } from '@harness/contracts/input-attachment'
 import { mentionsFit, sameMentions } from '@harness/contracts/mention'
 import type { Mention, SubmittedMention } from '@harness/contracts/mention'
-import { fitsQuestions, QuestionReply, replyText } from '@harness/contracts/question'
+import {
+  confirmedDecisions,
+  fitsQuestions,
+  QuestionReply,
+  replyText,
+} from '@harness/contracts/question'
+import type { QuestionDecision } from '@harness/contracts/question'
 import { ThreadOrigin } from '@harness/contracts/thread-event'
 import type { Delivery, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
@@ -66,9 +72,18 @@ class InputIdConflict extends Data.TaggedError('InputIdConflict')<{
   readonly inputId: InputId
 }> {}
 
-class AnswerRejected extends Data.TaggedError('AnswerRejected')<{
-  readonly reason: 'QuestionClosed' | 'InvalidAnswer'
+export class AnswerRejected extends Data.TaggedError('AnswerRejected')<{
+  readonly reason: 'QuestionClosed' | 'InvalidAnswer' | 'DecisionConflict'
 }> {}
+
+export type DecisionAnswer = {
+  readonly question: PendingQuestion
+  readonly events: readonly [
+    Extract<ThreadEventData, { _tag: 'QuestionAnswered' }>,
+    Extract<ThreadEventData, { _tag: 'ToolCallFinished' }>,
+  ]
+  readonly decisions: readonly [QuestionDecision, ...Array<QuestionDecision>]
+}
 
 export class InvalidMentions extends Data.TaggedError('InvalidMentions') {}
 
@@ -208,6 +223,23 @@ const resolveInputAttachments = Effect.fnUntraced(function* (
   return yield* Effect.forEach(ids, store.find)
 })
 
+const saveAnswer = (
+  store: ThreadStore['Service'],
+  threadId: ThreadId,
+  question: PendingQuestion,
+  events: DecisionAnswer['events'],
+) => {
+  const [first, ...rest] = confirmedDecisions(events[0].reply)
+
+  if (!first) {
+    return store.appendBatch(threadId, events)
+  }
+
+  return store.appendDecisionAnswer
+    ? store.appendDecisionAnswer(threadId, { question, events, decisions: [first, ...rest] })
+    : Effect.fail(new AnswerRejected({ reason: 'InvalidAnswer' }))
+}
+
 const commitAnswer = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   threadId: ThreadId,
@@ -239,7 +271,7 @@ const commitAnswer = Effect.fnUntraced(function* (
     return yield* new AnswerRejected({ reason: 'InvalidAnswer' })
   }
 
-  yield* store.appendBatch(threadId, [
+  yield* saveAnswer(store, threadId, question, [
     {
       _tag: 'QuestionAnswered',
       runId,

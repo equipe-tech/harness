@@ -205,7 +205,7 @@ export const makeResponseRunner = (
             .pipe(Effect.asVoid)
 
         const question = ({ toolCallId, arguments: args }: StagedCall) => {
-          const decoded = decodeAsk(args)
+          const decoded = decodeAsk(args, delegation !== undefined)
 
           if (Result.isFailure(decoded)) {
             return refuse(toolCallId, decoded.failure)
