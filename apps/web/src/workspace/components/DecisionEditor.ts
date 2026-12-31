@@ -24,14 +24,17 @@ export const DecisionEdit = Schema.Struct({
   choice: Schema.String,
   instead: Schema.String,
   why: Schema.String,
+  appliesWhen: Schema.optionalKey(Schema.String),
 })
 
 export type DecisionEdit = typeof DecisionEdit.Type
 
+const TextField = Schema.Literals(['choice', 'instead', 'why', 'appliesWhen'])
+
 export const DecisionRowMessage = UiSchema.TaggedEnum({
   ToggledDetails: {},
   StartedEdit: { retire: Schema.Boolean },
-  ChangedText: { field: Schema.Literals(['choice', 'instead', 'why']), value: Schema.String },
+  ChangedText: { field: TextField, value: Schema.String },
   CancelledEdit: {},
   SubmittedChange: { dismiss: Schema.Boolean, version: Schema.String },
   ClickedReference: {},
@@ -42,11 +45,20 @@ export type DecisionHtml = Html.H<typeof DecisionRowMessage.Type>
 
 export type DecisionSession = Component.Shared.Value<typeof ThreadDecisions>
 
-const textOf = ({ choice, instead, why }: DecisionText | DecisionEdit): DecisionText => ({
-  choice: choice.trim(),
-  instead: instead?.trim() || null,
-  why: why?.trim() || null,
-})
+const textOf = ({
+  choice,
+  instead,
+  why,
+  appliesWhen,
+}: DecisionText | DecisionEdit): DecisionText => {
+  const text = {
+    choice: choice.trim(),
+    instead: instead?.trim() || null,
+    why: why?.trim() || null,
+  }
+
+  return appliesWhen === undefined ? text : { ...text, appliesWhen: appliesWhen?.trim() || null }
+}
 
 const isText = Schema.is(DecisionText)
 const sameText = Schema.toEquivalence(DecisionText)
@@ -64,7 +76,12 @@ const manualChange = (
     return { _tag: item.retired ? 'Forget' : 'Retire', number: item.number }
   }
 
-  return sameText(textOf(item), text) ? undefined : { _tag: 'Replace', number: item.number, text }
+  const unchanged = sameText(
+    { ...textOf(item), appliesWhen: item.appliesWhen ?? null },
+    { ...text, appliesWhen: text.appliesWhen ?? null },
+  )
+
+  return unchanged ? undefined : { _tag: 'Replace', number: item.number, text }
 }
 
 export const changeFor = (
@@ -113,14 +130,14 @@ const FocusChoice = Mount.make('FocusDecisionChoice', {}, (input: HTMLTextAreaEl
 const field = (
   h: DecisionHtml,
   label: string,
-  name: 'choice' | 'instead' | 'why',
+  name: typeof TextField.Type,
   edit: DecisionEdit,
   busy: boolean,
 ) => {
   const input = h.textarea
     .class(inputClass({ size: 'sm' }))
     .attrs({ 'aria-label': label, rows: '1', maxlength: '320' })
-    .value(edit[name])
+    .value(edit[name] ?? '')
     .disabled(busy)
     .on('input', ({ value }) => DecisionRowMessage.ChangedText({ field: name, value }))
 
@@ -129,6 +146,7 @@ const field = (
 
 export const decisionFields = (h: DecisionHtml, edit: DecisionEdit, busy: boolean) => [
   field(h, 'Decision', 'choice', edit, busy),
+  field(h, 'Applies when', 'appliesWhen', edit, busy),
   field(h, 'Instead of', 'instead', edit, busy),
   field(h, 'Why', 'why', edit, busy),
 ]
@@ -153,7 +171,7 @@ type Key = {
 }
 
 export const editKeys =
-  ({ busy, disabled }: ReturnType<typeof editState>, version: string) =>
+  ({ busy }: ReturnType<typeof editState>, version: string) =>
   ({ key, composing, meta, ctrl }: Key) => {
     if (busy || composing) {
       return
@@ -163,7 +181,7 @@ export const editKeys =
       return DecisionRowMessage.CancelledEdit()
     }
 
-    return key === 'Enter' && (meta || ctrl) && !disabled
+    return key === 'Enter' && (meta || ctrl)
       ? DecisionRowMessage.SubmittedChange({ version, dismiss: false })
       : undefined
   }
@@ -218,7 +236,7 @@ export const decisionEditor = (
 const forItem = (item: DecisionItem, { change }: DecisionUpdate) =>
   'id' in item
     ? 'id' in change && change.id === item.id
-    : 'number' in change && change.number === item.number
+    : 'number' in change && change._tag !== 'Acknowledge' && change.number === item.number
 
 export const decisionFeedback = (
   h: DecisionHtml,
@@ -242,11 +260,16 @@ export const decisionFeedback = (
     return h.p.attr('role', 'status').children('Refreshing decisions…')
   }
 
-  return h.p
-    .attr('role', 'alert')
-    .children(
-      failure.reason === 'Busy'
-        ? 'Decisions changed. Review the latest version.'
-        : 'Could not save this change. Try again.',
-    )
+  return h.p.attr('role', 'alert').children(saveError(failure.reason))
+}
+
+const saveError = (reason: NonNullable<DecisionSession['failure']>['reason']) => {
+  switch (reason) {
+    case 'Busy':
+      return 'Decisions changed. Review the latest version.'
+    case 'ServerOutdated':
+      return 'The Harness server is older than this page. Update it, then try again.'
+    default:
+      return 'Could not save this change. Try again.'
+  }
 }

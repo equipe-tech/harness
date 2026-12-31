@@ -10,7 +10,7 @@ import { Effect, Schema, Stream } from 'effect'
 import { Command, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { decisionIndex } from '../decision-index.ts'
+import { decisionCondition, decisionIndex } from '../decision-index.ts'
 import { DecisionWatch } from '../services/DecisionWatch.ts'
 import { requireServerSupport, WorkspaceClient } from '../services/WorkspaceClient.ts'
 
@@ -75,14 +75,34 @@ const current = (
 const visible = (view: ProjectDecisions | null) =>
   view?.observer.enabled && view.permitted ? view : null
 
+const confirmedView = (
+  previous: ProjectDecisions,
+  saved: ProjectDecisions,
+  change: DecisionUpdate['change'],
+) => {
+  if (change._tag === 'Dismiss') {
+    return previous.proposal?.id === change.id ? { ...previous, proposal: null } : previous
+  }
+
+  if (change._tag === 'Acknowledge') {
+    const notices = previous.notices?.filter((item) => item.number !== change.number) ?? []
+
+    return { ...previous, notices }
+  }
+
+  return saved
+}
+
 const editable = (
-  { proposal, decisions }: ProjectDecisions,
+  { proposal, decisions, notices }: ProjectDecisions,
   { change, thread }: DecisionUpdate,
 ) => {
   switch (change._tag) {
     case 'Accept':
     case 'Dismiss':
       return proposal?.id === change.id && proposal.source.thread === thread
+    case 'Acknowledge':
+      return notices?.some(({ number }) => number === change.number)
     case 'Forget':
       return decisions.some(({ number, retired }) => number === change.number && retired)
     case 'Replace':
@@ -91,8 +111,12 @@ const editable = (
   }
 }
 
-export const decisionReference = ({ number, choice }: ProjectDecision) =>
-  `About D${number}: “${choice}”\n`
+export const decisionReference = (item: ProjectDecision) => {
+  const condition = decisionCondition(item)
+  const reference = `About D${item.number}: “${item.choice}”\n`
+
+  return condition ? `${reference}${condition}\n` : reference
+}
 
 const fresh = {
   view: null,
@@ -134,9 +158,15 @@ export const ThreadDecisions = Html.component({
   shares: {
     schema: Schema.Struct({
       ...ThreadDecisionsModel.fields,
+      live: ThreadDecisionsProps.fields.live,
       room: ThreadDecisionsProps.fields.room,
     }),
-    value: ({ props, model }) => ({ ...model, view: current(props, model), room: props.room }),
+    value: ({ props, model }) => ({
+      ...model,
+      view: current(props, model),
+      live: props.live,
+      room: props.room,
+    }),
     receives: ['RequestedChange', 'RequestedReference', 'RequestedSource'],
   },
 }).make({
@@ -169,6 +199,7 @@ export const ThreadDecisions = Html.component({
 
       if (
         !view ||
+        !$.props.live ||
         $.model.pending ||
         $.model.refreshing ||
         !belongsTo($.props.scope, request) ||
@@ -201,13 +232,9 @@ export const ThreadDecisions = Html.component({
         return $.evolve({ pending: null })
       }
 
-      if (request.change._tag === 'Dismiss' && previous.proposal?.id !== request.change.id) {
-        return $.evolve({ pending: null })
-      }
-
       return $.evolve({
         pending: null,
-        view: visible(view),
+        view: visible(confirmedView(previous, view, request.change)),
         replaced: request.version === view.version ? null : request.version,
       })
     },

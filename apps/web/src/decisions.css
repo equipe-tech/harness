@@ -3,6 +3,12 @@
   flex-direction: column;
   gap: var(--space-0-5);
 }
+.direction-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+}
 .direction-empty {
   padding-inline: var(--space-2);
   color: var(--ink-text-muted);
@@ -34,6 +40,25 @@ dl.settings-rows {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+}
+.decision-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--rounded-md);
+  background: var(--surface-tray);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+.decision-notice-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.decision-notice-error {
+  display: block;
 }
 .decision {
   flex: none;

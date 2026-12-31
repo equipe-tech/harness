@@ -87,6 +87,8 @@ const previous: ProjectDecision = {
   source: { ...source, thread: other.id },
 }
 
+const scoped = { ...standing, appliesWhen: 'Cutting stock' }
+
 const snapshot: ProjectDecisions = {
   project,
   thread,
@@ -108,13 +110,17 @@ const requests = workspaceRequests(
 
 const listed = { preview: false, threads: [detail, other] }
 
-const mountWith = Effect.fnUntraced(function* (workspace = live(listed)) {
+const mountWith = Effect.fnUntraced(function* (workspace = live(listed), olderServer = false) {
   const frames = yield* Queue.unbounded<ProjectDecisions>()
   const replies = yield* Queue.unbounded<ProjectDecisions | WorkspaceError | 'Broken'>()
   const watches: Array<DecisionScope> = []
   const updates: Array<DecisionUpdate> = []
 
-  const client = workspaceHttp(requests).pipe(
+  const http = olderServer
+    ? workspaceHttp(requests.omit('UpdateProjectDecisions'))
+    : workspaceHttp(requests)
+
+  const client = http.pipe(
     Layer.provide(
       requests.toLayer({
         MarkThreadRead: () => Effect.void,
@@ -183,6 +189,7 @@ const timeline = HtmlLocator.role('region', { name: 'Conversation timeline' })
 const direction = HtmlLocator.role('region', { name: 'Project decisions' })
 const card = HtmlLocator.role('region', { name: 'Suggested decision' })
 const choice = HtmlLocator.label('Decision')
+const condition = HtmlLocator.label('Applies when')
 const approve = button('Approve')
 
 test('edits only the proposed text, reflects the save response and holds one watch for the thread', () =>
@@ -200,11 +207,13 @@ test('edits only the proposed text, reflects the save response and holds one wat
 
       yield* play.expect(card).toBeAbsent()
 
-      yield* push(snapshot)
+      yield* push({ ...snapshot, proposal: { ...proposal, appliesWhen: 'Cutting stock' } })
 
       yield* play
         .expect(card)
-        .toHaveText(/Use metric\..*Use metres.*instead of feet.*Consistent scaling/su)
+        .toHaveText(
+          /Use metric\..*Use metres.*Applies when: Cutting stock.*instead of feet.*Consistent scaling/su,
+        )
 
       yield* play.expect(timeline).toHaveText(/^Use metric\.Done\.$/u)
 
@@ -226,16 +235,21 @@ test('edits only the proposed text, reflects the save response and holds one wat
           change: {
             _tag: 'Accept',
             id: 'proposal',
-            text: { choice: 'Use centimetres', instead: null, why: 'Consistent scaling' },
+            text: {
+              choice: 'Use centimetres',
+              instead: null,
+              why: 'Consistent scaling',
+              appliesWhen: 'Cutting stock',
+            },
           },
         },
       ])
 
-      yield* reply({ ...approved, decisions: [{ ...standing, choice: 'Use centimetres' }] })
+      yield* reply({ ...approved, decisions: [{ ...scoped, choice: 'Use centimetres' }] })
 
       yield* play.expect(approve).toBeAbsent()
 
-      yield* play.expect(timeline).toHaveText(/Use centimetres/u)
+      yield* play.expect(timeline).toHaveText(/Use centimetres.*Applies when: Cutting stock/su)
 
       yield* openBoard
 
@@ -249,7 +263,7 @@ test('keeps retired decisions folded and appends a reference without replacing o
       const { play, openBoard, push } = yield* mount
       const draft = HtmlLocator.role('textbox', { name: 'Message draft' })
 
-      yield* push(approved)
+      yield* push({ ...approved, decisions: [scoped, previous] })
 
       yield* play.fire(draft, 'field-change', { detail: edited('Check precision.') })
 
@@ -268,7 +282,7 @@ test('keeps retired decisions folded and appends a reference without replacing o
       yield* play.click(projectRow)
 
       expect(play.root.model()?.drafts[thread]?.message.text).toBe(
-        'Check precision.\n\nAbout D2: “Use metres”\n',
+        'Check precision.\n\nAbout D2: “Use metres”\nApplies when: Cutting stock\n',
       )
     }),
   ))
@@ -282,7 +296,7 @@ test('refuses stale edits, refreshes on busy, and never rolls back a newer strea
 
       yield* play.click(button('Edit'))
 
-      yield* play.type(choice, 'Use millimetres')
+      yield* play.type(condition, 'Cutting stock')
 
       yield* play.click(approve)
 
@@ -295,9 +309,13 @@ test('refuses stale edits, refreshes on busy, and never rolls back a newer strea
 
       yield* push({ ...snapshot, version: 'v2' })
 
-      yield* play.expect(choice).toHaveValue('Use millimetres')
+      yield* play.expect(condition).toHaveValue('Cutting stock')
 
       yield* play.expect(approve).toBeDisabled()
+
+      yield* play.keydown(condition, 'Enter', { ctrl: true })
+
+      expect(updates).toHaveLength(1)
 
       yield* play.click(button('Cancel'))
 
@@ -350,24 +368,36 @@ test('drops the old project view on navigation and ignores a late commit from th
     }),
   ))
 
-test('changes a numbered decision only on confirmation, then confirms a retirement from the board', () =>
+test('replaces a numbered decision with its last condition edit and confirms retirement separately', () =>
   run(
     Effect.gen(function* () {
       const { play, openBoard, push, updates, reply } = yield* mount
 
-      yield* push(approved)
+      yield* push({ ...approved, decisions: [scoped, previous] })
 
       yield* play.click(HtmlLocator.role('button', { name: /Use metres/u }))
 
       yield* play.click(button('Change…'))
 
-      yield* play.expect(button('Replace D2')).toBeDisabled()
+      yield* play.expect(condition).toHaveValue('Cutting stock')
 
-      yield* play.type(choice, 'Use kilometres')
+      yield* play.type(condition, 'Drafting plans')
+
+      yield* play.type(condition, 'Cutting stock')
+
+      yield* play.expect(button('Replace D2')).toBeDisabled()
 
       expect(updates).toEqual([])
 
-      yield* play.click(button('Replace D2'))
+      const field = play.root.get(condition)
+
+      yield* Effect.sync(() => {
+        Locator.fire(field, 'input', { value: '  Cutting steel ' })
+
+        Locator.fire(field, 'keydown', { key: 'Enter', ctrl: true })
+      })
+
+      yield* TestHost.settle
 
       expect(updates).toEqual([
         {
@@ -377,7 +407,12 @@ test('changes a numbered decision only on confirmation, then confirms a retireme
           change: {
             _tag: 'Replace',
             number: 2,
-            text: { choice: 'Use kilometres', instead: 'feet', why: 'Consistent scaling' },
+            text: {
+              choice: 'Use metres',
+              instead: 'feet',
+              why: 'Consistent scaling',
+              appliesWhen: 'Cutting steel',
+            },
           },
         },
       ])
@@ -386,8 +421,8 @@ test('changes a numbered decision only on confirmation, then confirms a retireme
         ...approved,
         version: 'v3',
         decisions: [
-          { ...standing, number: 3, choice: 'Use kilometres', replaces: 2, source: null },
-          { ...standing, retired: true },
+          { ...scoped, number: 3, appliesWhen: 'Cutting steel', replaces: 2, source: null },
+          { ...scoped, retired: true },
           previous,
         ],
       })
@@ -396,7 +431,18 @@ test('changes a numbered decision only on confirmation, then confirms a retireme
 
       yield* openBoard
 
-      yield* play.click(HtmlLocator.role('button', { name: /Use kilometres/u }))
+      const replacement = Locator.inside(
+        direction,
+        HtmlLocator.role('button', {
+          name: /Replaces D2.*Use metres.*Applies when: Cutting steel/su,
+        }),
+      )
+
+      yield* play
+        .expect(replacement)
+        .toHaveText(/^Replaces D2Use metresApplies when: Cutting steel$/u)
+
+      yield* play.click(replacement)
 
       yield* play.click(button('Retire…'))
 
@@ -410,6 +456,63 @@ test('changes a numbered decision only on confirmation, then confirms a retireme
         version: 'v3',
         change: { _tag: 'Retire', number: 3 },
       })
+    }),
+  ))
+
+test('reviews a replacement with an inherited condition and clears only the condition on approval', () =>
+  run(
+    Effect.gen(function* () {
+      const { play, push, reply, updates } = yield* mount
+
+      yield* push({
+        ...approved,
+        decisions: [scoped, previous],
+        proposal: { ...proposal, operation: 'Replace', target: 2 },
+      })
+
+      yield* play.expect(card).toHaveText(/^(?!.*instead of).*Applies when: Cutting stock/su)
+
+      yield* play.click(button('Edit'))
+
+      yield* play.expect(condition).toHaveValue('Cutting stock')
+
+      yield* play.type(condition, ' ')
+
+      yield* play.click(button('Replace D2'))
+
+      expect(updates).toEqual([
+        {
+          project,
+          thread,
+          version: 'v2',
+          change: {
+            _tag: 'Accept',
+            id: 'proposal',
+            text: {
+              choice: 'Use metres',
+              instead: 'feet',
+              why: 'Consistent scaling',
+              appliesWhen: null,
+            },
+          },
+        },
+      ])
+
+      yield* reply({
+        ...approved,
+        version: 'v3',
+        decisions: [
+          { ...standing, number: 3, appliesWhen: null, replaces: 2 },
+          { ...scoped, retired: true },
+          previous,
+        ],
+      })
+
+      yield* play.expect(card).toBeAbsent()
+
+      yield* play
+        .expect(Locator.inside(timeline, HtmlLocator.role('button', { name: /Replaces D2/u })))
+        .toHaveText(/Use metresNo condition$/u)
     }),
   ))
 
@@ -474,6 +577,27 @@ test('forgetting a retired decision requires a separate explicit confirmation', 
     }),
   ))
 
+test('keeps an edited suggestion open when the server does not support decision updates', () =>
+  run(
+    Effect.gen(function* () {
+      const { play, push, updates } = yield* mountWith(live(listed), true)
+
+      yield* push(snapshot)
+
+      yield* play.click(button('Edit'))
+
+      yield* play.type(condition, 'Cutting stock')
+
+      yield* play.click(approve)
+
+      yield* play.expect(card).toHaveText(/The Harness server is older than this page/u)
+
+      yield* play.expect(condition).toHaveValue('Cutting stock')
+
+      expect(updates).toEqual([])
+    }),
+  ))
+
 test('a broken save response leaves the suggestion open with an error instead of closing the app', () =>
   run(
     Effect.gen(function* () {
@@ -488,6 +612,31 @@ test('a broken save response leaves the suggestion open with an error instead of
       yield* play.expect(card).toHaveText(/Could not save this change/u)
 
       yield* play.expect(timeline).toExist()
+    }),
+  ))
+
+test('acknowledging an origin notice preserves a new proposal published before the receipt', () =>
+  run(
+    Effect.gen(function* () {
+      const { play, push, reply, updates } = yield* mount
+      const view = { ...approved, decisions: [standing, { ...previous, source }] }
+      const notice = { ...view, notices: [{ number: 1, replacement: 2 }] }
+
+      yield* push(notice)
+
+      yield* play.click(button('Dismiss notice for D1'))
+
+      yield* push({ ...notice, proposal })
+
+      yield* reply(view)
+
+      yield* play.expect(button('Dismiss notice for D1')).toBeAbsent()
+
+      yield* play.expect(approve).toBeEnabled()
+
+      expect(updates).toEqual([
+        { project, thread, version: 'v2', change: { _tag: 'Acknowledge', number: 1 } },
+      ])
     }),
   ))
 

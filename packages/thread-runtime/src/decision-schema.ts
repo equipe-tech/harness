@@ -27,7 +27,8 @@ export const migrateDecisions = Effect.fnUntraced(function* (sql: SqlClient.SqlC
 
   yield* sql`CREATE TABLE IF NOT EXISTS project_decisions (
     project TEXT NOT NULL, number INTEGER NOT NULL, choice TEXT NOT NULL,
-    instead TEXT, why TEXT, replaces INTEGER, retired INTEGER NOT NULL DEFAULT 0,
+    instead TEXT, why TEXT, applies_when TEXT, replaces INTEGER, retired INTEGER NOT NULL DEFAULT 0,
+    notify_origin INTEGER NOT NULL DEFAULT 0,
     thread_id TEXT, sequence INTEGER, revision INTEGER, created_at INTEGER NOT NULL,
     PRIMARY KEY(project, number)
   ) WITHOUT ROWID`

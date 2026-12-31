@@ -10,6 +10,7 @@ export const DecisionText = Schema.Struct({
   choice: phrase,
   instead: Schema.NullOr(phrase),
   why: Schema.NullOr(phrase),
+  appliesWhen: Schema.optionalKey(Schema.NullOr(phrase)),
 })
 
 export type DecisionText = typeof DecisionText.Type
@@ -64,12 +65,18 @@ export const DecisionScope = Schema.Struct({
 
 export type DecisionScope = typeof DecisionScope.Type
 
+export const DecisionNotice = Schema.Struct({
+  number,
+  replacement: Schema.NullOr(number),
+})
+
 export const ProjectDecisions = Schema.Struct({
   ...DecisionScope.fields,
   version: Schema.NonEmptyString,
   observer: DecisionObserver,
   permitted: Schema.Boolean,
   decisions: Schema.Array(ProjectDecision),
+  notices: Schema.optionalKey(Schema.Array(DecisionNotice)),
   proposal: Schema.NullOr(DecisionProposal),
 })
 
@@ -80,6 +87,7 @@ const proposal = Schema.NonEmptyString
 const change = Schema.TaggedUnion({
   Accept: { id: proposal, text: DecisionText },
   Dismiss: { id: proposal },
+  Acknowledge: { number },
   Replace: { number, text: DecisionText },
   Retire: { number },
   Forget: { number },
