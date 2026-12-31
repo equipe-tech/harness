@@ -1,5 +1,15 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { userInfo } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
 import { qaSystemPath } from './qa-server.ts'
@@ -45,21 +55,57 @@ const otherTerminal = async (run: (...args: Array<string>) => string | number) =
 const defaults = (...args: Array<string>) =>
   Bun.spawnSync(['/usr/bin/defaults', ...args], { stdout: 'ignore', stderr: 'ignore' }).success
 
+const preferencesPath = () => join(userInfo().homedir, 'Library/Preferences')
+
+const preferenceDomain = (pid: number) => `com.harness.qa-probe.${pid}.${crypto.randomUUID()}`
+
+const removePreferences = (domain: string) => {
+  if (!defaults('delete', domain) && defaults('read', domain)) {
+    throw new Error('Could not remove the disposable QA preference domain')
+  }
+
+  rmSync(join(preferencesPath(), domain + '.plist'), { force: true })
+}
+
+const probeOwnerExited = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+
+    return false
+  } catch (error) {
+    return error instanceof Error && 'code' in error && error.code === 'ESRCH'
+  }
+}
+
+const clearInterruptedPreferences = () => {
+  const root = preferencesPath()
+
+  if (!existsSync(root)) {
+    return
+  }
+
+  for (const file of readdirSync(root)) {
+    const owner =
+      /^com\.harness\.qa-probe\.([1-9]\d*)\.[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.plist$/u.exec(
+        file,
+      )
+
+    if (owner && probeOwnerExited(Number(owner[1]))) {
+      removePreferences(file.slice(0, -'.plist'.length))
+    }
+  }
+}
+
 const disposablePreferences = () => {
-  const domain = 'com.harness.qa-probe.' + crypto.randomUUID()
+  clearInterruptedPreferences()
+
+  const domain = preferenceDomain(process.pid)
 
   if (!defaults('write', domain, 'Read', '-bool', 'true')) {
     throw new Error('Could not set up a disposable QA preference domain')
   }
 
-  return {
-    domain,
-    [Symbol.dispose]: () => {
-      if (!defaults('delete', domain)) {
-        throw new Error('Could not remove the disposable QA preference domain')
-      }
-    },
-  }
+  return { domain, [Symbol.dispose]: () => removePreferences(domain) }
 }
 
 const preferenceAccess = (run: (...args: Array<string>) => string | number) => {
@@ -68,6 +114,38 @@ const preferenceAccess = (run: (...args: Array<string>) => string | number) => {
   return {
     read: run('/usr/bin/defaults', 'read', preferences.domain, 'Read'),
     write: run('/usr/bin/defaults', 'write', preferences.domain, 'Write', '-bool', 'true'),
+  }
+}
+
+const preferenceCleanup = async () => {
+  const child = Bun.spawn(['/usr/bin/true'], { stdout: 'ignore', stderr: 'ignore' })
+
+  await child.exited
+
+  const stale = preferenceDomain(child.pid)
+  const active = preferenceDomain(process.pid)
+  const domains = [stale, active]
+  const root = preferencesPath()
+
+  try {
+    for (const domain of domains) {
+      if (!defaults('write', domain, 'Read', '-bool', 'true')) {
+        throw new Error('Could not seed a QA preference domain')
+      }
+    }
+
+    using preferences = disposablePreferences()
+
+    return {
+      stale: defaults('read', stale),
+      staleFile: existsSync(join(root, stale + '.plist')),
+      active: defaults('read', active),
+      current: defaults('read', preferences.domain),
+    }
+  } finally {
+    for (const domain of domains) {
+      removePreferences(domain)
+    }
   }
 }
 
@@ -251,6 +329,7 @@ const probe = async (root: string, allowed: number, denied: number, other: numbe
 
 describe.skipIf(process.platform !== 'darwin')('V193: QA sandbox', () => {
   let result: Awaited<ReturnType<typeof probe>>
+  let cleanup: Awaited<ReturnType<typeof preferenceCleanup>>
 
   beforeAll(async () => {
     const root = realpathSync(mkdtempSync('/tmp/qa-probe-'))
@@ -259,6 +338,8 @@ describe.skipIf(process.platform !== 'darwin')('V193: QA sandbox', () => {
     const other = listen()
 
     try {
+      cleanup = await preferenceCleanup()
+
       result = await probe(root, allowed.port, denied.port, other.port)
     } finally {
       allowed.stop(true)
@@ -285,6 +366,10 @@ describe.skipIf(process.platform !== 'darwin')('V193: QA sandbox', () => {
 
     expect(result.security).toBe('SIGKILL')
     expect(result.secrets).toBe('SIGKILL')
+  })
+
+  test('removes preferences from interrupted probes and keeps live probe domains', () => {
+    expect(cleanup).toEqual({ stale: false, staleFile: false, active: true, current: true })
   })
 
   test('blocks pasteboard reads and user preference reads and writes', () => {
