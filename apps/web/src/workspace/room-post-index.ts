@@ -41,7 +41,7 @@ export const roomPostIndex = Function.memoize((posts: ReadonlyArray<RoomPost>) =
     prefix.current = { keys, positions }
   }
 
-  const tail = posts.slice(count).map(({ id }) => id)
+  const tail: ReadonlyArray<string> = posts.slice(count).map(({ id }) => id)
 
   const get = (key: string) => {
     const index = tail.indexOf(key)
