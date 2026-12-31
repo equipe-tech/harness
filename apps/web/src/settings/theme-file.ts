@@ -177,6 +177,10 @@ const colorBase = (
   colors: Partial<Palette>,
   fallback: Palette,
 ) => {
+  if (role === 'accentForeground') {
+    return colors.accent ?? fallback.accent
+  }
+
   if (role === 'actionForeground') {
     return colors.action ?? colors.accent ?? fallback.accent
   }

@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test'
-import { mkdir, readdir, readFile, stat } from 'node:fs/promises'
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { Effect, Layer, Stream } from 'effect'
+import { Deferred, Effect, Fiber, FileSystem, Layer, Stream } from 'effect'
 
 import { running } from './child-processes.test-utils.ts'
 import { GitHubRepositories } from './github-repositories.ts'
@@ -461,4 +461,69 @@ test('stops gh and its git child and removes the partial folder when the client 
     left: expect.not.arrayContaining([expect.stringMatching(/ledger/u)]),
     running: false,
   })
+})
+
+const stopDuringCleanup = (
+  removal: 'Staging' | 'Target',
+  whilePaused: (path: string) => Effect.Effect<unknown, unknown>,
+) =>
+  withGitHubStub(stub, { fail: '' }, ({ directory, command }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const reached = yield* Deferred.make<string>()
+      const resume = yield* Deferred.make<void>()
+      const target = join(directory, 'ledger')
+
+      const pausing = Layer.succeed(FileSystem.FileSystem, {
+        ...fs,
+        remove: (path, options) => {
+          const pause = Effect.andThen(Deferred.succeed(reached, path), Deferred.await(resume))
+
+          const remove = fs.remove(path, options)
+
+          if (path === target) {
+            return removal === 'Target' ? Effect.andThen(remove, pause) : remove
+          }
+
+          return removal === 'Staging' ? Effect.andThen(pause, remove) : remove
+        },
+      })
+
+      const catalog = threadCatalogLayer(join(directory, 'threads.sqlite'))
+      const folders = localProjectFolders([]).pipe(Layer.provide([catalog, BunServices.layer]))
+
+      const repositories = GitHubRepositories.make(command, directory).pipe(
+        Layer.provide([folders, catalog, BunServices.layer, pausing]),
+      )
+
+      yield* Effect.gen(function* () {
+        const clone = yield* Effect.forkChild(cloneLedger(target))
+
+        yield* whilePaused(yield* Deferred.await(reached))
+
+        const stop = yield* Effect.forkChild(Fiber.interrupt(clone), { startImmediately: true })
+
+        yield* Deferred.succeed(resume, undefined)
+
+        yield* Fiber.join(stop)
+      }).pipe(Effect.provide(repositories))
+
+      const names = yield* fs.readDirectory(directory)
+
+      return names.filter((name) => name.includes('ledger'))
+    }).pipe(Effect.provide(BunServices.layer), Effect.timeout('30 seconds'), Effect.runPromise),
+  )
+
+test('removes the staging and reserved folders when the client stops during a failed cleanup', async () => {
+  const left = await stopDuringCleanup('Staging', (staging) =>
+    Effect.promise(() => writeFile(join(staging, 'partial'), 'cloned')),
+  )
+
+  expect(left).toEqual([])
+})
+
+test('keeps the folder that another clone reserves after a stopped cleanup released it', async () => {
+  const left = await stopDuringCleanup('Target', (target) => Effect.promise(() => mkdir(target)))
+
+  expect(left).toEqual(['ledger'])
 })

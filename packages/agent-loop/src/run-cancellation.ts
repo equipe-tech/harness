@@ -120,11 +120,25 @@ const cancelFromHistory = (
     return yield* recordRunCancellation(store, threadId, runId, [...events, ...recovered])
   })
 
-export const cancelSavedRun = (threadId: ThreadId, runId: RunId) =>
+export type PausedRun = {
+  readonly runId: RunId
+  readonly paused: (events: ReadonlyArray<ThreadEvent>) => boolean
+}
+
+export type RunTarget = RunId | PausedRun
+
+export const cancelSavedRun = (threadId: ThreadId, target: RunTarget) =>
   Effect.gen(function* () {
     const store = yield* ThreadStore
+    const events = yield* store.read(threadId)
 
-    return yield* cancelFromHistory(store, threadId, runId, yield* store.read(threadId))
+    if (typeof target === 'string') {
+      return yield* cancelFromHistory(store, threadId, target, events)
+    }
+
+    return target.paused(events)
+      ? yield* cancelFromHistory(store, threadId, target.runId, events)
+      : Option.none<CancelledRun>()
   })
 
 export const inputRun = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) =>
@@ -310,18 +324,40 @@ const cancelIdle = Effect.fnUntraced(function* (
   return { result: { runId } }
 })
 
+const pausedTarget = (
+  { runId, paused }: PausedRun,
+  events: ReadonlyArray<ThreadEvent>,
+  owner: LiveOwner | undefined,
+): NoRun | Target =>
+  (owner?.control.phase._tag ?? 'Idle') === 'Idle' && paused(events)
+    ? { runId, source: undefined }
+    : 'unchanged'
+
+const cancellationTarget = (
+  store: ThreadStore['Service'],
+  threadId: ThreadId,
+  target: RunTarget | AgentCancellation | undefined,
+  events: ReadonlyArray<ThreadEvent>,
+  owner: LiveOwner | undefined,
+): Effect.Effect<NoRun | Target, ThreadStoreError> => {
+  if (typeof target !== 'object') {
+    return Effect.succeed({ runId: target, source: undefined })
+  }
+
+  return 'paused' in target
+    ? Effect.succeed(pausedTarget(target, events, owner))
+    : agentCancellationTarget(store, threadId, target, events)
+}
+
 export const cancelAtGate = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   threadId: ThreadId,
-  target: RunId | AgentCancellation | undefined,
+  target: RunTarget | AgentCancellation | undefined,
   owner?: LiveOwner,
 ): Effect.fn.Return<Cancellation, ThreadStoreError> {
   const events = yield* store.read(threadId)
 
-  const requested =
-    typeof target === 'object'
-      ? yield* agentCancellationTarget(store, threadId, target, events)
-      : { runId: target, source: undefined }
+  const requested = yield* cancellationTarget(store, threadId, target, events, owner)
 
   if (typeof requested === 'string') {
     return { result: requested }

@@ -260,6 +260,20 @@ test('keeps whole words and whole characters in search and slices', () => {
   )
 })
 
+test('drops a character that the end of a search snippet would split', () => {
+  const long = sequenced([text(0, `plover ${'x'.repeat(992)}🦕${'y'.repeat(100)}`)])
+
+  expect(recallEvents(long, { query: 'plover' })).toEqual(
+    Result.succeed(
+      [
+        'Page 1/1. Matching events: 1.',
+        'Snippets are parts of stored events. Pass a sequence to read the full text.',
+        `[1] assistant text\nplover ${'x'.repeat(402)}\n[excerpt omitted]\n${'x'.repeat(272)}`,
+      ].join('\n\n'),
+    ),
+  )
+})
+
 test('rejects a request that recall cannot answer', () => {
   const failures = [
     recallEvents(events, {}),

@@ -4,6 +4,7 @@ import { expect, test } from 'bun:test'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
+import type { RunTarget } from '@harness/agent-loop/run-cancellation'
 import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { projectPendingCalls } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
@@ -1446,7 +1447,7 @@ test('stops at server start each worker run and queued input that no open task o
       )
 
       const resumed = yield* Queue.unbounded<ThreadId>()
-      const cancelled = yield* Queue.unbounded<readonly [ThreadId, RunId]>()
+      const cancelled = yield* Queue.unbounded<readonly [ThreadId, RunTarget]>()
       const withdrawn = yield* Queue.unbounded<readonly [ThreadId, InputId]>()
       let busy = true
 

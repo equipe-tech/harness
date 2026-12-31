@@ -23,7 +23,7 @@ export const boundaries = {
   'packages/agent-loop/src/cell-vm.ts':
     '60376da35f8c3cfa3f762484c63fe8cfda43246b29dd5590e65f021b9516642a',
   'apps/server/scripts/agent-loop-options.ts':
-    '2c70cd7ad53e5b2faaed0e2d385b224d24e7a93c407f78210481c63ba7fe78e3',
+    '5f7165e56e693fbac782906ec350f6536915d63b58b72bb68a6d144286797891',
   'apps/server/scripts/agent-loop-runtime.ts':
     '914fa4ac7e35a7360bcf944c86e95397f61bc1728b565fbf710674f9aa5f051e',
   'apps/server/scripts/agent-loop-counter.ts':

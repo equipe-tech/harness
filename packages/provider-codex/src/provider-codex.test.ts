@@ -35,6 +35,31 @@ const runRequest = (respond: Endpoint, input = request) =>
 
 const invoke = (respond: Endpoint, input = request) => execute(runRequest(respond, input))
 
+test('reports an unknown account on direct sign-out and tolerates it through the provider', async () => {
+  const observed = await execute(
+    Effect.gen(function* () {
+      const auth = yield* ChatGptAuth
+      const [control] = (yield* ModelProvider).accountControls ?? []
+
+      if (control === undefined) {
+        return yield* Effect.die('Missing Codex account control')
+      }
+
+      const direct = yield* Effect.result(auth.signOut(ChatGptAccountId.make('acct-typo')))
+      const provider = yield* Effect.result(control.signOut('acct-typo'))
+      const remaining = (yield* auth.accounts).map(({ accountId }) => String(accountId))
+
+      return { direct, provider, remaining }
+    }).pipe(Effect.provide(backendLayer(() => Effect.die('Unexpected request')))),
+  )
+
+  expect(observed).toMatchObject({
+    direct: { _tag: 'Failure', failure: { _tag: 'SignedOut', reason: 'NoCredential' } },
+    provider: { _tag: 'Success' },
+    remaining: ['acct-fixture'],
+  })
+})
+
 test.each([
   ['0', 0],
   ['99.99', 99],

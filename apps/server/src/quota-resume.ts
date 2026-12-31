@@ -1,5 +1,8 @@
+import { selectModelSettings } from '@harness/agent-loop/model-provider'
+import { cancelledRun } from '@harness/agent-loop/run-cancellation'
+import type { PausedRun } from '@harness/agent-loop/run-cancellation'
 import { submittedInput } from '@harness/agent-loop/thread-projections'
-import type { RunId, ThreadId } from '@harness/contracts/ids'
+import type { ThreadId } from '@harness/contracts/ids'
 import type { AccountTarget, ProviderUsage } from '@harness/contracts/provider-account'
 import type { ThreadSettingsError, UpdateThreadSettings } from '@harness/contracts/thread-settings'
 import { matchingQuota, WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -18,8 +21,10 @@ import { clientInputRejection, savedEvents } from './thread-attempt.ts'
 import type { ContinuationClaim } from './thread-attempt.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import type { ThreadLookup } from './thread-lookup.ts'
+import { released } from './thread-stop.ts'
+import { makeThreadTurns } from './thread-turns.ts'
 import type { MeterSources } from './workspace-meters.ts'
-import { readOnly, unavailable } from './workspace-unavailable.ts'
+import { invalidSettings, readOnly, unavailable } from './workspace-unavailable.ts'
 import type { WorktreeReclaim } from './worktree-reclaim.ts'
 
 export type QuotaSources = Pick<MeterSources, 'models'> & {
@@ -41,7 +46,7 @@ type Execution = {
     id: ThreadId,
     claim: ContinuationClaim,
   ) => Effect.Effect<Deferred.Deferred<void, WorkspaceError>>
-  readonly cancel: (id: ThreadId, runId: RunId) => Effect.Effect<void, WorkspaceError>
+  readonly cancel: (id: ThreadId, target: PausedRun) => Effect.Effect<void, WorkspaceError>
   readonly resume: (id: ThreadId) => Effect.Effect<void>
   readonly updateSettings: (
     request: UpdateThreadSettings,
@@ -134,6 +139,7 @@ const setup = Effect.fnUntraced(function* (
 ) {
   const store = yield* makeQuotaResumeStore(database)
   const timers = yield* FiberMap.make<string>()
+  const inTurn = yield* makeThreadTurns
   const changed = (id: ThreadId) => Effect.sync(() => execution.changes.publish(id, 'Interactive'))
 
   const validate = (job: ResumeJob) =>
@@ -236,7 +242,23 @@ const setup = Effect.fnUntraced(function* (
       return pause?.runId === job.runId && pause.stopSequence === job.stopSequence
     })
 
-  const continueWith = Effect.fnUntraced(function* (request: ContinueWithModel) {
+  const unschedule = Effect.fnUntraced(function* ({ id, runId, stopSequence }: Target) {
+    const job = yield* store.find(id)
+
+    if (job?.runId === runId && job.stopSequence === stopSequence) {
+      yield* store.remove(job)
+
+      yield* FiberMap.remove(timers, job.token)
+    }
+  })
+
+  const ensureCancelled = ({ id, runId }: Target) =>
+    savedEvents(database, id).pipe(
+      Effect.mapError(unavailable),
+      Effect.filterOrFail((events) => Option.isSome(cancelledRun(events, runId)), stale),
+    )
+
+  const switchModel = Effect.fnUntraced(function* (request: ContinueWithModel) {
     const { id, runId, stopSequence, inputId, model, thinking, speed } = request
     const events = yield* savedEvents(database, id).pipe(Effect.mapError(unavailable))
 
@@ -250,9 +272,14 @@ const setup = Effect.fnUntraced(function* (
       stopSequence,
     })
 
-    if (model === pause.model || !sources.models.some((choice) => choice.id === model)) {
-      return yield* new WorkspaceError({ reason: 'InvalidSettings' })
+    if (model === pause.model) {
+      return yield* invalidSettings()
     }
+
+    yield* selectModelSettings(
+      sources.models.filter(({ retired }) => retired !== true),
+      { model, thinking, speed },
+    ).pipe(Effect.mapError(invalidSettings))
 
     if (execution.recovery) {
       const thread = yield* execution.stored(id).pipe(
@@ -263,32 +290,33 @@ const setup = Effect.fnUntraced(function* (
       yield* execution.recovery.ensure({ ...thread, id })
     }
 
-    const job = yield* store.find(id)
-
-    yield* store.discard(id)
-
-    if (job) {
-      yield* FiberMap.remove(timers, job.token)
-    }
-
     if (execution.busy(id) || (yield* execution.authority.isLive(id))) {
       return yield* new WorkspaceError({ reason: 'Busy' })
     }
 
-    yield* execution.cancel(id, runId)
+    yield* execution.cancel(id, {
+      runId,
+      paused: (saved) => {
+        const current = quotaPause(saved)
 
-    yield* execution
-      .updateSettings({ id, model, thinking, speed, account: null })
-      .pipe(
-        Effect.catchTag('ThreadSettingsError', () =>
-          Effect.fail(new WorkspaceError({ reason: 'InvalidSettings' })),
-        ),
-      )
+        return current?.runId === runId && current.stopSequence === stopSequence
+      },
+    })
+
+    yield* unschedule(request)
+
+    yield* ensureCancelled(request).pipe(
+      Effect.andThen(execution.updateSettings({ id, model, thinking, speed, account: null })),
+      Effect.retry({ ...released, while: ({ reason }) => reason === 'Busy' }),
+      Effect.catchTag('ThreadSettingsError', () => Effect.fail(invalidSettings())),
+    )
 
     yield* execution.submit({ id, inputId, text: '', continuation: true }, model)
 
     yield* changed(id)
   })
+
+  const continueWith = (request: ContinueWithModel) => inTurn(request.id, switchModel(request))
 
   const set = Effect.fnUntraced(function* (request: SetQuotaResume) {
     const { id, change } = request

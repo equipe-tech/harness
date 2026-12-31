@@ -11,8 +11,11 @@ import type { PendingInput } from './thread-projections.ts'
 
 const omission = '\n[excerpt omitted]\n'
 
+const withoutSplitEdges = (text: string) =>
+  text.replaceAll(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, '')
+
 export const clipExcerpt = (text: string, limit: number) => {
-  const normalized = text.replaceAll(/\r\n?/g, '\n').trim()
+  const normalized = withoutSplitEdges(text).toWellFormed().replaceAll(/\r\n?/g, '\n').trim()
 
   if (normalized.length <= limit) {
     return normalized
@@ -20,8 +23,10 @@ export const clipExcerpt = (text: string, limit: number) => {
 
   const room = Math.max(0, limit - omission.length)
   const head = Math.ceil(room * 0.6)
+  const start = withoutSplitEdges(normalized.slice(0, head))
+  const end = withoutSplitEdges(normalized.slice(normalized.length - (room - head)))
 
-  return `${normalized.slice(0, head)}${omission}${normalized.slice(normalized.length - (room - head))}`
+  return `${start}${omission}${end}`
 }
 
 export const inputText = (

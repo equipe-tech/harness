@@ -8,6 +8,7 @@ import {
   threadCatalogLayer,
   makeThreadAuthority,
 } from '@harness/thread-runtime/thread-runtime'
+import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer, Stream } from 'effect'
 
 import {
@@ -48,6 +49,13 @@ export const fixture = Effect.fnUntraced(function* (
   provider: ReturnType<typeof scriptedProvider> = scriptedProvider([answer]),
   beforePause: ReadonlyArray<ThreadEventData> = [],
   kind: 'Thread' | 'SideChat' = 'Thread',
+  {
+    connecting = Effect.void,
+    intercept,
+  }: {
+    readonly connecting?: Effect.Effect<void>
+    readonly intercept?: (authority: ThreadAuthority) => Partial<ThreadAuthority>
+  } = {},
 ) {
   const { database, id: parent, cwd, fs, directory } = yield* threadProject
   const catalog = yield* Layer.build(threadCatalogLayer(database))
@@ -82,8 +90,14 @@ export const fixture = Effect.fnUntraced(function* (
   const start = Layer.build(
     threadExecutionLayer(
       database,
-      authority,
-      () => connected,
+      {
+        ...authority,
+        get revision() {
+          return authority.revision
+        },
+        ...intercept?.(authority),
+      },
+      () => Layer.unwrap(Effect.as(connecting, connected)),
       Layer.succeedContext(catalog),
       directory,
       undefined,
@@ -119,6 +133,7 @@ export const fixture = Effect.fnUntraced(function* (
 
   return {
     start,
+    authority,
     seed,
     target,
     request,

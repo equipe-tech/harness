@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 
+import { workspaceScopeHeader } from '@harness/contracts/workspace-rpc'
+
 import { sharedBrowserPage, waitFor } from './browser.test-utils.ts'
 
 let server: Bun.Server<undefined>
@@ -36,6 +38,14 @@ beforeAll(async () => {
       '/tokens.css': new Response(Bun.file(new URL('./tokens.css', import.meta.url))),
       '/styles.css': new Response(Bun.file(new URL('./styles.css', import.meta.url))),
       '/locked': new Response('Locked'),
+      '/pair': new Response('<p id="pairing" hidden></p>', {
+        headers: { 'Content-Type': 'text/html' },
+      }),
+      '/session': async (request) =>
+        new Response('broken', {
+          status: (await request.text()) === 'used' ? 401 : 200,
+          headers: { 'Content-Encoding': 'gzip', [workspaceScopeHeader]: 'workspace-a' },
+        }),
       '/main.js': new Response(bundle, { headers: { 'Content-Type': 'text/javascript' } }),
       '/access.js': new Response(access, { headers: { 'Content-Type': 'text/javascript' } }),
     },
@@ -344,6 +354,23 @@ test('direct pairing isolates pending drafts even when two databases share threa
   })()`)
 
   expect(result).toEqual(['Private', true, [], [], ['Other']])
+})
+
+test.each([
+  ['fresh', 'Could not reach Harness.'],
+  ['used', 'This link expired or was already used. Run harness open in a terminal for a new link.'],
+])('explains a pairing response with a broken body for a %s code', async (code, message) => {
+  const page = await openPage()
+
+  await page.navigate(server.url.href)
+
+  await page.navigate(new URL(`/pair#token=${code}`, server.url).href)
+
+  await page.evaluate("import('/main.js').then(() => null)")
+
+  expect(await waitFor(page, "!document.querySelector('#pairing').hidden")).toBe(true)
+
+  expect(await page.evaluate("document.querySelector('#pairing').textContent")).toBe(message)
 })
 
 test('an explicit Off restores wallpaper transitions when the OS reduces motion', async () => {

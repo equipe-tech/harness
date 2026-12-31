@@ -308,3 +308,11 @@ test('GitHub release HTML becomes plain text notes', () => {
 
   expect(releaseNotesText(null)).toBeNull()
 })
+
+test('release notes keep the space between inline elements and drop it around blocks', () => {
+  expect(
+    releaseNotesText(
+      '<p>Rename <code>foo</code> <code>bar</code>\n<b>now</b></p>\n<ul>\n<li><a href="x">One</a>\n</li>\n<li>\n<b>Two</b></li>\n</ul>',
+    ),
+  ).toBe('Rename foo bar now\n\n- One\n- Two')
+})
