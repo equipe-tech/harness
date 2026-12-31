@@ -89,11 +89,16 @@ const atEnd = { visible: [post.id], atEnd: true, first: 0 }
 
 test('an arrival groups only the visible posts and rechecks their offscreen predecessor', () => {
   const read = new Set<number>()
+  const indexed = new Set<number>()
   const noon = new Date(2026, 11, 30, 12).getTime()
 
   const entry = (sequence: number): RoomPost => ({
     ...post,
-    id: RoomPostId.make(`post-${sequence}`),
+    get id() {
+      indexed.add(sequence)
+
+      return RoomPostId.make(`post-${sequence}`)
+    },
     sequence,
     get at() {
       read.add(sequence)
@@ -115,6 +120,8 @@ test('an arrival groups only the visible posts and rechecks their offscreen pred
 
   read.clear()
 
+  indexed.clear()
+
   view
     .props({ ...props, posts: [...posts, arriving], total: 101 })
     .mounted(RoomLogWindow, { visible: [last.id, arriving.id], first: 99, atEnd: true })
@@ -122,6 +129,7 @@ test('an arrival groups only the visible posts and rechecks their offscreen pred
     .toHaveCount(2)
 
   expect(read.size).toBeLessThanOrEqual(3)
+  expect(indexed.size).toBeLessThanOrEqual(3)
 
   const yesterday = { ...previous, at: new Date(2026, 11, 29, 12).getTime() }
 

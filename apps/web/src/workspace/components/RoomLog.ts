@@ -18,6 +18,7 @@ import { roomAccess } from '../room-draft.ts'
 import { collaborationOff } from '../room-failure.ts'
 import { activeRoomResends, roomLogPosts, roomRows } from '../room-log-rows.ts'
 import { OutgoingPost, RoomKey, RoomPanel } from '../room-panel.ts'
+import { roomPostIndex } from '../room-post-index.ts'
 import type { WatchedRoom } from '../services/RoomWatch.ts'
 import { RoomLogWindow } from './RoomLogWindow.ts'
 import { outgoingLabel, outgoingRoomPost, roomPostLabel, roomPostRow } from './RoomPostRow.ts'
@@ -96,10 +97,11 @@ const saved = (
     error,
   })
 
-const postKeys = Function.memoize((posts: Props['posts']) => posts.map(({ id }) => id))
-
 const keysWithOutgoing = Function.memoize((posts: Props['posts']) =>
-  Function.memoize(({ request }: typeof OutgoingPost.Type) => [...postKeys(posts), request.post]),
+  Function.memoize(({ request }: typeof OutgoingPost.Type) => [
+    ...roomPostIndex(posts).keys,
+    request.post,
+  ]),
 )
 
 const olderPosts = (h: LogH, status: Props['olderStatus']) => {
@@ -122,24 +124,22 @@ const olderPosts = (h: LogH, status: Props['olderStatus']) => {
   )
 }
 
-const positions = Function.memoize(
-  (keys: ReadonlyArray<string>) => new Map(keys.map((key, index) => [key, index])),
-)
+const shownIndices = ({ posts, outgoing }: Props, { visible, atEnd }: typeof RoomLogModel.Type) => {
+  const index = roomPostIndex(posts)
+  const count = posts.length + (outgoing ? 1 : 0)
 
-const shownIndices = (
-  keys: ReadonlyArray<string>,
-  { visible, atEnd }: typeof RoomLogModel.Type,
-) => {
-  const indices = visible.flatMap((key) => positions(keys).get(key) ?? [])
+  const indices = visible.flatMap((key) =>
+    key === outgoing?.request.post ? posts.length : (index.get(key) ?? []),
+  )
 
   if (indices.length > 0) {
     return indices
   }
 
-  const count = Math.min(14, keys.length)
-  const start = atEnd ? keys.length - count : 0
+  const length = Math.min(14, count)
+  const start = atEnd ? count - length : 0
 
-  return Array.from({ length: count }, (_, slot) => start + slot)
+  return Array.from({ length }, (_, slot) => start + slot)
 }
 
 const shownRow = (posts: Props['posts'], index: number) => {
@@ -166,8 +166,9 @@ const postList = (h: LogH, props: Props, model: typeof RoomLogModel.Type) => {
   const { posts, outgoing, threads, members, total, resending, hasOlder } = props
   const hint = postingHint(props)
   const resendHint = hint ?? (resending ? 'Sending the last post' : undefined)
-  const keys = outgoing ? keysWithOutgoing(posts)(outgoing) : postKeys(posts)
-  const indices = shownIndices(keys, model)
+  const index = roomPostIndex(posts)
+  const keys = outgoing ? keysWithOutgoing(posts)(outgoing) : index.keys
+  const indices = shownIndices(props, model)
   const setSize = String(total + (outgoing ? 1 : 0))
 
   const item = (index: number) => {
@@ -227,9 +228,14 @@ const postList = (h: LogH, props: Props, model: typeof RoomLogModel.Type) => {
         .class('room-posts')
         .attrs({ 'aria-label': 'Posts', role: 'list' })
         .onMount(
-          RoomLogWindow({ keys, indices, jump: model.jump, hasOlder, total }).pipe(
-            Mount.map((window) => RoomLogMessage.ScrolledPosts(window)),
-          ),
+          RoomLogWindow({
+            keys,
+            prefix: index.prefix,
+            indices,
+            jump: model.jump,
+            hasOlder,
+            total,
+          }).pipe(Mount.map((window) => RoomLogMessage.ScrolledPosts(window))),
         )
         .children(indices.map(item)),
     )
@@ -343,7 +349,7 @@ const logProps = (view: RoomView, page: Page): Props => {
   const { readOnly, reconnecting } = roomAccess(queries)
   const log = logPage(view, page)
   const outgoing = rooms.drafts[key]?.outgoing
-  const echoed = outgoing && positions(postKeys(log.posts)).has(outgoing.request.post)
+  const echoed = outgoing && roomPostIndex(log.posts).get(outgoing.request.post) !== undefined
 
   return {
     key,

@@ -13,6 +13,7 @@ import { activeRoomResends, roomLogSource } from './workspace/room-log-rows.ts'
 import { roomMemberRows, roomMembers } from './workspace/room-members.ts'
 import { onScreenRoom, openRoomQuestion, roomKey } from './workspace/room-panel.ts'
 import type { RoomPanel } from './workspace/room-panel.ts'
+import { roomPostIndex } from './workspace/room-post-index.ts'
 import type { WatchedRoom } from './workspace/services/RoomWatch.ts'
 
 export const lostThreadAnswer = (model: AppModel, { thread }: RoomQueries) => {
@@ -134,7 +135,7 @@ const postSubscriptions = (rooms: RoomPanel, key: string, page: WatchedRoom): Fa
   const { room, posts, total, firstPage } = page
   const outgoing = rooms.drafts[key]?.outgoing
   const post = outgoing?.request.post
-  const echoed = post !== undefined && posts.some(({ id }) => id === post)
+  const echoed = post !== undefined && roomPostIndex(posts).get(post) !== undefined
 
   return [
     olderSubscription(rooms, key, page),

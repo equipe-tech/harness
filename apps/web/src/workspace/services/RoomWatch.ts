@@ -4,6 +4,7 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Array as Arr, Context, Effect, Layer, Schema, Stream } from 'effect'
 import type { Schedule } from 'effect'
 
+import { roomPostIndex } from '../room-post-index.ts'
 import type { OpenWatch } from './WorkspaceClient.ts'
 
 const reconnecting = Schema.optionalKey(Schema.Literal(true))
@@ -64,7 +65,7 @@ const updatedDeliveries = (
   frame: Extract<RoomFrame, { _tag: 'Delivered' }>,
 ): Opened => {
   const { post, deliveries } = frame
-  const index = held.posts.findIndex(({ id }) => id === post)
+  const index = roomPostIndex(held.posts).get(post) ?? -1
   const previous = held.posts[index]
 
   if (previous) {
