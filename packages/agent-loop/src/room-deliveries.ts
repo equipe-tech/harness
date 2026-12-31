@@ -59,6 +59,37 @@ const Pending = Schema.Struct({
 
 const decodePending = Schema.decodeUnknownEffect(Schema.Array(Pending))
 
+export const queuedRoomDeliveries = (sql: Sql, since: number) =>
+  sql`
+    SELECT d.room, d.sequence, d.thread_id AS thread, p.id AS post, d.input_id AS inputId,
+      d.requested_at AS requestedAt, p.text, p.marks
+    FROM room_deliveries d INDEXED BY room_deliveries_sent
+    JOIN threads t ON t.id = d.thread_id
+    JOIN room_posts p USING (room, sequence)
+    WHERE d.state = 'Sent' AND d.requested_at >= ${since}
+      AND t.archived_at IS NULL AND t.coordinator IS NULL AND t.read_only = 0
+      AND NOT EXISTS (SELECT 1 FROM thread_starts WHERE id = t.id)
+      AND NOT EXISTS (
+        SELECT 1 FROM projects WHERE path = COALESCE(t.project, t.cwd) AND removed_at IS NOT NULL
+      )
+      AND EXISTS (
+        SELECT 1 FROM thread_events q INDEXED BY thread_events_input_receipt
+        WHERE q.thread_id = d.thread_id AND ${receiptEvent(sql, sql`q.payload`)}
+          AND json_extract(q.payload, '$.inputId') = d.input_id
+          AND json_extract(q.payload, '$._tag') = 'InputQueued'
+          AND NOT EXISTS (
+            SELECT 1 FROM thread_events WHERE thread_id = q.thread_id AND sequence > q.sequence
+              AND CASE WHEN json_valid(payload) THEN
+                json_extract(payload, '$._tag') = 'ProviderAccountChanged' OR (
+                  json_extract(payload, '$._tag') IN ('InputAccepted', 'InputWithdrawn')
+                  AND json_extract(payload, '$.inputId') = d.input_id
+                )
+              END
+          )
+      )
+    ORDER BY d.requested_at, d.sequence
+  `.pipe(Effect.flatMap(decodePending))
+
 export const nextRoomDelivery = (sql: Sql, thread: ThreadId) =>
   sql`
     SELECT d.room, d.sequence, d.thread_id AS thread, p.id AS post, d.input_id AS inputId,
