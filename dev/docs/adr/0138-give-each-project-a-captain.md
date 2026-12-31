@@ -29,8 +29,8 @@ A project can have a captain: one coordinator that plans, delegates and follows 
 
 1. A project has at most one captain. The user appoints it by starting a new thread for the role. An existing thread cannot become the captain, because it can hold workers that write, running commands, waits and requests of other work. The first message can reference its conversation instead. The appointment and the restricted thread are one operation with a new RPC name, so a server that does not know captains refuses it and never creates an ordinary thread instead.
 2. The captain is a coordinator with its own composer. The user can still write to every other thread, and a project without a captain works as before.
-3. The role stays with the thread for its whole life, as the role of a worker does. When the user appoints another captain, the previous one keeps the short tool list and loses the tools that start threads, send requests and change demands. It never gets the ordinary tools.
-4. The user can replace, archive or delete a captain when it has no open run, open request, watch or undelivered outcome. The project shows what is open and lets the user cancel or discard it. A requested cancellation is not a confirmed stop. Nothing of it moves to the next captain. Archive and deletion end the appointment, and restoring the thread does not bring it back. An agent cannot appoint, replace or archive a captain. The rules that complete threads after inactivity or a merge skip it.
+3. The role stays with the thread for its whole life, as the role of a worker does. Only the thread that holds the appointment can start threads, send requests and change demands. When the appointment ends for any reason, the thread keeps the rest of the short tool list, also after it is restored. It never gets the ordinary tools.
+4. The user can replace, archive or delete a captain when it has no open run, open request, watch, undelivered outcome or message that no run accepted yet. The write that ends the appointment checks this. The project shows what is open and lets the user cancel, withdraw or discard it. A requested cancellation is not a confirmed stop. Nothing of it moves to the next captain. Archive and deletion end the appointment, and restoring the thread does not bring it back. An agent cannot appoint, replace or archive a captain. The rules that complete threads after inactivity or a merge skip it.
 5. The next captain continues from the demands. It does not get the history of the previous one.
 6. The loop adds a role note to the instructions of every request of a captain. It is not a message in the history, so a compaction cannot drop it. It states the role and the limits of its tools, and tells the captain to:
    - choose the smallest form of execution under item 24;
@@ -66,14 +66,14 @@ A project can have a captain: one coordinator that plans, delegates and follows 
 ### The demand
 
 16. A demand is a record of the project with a number, a title, a goal, the conditions that end it, the demands that it waits for, and a link to the message of the user that asked for it, when there is one. It is stored beside the project, not in the history of a thread. A deleted or archived source leaves its text intact, and the link grants no access to a history. A demand cannot wait for itself, directly or through others.
-17. The captain creates and edits demands with `tools.demands`, at most eight for one message of the user. The user can create, edit, close and reopen them. If the captain finds work that the user did not ask for, it records the demand as not requested and says where it found it. A project holds at most eight of these. Such a demand takes no request until the user accepts it, and no edit of an agent changes that.
-18. `start_thread` and `message_thread` of a captain name an open demand. The transaction that records the request links the recipient by its ID, also before the thread exists, and takes one from the budget. The user can also add a thread to a demand, without a request and without cost. It must be an unarchived coordinator of the project that has no other demand and is not the captain. A thread belongs to one demand for good. Only activity, tokens and pull requests from the link onward count for the demand.
+17. The captain creates and edits demands with `tools.demands`, at most eight for one message of the user. The user can create, edit, close and reopen them. If the captain finds work that the user did not ask for, it records the demand as not requested and says where it found it. A project holds at most eight of these. Such a demand takes no request until the user accepts it. The acceptance covers the goal and the end conditions that the user saw. If the captain changes either, the demand waits for the user again.
+18. `start_thread` and `message_thread` of a captain name an open demand. The transaction that records the request links the recipient by its ID, also before the thread exists, and takes one from the budget. It refuses a recipient that belongs to another demand, without cost. The user can also add a thread to a demand, without a request and without cost. It must be an unarchived coordinator of the project that has no other demand and is not the captain. A thread belongs to one demand for good. Only activity, tokens and pull requests from the link onward count for the demand.
 19. The captain never sets the status. The server derives it, in this order. A live thread is a linked thread that exists and is not archived.
 
 | Status | When |
 | --- | --- |
 | Done or Dropped | It was closed |
-| Needs you | The user has not accepted it. Or a live thread has a question for the user, failed or is paused. Or a request failed or lost its recipient, until a later request replaces it or the user dismisses it. Or nothing is working and the budget of the demand or the limit of item 29 is spent. The reason is shown |
+| Needs you | The user has not accepted it. Or a live thread has a question for the user, failed or is paused. Or a request failed or lost its recipient, until a later request replaces it or the user dismisses it. Or the server refused a request because the budget of the demand or the limit of item 29 is spent, until the user lifts that limit. The reason is shown |
 | Working | A request of the demand is open, or a live thread is `Running`, also when it only waits for a command, a watch or another thread |
 | In review | A pull request of a live thread is open |
 | Stopped | It has a linked thread, and none of the above |
@@ -134,7 +134,7 @@ A project can have a captain: one coordinator that plans, delegates and follows 
 ## Rollout
 
 1. The appointment with its controls and the list of what blocks a replacement, the tool list, the role note and the standing orders. Item 26 on groups and the limit of item 29 apply from here. `start_thread` and `message_thread` need no demand yet. The chat, the alerts and the sidebar work as for any thread.
-2. Demands with their budget and status, the Team tab as a list, the folded sidebar and the quiet chat. From this step on, a request of a captain needs a demand. The outcome of an earlier request without a demand stays visible under the ordinary rules.
+2. Demands with their budget and status, the Team tab as a list, the folded sidebar and the quiet chat. From this step on, a request of a captain needs a demand. A run that receives the outcome of an earlier request without a demand is never folded, also when it receives other outcomes.
 3. The graph and the Decisions tab.
 4. A form that shows the members of a demand and lets the user create their group and turn on its room in one step.
 5. The extra level for the chief, after its own decision.
@@ -177,7 +177,7 @@ The user cannot continue a planning conversation as the captain. The first messa
 
 The tokens of the captain belong to the project, not to a demand, because one run can handle the outcomes of several demands.
 
-An older build ignores the role. It gives the thread of a captain every tool again and shows no demands, so do not run a captain there. The appointment and the demands are still there after the upgrade, and item 11 refuses a writing worker that the older build created.
+The history of a captain begins with an event that only a build with captains can read. An older build therefore cannot open that thread, run it or continue it after a restart, as with the events of ADR-0107 and ADR-0130. Every other thread works there, without standing orders and demands. The appointment and the demands are still there after the upgrade. The [runbook](../runbooks/roll-back-before-thread-requests.md) gains this boundary with step 1.
 
 The board of pull request 596 draws the plan and the workers of one thread. A demand covers several threads. If both land, the graph uses the layout code of the board, the card of a demand can open the board of a thread, and neither copies the state of the other. Step 3 can start without it, but then the Decisions tab shows no project decisions.
 
