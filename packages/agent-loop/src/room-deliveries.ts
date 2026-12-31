@@ -6,6 +6,7 @@ import { Array as Arr, Effect, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { WriterOperation } from './database-statements.ts'
+import { receiptEvent } from './thread-event-filters.ts'
 
 type Sql = SqlClient.SqlClient
 
@@ -93,6 +94,16 @@ export const roomDeliveryBindings = ({ room, thread, inputId, requestedAt }: Roo
 
 export const roomDeliveryMember = (sql: Sql, row: RoomDeliveryGuard) =>
   sql.unsafe(roomDeliverySql, roomDeliveryBindings(row)).pipe(Effect.map((rows) => rows.length > 0))
+
+export const preserveRoomReceipts = (sql: Sql, removed: ReadonlyArray<ThreadId>) => sql`
+  UPDATE room_deliveries AS d SET state = 'Sent'
+  WHERE d.state = 'Sending' AND d.thread_id IN ${sql.in(removed)}
+    AND EXISTS (
+      SELECT 1 FROM thread_events WHERE thread_id = d.thread_id AND ${receiptEvent(sql)}
+        AND json_extract(payload, '$.inputId') = d.input_id
+        AND json_extract(payload, '$._tag') = 'InputQueued'
+    )
+`
 
 export const finishRoomDelivery = (
   sql: Sql,
