@@ -17,11 +17,19 @@ test('moves focus from .work-steps-full to the work block when a single tool rep
 
   expect(await page.evaluate("document.activeElement.matches('.work-steps-full')")).toBe(true)
 
+  await page.evaluate("window.images = document.querySelector('.viewed-images')")
+
   await page.evaluate("document.querySelector('#close-work').click()")
 
   expect(await page.evaluate("document.activeElement.matches('.work:has(.work-single)')")).toBe(
     true,
   )
+
+  expect(
+    await page.evaluate(
+      "window.images !== null && document.querySelector('.work-head > .viewed-images') === window.images",
+    ),
+  ).toBe(true)
 })
 
 test.each([

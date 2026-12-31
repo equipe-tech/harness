@@ -49,14 +49,14 @@ const mayHaveControls = (entry: ConversationEntry) =>
   entry._tag === 'RoomPosts' ||
   entry._tag === 'RunFold' ||
   (entry._tag === 'Answer' && entry.previews !== undefined) ||
-  (entry._tag === 'Work' && standaloneTool(entry) === undefined)
+  (entry._tag === 'Work' && (entry.images !== undefined || standaloneTool(entry) === undefined))
 
 const allSteps = ({ steps }: Extract<TimelineEntry, { _tag: 'Work' }>) => steps
 
-const visibleSteps = ({ steps }: Extract<TimelineEntry, { _tag: 'Work' }>) => {
+const visibleSteps = ({ steps, images }: Extract<TimelineEntry, { _tag: 'Work' }>) => {
   const visible = steps.filter(visibleStep)
 
-  return visible.length > 0 ? visible : undefined
+  return visible.length > 0 || images !== undefined ? visible : undefined
 }
 
 const rowSequences = Function.memoize(({ rows }: Page) => rows.map(({ sequence }) => sequence))

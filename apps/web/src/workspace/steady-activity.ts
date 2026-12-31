@@ -25,7 +25,7 @@ export const startedActivity = (shown: Activity): SteadyActivity => ({
 export const awaitsThinking = ({ shown }: SteadyActivity, current: Activity) =>
   current.mark === 'Thinking' && shown.mark !== 'Thinking'
 
-const shownNext = ({ revision }: SteadyActivity, shown: Activity): SteadyActivity => ({
+export const shownNext = ({ revision }: SteadyActivity, shown: Activity): SteadyActivity => ({
   shown,
   held: true,
   revision: revision + 1,

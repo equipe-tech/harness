@@ -80,11 +80,29 @@ test('reads a cell image only through the tool result of its own thread', () =>
     expect(found.attachment).toEqual(imageAttachment)
     expect(Buffer.from(found.bytes)).toEqual(imageUpload.bytes)
 
+    yield* eventWriter(sql)(id, {
+      _tag: 'InputQueued',
+      inputId: InputId.make('with-image'),
+      text: 'The same image.',
+      delivery: 'FollowUp',
+      attachments: [imageAttachment],
+      mentions: [],
+    })
+
+    const withoutImages = yield* eventWriter(sql)(id, {
+      _tag: 'ToolCallFinished',
+      runId: RunId.make('run'),
+      toolCallId: ToolCallId.make('silent'),
+      outcome: { _tag: 'Completed', content: '' },
+    })
+
+    expect((yield* read({ id, attachmentId })).attachment).toEqual(imageAttachment)
+
     const refused = yield* Effect.all([
+      Effect.flip(read({ id, attachmentId, sequence: withoutImages.sequence })),
       Effect.flip(read({ id: ThreadId.make('other'), attachmentId, sequence })),
       Effect.flip(read({ id, attachmentId, sequence: sequence + 1 })),
       Effect.flip(read({ id, attachmentId: AttachmentId.make('b'.repeat(64)), sequence })),
-      Effect.flip(read({ id, attachmentId })),
     ])
 
     expect(refused.map(({ reason }) => reason)).toEqual([

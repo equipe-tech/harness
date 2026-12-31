@@ -202,8 +202,8 @@ const zoomStage = (stage: HTMLElement, inline: boolean, report: (view: StageView
   const show = (next: number, point = centerOf(stage)) => {
     keepPoint(stage, point, () => resize(inline ? Math.max(fitZoom, next) : next))
 
-    if (Math.round(zoom) !== reported) {
-      reported = Math.round(zoom)
+    if (zoom !== reported) {
+      reported = zoom
 
       report({
         zoom: reported,

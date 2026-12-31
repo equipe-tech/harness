@@ -34,8 +34,14 @@ export const dragToPan = (stage: HTMLElement, signal: AbortSignal) => {
 
   stage.addEventListener(
     'pointermove',
-    ({ pointerId, clientX, clientY }) => {
+    ({ pointerId, buttons, clientX, clientY }) => {
       if (held?.pointer !== pointerId) {
+        return
+      }
+
+      if (buttons % 2 === 0) {
+        release()
+
         return
       }
 

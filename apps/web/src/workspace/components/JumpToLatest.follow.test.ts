@@ -110,3 +110,37 @@ test('rises to new live text and stops where a reader moves up during the rise',
 
   expect(await waitFor(page, `!${control}.inert`)).toBe(true)
 })
+
+test('keeps rising to new live text while the reader types in the composer', async () => {
+  const page = await openPage({
+    width: 360,
+    body: '<body data-live>',
+    reducedMotion: 'no-preference',
+  })
+
+  const timeline = "document.querySelector('.timeline')"
+
+  await page.evaluate(`${timeline}.scrollTop = 99999`)
+
+  expect(await waitFor(page, "document.querySelector('.jump-latest').inert")).toBe(true)
+
+  await page.evaluate(`(() => {
+    const timeline = ${timeline}
+    const from = timeline.scrollTop
+    timeline.addEventListener('scroll', () => {
+      if (timeline.scrollTop <= from) return
+      window.typed = true
+      document.querySelector('.composer-area').dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'a', bubbles: true }),
+      )
+    })
+    document.querySelector('.timeline-content').firstElementChild.style.height = '2900px'
+  })()`)
+
+  expect(
+    await waitFor(
+      page,
+      `window.typed && ${timeline}.scrollTop + 200 >= ${timeline}.scrollHeight - 1`,
+    ),
+  ).toBe(true)
+})

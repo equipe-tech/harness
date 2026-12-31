@@ -126,13 +126,28 @@ const SentImagesProps = Schema.Struct({
   compact: Schema.optionalKey(Schema.Boolean),
 })
 
-const listedImages = ({ attachments, compact }: typeof SentImagesProps.Type, all: boolean) => {
-  const listed = attachments.map((attachment, index) => ({
+const occurrences = ({ attachments }: typeof SentImagesProps.Type) =>
+  attachments.map((attachment, index) => ({
     attachment,
     occurrence: `${index}:${attachment.id}`,
   }))
 
-  return compact && !all ? listed.slice(-compactLimit) : listed
+const listedImages = (props: typeof SentImagesProps.Type, all: boolean) =>
+  props.compact && !all ? occurrences(props).slice(-compactLimit) : occurrences(props)
+
+const openedImage = (props: typeof SentImagesProps.Type, enlarged: string | null) =>
+  occurrences(props).find(({ occurrence }) => occurrence === enlarged)
+
+const readImages = (
+  props: typeof SentImagesProps.Type,
+  { all, enlarged }: { readonly all: boolean; readonly enlarged: string | null },
+) => {
+  const listed = listedImages(props, all)
+  const opened = openedImage(props, enlarged)
+
+  return opened === undefined || listed.some(({ occurrence }) => occurrence === enlarged)
+    ? listed
+    : [opened, ...listed]
 }
 
 export const SentImagesNoDeps = Html.component({
@@ -148,7 +163,7 @@ export const SentImagesNoDeps = Html.component({
     images: {
       queryMany: GetThreadAttachment,
       args: ({ props, model }) =>
-        listedImages(props, model.all).map(({ attachment: { id, sequence } }) => ({
+        readImages(props, model).map(({ attachment: { id, sequence } }) => ({
           id: props.thread,
           attachmentId: id,
           ...(sequence !== undefined && { sequence }),
@@ -171,15 +186,18 @@ export const SentImagesNoDeps = Html.component({
   view: (h, { all, enlarged, loads }) => {
     const { attachments, compact } = h.props
     const listed = listedImages(h.props, all)
-    const opened = listed.find(({ occurrence }) => occurrence === enlarged)?.attachment
+    const opened = openedImage(h.props, enlarged)?.attachment
     const hidden = attachments.length - listed.length
 
-    const image = (id: AttachmentId | undefined) =>
-      h.queries.images.find(({ args }) => args.attachmentId === id)?.result
+    const image = (attachment: typeof DeliveredAttachment.Type | undefined) =>
+      h.queries.images.find(
+        ({ args }) =>
+          args.attachmentId === attachment?.id && args.sequence === attachment?.sequence,
+      )?.result
 
     return h.div
       .class('sent-images', compact && 'viewed-images')
-      .attrs(compact ? { role: 'group', 'aria-label': 'Images the agent viewed' } : {})
+      .attrs(compact ? { role: 'group', 'aria-label': 'Images from this work' } : {})
       .children(
         hidden > 0 &&
           h.button
@@ -189,9 +207,9 @@ export const SentImagesNoDeps = Html.component({
             .on('click', SentImagesMessage.ClickedMore())
             .children(`+${hidden}`),
         listed.map(({ attachment, occurrence }) =>
-          thumbnail(h, attachment, occurrence, image(attachment.id), loads[occurrence]),
+          thumbnail(h, attachment, occurrence, image(attachment), loads[occurrence]),
         ),
-        enlargedImage(h, enlarged, opened, image(opened?.id)),
+        enlargedImage(h, enlarged, opened, image(opened)),
       )
   },
 })

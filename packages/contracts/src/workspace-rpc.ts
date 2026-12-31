@@ -339,7 +339,7 @@ export const WorkspaceRpc = RpcGroup.make(
     payload: {
       id: ThreadId,
       attachmentId: AttachmentId,
-      sequence: Schema.optionalKey(Schema.Natural),
+      sequence: Schema.optionalKey(ThreadSequence),
     },
     success: AttachmentContent,
     error: WorkspaceError,

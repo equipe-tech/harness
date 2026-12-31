@@ -70,7 +70,7 @@ const failureText = (result: FileResult) => {
 const loaded = (result: FileResult) =>
   AsyncResult.isSuccess(result) && !result.waiting ? result.value : undefined
 
-const isVideo = (path: string) => /\.(?:mp4|webm|mov|m4v)$/iu.test(path)
+const isVideo = (path: string) => /\.(?:mp4|webm|mov|m4v|ogv)$/iu.test(path)
 
 const inlineMedia = (h: H, props: Props, preview: MessageFilePreview | undefined) =>
   h.span

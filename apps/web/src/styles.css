@@ -3105,6 +3105,14 @@ textarea:focus-visible {
   width: var(--space-4);
   height: var(--space-4);
 }
+.work-single {
+  flex: 1;
+  min-width: 0;
+}
+.work-head > .work-title {
+  color: var(--ink-text-muted);
+  font-size: var(--type-small-size);
+}
 .work-single .step {
   padding-inline-start: var(--space-6);
 }

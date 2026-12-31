@@ -18,3 +18,7 @@ test('hides the text after the written end and fades the text just before it', (
     { name: 'reply-clear', from: 76, to: 84 },
   ])
 })
+
+test('never fades text that was already fully visible', () => {
+  expect(fadeBands(100, 150, 100).map(({ from }) => from)).toEqual([100, 100, 100, 100])
+})

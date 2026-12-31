@@ -7,7 +7,7 @@ const explicitPath = /^(?:\.{1,2}\/|\/(?!\/)|[a-z]:[\\/])/iu
 const filename = /(?:^|\/)(?:[^/]+\.[a-z0-9]{1,12}|Makefile|Dockerfile|LICENSE|README)$/iu
 
 const bareFile =
-  /^(?:[\w.-]+\.(?:[cm]?[jt]sx?|jsonc?|mdx?|html?|s?css|less|yml|yaml|toml|lock|txt|csv|tsv|pdf|png|jpe?g|gif|webp|avif|bmp|svg|mp4|webm|mov|m4v|mp3|m4a|wav|ogg|flac|py|rs|go|java|swift|cpp|hpp|[ch]|sql|rb|sh|vue|svelte|xml|wasm)|Makefile|Dockerfile|LICENSE|README)$/iu
+  /^(?:[\w.-]+\.(?:[cm]?[jt]sx?|jsonc?|mdx?|html?|s?css|less|yml|yaml|toml|lock|txt|csv|tsv|pdf|png|jpe?g|gif|webp|avif|bmp|svg|mp4|webm|mov|m4v|mp3|m4a|wav|ogg|ogv|flac|py|rs|go|java|swift|cpp|hpp|[ch]|sql|rb|sh|vue|svelte|xml|wasm)|Makefile|Dockerfile|LICENSE|README)$/iu
 
 const inlinePath = (value: string) =>
   !/[\s`<>"'|*()]/u.test(value) &&

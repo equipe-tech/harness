@@ -190,3 +190,42 @@ test('copies the paths of a flowchart as text', async () => {
     'Request -> First token -> Reply\nFirst token -> Drop -> Run failed',
   )
 })
+
+test('chooses the next preset from the exact zoom and never pans without a pressed button', async () => {
+  const page = await openPage({ width: 900, height: 700 })
+
+  const stage = "document.querySelector('.inline-stage')"
+  const shown = "document.querySelector('.zoom-pad').textContent"
+
+  expect(await waitFor(page, `${stage} !== null`)).toBe(true)
+
+  await page.evaluate(
+    `${stage}.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, cancelable: true, deltaY: -40.28 }))`,
+  )
+
+  expect(await waitFor(page, `${shown} === 'Zoom 150%'`)).toBe(true)
+
+  const before = await page.evaluate<Place>(inlinePlace)
+
+  await page.click(control('Zoom in'))
+
+  expect(await waitFor(page, `${inlinePlace}.width > ${before.width}`)).toBe(true)
+
+  expect(await page.evaluate(shown)).toBe('Zoom 150%')
+
+  const place = await page.evaluate(`(() => {
+    const stage = ${stage}
+    const from = stage.scrollLeft
+    const pointer = (type, clientX, buttons) =>
+      stage.dispatchEvent(
+        new PointerEvent(type, { pointerId: 1, pointerType: 'mouse', button: 0, buttons, clientX }),
+      )
+    pointer('pointerdown', 300, 1)
+    pointer('pointermove', 302, 1)
+    pointer('pointermove', 200, 0)
+    pointer('pointermove', 100, 0)
+    return stage.scrollLeft - from
+  })()`)
+
+  expect(place).toBe(0)
+})

@@ -109,6 +109,8 @@ export const FollowTimeline = Mount.makeStream(
 
         for (const event of [releaseFollowEvent, anchorFollowEvent]) {
           timeline.addEventListener(event, glide.cancel, { signal: listening.signal })
+
+          timeline.addEventListener(event, rise.stop, { signal: listening.signal })
         }
 
         timeline.addEventListener(releaseFollowEvent, follow.released, {

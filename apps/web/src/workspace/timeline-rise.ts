@@ -3,6 +3,8 @@ import { reducedMotion } from '../settings/window-appearance.ts'
 const catchUpTime = 0.16
 const longestFrame = 0.05
 
+const upwardKeys = new Set(['ArrowUp', 'PageUp', 'Home'])
+
 const risen = new WeakMap<Element, number>()
 
 type Motion = { readonly position: number; readonly velocity: number }
@@ -114,9 +116,17 @@ export const timelineRise = (timeline: HTMLElement, signal: AbortSignal) => {
     { signal },
   )
 
-  for (const event of ['touchstart', 'keydown']) {
-    timeline.addEventListener(event, stop, { passive: true, signal })
-  }
+  timeline.addEventListener('touchstart', stop, { passive: true, signal })
+
+  timeline.addEventListener(
+    'keydown',
+    ({ key, shiftKey }) => {
+      if (upwardKeys.has(key) || (key === ' ' && shiftKey)) {
+        stop()
+      }
+    },
+    { signal },
+  )
 
   signal.addEventListener('abort', stop)
 

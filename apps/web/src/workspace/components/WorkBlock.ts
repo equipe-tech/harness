@@ -3,6 +3,7 @@ import { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import type { WorkStep } from '@harness/contracts/workspace-rpc'
 import { Effect, Function, Schema } from 'effect'
 import { Component, Mount, UiSchema } from 'effect/ui'
+import type { View } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { icon } from '#components/Icon'
@@ -212,8 +213,15 @@ const viewedImages = (h: H, { thread, work }: typeof WorkBlockProps.Type) =>
     props: { thread, attachments: work.images, compact: true },
   })
 
+const workHead = <R>(
+  h: H,
+  props: typeof WorkBlockProps.Type,
+  summary: View.Input<typeof WorkBlockMessage.Type, R>,
+) => h.div.key('head').class('work-head').children(summary, viewedImages(h, props))
+
 const summaryButton = (h: H, { work, active }: typeof WorkBlockProps.Type, expanded: boolean) =>
   h.button
+    .key('summary')
     .class('work-summary')
     .onMount(KeepWorkFocus())
     .attrs({
@@ -253,7 +261,7 @@ const workPanel = (
       'data-entry': String(props.work.sequence),
     })
     .children(
-      h.div.class('work-head').children(summaryButton(h, props, expanded), viewedImages(h, props)),
+      workHead(h, props, summaryButton(h, props, expanded)),
       h.div
         .id(h.id('work-panel'))
         .attr('hidden', expanded ? undefined : '')
@@ -295,10 +303,28 @@ export const WorkBlock = Html.component({
         .class('work')
         .attrs({ tabindex: '-1', 'data-entry': String(work.sequence) })
         .children(
-          h.ol
-            .class('work-steps work-single')
-            .attr('aria-label', 'Steps')
-            .children(toolRow(h, only, h.props).children(viewedImages(h, h.props))),
+          workHead(
+            h,
+            h.props,
+            h.ol
+              .key('step')
+              .class('work-steps work-single')
+              .attr('aria-label', 'Steps')
+              .children(toolRow(h, only, h.props)),
+          ),
+        )
+    }
+
+    if (work.steps.length === 0) {
+      return h.div
+        .class('work')
+        .attrs({ tabindex: '-1', 'data-entry': String(work.sequence) })
+        .children(
+          workHead(
+            h,
+            h.props,
+            h.span.key('title').class('work-title').children(workTitle(work, active)),
+          ),
         )
     }
 

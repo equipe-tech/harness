@@ -76,7 +76,7 @@ const zoomPad = (
       h.span
         .class('visually-hidden')
         .attr('role', 'status')
-        .children(zoom === fitZoom ? '' : `Zoom ${zoom}%`),
+        .children(zoom === fitZoom ? '' : `Zoom ${Math.round(zoom)}%`),
     )
 }
 

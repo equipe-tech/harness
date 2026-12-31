@@ -20,10 +20,10 @@ export const writingPace = (remaining: number, gap: number) => {
 
 const fadeLength = band * (highlights.length - 1)
 
-export const fadeBands = (written: number, total: number) =>
+export const fadeBands = (written: number, total: number, settled = 0) =>
   highlights.map((name, index) => ({
     name,
-    from: Math.max(0, Math.floor(written) - band * index),
+    from: Math.max(settled, Math.floor(written) - band * index),
     to: index === 0 ? total : Math.min(total, Math.floor(written) - band * (index - 1)),
   }))
 
@@ -32,37 +32,76 @@ type TextRun = { readonly node: Node; readonly from: number; readonly to: number
 const textRuns = (reply: HTMLElement) => {
   const walker = reply.ownerDocument.createTreeWalker(reply, NodeFilter.SHOW_TEXT)
   const runs: Array<TextRun> = []
-  let total = 0
+  let text = ''
 
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-    const { length } = node.nodeValue ?? ''
+    const value = node.nodeValue ?? ''
 
-    runs.push({ node, from: total, to: total + length })
+    runs.push({ node, from: text.length, to: text.length + value.length })
 
-    total += length
+    text += value
   }
 
-  return { runs, total }
+  return { runs, text }
 }
 
-const rangesOf = (runs: ReadonlyArray<TextRun>, from: number, to: number) =>
-  runs.flatMap((run) => {
-    const start = Math.max(from, run.from)
-    const end = Math.min(to, run.to)
+const sharedLength = (before: string, after: string) => {
+  if (after.startsWith(before)) {
+    return before.length
+  }
 
-    if (start >= end) {
-      return []
+  let length = 0
+
+  while (length < after.length && before[length] === after[length]) {
+    length++
+  }
+
+  return length
+}
+
+const firstRunAfter = (runs: ReadonlyArray<TextRun>, position: number) => {
+  let low = 0
+  let high = runs.length
+
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2)
+
+    if ((runs[middle]?.to ?? 0) > position) {
+      high = middle
+    } else {
+      low = middle + 1
+    }
+  }
+
+  return low
+}
+
+const rangesOf = (runs: ReadonlyArray<TextRun>, from: number, to: number) => {
+  const ranges: Array<StaticRange> = []
+
+  if (from >= to) {
+    return ranges
+  }
+
+  for (let index = firstRunAfter(runs, from); index < runs.length; index++) {
+    const run = runs[index]
+
+    if (run === undefined || run.from >= to) {
+      break
     }
 
-    return [
+    ranges.push(
       new StaticRange({
         startContainer: run.node,
-        startOffset: start - run.from,
+        startOffset: Math.max(from, run.from) - run.from,
         endContainer: run.node,
-        endOffset: end - run.from,
+        endOffset: Math.min(to, run.to) - run.from,
       }),
-    ]
-  })
+    )
+  }
+
+  return ranges
+}
 
 const sharedHighlight = (name: string) => {
   const highlight = CSS.highlights.get(name) ?? new Highlight()
@@ -73,7 +112,9 @@ const sharedHighlight = (name: string) => {
 }
 
 const revealReply = (reply: HTMLElement) => {
-  let { runs, total } = textRuns(reply)
+  let { runs, text } = textRuns(reply)
+  let total = text.length
+  let settled = 0
   let written = total > openedLength ? total + fadeLength : 0
   let received = performance.now()
   let pace = writingPace(total, 0)
@@ -92,7 +133,7 @@ const revealReply = (reply: HTMLElement) => {
   const paint = () => {
     clear()
 
-    painted = fadeBands(written, total).flatMap(({ name, from, to }) => {
+    painted = fadeBands(written, total, settled).flatMap(({ name, from, to }) => {
       const highlight = sharedHighlight(name)
 
       return rangesOf(runs, from, to).map((range) => {
@@ -125,16 +166,21 @@ const revealReply = (reply: HTMLElement) => {
 
   const changed = new MutationObserver(() => {
     const now = performance.now()
-    const before = total
     const current = textRuns(reply)
 
     runs = current.runs
 
-    total = current.total
+    if (current.text !== text) {
+      const shared = sharedLength(text, current.text)
 
-    written = Math.min(written, total > before ? before : total + fadeLength)
+      text = current.text
 
-    if (total > before) {
+      total = text.length
+
+      settled = written >= shared ? shared : Math.min(settled, shared)
+
+      written = Math.min(written, shared)
+
       pace = writingPace(total - written, now - received)
 
       received = now

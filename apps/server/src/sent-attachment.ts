@@ -62,7 +62,7 @@ export const readSentAttachment = (
           return event?._tag === 'InputQueued' ? event.attachments : []
         })
       : Effect.map(
-          delivered({ id: request.id, sequence: ThreadSequence.make(sequence) }),
+          delivered({ id: request.id, sequence }),
           (found) => Option.getOrUndefined(found)?.images ?? [],
         )
 

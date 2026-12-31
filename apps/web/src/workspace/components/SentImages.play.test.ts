@@ -170,6 +170,8 @@ test('shows the last four images an agent viewed and reads each from its tool re
 
     yield* play.expect(enlarge('b.png')).toHaveCount(0)
 
+    expect(fetched.toSorted((left, right) => left - right)).toEqual([12, 13, 14, 15])
+
     yield* play.click(more)
 
     yield* play.expect(thumbnails).toHaveCount(6)
@@ -178,4 +180,48 @@ test('shows the last four images an agent viewed and reads each from its tool re
   }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
 
   expect(fetched.toSorted((left, right) => left - right)).toEqual([10, 11, 12, 13, 14, 15])
+})
+
+test('keeps the opened image when newer ones arrive and reads a repeated image by its result', async () => {
+  const images = SentImagesNoDeps.pipe(
+    Component.provide(
+      GetThreadAttachment.toLayer(
+        Effect.succeed((args) =>
+          args.sequence === 14
+            ? Effect.fail(new WorkspaceError({ reason: 'NotFound' }))
+            : Effect.succeed(new Blob([args.attachmentId], { type: 'image/png' })),
+        ),
+      ),
+    ),
+  )
+
+  const attachments = ['a', 'b', 'c', 'd', 'a'].map((letter, index) => ({
+    ...imageAttachment,
+    id: AttachmentId.make(letter.repeat(64)),
+    name: `${letter}${index}.png`,
+    sequence: index + 10,
+  }))
+
+  const dialog = HtmlLocator.role('dialog', { name: 'a0.png' })
+  const props = { thread, attachments: attachments.slice(0, 4), compact: true }
+
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(images, props)
+
+    yield* play.fire(thumbnail('a0.png'), 'load')
+
+    yield* play.click(enlarge('a0.png'))
+
+    yield* play.expect(dialog).toHaveCount(1)
+
+    yield* Effect.sync(() => play.root.setProps({ ...props, attachments }))
+
+    yield* TestHost.settle
+
+    yield* play.expect(enlarge('a0.png')).toHaveCount(0)
+
+    yield* play.expect(dialog).toHaveCount(1)
+
+    yield* play.expect(enlarge('a4.png')).toHaveCount(0)
+  }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
 })

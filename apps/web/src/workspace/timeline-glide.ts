@@ -25,7 +25,7 @@ export const isTimelineNavigating = (timeline: Element) =>
 export const timelineGlide = (
   timeline: HTMLElement,
   signal: AbortSignal,
-  onCancel?: () => void,
+  onNavigate?: () => void,
 ) => {
   let pending: { readonly from: number; readonly finish: (() => void) | undefined } | undefined
 
@@ -35,12 +35,6 @@ export const timelineGlide = (
 
       timeline.removeAttribute(navigatingAttribute)
     }
-  }
-
-  const cancel = () => {
-    end()
-
-    onCancel?.()
   }
 
   const settled = () => {
@@ -57,11 +51,15 @@ export const timelineGlide = (
 
   signal.addEventListener('abort', end)
 
-  onTimelineNavigation(timeline, signal, cancel)
+  onTimelineNavigation(timeline, signal, end)
+
+  if (onNavigate !== undefined) {
+    timeline.addEventListener(cancelGlideEvent, onNavigate, { signal })
+  }
 
   return {
     active: () => pending?.finish !== undefined,
-    cancel,
+    cancel: end,
     start: (top: number, finish: () => void): ScrollBehavior => {
       cancelTimelineGlide(timeline)
 

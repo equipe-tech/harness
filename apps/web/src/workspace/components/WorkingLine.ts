@@ -12,6 +12,7 @@ import {
   readableTime,
   releasedActivity,
   settledThinking,
+  shownNext,
   startedActivity,
   SteadyActivity,
 } from '../steady-activity.ts'
@@ -30,6 +31,34 @@ const afterReadableTime = <M>(message: M) =>
 
 const shownBy = ({ mark, activity }: Activity): Activity => ({ mark, activity })
 
+const awaitsRetry = (retryAt: number | null, now: number | null) =>
+  retryAt !== null && (now === null || now < retryAt)
+
+type Line = {
+  readonly now: number | null
+  readonly retrying: boolean
+  readonly steady: typeof SteadyActivity.Type
+}
+
+const currentLine = (
+  { now, retrying, steady }: Line,
+  props: Activity & { readonly retryAt: number | null },
+): Line => {
+  const waiting = awaitsRetry(props.retryAt, now)
+
+  if (waiting) {
+    return { now, retrying: true, steady }
+  }
+
+  const current = shownBy(props)
+
+  return {
+    now,
+    retrying: false,
+    steady: retrying ? shownNext(steady, current) : changedActivity(steady, current),
+  }
+}
+
 export const WorkingLine = Html.component({
   name: 'WorkingLine',
   props: Schema.Struct({
@@ -38,27 +67,34 @@ export const WorkingLine = Html.component({
     startedAt: ThreadDetail.fields.runStartedAt,
     runUsage: ThreadDetail.fields.runUsage,
   }),
-  model: Schema.Struct({ now: Schema.NullOr(Schema.Number), steady: SteadyActivity }),
+  model: Schema.Struct({
+    now: Schema.NullOr(Schema.Number),
+    retrying: Schema.Boolean,
+    steady: SteadyActivity,
+  }),
   message: WorkingLineMessage,
 }).make({
-  init: ({ props: { mark, activity } }) => ({
+  init: ({ props: { mark, activity, retryAt } }) => ({
     now: null,
+    retrying: retryAt !== null,
     steady: startedActivity({ mark, activity }),
   }),
   onPropsChange: () => WorkingLineMessage.ChangedActivity(),
   update: {
-    UpdatedRunTime: ($, { now }) => $.evolve({ now }),
-    ChangedActivity: ($) => $.evolve({ steady: changedActivity($.model.steady, shownBy($.props)) }),
+    UpdatedRunTime: ($, { now }) => $.evolve(currentLine({ ...$.model, now }, $.props)),
+    ChangedActivity: ($) => $.evolve(currentLine($.model, $.props)),
     ElapsedReadableTime: ($) =>
       $.evolve({ steady: releasedActivity($.model.steady, shownBy($.props)) }),
     KeptThinking: ($) => $.evolve({ steady: settledThinking($.model.steady, shownBy($.props)) }),
   },
-  subscriptions: ({ model: { steady }, props }) => [
-    steady.held &&
+  subscriptions: ({ model: { retrying, steady }, props }) => [
+    !retrying &&
+      steady.held &&
       Subscription.make('readable-activity', steady.revision, () =>
         afterReadableTime(WorkingLineMessage.ElapsedReadableTime()),
       ),
-    awaitsThinking(steady, props) &&
+    !retrying &&
+      awaitsThinking(steady, props) &&
       Subscription.make('kept-thinking', afterReadableTime(WorkingLineMessage.KeptThinking())),
     Subscription.make(
       'run-clock',
@@ -69,7 +105,7 @@ export const WorkingLine = Html.component({
     const { retryAt, startedAt, runUsage } = h.props
     const { mark, activity } = model.steady.shown
     const elapsed = workingElapsed(startedAt, model.now)
-    const waiting = retryAt !== null && (model.now === null || model.now < retryAt)
+    const waiting = awaitsRetry(retryAt, model.now)
 
     return h.p
       .class('working-line')

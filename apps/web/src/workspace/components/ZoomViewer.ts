@@ -28,14 +28,15 @@ const zoomControls = (h: H, zoom: number) => {
       .on('click', ZoomViewerMessage.ClickedZoom({ zoom: target ?? zoom }))
       .children(text)
 
-  return h.div
-    .class('zoom-controls')
-    .children(
-      button('Zoom out', '−', previousZoom(zoom)),
-      button('Reset zoom', `${zoom}%`, fitZoom),
-      button('Zoom in', '+', nextZoom(zoom)),
-      h.span.class('visually-hidden').attr('role', 'status').children(`Zoom ${zoom}%`),
-    )
+  return h.div.class('zoom-controls').children(
+    button('Zoom out', '−', previousZoom(zoom)),
+    button('Reset zoom', `${Math.round(zoom)}%`, fitZoom),
+    button('Zoom in', '+', nextZoom(zoom)),
+    h.span
+      .class('visually-hidden')
+      .attr('role', 'status')
+      .children(`Zoom ${Math.round(zoom)}%`),
+  )
 }
 
 export const ZoomViewer = Html.component({
