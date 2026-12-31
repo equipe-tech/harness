@@ -8,7 +8,7 @@ import {
 } from '@harness/agent-loop/coordination-tools'
 import { threadDatabaseReader } from '@harness/agent-loop/thread-database'
 import { followRequest } from '@harness/agent-loop/thread-requests'
-import type { RequestOutcome, ThreadRequest } from '@harness/agent-loop/thread-requests'
+import type { RequestOutcome } from '@harness/agent-loop/thread-requests'
 import { projectThreadStatus } from '@harness/agent-loop/thread-status'
 import {
   deliverySettlement,
@@ -97,6 +97,10 @@ const select = Effect.fnUntraced(function* (
 
 const decodeEvents = Schema.decodeUnknownEffect(Schema.Array(EventRow))
 
+const decodeSent = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ ...EventRow.fields, creates: Schema.BooleanFromBit })),
+)
+
 const lifecycle = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, target: ThreadId) {
   const rows = yield* sql`
     SELECT sequence, recorded_at AS recordedAt, payload AS data
@@ -152,7 +156,7 @@ const progressEvents = Effect.fnUntraced(function* (
 })
 
 type Sent = {
-  readonly intent: ThreadRequest
+  readonly creates: boolean
   closed?: RequestOutcome
 }
 
@@ -166,23 +170,25 @@ const sentRequests = Effect.fnUntraced(function* (
 
   const rows = yield* sql`
     SELECT sequence, recorded_at AS recordedAt,
-      json_set(json_remove(payload, '$.create'), '$.text', '') AS data
+      json_set(json_remove(payload, '$.create'), '$.text', '') AS data,
+      json_type(payload, '$.create') IS NOT NULL AS creates
     FROM thread_events INDEXED BY thread_events_requests WHERE thread_id = ${source}
       AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'ThreadRequested' END
       AND json_extract(payload, '$.target') IN ${sql.in(targets)}
     UNION ALL
-    SELECT sequence, recorded_at AS recordedAt, json_remove(payload, '$.answer') AS data
+    SELECT sequence, recorded_at AS recordedAt, json_remove(payload, '$.answer') AS data,
+      0 AS creates
     FROM thread_events INDEXED BY thread_events_delivery_settled_case
     WHERE thread_id = ${source} AND ${deliverySettlement(sql)}
       AND json_extract(payload, '$._tag') = 'ThreadRequestClosed'
     ORDER BY sequence
   `
 
-  for (const row of yield* decodeEvents(rows)) {
+  for (const { creates, ...row } of yield* decodeSent(rows)) {
     const event = toEvent(row)
 
     if (event._tag === 'ThreadRequested') {
-      const item = { intent: event }
+      const item = { creates }
 
       sent.getOrInsertComputed(event.target, () => new Map()).set(event.request, item)
 
@@ -262,7 +268,7 @@ const unplacedStarts = (
 ) =>
   missing.flatMap((id) =>
     Array.from(sent.get(id) ?? [])
-      .filter(([, { intent, closed }]) => intent.title !== undefined && !closed?.targetRun)
+      .filter(([, { creates, closed }]) => creates && !closed?.targetRun)
       .map(([request, item]) => ({
         id,
         status: 'Unavailable',

@@ -40,7 +40,12 @@ const threadTool = <A extends Schema.Json>(
 }
 
 export const StartThread = Schema.Struct({
-  title: ThreadGroup.fields.name,
+  title: Schema.optionalKey(
+    ThreadGroup.fields.name.annotate({
+      description:
+        'Only a title that the user asked for. Omit it to let Harness suggest one from the task when automatic titles are on. Refer to the thread by its returned ID.',
+    }),
+  ),
   task: Schema.NonEmptyString,
   checkout: Schema.Literals(['current', 'new']),
   base: Schema.optionalKey(

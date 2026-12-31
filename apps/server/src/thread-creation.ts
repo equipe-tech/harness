@@ -55,7 +55,7 @@ export class ThreadCreation extends Context.Service<
     readonly placeAgent: (
       target: ThreadId,
       request: CreateThread,
-      title: string,
+      title: string | undefined,
       source: ThreadId,
       base?: AgentBase,
     ) => Effect.Effect<void, WorkspaceError>
@@ -227,7 +227,7 @@ export const threadCreationLayer = <E>(
         recovering = false,
         agent?: {
           readonly source: ThreadId
-          readonly title: string
+          readonly title: string | undefined
           readonly allocation: string
           readonly base: AgentBase | undefined
         },
