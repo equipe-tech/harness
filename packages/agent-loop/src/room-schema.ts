@@ -76,6 +76,8 @@ WHERE json_valid(threads.thread_group)
   `CREATE INDEX IF NOT EXISTS room_unread_room ON room_unread (room)`,
   `CREATE INDEX IF NOT EXISTS room_deliveries_sending
 ON room_deliveries (thread_id, requested_at, sequence) WHERE state = 'Sending'`,
+  `CREATE INDEX IF NOT EXISTS room_deliveries_pending_room
+ON room_deliveries (room, sequence) WHERE state = 'Sending'`,
   `CREATE TRIGGER IF NOT EXISTS room_unread_read AFTER INSERT ON thread_events
 WHEN EXISTS (SELECT 1 FROM room_unread WHERE thread_id = NEW.thread_id)
   AND CASE WHEN json_valid(NEW.payload) THEN json_extract(NEW.payload, '$._tag') = 'RoomPostsRead' END

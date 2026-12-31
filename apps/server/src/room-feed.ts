@@ -72,9 +72,9 @@ const loadPending = Effect.fnUntraced(function* (
 ) {
   const pending = yield* reader<{ readonly id: RoomPostId }>`
     SELECT p.id FROM (
-      SELECT DISTINCT sequence FROM room_deliveries INDEXED BY room_deliveries_sending
+      SELECT DISTINCT sequence FROM room_deliveries INDEXED BY room_deliveries_pending_room
       WHERE room = ${room} AND state = 'Sending' LIMIT ${roomLimits.page + 1}
-    ) d JOIN room_posts p ON p.room = ${room} AND p.sequence = d.sequence
+    ) d CROSS JOIN room_posts p ON p.room = ${room} AND p.sequence = d.sequence
   `
 
   sending.clear()
