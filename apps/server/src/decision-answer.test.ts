@@ -230,6 +230,33 @@ test('rejects stale, foreign and forged confirmations without consuming the ques
     }),
   ))
 
+test('rejects a confirmation after the workspace observer is turned off while its question waits', () =>
+  run(
+    Effect.gen(function* () {
+      const fixture = yield* prepare(yield* threadProject, [ask('ask', units), stop])
+      const { submit, request, confirm, service, view, history } = fixture
+      const previous = yield* history
+      const { version } = yield* service.settings
+      const off = { version, observer: { ...observer, enabled: false } }
+      const disabled = yield* service.configure(off)
+      const current = yield* view
+
+      expect(current).toMatchObject({ permitted: true, observer: { enabled: false } })
+
+      const saveDecision = { ...confirm('Project units? Metric'), version: current.version }
+
+      expect(
+        yield* submit(request([{ ...metric, saveDecision }], answer)).pipe(Effect.flip),
+      ).toMatchObject({ reason: 'InvalidInput' })
+
+      expect(yield* history).toEqual(previous)
+
+      yield* service.configure({ version: disabled.version, observer })
+
+      expect((yield* view).decisions).toEqual([])
+    }),
+  ))
+
 test('rolls back both decisions and the receipt on a missing replacement or a failed event write', () =>
   run(
     Effect.gen(function* () {
@@ -270,6 +297,60 @@ test('rolls back both decisions and the receipt on a missing replacement or a fa
 
       expect((yield* view).decisions).toMatchObject([
         { number: 1, choice: 'Project units? Metric' },
+      ])
+    }),
+  ))
+
+test('accepts the text of a decision that a later answer of the same form replaces', () =>
+  run(
+    Effect.gen(function* () {
+      const { submit, request, confirm, view, history } = yield* prepare(yield* threadProject, [
+        ask('ask', units),
+        ask('next', units, { ...units, replaces: 1 }),
+        stop,
+      ])
+
+      yield* submit(
+        request([{ ...metric, saveDecision: confirm('Project units? Metric') }], answer),
+      )
+
+      const { version } = yield* view
+      const previous = yield* history
+      const kept = { ...confirm('Project units? Metric'), version }
+      const unchanged = { ...kept, replaces: 1 }
+
+      expect(
+        yield* submit(
+          request(
+            [
+              { ...metric, saveDecision: kept },
+              { ...metric, saveDecision: unchanged },
+            ],
+            answer + '\n\n' + answer,
+            'next',
+          ),
+        ).pipe(Effect.flip),
+      ).toMatchObject({ reason: 'InvalidInput' })
+
+      expect(yield* history).toEqual(previous)
+
+      const imperial = { ...confirm('Project units? Imperial', 1), version }
+
+      yield* submit(
+        request(
+          [
+            { ...metric, saveDecision: kept },
+            { choices: [], text: 'Imperial', saveDecision: imperial },
+          ],
+          answer + '\n\nProject units?\nOwn answer: "Imperial"',
+          'next',
+        ),
+      )
+
+      expect((yield* view).decisions).toMatchObject([
+        { number: 3, choice: 'Project units? Imperial', replaces: 1, retired: false },
+        { number: 2, choice: 'Project units? Metric', replaces: null, retired: false },
+        { number: 1, choice: 'Project units? Metric', retired: true },
       ])
     }),
   ))

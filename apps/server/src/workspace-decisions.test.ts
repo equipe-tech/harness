@@ -160,7 +160,11 @@ test('a completed chat hands only human input to the chosen observer; approval g
             Effect.andThen(execution.follow({ id, after: 0, resume: false }).pipe(Stream.runDrain)),
           )
 
-      expect((yield* service.settings).observer.enabled).toBe(false)
+      expect((yield* service.settings).observer).toEqual({
+        enabled: false,
+        model: 'claude-sonnet-5-6',
+        thinking: 'low',
+      })
 
       expect(
         yield* service

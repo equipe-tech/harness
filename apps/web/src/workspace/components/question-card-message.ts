@@ -29,3 +29,22 @@ export const QuestionCardMessage = UiSchema.TaggedEnum({
 })
 
 export const freshInputId = () => InputId.make(crypto.randomUUID())
+
+export const digitMessage = ({
+  key,
+  editable,
+  ctrl,
+  meta,
+  alt,
+  composing,
+}: {
+  readonly key: string
+  readonly editable: boolean
+  readonly ctrl: boolean
+  readonly meta: boolean
+  readonly alt: boolean
+  readonly composing: boolean
+}) =>
+  !editable && !ctrl && !meta && !alt && !composing && /^[1-9]$/u.test(key)
+    ? QuestionCardMessage.PressedDigit({ digit: Number(key) })
+    : undefined

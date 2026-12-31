@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { InputId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ProjectDecisions } from '@harness/contracts/project-decisions'
+import { QuestionReply } from '@harness/contracts/question'
 import type { Question } from '@harness/contracts/question'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
@@ -69,11 +70,22 @@ const stale: QuestionDraft = { ...releaseDraft, decisionConsent: { ...approval, 
 const form = { id, toolCallId, live: true, questions: [release], decisions: snapshot }
 const input = HtmlLocator.role('textbox')
 const checkbox = HtmlLocator.role('checkbox', { name: 'Also save as a project decision' })
-const submitted = Schema.decodeUnknownSync(Schema.Struct({ inputId: InputId }))
+
+const submitted = Schema.decodeUnknownSync(
+  Schema.Struct({ inputId: InputId, reply: QuestionReply }),
+)
+
 const rejected = QuestionCardEvents.Settled({ accepted: false })
 
-const edited = (drafts: ReadonlyArray<QuestionDraft>, active = 0, inputId: InputId | null = null) =>
-  QuestionCardEvents.Edited({ draft: { active, drafts, inputId, dismissed: false } })
+const edited = (
+  drafts: ReadonlyArray<QuestionDraft>,
+  active = 0,
+  inputId: InputId | null = null,
+  submission?: ReturnType<typeof submitted>,
+) =>
+  QuestionCardEvents.Edited({
+    draft: { active, drafts, inputId, dismissed: false, ...(submission && { submission }) },
+  })
 
 const scene = (props: Component.Props<typeof QuestionCardNoDeps> = form) =>
   HtmlScene.start(QuestionCardNoDeps, props)
@@ -82,10 +94,15 @@ type ReleaseScene = ReturnType<typeof scene>
 
 const sentReply = (view: ReleaseScene, drafts: ReadonlyArray<QuestionDraft>, active = 0) => {
   const args = view.pending.at(-1)?.command.args
-  const { inputId } = submitted(args)
+  const submission = submitted(args)
+  const { inputId } = submission
+  const saves = drafts.some(({ decisionConsent }) => decisionConsent)
 
   view
-    .emitted(edited(drafts, active, inputId), QuestionCardEvents.Submitted({ inputId }))
+    .emitted(
+      edited(drafts, active, inputId, saves ? submission : undefined),
+      QuestionCardEvents.Submitted({ inputId }),
+    )
     .expectExact(AnswerThreadQuestion)
 
   return args
@@ -254,6 +271,74 @@ test('reports an uncertain result without changing the payload or input ID for a
   expect(sentReply(view, [approved])).toEqual(attempt)
 })
 
+const replaced = { ...snapshot, version: 'v2', decisions: [{ ...monday, retired: true }] }
+
+const retry = button('Retry submission')
+
+test('repeats an uncertain submission unchanged after its own commit retires the target', () => {
+  const view = confirm(scene()).click(button('Submit and save 1 decision'))
+  const attempt = sentReply(view, [approved])
+  const submission = submitted(attempt)
+
+  view
+    .keepPending(AnswerThreadQuestion)
+    .props({ ...form, decisions: replaced })
+    .emitted(edited([stale], 0, submission.inputId, submission))
+    .fail(AnswerThreadQuestion, new WorkspaceError({ reason: 'Unavailable' }))
+    .emitted(rejected)
+    .expect(button('Submit answers only'))
+    .toBeEnabled()
+    .click(retry)
+
+  expect(sentReply(view, [stale])).toEqual(attempt)
+  expect(attempt).toHaveProperty('reply.answers[0]', { ...releaseDraft, saveDecision })
+})
+
+test('repeats an uncertain submission unchanged after the card is opened again', () => {
+  const inputId = InputId.make('uncertain')
+  const answers = [{ ...releaseDraft, saveDecision }]
+  const submission = { inputId, reply: { _tag: 'Answered', answers } as const }
+  const saved = { active: 0, drafts: [approved], inputId, dismissed: false, submission }
+
+  const view = scene({ ...form, decisions: replaced, saved })
+    .expect(HtmlLocator.role('alert'))
+    .toHaveText(/Could not confirm/u)
+    .click(retry)
+
+  expect(sentReply(view, [stale])).toMatchObject(submission)
+})
+
+test('requires fresh consent and a new input ID once an uncertain reply changes', () => {
+  const choice = 'When should releases ship? Every Friday.'
+  const changed = { choices: [], text: 'Every Friday.' }
+  const request = { ...saveDecision, version: 'v2', choice }
+  const renewed = { ...changed, decisionConsent: { ...approval, request } }
+  const view = confirm(scene()).click(button('Submit and save 1 decision'))
+  const submission = submitted(sentReply(view, [approved]))
+
+  view
+    .fail(AnswerThreadQuestion, new WorkspaceError({ reason: 'Unavailable' }))
+    .emitted(rejected)
+    .props({ ...form, decisions: { ...snapshot, version: 'v2' } })
+    .emitted(edited([stale], 0, submission.inputId, submission))
+    .expect(retry)
+    .toBeEnabled()
+    .type(input, 'Every Friday.')
+    .emitted(edited([changed]))
+    .expect(retry)
+    .toBeAbsent()
+    .expect(checkbox)
+    .toBeChecked(false)
+    .click(checkbox)
+    .emitted(edited([renewed]))
+    .click(button('Submit and save 1 decision'))
+
+  const sent = sentReply(view, [renewed])
+
+  expect(submitted(sent).inputId).not.toBe(submission.inputId)
+  expect(sent).toHaveProperty('reply.answers[0]', { ...changed, saveDecision: request })
+})
+
 test.each([
   ['ModelUnavailable', Locator.text(/This model is unavailable/u)],
   ['InvalidAccount', Locator.text(/This account is disconnected/u)],
@@ -389,7 +474,16 @@ test('ignores discard events for another tab or a superseded confirmation', () =
     .send(QuestionCardMessage.DiscardedDecision({ index: 1, consent: oldConsent }))
     .expectNone()
     .send(QuestionCardMessage.PressedPrimary({ newInputId: sendId }))
-    .emitted(edited([empty, renewed], 1, sendId), QuestionCardEvents.Submitted({ inputId: sendId }))
+    .emitted(
+      edited([empty, renewed], 1, sendId, {
+        inputId: sendId,
+        reply: {
+          _tag: 'Answered',
+          answers: [{ choices: [] }, { ...releaseDraft, saveDecision: renewedDecision }],
+        },
+      }),
+      QuestionCardEvents.Submitted({ inputId: sendId }),
+    )
     .expectExact(AnswerThreadQuestion)
 
   expect(story.pending.at(-1)?.command.args).toHaveProperty('reply.answers[1]', {

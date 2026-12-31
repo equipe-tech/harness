@@ -9,6 +9,22 @@ export const migrateDecisions = Effect.fnUntraced(function* (sql: SqlClient.SqlC
     next_number INTEGER NOT NULL DEFAULT 1
   ) WITHOUT ROWID`
 
+  const [legacy] =
+    yield* sql`SELECT 1 FROM sqlite_schema WHERE type='table' AND name='decision_settings'`
+
+  if (legacy) {
+    yield* sql`DROP TRIGGER IF EXISTS suspend_observer`
+
+    yield* sql`DROP TRIGGER IF EXISTS disable_observer`
+
+    yield* sql`DROP TRIGGER IF EXISTS detach_decision_sources`
+
+    yield* sql`INSERT INTO decision_projects(project, version, next_number)
+      SELECT project, version, next_number FROM decision_settings`
+
+    yield* sql`DROP TABLE decision_settings`
+  }
+
   yield* sql`CREATE TABLE IF NOT EXISTS project_decisions (
     project TEXT NOT NULL, number INTEGER NOT NULL, choice TEXT NOT NULL,
     instead TEXT, why TEXT, replaces INTEGER, retired INTEGER NOT NULL DEFAULT 0,

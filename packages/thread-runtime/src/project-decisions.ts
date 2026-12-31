@@ -259,9 +259,17 @@ export const recordAnswerDecisions = Effect.fnUntraced(function* (
 
   yield* advanceProject(sql, project)
 
+  const retiring = new Set(confirmed.map(({ replaces }) => replaces))
+
   for (const [index, { choice, replaces }] of confirmed.entries()) {
     const current = index === 0 ? decisions : yield* readEntries(sql, project)
-    const state = { project, decisions: current }
+
+    const state = {
+      project,
+      decisions: current.map((d) =>
+        d.number !== replaces && retiring.has(d.number) ? { ...d, retired: true } : d,
+      ),
+    }
 
     yield* record(sql, state, { choice, instead: null, why: null }, replaces, source)
   }

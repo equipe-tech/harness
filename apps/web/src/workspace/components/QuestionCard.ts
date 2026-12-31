@@ -7,7 +7,7 @@ import { Layer, Schema } from 'effect'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { answerFailureText } from '../answer-failure.ts'
+import { answerFailureText, decisionFailureOf } from '../answer-failure.ts'
 import { BoardPick } from '../board-state.ts'
 import {
   clearedDecision,
@@ -24,17 +24,20 @@ import {
 import {
   AnswerDraft,
   blankDraft,
+  DecisionSubmission,
   draftedReply,
   editedDraft,
   exceedsInput,
   pickedDraft,
+  repeatableSubmission,
+  submissionOf,
 } from '../question-draft.ts'
 import type { QuestionDraft } from '../question-draft.ts'
 import { WorkspaceClient } from '../services/WorkspaceClient.ts'
 import { DockedPreview } from '../worker-panel.ts'
 import { AnswerThreadQuestion } from './AnswerThreadQuestion.ts'
 import { checkoutRecovery } from './CheckoutRecovery.ts'
-import { pickedOnBoard, QuestionCardMessage } from './question-card-message.ts'
+import { digitMessage, pickedOnBoard, QuestionCardMessage } from './question-card-message.ts'
 import { questionActions } from './QuestionActions.ts'
 import { decisionNotice, questionDecision } from './QuestionDecision.ts'
 import { questionFields, questionTabs } from './QuestionFields.ts'
@@ -65,6 +68,7 @@ const QuestionCardDef = Html.component({
   }),
   model: Schema.Struct({
     ...AnswerDraft.fields,
+    submission: Schema.NullOr(DecisionSubmission),
     pointed: Schema.NullOr(Schema.String),
     sending: Schema.Boolean,
     failure: Schema.NullOr(WorkspaceError.fields.reason),
@@ -160,6 +164,9 @@ const capturePaused = ({ decisions }: Props, session: DecisionSession | undefine
     session.pending !== null ||
     !sameDecisionScope(session.view, decisions))
 
+const savesPaused = (props: Props, { drafts }: Model, session: DecisionSession | undefined) =>
+  decisionCount(drafts) > 0 && capturePaused(props, session)
+
 const questionFeedback = (h: H, props: Props, model: Model, reviewAt: number, paused: boolean) => {
   const recovery = props.live && checkoutRecovery(h, props.id, model.failure)
 
@@ -179,6 +186,14 @@ const questionFeedback = (h: H, props: Props, model: Model, reviewAt: number, pa
 const answerNotice = ({ failure, decisionFailure, dismissed }: Model) =>
   failure !== null && decisionFailure === null ? answerFailureText(failure, dismissed) : undefined
 
+const outgoing = (model: Model, reply: QuestionReply, newInputId: InputId, only: boolean) => {
+  const repeated = only ? undefined : repeatableSubmission(model)
+  const changed = only && decisionCount(model.drafts) > 0
+  const inputId = changed || model.dismissed ? newInputId : (model.inputId ?? newInputId)
+
+  return repeated ?? { inputId, reply }
+}
+
 const submission = (props: Props, model: Model, newInputId: InputId, only: boolean) => {
   const drafts = only ? model.drafts.map(clearedDecision) : model.drafts
   const reply = draftedReply(props.questions, drafts)
@@ -187,29 +202,21 @@ const submission = (props: Props, model: Model, newInputId: InputId, only: boole
     return undefined
   }
 
-  const changed = only && decisionCount(model.drafts) > 0
-  const inputId = changed || model.dismissed ? newInputId : (model.inputId ?? newInputId)
   const withDecisions = decisionCount(drafts) > 0
+  const sent = outgoing(model, confirmedReply(reply, drafts), newInputId, only)
 
   return {
     model: {
       drafts,
-      inputId,
+      inputId: sent.inputId,
+      submission: withDecisions ? sent : null,
       dismissed: false,
       sending: true,
       failure: null,
       decisionFailure: null,
     },
-    command: answer(props, inputId, confirmedReply(reply, drafts), withDecisions),
+    command: answer(props, sent.inputId, sent.reply, withDecisions),
   }
-}
-
-const decisionFailureOf = (reason: WorkspaceError['reason']): Model['decisionFailure'] => {
-  if (reason === 'Busy' || reason === 'InvalidInput') {
-    return 'Conflict'
-  }
-
-  return reason === 'Unavailable' ? 'Uncertain' : null
 }
 
 const kept = <A>(step: {
@@ -217,8 +224,13 @@ const kept = <A>(step: {
   readonly emit: (event: typeof QuestionCardEvents.Type) => A
 }) => {
   const { active, drafts, inputId, dismissed } = step.model
+  const submission = submissionOf(step.model)
 
-  return step.emit(QuestionCardEvents.Edited({ draft: { active, drafts, inputId, dismissed } }))
+  return step.emit(
+    QuestionCardEvents.Edited({
+      draft: { active, drafts, inputId, dismissed, ...(submission && { submission }) },
+    }),
+  )
 }
 
 const changedDecisionDrafts = (props: Props, { drafts }: Model) => {
@@ -239,12 +251,13 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
       active: 0,
       inputId: null,
       dismissed: false,
+      submission: null,
       ...$.props.saved,
       drafts: initialDrafts($.props),
       pointed: null,
       sending: false,
       failure: null,
-      decisionFailure: null,
+      decisionFailure: $.props.saved?.submission ? 'Uncertain' : null,
       held: null,
     }),
   onPropsChange: ({ pick, decisions }, previous) => {
@@ -345,7 +358,8 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
         return moved($.evolve({ active: $.model.active + 1, pointed: null }), $.props)
       }
 
-      const reviewAt = decisionReviewAt($.props, $.model.drafts)
+      const repeats = repeatableSubmission($.model) !== undefined
+      const reviewAt = repeats ? -1 : decisionReviewAt($.props, $.model.drafts)
 
       if (reviewAt >= 0) {
         return reviewAt === $.model.active || $.model.sending
@@ -353,7 +367,7 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
           : moved($.evolve({ active: reviewAt, pointed: null }), $.props)
       }
 
-      if (decisionCount($.model.drafts) > 0 && capturePaused($.props, $.reads.decisionSession)) {
+      if (!repeats && savesPaused($.props, $.model, $.reads.decisionSession)) {
         return $.model
       }
 
@@ -413,6 +427,7 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
         sending: false,
         failure,
         decisionFailure,
+        submission: conflicted ? null : $.model.submission,
         held: null,
       })
 
@@ -470,25 +485,6 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
     )
   },
 })
-
-const digitMessage = ({
-  key,
-  editable,
-  ctrl,
-  meta,
-  alt,
-  composing,
-}: {
-  readonly key: string
-  readonly editable: boolean
-  readonly ctrl: boolean
-  readonly meta: boolean
-  readonly alt: boolean
-  readonly composing: boolean
-}) =>
-  !editable && !ctrl && !meta && !alt && !composing && /^[1-9]$/u.test(key)
-    ? QuestionCardMessage.PressedDigit({ digit: Number(key) })
-    : undefined
 
 type H = Html.H<typeof QuestionCardMessage.Type>
 

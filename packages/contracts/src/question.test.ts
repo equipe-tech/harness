@@ -182,7 +182,7 @@ const choice = { choices: ['M', 'S'], text: 'XL' }
 const saveDecision: QuestionDecision = {
   project: 'project',
   version: 'v1',
-  choice: 'Which sizes? M, S, XL',
+  choice: 'Which sizes? "M", "S", "XL"',
   replaces: 2,
 }
 
@@ -190,7 +190,7 @@ test('persists a marked question and confirmed answer without changing the tool 
   const reply = answered({ ...choice, saveDecision })
 
   expect(fitsQuestions([decisionQuestion], reply)).toBe(true)
-  expect(decisionChoice(decisionQuestion, choice)).toBe('Which sizes? M, S, XL')
+  expect(decisionChoice(decisionQuestion, choice)).toBe('Which sizes? "M", "S", "XL"')
 
   expect(replyText([decisionQuestion], reply)).toBe(
     'Which sizes?\nChosen: "M", "S"\nOwn answer: "XL"',
@@ -219,6 +219,27 @@ test('persists a marked question and confirmed answer without changing the tool 
   for (const event of events) {
     expect(JSON.parse(encode(decode(JSON.stringify(event))))).toEqual(event)
   }
+})
+
+test.each([
+  [{ choices: ['CSV, JSON'] }, 'Which formats? CSV, JSON'],
+  [{ choices: ['CSV', 'JSON'] }, 'Which formats? "CSV", "JSON"'],
+  [{ choices: ['CSV'], text: 'JSON, XML' }, 'Which formats? "CSV", "JSON, XML"'],
+  [{ choices: ['"CSV", "JSON"'] }, String.raw`Which formats? "\"CSV\", \"JSON\""`],
+])('keeps the boundaries of each answer in the decision text: %j', (answer, expected) => {
+  const formats: Question = {
+    question: 'Which formats?',
+    field: 'MultipleChoice',
+    options: [
+      { label: 'CSV, JSON' },
+      { label: 'CSV' },
+      { label: 'JSON' },
+      { label: '"CSV", "JSON"' },
+    ],
+    decision: true,
+  }
+
+  expect(decisionChoice(formats, answer)).toBe(expected)
 })
 
 test('uses the project decision choice limit without shortening the answer', () => {

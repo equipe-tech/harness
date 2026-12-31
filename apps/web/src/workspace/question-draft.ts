@@ -1,6 +1,12 @@
 import { InputId, ThreadId } from '@harness/contracts/ids'
-import { fitsQuestions, isAnswered, QuestionDecision, replyText } from '@harness/contracts/question'
-import type { Question, QuestionAnswer, QuestionReply } from '@harness/contracts/question'
+import {
+  fitsQuestions,
+  isAnswered,
+  QuestionDecision,
+  QuestionReply,
+  replyText,
+} from '@harness/contracts/question'
+import type { Question, QuestionAnswer } from '@harness/contracts/question'
 import { threadInputLength } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
@@ -21,14 +27,27 @@ export type QuestionDraft = typeof QuestionDraft.Type
 
 export const blankDraft: QuestionDraft = { choices: [], text: '' }
 
+export const DecisionSubmission = Schema.Struct({ inputId: InputId, reply: QuestionReply })
+
 export const AnswerDraft = Schema.Struct({
   active: Schema.Number,
   drafts: Schema.Array(QuestionDraft),
   inputId: Schema.NullOr(InputId),
   dismissed: Schema.Boolean,
+  submission: Schema.optionalKey(DecisionSubmission),
 })
 
 export type AnswerDraft = typeof AnswerDraft.Type
+
+type Submitted = Pick<AnswerDraft, 'inputId'> & {
+  readonly submission?: typeof DecisionSubmission.Type | null
+}
+
+export const submissionOf = ({ inputId, submission }: Submitted) =>
+  submission && submission.inputId === inputId ? submission : undefined
+
+export const repeatableSubmission = (state: Submitted & { readonly sending: boolean }) =>
+  state.sending ? undefined : submissionOf(state)
 
 export const draftAnswer = ({ choices, text }: QuestionDraft): QuestionAnswer => {
   const trimmed = text.trim()

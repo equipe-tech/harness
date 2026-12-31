@@ -7,6 +7,7 @@ import { Effect } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { accepted, ended, fixture, queued, run } from './thread-lifecycle.fixture.ts'
+import { ThreadCatalog, threadCatalogLayer } from './thread-runtime.ts'
 
 const observer = { enabled: true, model: 'observer', thinking: 'low' }
 const project = '/project'
@@ -68,6 +69,55 @@ test('one workspace choice covers new projects without reading inputs queued whi
         observer,
         messages: [{ sequence: 2, text: 'Next' }],
       })
+    }),
+  ))
+
+test('upgrading never treats a project opt-in as global consent and preserves its decisions and next number', () =>
+  run(
+    Effect.gen(function* () {
+      const { filename, id } = yield* fixture
+
+      {
+        using db = new Database(filename)
+
+        db.exec(`
+          DROP TABLE decision_projects;
+          CREATE TABLE decision_settings (
+            project TEXT PRIMARY KEY, version TEXT, enabled INTEGER, model TEXT,
+            thinking TEXT, since INTEGER, next_number INTEGER
+          );
+          INSERT INTO decision_settings VALUES ('/project','previous',1,'other','high',0,7);
+          INSERT INTO project_decisions (project,number,choice,created_at)
+            VALUES ('/project',2,'Keep the older choice.',0);
+        `)
+      }
+
+      const { decisions } = yield* ThreadCatalog.pipe(Effect.provide(threadCatalogLayer(filename)))
+      const scope = { project, thread: id }
+
+      expect((yield* decisions.settings).observer.enabled).toBe(false)
+      expect((yield* decisions.read(scope)).decisions).toEqual([])
+
+      yield* decisions.configure({ version: 'initial', observer })
+
+      const current = yield* decisions.read(scope)
+
+      expect(current.decisions).toMatchObject([{ number: 2, choice: 'Keep the older choice.' }])
+
+      const updated = yield* decisions.update({
+        ...scope,
+        version: current.version,
+        change: {
+          _tag: 'Replace',
+          number: 2,
+          text: { choice: 'Use the new choice.', instead: null, why: null },
+        },
+      })
+
+      expect(updated.decisions).toMatchObject([
+        { number: 7, replaces: 2 },
+        { number: 2, retired: true },
+      ])
     }),
   ))
 

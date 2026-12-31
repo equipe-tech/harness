@@ -4,8 +4,8 @@ import type { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 
 import { decisionCount } from '../question-decision.ts'
-import { answeredAt, draftedReply } from '../question-draft.ts'
-import type { AnswerDraft } from '../question-draft.ts'
+import { answeredAt, draftedReply, repeatableSubmission } from '../question-draft.ts'
+import type { AnswerDraft, DecisionSubmission } from '../question-draft.ts'
 import { freshInputId, QuestionCardMessage } from './question-card-message.ts'
 
 type H = Html.H<typeof QuestionCardMessage.Type> & {
@@ -16,7 +16,8 @@ type H = Html.H<typeof QuestionCardMessage.Type> & {
   }
 }
 
-type State = AnswerDraft & {
+type State = Omit<AnswerDraft, 'submission'> & {
+  readonly submission: typeof DecisionSubmission.Type | null
   readonly sending: boolean
   readonly decisionFailure: 'Conflict' | 'Uncertain' | null
 }
@@ -58,18 +59,22 @@ type Actions = {
   readonly reviewAt: number
   readonly paused: boolean
   readonly canSubmit: boolean
+  readonly repeats: boolean
 }
 
 const primaryDisabled = (
   review: boolean,
   sending: boolean,
-  { last, canSubmit, paused }: Actions,
-) => (review ? sending : last && (!canSubmit || paused))
+  { last, canSubmit, paused, repeats }: Actions,
+) => (review ? sending : last && (!canSubmit || (paused && !repeats)))
+
+const submissionLabel = ({ last, saves, reviewAt, repeats }: Actions, answered: boolean) =>
+  last && repeats && reviewAt >= 0 ? 'Retry submission' : primaryLabel(last, answered, saves)
 
 const primaryAction = (h: H, model: State, actions: Actions) => {
-  const { last, saves, reviewAt } = actions
+  const { last, reviewAt, repeats } = actions
   const pending = last && model.sending && !model.dismissed
-  const review = last && reviewAt >= 0
+  const review = last && !repeats && reviewAt >= 0
 
   if (review && reviewAt === model.active && !pending) {
     return undefined
@@ -77,7 +82,7 @@ const primaryAction = (h: H, model: State, actions: Actions) => {
 
   const label = review
     ? 'Review decisions'
-    : primaryLabel(last, answeredAt(model.drafts, model.active), saves)
+    : submissionLabel(actions, answeredAt(model.drafts, model.active))
 
   return h.button
     .class(buttonClass({}))
@@ -99,7 +104,8 @@ export const questionActions = (
   const last = model.active === questions.length - 1
   const saves = decisionCount(model.drafts)
   const canSubmit = live && !model.sending && draftedReply(questions, model.drafts) !== undefined
-  const actions = { last, saves, reviewAt, paused: saves > 0 && paused, canSubmit }
+  const repeats = repeatableSubmission(model) !== undefined
+  const actions = { last, saves, reviewAt, paused: saves > 0 && paused, canSubmit, repeats }
   const fallback = offersAnswerOnly(actions, model.decisionFailure === 'Uncertain')
 
   return h.div

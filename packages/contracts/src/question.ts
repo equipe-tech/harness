@@ -125,7 +125,7 @@ export const decisionChoice = (question: Question, answer: QuestionAnswer): stri
     return undefined
   }
 
-  const choice = `${question.question} ${answerLine(answer)}`
+  const choice = `${question.question} ${decisionAnswer(answer)}`
 
   return isDecisionChoice(choice) ? choice : undefined
 }
@@ -172,10 +172,22 @@ export const chosenPreviews = (questions: ReadonlyArray<Question>, reply: Questi
         ),
       )
 
-export const answerLine = ({ choices, text }: QuestionAnswer) =>
-  [...choices, ...(text === undefined ? [] : [text])].join(', ')
+const answerParts = ({ choices, text }: QuestionAnswer) => [
+  ...choices,
+  ...(text === undefined ? [] : [text]),
+]
+
+export const answerLine = (answer: QuestionAnswer) => answerParts(answer).join(', ')
 
 const quoted = (value: string) => JSON.stringify(value)
+
+const decisionAnswer = (answer: QuestionAnswer) => {
+  const parts = answerParts(answer)
+
+  return parts.length > 1 || parts[0]?.startsWith('"')
+    ? parts.map(quoted).join(', ')
+    : parts.join('')
+}
 
 const answerLines = (answer: QuestionAnswer | undefined) => {
   if (answer === undefined || !isAnswered(answer)) {
