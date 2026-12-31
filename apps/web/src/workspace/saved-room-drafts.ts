@@ -25,6 +25,7 @@ const StoredRoomDraft = Schema.Struct({
   outgoing: Schema.NullOr(
     Schema.Struct({
       ...Struct.pick(OutgoingPost.fields, ['request', 'since']),
+      unsaved: Schema.optionalKey(Schema.Literal(true)),
       message,
     }),
   ),
@@ -90,7 +91,16 @@ const restored = ({ message, outgoing }: SavedRoomDraft): RoomDraft => ({
   ...blankRoomDraft,
   message,
   outgoing:
-    outgoing === null ? null : { ...outgoing, status: 'Failed', reason: null, unconfirmed: true },
+    outgoing === null
+      ? null
+      : {
+          request: outgoing.request,
+          message: outgoing.message,
+          since: outgoing.since,
+          status: 'Failed',
+          reason: outgoing.unsaved ? { reason: 'Unsaved' } : null,
+          unconfirmed: !outgoing.unsaved,
+        },
 })
 
 export const restoredRoomDrafts = (drafts: ReadonlyArray<SavedRoomDraft>): RoomPanel['drafts'] =>
@@ -108,6 +118,7 @@ export const savedRoomDraft = (key: string, draft: RoomDraft): SavedRoomDraft =>
       request: outgoing.request,
       since: outgoing.since,
       message: storedMessage(outgoing.message),
+      ...(outgoing.reason?.reason === 'Unsaved' && { unsaved: true }),
     },
   }
 }

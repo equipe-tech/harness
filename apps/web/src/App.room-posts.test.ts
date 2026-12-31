@@ -246,6 +246,9 @@ const writePending = (story: ReturnType<typeof roomStory>) =>
     ),
   ).effect
 
+const reload = (story: ReturnType<typeof roomStory>) =>
+  writePending(story).pipe(Effect.andThen(loadRoomDrafts), Effect.provide(store), Effect.runPromise)
+
 test('after reload, each room keeps its own chips, and an echo clears only the outgoing post', async () => {
   const first = sent()
     .keepPending(PostToRoom)
@@ -314,19 +317,55 @@ test('after reload, each room keeps its own chips, and an echo clears only the o
   })
 })
 
-test('desktop close reports a refused outgoing save, still sends once, and waits for cleanup', () => {
-  submitted()
+test('a refused outgoing save blocks sending and desktop close until Retry saves the same post', () => {
+  const story = submitted()
     .keepPending(SaveRoomDraft)
     .send(flush)
     .fail(SaveRoomDraft, 'Unsaved')
     .emitted({ _tag: 'FlushedDrafts', saved: false })
-    .expectExact(PostToRoom)
+    .expectNone()
+
+  expect(story.model.rooms.drafts[key]?.outgoing).toMatchObject({
+    request,
+    message,
+    status: 'Failed',
+    reason: { reason: 'Unsaved' },
+    unconfirmed: false,
+  })
+
+  story
+    .send(edit(text('Next'), post))
+    .send(retry)
+    .expectExact(SaveRoomDraft)
+
+  expect(story.pending[0]?.command.args).toEqual({
+    key,
+    message: text('Next'),
+    outgoing: { request, since: 5, message },
+  })
+
+  story.resolve(SaveRoomDraft, saved).expectExact(PostToRoom)
+
+  expect(story.pending[0]?.command.args).toEqual(request)
+
+  story
     .resolve(PostToRoom, receipt)
     .keepPending(SaveRoomDraft)
     .send(flush)
     .resolve(SaveRoomDraft, saved)
     .emitted({ _tag: 'FlushedDrafts', saved: true })
     .expectNone()
+})
+
+test('a later editor save preserves a never-sent post as editable after reload', async () => {
+  const story = submitted()
+    .fail(SaveRoomDraft, 'Unsaved')
+    .send(edit(text('Next'), post))
+    .send(flush)
+
+  const restored = roomStory(await reload(story)).send(reopen)
+
+  expect(restored.model.rooms.drafts[key]?.message.text).toBe('@API done\nNext')
 })
 
 test('typing before the reset paints persists only the next text and ignores a caret in the old prefix', async () => {
@@ -341,11 +380,7 @@ test('typing before the reset paints persists only the next text and ignores a c
 
   expect(story.model.rooms.drafts[key]?.message).toEqual(text('Next'))
 
-  const loaded = await writePending(story).pipe(
-    Effect.andThen(loadRoomDrafts),
-    Effect.provide(store),
-    Effect.runPromise,
-  )
+  const loaded = await reload(story)
 
   expect(loaded[0]?.message).toEqual(text('Next'))
 

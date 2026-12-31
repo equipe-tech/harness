@@ -19,7 +19,7 @@ import { Trigger } from './composer-trigger.ts'
 import { coversThread } from './inbox.ts'
 import { MessageDraft } from './message-draft.ts'
 import { groupDraftKey } from './new-chat-draft.ts'
-import { RoomReason } from './room-failure.ts'
+import { RoomPostFailure, RoomReason } from './room-failure.ts'
 import { isRoomMember } from './room-members.ts'
 import { coversCoordinator, shownRoom } from './worker-panel.ts'
 
@@ -31,7 +31,7 @@ export const OutgoingPost = Schema.Struct({
   request: PostToRoom,
   message: MessageDraft,
   status: Schema.Literals(['Saving', 'Sending', 'Failed']),
-  reason: Schema.NullOr(RoomFailure),
+  reason: Schema.NullOr(RoomPostFailure),
   since: Schema.Natural,
   unconfirmed: Schema.Boolean,
 })
