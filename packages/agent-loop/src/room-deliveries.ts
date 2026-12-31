@@ -75,7 +75,7 @@ export const queuedRoomDeliveries = (sql: Sql, since: number) =>
       AND EXISTS (
         SELECT 1 FROM thread_events q INDEXED BY thread_events_input_receipt
         WHERE q.thread_id = d.thread_id AND ${receiptEvent(sql, sql`q.payload`)}
-          AND json_extract(q.payload, '$.inputId') = d.input_id
+          AND json_extract(q.payload, '$.inputId') = +d.input_id
           AND json_extract(q.payload, '$._tag') = 'InputQueued'
           AND NOT EXISTS (
             SELECT 1 FROM thread_events WHERE thread_id = q.thread_id AND sequence > q.sequence
@@ -129,9 +129,9 @@ export const roomDeliveryMember = (sql: Sql, row: RoomDeliveryGuard) =>
 export const preserveRoomReceipts = (sql: Sql, removed: ReadonlyArray<ThreadId>) => sql`
   WITH queued AS (
     SELECT d.room, d.sequence, d.thread_id, d.input_id, (
-      SELECT sequence FROM thread_events
+      SELECT sequence FROM thread_events INDEXED BY thread_events_input_receipt
       WHERE thread_id = d.thread_id AND ${receiptEvent(sql)}
-        AND json_extract(payload, '$.inputId') = d.input_id
+        AND json_extract(payload, '$.inputId') = +d.input_id
         AND json_extract(payload, '$._tag') = 'InputQueued'
       ORDER BY sequence LIMIT 1
     ) AS queued_at
