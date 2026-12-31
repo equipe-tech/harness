@@ -70,11 +70,13 @@ const retainedDrafts = (drafts: ReturnType<typeof storedDrafts>, keys: ReadonlyA
 
     const sorted = loaded.flat().sort((a, b) => (a.savedAt ?? 0) - (b.savedAt ?? 0))
 
-    yield* Effect.forEach(sorted.slice(0, -savedDraftLimit), ({ key }) =>
-      Effect.ignore(drafts.remove(key)),
-    )
+    const evicted = new Set(sorted.filter(({ outgoing }) => !outgoing).slice(0, -savedDraftLimit))
 
-    return sorted.slice(-savedDraftLimit).map(({ savedAt: _savedAt, ...draft }) => draft)
+    yield* Effect.forEach(evicted, ({ key }) => Effect.ignore(drafts.remove(key)))
+
+    return sorted
+      .filter((entry) => !evicted.has(entry))
+      .map(({ savedAt: _savedAt, ...draft }) => draft)
   })
 
 export const loadRoomDrafts = Effect.gen(function* () {

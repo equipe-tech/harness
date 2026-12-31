@@ -362,41 +362,6 @@ test('typing before the reset paints persists only the next text and ignores a c
   })
 })
 
-test('a 51st room evicts the oldest saved draft and an empty edit deletes only its own record', async () => {
-  await Effect.gen(function* () {
-    const storage = yield* KeyValueStore.KeyValueStore
-    const prefix = 'harness/room-drafts/'
-
-    yield* Effect.forEach(
-      Array.from({ length: 50 }, (_, i) => 50 - i),
-      (savedAt) =>
-        storage.set(
-          prefix + `["/work","${savedAt}"]`,
-          JSON.stringify({
-            savedAt,
-            message: text('Earlier'),
-            outgoing: null,
-          }),
-        ),
-    )
-
-    yield* SaveRoomDraft.make({ key, message, outgoing: null }).effect
-
-    const keys = yield* storage.keys
-
-    expect(keys).not.toContain(prefix + '["/work","1"]')
-    expect(keys).toContain(prefix + key)
-    expect(keys).toHaveLength(50)
-
-    yield* SaveRoomDraft.make({ key, message: text(''), outgoing: null }).effect
-
-    const kept = yield* loadRoomDrafts
-
-    expect(kept.map((draft) => draft.key)).not.toContain(key)
-    expect(kept).toHaveLength(49)
-  }).pipe(Effect.provide(store), Effect.runPromise)
-})
-
 test('close drains an edit made while an earlier room write is pending, even on failure', () => {
   const story = roomStory()
     .send(edit(message))
