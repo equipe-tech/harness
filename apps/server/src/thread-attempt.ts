@@ -87,6 +87,14 @@ export const makeContinuations = (
 export const threadOf = (attempt: Attempt) =>
   attempt._tag === 'Input' ? attempt.request.id : attempt.id
 
+export const releaseAttempt = (attempts: Map<ThreadId, Attempt>, attempt: Attempt) => {
+  const id = threadOf(attempt)
+
+  if (attempts.get(id) === attempt) {
+    attempts.delete(id)
+  }
+}
+
 export const attemptReads = (attempt: Attempt) =>
   Effect.provideService(ThreadReadPolicy, () => {
     if (attempt._tag === 'Agent') {

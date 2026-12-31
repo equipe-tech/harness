@@ -61,6 +61,7 @@ import {
   refusesWait,
   reject,
   rejection,
+  releaseAttempt,
   runAttempt,
   savedReceipt,
   submitReply,
@@ -297,16 +298,16 @@ export const threadExecutionLayer = <E>(
           Effect.scoped,
         )
 
+        const finish = Effect.sync(() => releaseAttempt(attempts, owner.current))
+
         return settleCheckout(id).pipe(
           Effect.andThen(run),
-          Effect.tap(() => settleCheckout(id)),
+          Effect.tap(() => Effect.andThen(finish, settleCheckout(id))),
           Effect.onExit((exit) =>
             Effect.gen(function* () {
               const { current } = owner
 
-              if (attempts.get(id) === current) {
-                attempts.delete(id)
-              }
+              yield* finish
 
               if (Exit.isFailure(exit) && !(yield* isAnswered(current))) {
                 yield* reject(current, rejection(exit.cause))
@@ -374,6 +375,7 @@ export const threadExecutionLayer = <E>(
         submit,
         withdraw,
         changes,
+        observed: environment.worktreeCommands.observe,
       })
 
       yield* Effect.forkIn(environment.watches.resume, scope)

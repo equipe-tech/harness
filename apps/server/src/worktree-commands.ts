@@ -129,6 +129,15 @@ export const makeWorktreeCommands = () => {
     },
     succeeded: (thread: ThreadId): ReadonlyArray<WorktreeCommand> =>
       threads.get(thread)?.succeeded ?? [],
+    retire: (thread: ThreadId, commands: ReadonlyArray<WorktreeCommand>) => {
+      const saved = threads.get(thread)
+
+      if (saved) {
+        const succeeded = saved.succeeded.filter((command) => !commands.includes(command))
+
+        threads.set(thread, { ...saved, succeeded })
+      }
+    },
     forget: (thread: ThreadId) => {
       threads.delete(thread)
     },

@@ -59,6 +59,17 @@ export const makeCheckoutSettlement = ({
       ? Effect.succeed(commands.succeeded(thread.id).length > 0)
       : service.isLost(thread)
 
+  const follow = Effect.fnUntraced(function* (service: WorktreeFollowing, thread: PlacedThread) {
+    const succeeded = [...commands.succeeded(thread.id)]
+    const followed = yield* service.follow(thread, succeeded, checkout.use)
+
+    if (followed._tag === 'Unmatched') {
+      commands.retire(thread.id, succeeded)
+    }
+
+    return followed._tag === 'Moved' ? followed.path : undefined
+  })
+
   const move = Effect.fnUntraced(function* (
     service: WorktreeFollowing,
     id: ThreadId,
@@ -71,7 +82,7 @@ export const makeCheckoutSettlement = ({
     }
 
     const cwd = inMainCheckout(thread)
-      ? yield* service.follow(thread, commands.succeeded(id), checkout.use)
+      ? yield* follow(service, thread)
       : yield* service.leave(thread)
 
     if (cwd === undefined) {

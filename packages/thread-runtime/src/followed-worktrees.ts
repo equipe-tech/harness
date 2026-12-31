@@ -157,6 +157,11 @@ export const storedFollowedWorktrees = (sql: SqlClient.SqlClient) => {
         Effect.map((rows) => rows.length > 0),
         Effect.mapError(onFindError),
       ),
+    isFollowed: (path: string) =>
+      sql`SELECT 1 FROM followed_worktrees WHERE path = ${path} LIMIT 1`.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError(onFindError),
+      ),
     follow: (...request: Parameters<typeof follow>) =>
       sql.withTransaction(follow(...request)).pipe(Effect.mapError(onUpdateError)),
     leave: (request: FollowedWorktree) =>

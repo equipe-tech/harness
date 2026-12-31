@@ -16,7 +16,7 @@ The runtime binds the working directory for a whole run, so the directory cannot
 
 After a run ends, the server moves the thread to the one worktree that the agent of the thread created. If that worktree is later removed, the server returns the thread to the main checkout.
 
-1. The evidence is a command of this thread that succeeded and whose text contains `git worktree add`. The server reads the command, its times and its exit code from the committed tool events. This includes a command that yields and ends in a later poll, and a background command that ends while a run is open. The evidence stays in memory. A restart loses it, and the thread then stays where it is.
+1. The evidence is a command of this thread that succeeded and whose text contains `git worktree add`. The server reads the command, its times and its exit code from the committed tool events. This includes a command that yields and ends in a later poll, and a background command that ends while a run is open. A background command that ends after the run also counts, before the run that it resumes. The evidence stays in memory. A restart loses it, and the thread then stays where it is. The server drops evidence that matches no worktree, so later runs do not check it again.
 2. A worktree matches a command when Git registered it between the start and the end of that command and its path agrees. An absolute path must be equal. For a path that starts with a variable, `~` or a relative segment, the known tail must agree. If no part of the path is known, the branch name must agree. A command that names neither a known path nor a known branch never selects a worktree, but its worktree still counts as another candidate.
 3. Only an active coordinator in the main checkout of its project moves. A worker or a side chat never moves on its own. One that shares the directory of its coordinator moves with it. An isolated worker stays in its own worktree.
 4. The worktree must be in `git worktree list` of the project with a branch checked out. A detached, locked, prunable or temporary worktree does not qualify, and neither does one that another thread uses or reserves. With more than one candidate the server does nothing, because the agent is splitting work.
@@ -37,9 +37,9 @@ After a run ends, the server moves the thread to the one worktree that the agent
 
 ## Consequences
 
-Archive and deletion never remove a followed worktree outside the managed folder of the project, so its files stay. The user removes it with Git.
+Archive and deletion never remove a followed worktree outside the managed folder of the project, so its files stay. The user removes it with Git. File previews, mentions and new chats accept it as a checkout of the project.
 
-A followed worktree inside `~/.harness/worktrees/<project>/` gets the same treatment as one that Harness created. Archive removes it only when it is clean, or after a snapshot if the user enabled them. Ignored files are not kept. Deletion asks for confirmation of uncommitted changes. The branch and its unpushed commits stay. As for every branch, [ADR-0132](0132-retire-settled-branches.md) can later replace a settled branch with a private ref that keeps its commits.
+A followed worktree inside `~/.harness/worktrees/<project>/` also stays after archive, scheduled cleanup and deletion. The match rests on the text and the time of a command, which is not proof enough to delete files. The user can remove an archived one in the storage settings. The branch and its unpushed commits stay. As for every branch, [ADR-0132](0132-retire-settled-branches.md) can later replace a settled branch with a private ref that keeps its commits.
 
 A worktree whose path and branch both come from variables is not followed. Neither is one from a command that ended with an error after it created the worktree, or on a file system that does not report creation times.
 

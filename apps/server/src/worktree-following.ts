@@ -21,6 +21,12 @@ import type { WorktreeCommand } from './worktree-commands.ts'
 
 type Worktree = { readonly path: string; readonly branch: string }
 
+type Followed =
+  | { readonly _tag: 'Moved'; readonly path: string }
+  | { readonly _tag: 'Unmatched' | 'Deferred' }
+
+const unmatched: Followed = { _tag: 'Unmatched' }
+
 type Dependencies = {
   readonly fs: FileSystem.FileSystem
   readonly catalog: ThreadCatalog['Service']
@@ -141,14 +147,14 @@ export const makeWorktreeFollowing = ({
     const common = yield* mainRepository(project)
 
     if (common === undefined) {
-      return undefined
+      return unmatched
     }
 
     const created = yield* Effect.forEach(commands, withRealPaths)
     const [candidate, ...others] = yield* candidates(thread, common, created)
 
     if (!candidate?.named || others.length > 0) {
-      return undefined
+      return unmatched
     }
 
     const { path, branch } = candidate
@@ -162,12 +168,12 @@ export const makeWorktreeFollowing = ({
     )
 
     if (!(yield* followedWorktrees.follow({ id, project, path }, verify))) {
-      return undefined
+      return { _tag: 'Deferred' } satisfies Followed
     }
 
     yield* observe({ ...thread, project, cwd: path })
 
-    return path
+    return { _tag: 'Moved', path } satisfies Followed
   }, Effect.scoped)
 
   const isLost = Effect.fnUntraced(function* ({ id, project, cwd }: PlacedThread) {

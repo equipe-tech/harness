@@ -85,15 +85,15 @@ export const makeThreadEnvironment = <E>(
     const sessions = Context.get(tools, CommandSessions)
     const watches = yield* makeThreadWatches(database, sessions.check, watchHost)
 
-    const worker = Context.add(tools, RunObserver, (output) => {
+    const observeRun: RunObserver['Service'] = (output) => {
       observe(output)
 
       if (output._tag === 'EventAppended') {
         watches.rooms.observe(output.threadId, output.event)
-
-        worktreeCommands.observe(output.threadId, output.event)
       }
-    })
+    }
+
+    const worker = Context.add(tools, RunObserver, observeRun)
 
     const taskWorktrees = yield* makeTaskWorktrees(database, catalog, home, sessions.closeThread)
 
@@ -113,7 +113,23 @@ export const makeThreadEnvironment = <E>(
 
     const waits = Context.add(delegates, ThreadWatches, watches.service)
 
-    const coordinator = coordination ? Context.add(waits, ThreadCoordination, coordination) : waits
+    const sideChat = coordination ? Context.add(waits, ThreadCoordination, coordination) : waits
+
+    const coordinator = Context.add(sideChat, RunObserver, (output) => {
+      observeRun(output)
+
+      if (output._tag === 'EventAppended') {
+        worktreeCommands.observe(output.threadId, output.event)
+      }
+    })
+
+    const servicesOf = (thread: SavedThread) => {
+      if (isWorker(thread)) {
+        return worker
+      }
+
+      return thread.coordinator === null ? coordinator : sideChat
+    }
 
     const build = yield* makeThreadRuntime(database, runtimeLoop)
 
@@ -166,10 +182,8 @@ export const makeThreadEnvironment = <E>(
 
         const settings = runtimeConfiguration({ ...thread, ...selection })
 
-        const services = isWorker(thread) ? worker : coordinator
-
         const built = yield* build(thread.cwd, settings).pipe(
-          Effect.provideContext(Context.merge(services, provider)),
+          Effect.provideContext(Context.merge(servicesOf(thread), provider)),
         )
 
         return Context.merge(built, provider)
@@ -192,6 +206,7 @@ export const makeThreadEnvironment = <E>(
           Effect.andThen(terminals.closeThreads(ids)),
           Effect.andThen(watches.restart(ids)),
           Effect.andThen(Effect.sync(() => ids.forEach(watchHost.settled))),
+          Effect.andThen(Effect.sync(() => ids.forEach(worktreeCommands.forget))),
         ),
     }
   })

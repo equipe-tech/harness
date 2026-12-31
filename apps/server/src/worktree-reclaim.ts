@@ -95,7 +95,7 @@ export const worktreeReclaimLayer = (
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const catalog = yield* ThreadCatalog
-      const { archives, branches, deletions } = catalog
+      const { archives, branches, deletions, followedWorktrees } = catalog
       const admission = yield* Semaphore.make(1)
       const placements = yield* Semaphore.make(concurrentPlacements)
 
@@ -135,8 +135,18 @@ export const worktreeReclaimLayer = (
           return real === expected ? Option.some(real) : Option.none<string>()
         }).pipe(Effect.orElseSucceed(() => Option.none<string>()))
 
+      const followed = Effect.fnUntraced(
+        function* (path: string) {
+          return (yield* followedWorktrees.isFollowed(path)) && (yield* fs.realPath(path)) === path
+            ? Option.some(path)
+            : Option.none<string>()
+        },
+        Effect.orElseSucceed(() => Option.none<string>()),
+      )
+
       const linked = (project: string, path: string) =>
         canonical(project, path).pipe(
+          Effect.flatMap((real) => (Option.isSome(real) ? Effect.succeed(real) : followed(path))),
           Effect.flatMap(
             Option.match({
               onNone: () => Effect.succeed(false),
@@ -315,7 +325,11 @@ export const worktreeReclaimLayer = (
           const project = yield* managedProject(thread).pipe(Effect.orElseSucceed(() => null))
           const path = thread.cwd
 
-          if (project === null) {
+          const retained = yield* followedWorktrees
+            .isFollowed(path)
+            .pipe(Effect.orElseSucceed(() => true))
+
+          if (project === null || retained) {
             return { worktree: null, pending: null }
           }
 

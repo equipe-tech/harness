@@ -7,7 +7,7 @@ import {
   ThreadCatalog,
   threadCatalogLayer,
 } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, Layer, Option, Stream } from 'effect'
+import { Context, Deferred, Effect, Fiber, Layer, Option, Stream } from 'effect'
 
 import {
   assistantText,
@@ -15,11 +15,13 @@ import {
   responseEnded,
   scriptedProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { backgroundWatch } from './background-watch.ts'
 import { git } from './git-checkout.ts'
 import type { RemoteCommand } from './remote-commands.ts'
-import { archivedAndCleaned, run, tagged, threadProject } from './scenario.test-utils.ts'
+import { archivedAndCleaned, pollUntil, run, tagged, threadProject } from './scenario.test-utils.ts'
 import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
 import { savedEvents } from './thread-attempt.ts'
+import { existingWorktree } from './thread-creation.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 import { commit } from './worktree-placement.fixture.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
@@ -27,7 +29,7 @@ import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 const settings = { systemPrompt: '', model: 'stub', thinking: 'low', speed: 'standard' } as const
 
 const scenario = Effect.fnUntraced(function* (
-  commands: ReadonlyArray<string>,
+  commands: ReadonlyArray<string | { readonly background: string }>,
   duringRun: Effect.Effect<void> = Effect.void,
 ) {
   const { fs, directory, database, cwd: project, id } = yield* threadProject
@@ -54,7 +56,9 @@ const scenario = Effect.fnUntraced(function* (
         Stream.make(
           exec(
             `run-${index}`,
-            `text(await tools.exec_command(${JSON.stringify({ cmd, shell: '/bin/sh', login: false })}))`,
+            typeof cmd === 'string'
+              ? `text(await tools.exec_command(${JSON.stringify({ cmd, shell: '/bin/sh', login: false })}))`
+              : `text(await tools.background_command(${JSON.stringify({ action: 'start', command: cmd.background, completion: 'resume' })}))`,
           ),
           responseEnded('ToolUse'),
         ),
@@ -86,6 +90,7 @@ const scenario = Effect.fnUntraced(function* (
   )
 
   const execution = Context.get(built, ThreadExecution)
+  const reclaim = Context.get(services, WorktreeReclaim)
   let submitted = 0
 
   const runNext = Effect.gen(function* () {
@@ -102,7 +107,9 @@ const scenario = Effect.fnUntraced(function* (
       Effect.map(({ cwd, project: owner }) => ({ cwd, project: owner })),
     )
 
-  const outputs = savedEvents(database, id).pipe(
+  const history = savedEvents(database, id)
+
+  const outputs = history.pipe(
     Effect.map((events) =>
       tagged(events, 'ToolCallFinished')
         .filter(({ nested }) => nested)
@@ -115,11 +122,13 @@ const scenario = Effect.fnUntraced(function* (
     authority,
     execution,
     fs,
+    history,
     id,
     managed,
     outputs,
     placed,
     project,
+    reclaim,
     root,
     runNext,
     threads,
@@ -286,7 +295,7 @@ test('leaves a missing worktree that Git still lists to checkout recovery', () =
     }),
   ))
 
-test('archive keeps a followed worktree outside the managed folder and the commits of one inside', () =>
+test('archive and deletion keep a followed worktree inside and outside the managed folder', () =>
   run(
     Effect.gen(function* () {
       const outside = yield* scenario(['git worktree add -q ../feature -b feat/x'])
@@ -306,15 +315,117 @@ test('archive keeps a followed worktree outside the managed folder and the commi
 
       yield* inside.runNext
 
-      yield* git(path, [...commit, '--allow-empty', '-m', 'Unpushed'])
+      expect(yield* inside.placed()).toEqual({ cwd: path, project: inside.project })
 
-      const head = yield* git(path, ['rev-parse', 'HEAD'])
+      expect(
+        yield* inside.reclaim.planDiscard({ project: inside.project, cwd: path }, [inside.id]),
+      ).toEqual({ worktree: null, pending: null })
 
-      expect(yield* archivedAndCleaned(inside.archive, inside.id)).toEqual({
-        _tag: 'Removed',
-        path,
+      expect(yield* archivedAndCleaned(inside.archive, inside.id)).toEqual({ _tag: 'None' })
+
+      yield* inside.reclaim.scheduled
+
+      expect(yield* inside.fs.exists(path)).toBe(true)
+    }),
+  ))
+
+test('a followed worktree outside the managed folder counts as a checkout of the project', () =>
+  run(
+    Effect.gen(function* () {
+      const { project, reclaim, root, runNext, threads } = yield* scenario([
+        'git worktree add -q ../feature -b feat/x',
+      ])
+
+      const other = join(root, 'other')
+
+      yield* git(project, ['worktree', 'add', '-q', other, '-b', 'other'])
+
+      yield* threads.create({ ...settings, cwd: other, project })
+
+      yield* runNext
+
+      const found = (path: string) => existingWorktree(threads, reclaim, project, path)
+
+      expect(yield* found(join(root, 'feature'))).toBe(join(root, 'feature'))
+      expect((yield* Effect.flip(found(other))).reason).toBe('NotFound')
+    }),
+  ))
+
+test('the run that a background command resumes starts in the worktree it created', () =>
+  run(
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>()
+
+      const { execution, id, outputs, root } = yield* scenario(
+        [{ background: 'git worktree add -q ../feature -b feat/x' }, 'pwd -P'],
+        Deferred.await(release),
+      )
+
+      yield* execution.submit({ id, inputId: InputId.make('start'), text: 'Work.' })
+
+      yield* backgroundWatch(execution.background)
+        .WatchBackgroundCommands({ id })
+        .pipe(
+          Stream.filter((items) => items.some(({ status }) => status === 'completed')),
+          Stream.runHead,
+        )
+
+      yield* Deferred.succeed(release, undefined)
+
+      const finished = yield* pollUntil(outputs, ({ length }) => length === 2)
+
+      expect(finished.at(-1)).toMatchObject({
+        content: { output: `${join(root, 'feature')}\n` },
       })
+    }),
+  ))
 
-      expect(yield* git(inside.project, ['rev-parse', 'refs/heads/feat/x'])).toBe(head)
+test('a removed worktree stops later runs from waiting for other worktree work', () =>
+  run(
+    Effect.gen(function* () {
+      const { history, reclaim, runNext } = yield* scenario([
+        'git worktree add -q ../feature -b feat/x && git worktree remove ../feature',
+        'true',
+      ])
+
+      yield* runNext
+
+      yield* reclaim.exclusive(runNext).pipe(Effect.timeout('10 seconds'))
+
+      expect(tagged(yield* history, 'RunEnded')).toHaveLength(2)
+    }),
+  ))
+
+test('an input sent while the finished run changes checkout starts the next run there', () =>
+  run(
+    Effect.gen(function* () {
+      const { execution, history, id, outputs, reclaim, root } = yield* scenario([
+        'git worktree add -q ../feature -b feat/x',
+        'pwd -P',
+      ])
+
+      const next = yield* reclaim.exclusive(
+        Effect.gen(function* () {
+          yield* execution.submit({ id, inputId: InputId.make('first'), text: 'Work.' })
+
+          yield* pollUntil(history, (events) => tagged(events, 'RunEnded').length === 1)
+
+          const submitted = yield* execution
+            .submit({ id, inputId: InputId.make('second'), text: 'Continue.', continuation: true })
+            .pipe(Effect.forkScoped({ startImmediately: true }))
+
+          yield* Effect.sleep('200 millis')
+
+          return submitted
+        }),
+      )
+
+      expect(yield* Fiber.join(next)).toBe(InputId.make('second'))
+
+      const finished = yield* pollUntil(outputs, ({ length }) => length === 2)
+
+      expect(finished.at(-1)).toMatchObject({
+        content: { output: `${join(root, 'feature')}\n` },
+      })
     }),
   ))
