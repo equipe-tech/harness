@@ -1,4 +1,4 @@
-import { heldWaitsSql } from '@harness/agent-loop/background-waits'
+import { heldWaitsSql, heldRoomWaitSql } from '@harness/agent-loop/background-waits'
 import { derivedNamesSql, savedNamesSql } from '@harness/agent-loop/request-waits'
 import { threadStartGroupSql } from '@harness/agent-loop/thread-start-group'
 import { workspaceWaitIndex } from '@harness/agent-loop/thread-store'
@@ -10,15 +10,18 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
     readonly name: string
   }>`SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events', 'thread_starts', 'thread_quota_resumes', 'provider_quota', 'background_waits', 'request_waits', 'thread_workspace_state')
     UNION ALL SELECT name FROM sqlite_schema WHERE type = 'index' AND name IN ('thread_events_lifecycle', 'thread_events_input_receipt', ${workspaceWaitIndex})
+    UNION ALL SELECT 'background_waits.watch' FROM pragma_table_info('background_waits') WHERE name = 'watch'
     UNION ALL SELECT 'threads.' || name FROM pragma_table_info('threads')
     UNION ALL SELECT 'thread_events.recorded_at' FROM pragma_table_info('thread_events') WHERE name = 'recorded_at'`.pipe(
     Effect.map((rows) => {
       const names = new Set(rows.map(({ name }) => name))
+      const waits = names.has('background_waits') && names.has('request_waits')
 
       return {
         threads: names.has('threads'),
         resumes: names.has('thread_quota_resumes'),
-        waits: names.has('background_waits') && names.has('request_waits'),
+        waits,
+        roomWatches: waits && names.has('background_waits.watch'),
         derivedTitles: names.has('thread_workspace_state'),
         quotas: names.has('provider_quota'),
         starts: names.has('thread_starts'),
@@ -62,6 +65,7 @@ export const savedColumns = (
       tables.waits,
       heldWaitsSql('t.id', tables.derivedTitles ? derivedNamesSql : savedNamesSql),
     ),
+    heldRoomWait: saved(tables.roomWatches, heldRoomWaitSql('t.id')),
     readOnly: saved(tables.readOnly, 't.read_only'),
     sideAccess: saved(tables.sideChats, 't.side_access'),
     sideFinishedAt: saved(tables.sideChats, 't.side_finished_at'),

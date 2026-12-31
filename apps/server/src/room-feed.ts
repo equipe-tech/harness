@@ -1,4 +1,5 @@
 import { roomInfo, roomPage, roomPost } from '@harness/agent-loop/room-posts'
+import { roomBudget } from '@harness/agent-loop/room-wakes'
 import { roomLimits } from '@harness/contracts/room'
 import type { RoomFrame, RoomId, RoomPost, RoomPostId, RoomSummary } from '@harness/contracts/room'
 import { Array as Arr, Clock, Effect, Equal, Stream } from 'effect'
@@ -7,7 +8,7 @@ import type { SqlClient } from 'effect/sql'
 import { makeInbox, pace } from './thread-changes.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
-type Log = Effect.Success<ReturnType<typeof roomInfo>>
+type Log = Effect.Success<ReturnType<typeof readableRoom>>
 
 type Listener = (room?: RoomId, post?: RoomPostId) => void
 
@@ -19,7 +20,7 @@ export const readableRoom = Effect.fnUntraced(function* (
 ) {
   const log = yield* roomInfo(reader, target)
 
-  return log?.removed ? undefined : log
+  return !log || log.removed ? undefined : { ...log, budget: yield* roomBudget(reader, log.room) }
 })
 
 const deliveryChanges = Effect.fnUntraced(function* (
@@ -65,6 +66,8 @@ const posted = Effect.fnUntraced(function* (
   return frames
 })
 
+const settingsOf = ({ collaboration, budget }: NonNullable<Log>) => ({ collaboration, budget })
+
 const loadPending = Effect.fnUntraced(function* (
   reader: SqlClient.SqlClient,
   room: RoomId,
@@ -98,7 +101,7 @@ const updates = Effect.fnUntraced(function* (
     return previous === undefined ? [] : [{ _tag: 'Off' }]
   }
 
-  const settings = { collaboration: current.collaboration }
+  const settings = settingsOf(current)
   const added = current.total - (previous?.total ?? 0)
 
   if (
@@ -115,7 +118,7 @@ const updates = Effect.fnUntraced(function* (
 
   const frames = yield* posted(reader, current, added)
 
-  if (previous.collaboration !== current.collaboration) {
+  if (!Equal.equals(settingsOf(previous), settings)) {
     frames.push({ _tag: 'Changed', settings })
   }
 

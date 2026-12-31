@@ -2,10 +2,14 @@ import { ThreadId } from '@harness/contracts/ids'
 import { RoomId, RoomPostId } from '@harness/contracts/room'
 import type { RoomPage, RoomPost } from '@harness/contracts/room'
 import type { ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
+import { HtmlCommand } from 'effect/ui/html'
 import { Story } from 'effect/ui/testing'
 
-import { threadDetail } from './app-scene.test-utils.ts'
+import { blankEditor, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppNoDeps } from './App.ts'
+import { button } from './button-locator.fixture.ts'
+import { ChipEditor } from './workspace/components/ChipEditor.ts'
+import { PanelWidth } from './workspace/components/PanelFrame.ts'
 import { ChipTarget } from './workspace/message-draft.ts'
 import type { SavedRoomDraft } from './workspace/saved-room-drafts.ts'
 import type { WatchedRoom } from './workspace/services/RoomWatch.ts'
@@ -91,3 +95,20 @@ export const roomStory = (initialRoomDrafts: ReadonlyArray<SavedRoomDraft> = [])
       room: openPage({ room: roomId, posts: [], total: 0, hasOlder: false }),
     },
   )
+
+export const roomEditor = {
+  value: { text: '', mentions: [] },
+  readOnly: false,
+  acceptsImages: false,
+  autofocus: true,
+  openOnlyIfFree: true,
+  historyScope: '["/work","release"]',
+}
+
+export const threadSceneWithRoom = () =>
+  threadScene(roomWorkspace)(threadDetail(apiMember))
+    .expectMount(blankEditor)
+    .click(button('Open room'))
+    .resolve(HtmlCommand.Focus, { found: true })
+    .mounted(PanelWidth)
+    .expectMount(ChipEditor(roomEditor))

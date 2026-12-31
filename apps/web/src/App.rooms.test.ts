@@ -11,7 +11,7 @@ import { Scene, Story } from 'effect/ui/testing'
 
 import { escapeMessage } from './app-escape.ts'
 import { QuestionForm } from './app-question.ts'
-import { blankEditor, threadDetail, threadScene } from './app-scene.test-utils.ts'
+import { blankEditor, threadDetail } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { asking, listing, target } from './App.room-questions.fixture.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
@@ -20,7 +20,9 @@ import {
   apiMember,
   openPage,
   releaseRoom,
+  roomEditor,
   roomId,
+  threadSceneWithRoom,
   roomStory,
   roomWorkspace,
 } from './room-posts.fixture.ts'
@@ -39,19 +41,10 @@ import { ChangeRoom } from './workspace/room-commands.ts'
 import { openedRoom, parentOwned, shownRoom } from './workspace/worker-panel.ts'
 
 const key = '["/work","release"]'
-const request = AppMessage.RequestedRoomOff({ key })
+const request = AppMessage.RequestedRoomOff({ key, room: roomId })
 const confirm = AppMessage.ConfirmedRoomOff({ key, room: roomId, sequence: 0 })
 const off = AppMessage.CaughtUpRoom({ key, room: null, total: null })
 const pending = () => roomStory().send(request).send(confirm).expectExact(ChangeRoom)
-
-const roomEditor = {
-  value: { text: '', mentions: [] },
-  readOnly: false,
-  acceptsImages: false,
-  autofocus: true,
-  openOnlyIfFree: true,
-  historyScope: key,
-}
 
 const latest = (sequence: number): RoomPost => ({
   sequence,
@@ -132,25 +125,19 @@ test('an open confirmation never deletes a room that replaced the one it was ope
   })
 })
 
-const threadSceneWithRoom = () =>
-  threadScene(roomWorkspace)(threadDetail(apiMember))
-    .expectMount(blankEditor)
-    .click(button('Open room'))
-    .resolve(HtmlCommand.Focus, { found: true })
-    .mounted(PanelWidth)
-    .expectMount(ChipEditor(roomEditor))
-
 test('the first of Off and the receipt closes the dialog and the second never takes focus', () => {
   const story = pending().keepPending(ChangeRoom).loaded('room', { _tag: 'Off' }).send(off)
 
-  expect(story.model.rooms).toMatchObject({ change: null, turningOff: null })
+  expect(story.model.rooms.changes).toEqual({})
+  expect(story.model.rooms.turningOff).toBeNull()
 
   story
     .resolve(HtmlCommand.Focus, { found: true })
     .fail(ChangeRoom, new RoomError({ reason: 'Changed' }))
     .expectNone()
 
-  expect(story.model.rooms).toMatchObject({ change: null, turningOff: null })
+  expect(story.model.rooms.changes).toEqual({})
+  expect(story.model.rooms.turningOff).toBeNull()
 
   pending()
     .resolve(ChangeRoom, Component.noop)
@@ -175,14 +162,14 @@ test('an external Off closes an open confirmation but never cancels turning on',
 
   story.send(AppMessage.RequestedRoomOn({ key })).keepPending(ChangeRoom).send(off)
 
-  expect(story.model.rooms.change).toEqual({ key, action: { _tag: 'TurnOn' }, error: null })
+  expect(story.model.rooms.changes[key]).toMatchObject({ action: { _tag: 'TurnOn' }, error: null })
 
   story
     .fail(ChangeRoom, new RoomError({ reason: 'Split' }))
     .send(off)
     .expectNone()
 
-  expect(story.model.rooms.change?.error).toBe('Split')
+  expect(story.model.rooms.changes[key]?.error).toBe('Split')
 })
 
 test('a room follows members without yielding a submitting card and leaves its draft on exit', () => {
@@ -363,7 +350,7 @@ test('an explicit focus request is released by the room and a hidden room never 
   const hidden: typeof initial = {
     ...initial,
     workerPanel: { ...parentOwned(panel), open: false },
-    rooms: { ...initial.rooms, menu: 'Room', turningOff: key },
+    rooms: { ...initial.rooms, menu: { name: 'Room', room: roomId }, turningOff: key },
   }
 
   const closed = HtmlScene.start(AppNoDeps, props).given(hidden, {

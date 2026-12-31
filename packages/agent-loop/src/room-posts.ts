@@ -16,91 +16,16 @@ import type {
   RoomPostId,
   RoomSummary,
 } from '@harness/contracts/room'
-import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Array as Arr, Clock, Data, Effect, Predicate, Schema } from 'effect'
+import { Clock, Data, Effect, Schema } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
 
 import { coordinationAccessSql, coordinationBindings } from './coordination-append.ts'
 import { WriterOperation } from './database-statements.ts'
 import { insertRoomDeliveries, resendRoomDeliveries, roomMarks } from './room-deliveries.ts'
+import { meetRoomWatches, roomBudget, roomListeners, roomPaused } from './room-wakes.ts'
 
 type Sql = SqlClient.SqlClient
-
-export type RoomGuard = {
-  readonly thread: ThreadId
-  readonly room: RoomId
-  readonly through: number
-  readonly unread: number
-}
-
-export const roomGuardSql = `
-  SELECT 1 FROM room_members
-  WHERE room = ?1 AND thread_id = ?2 AND ?4 = (
-    SELECT COUNT(*) FROM room_unread WHERE thread_id = ?2 AND room = ?1 AND sequence <= ?3
-  ) AND EXISTS (${coordinationAccessSql})
-`
-
-export const roomGuardBindings = ({ room, thread, through, unread }: RoomGuard) => [
-  room,
-  thread,
-  through,
-  unread,
-  ...coordinationBindings({ coordination: { source: thread } }),
-]
-
-type ReadPost = Extract<ThreadEventData, { _tag: 'RoomPostsRead' }>['posts'][number]
-
-export type UnreadRoomPosts = Omit<RoomGuard, 'thread'> & {
-  readonly posts: Arr.NonEmptyReadonlyArray<ReadPost>
-}
-
-type UnreadRow = Omit<ReadPost, 'mentioned'> & {
-  readonly mentioned: number
-  readonly room: RoomId
-  readonly unread: number
-}
-
-export const unreadRoomPosts = (sql: Sql, thread: ThreadId) =>
-  sql<UnreadRow>`
-    WITH newest AS (
-      SELECT room, sequence, mentioned FROM room_unread
-      WHERE thread_id = ${thread} ORDER BY room DESC, sequence DESC LIMIT ${roomLimits.postsPerRead}
-    )
-    SELECT u.room, u.sequence, u.mentioned, p.author, p.text, p.posted_at AS postedAt,
-      (SELECT COUNT(*) FROM room_unread WHERE thread_id = ${thread}) AS unread
-    FROM newest u JOIN room_posts p USING (room, sequence)
-    ORDER BY u.sequence DESC
-  `.pipe(
-    Effect.map((rows): UnreadRoomPosts | undefined => {
-      const posts = rows
-        .toReversed()
-        .map(({ sequence, author, text, postedAt, mentioned }): ReadPost => ({
-          sequence,
-          author,
-          text,
-          postedAt,
-          ...(mentioned && { mentioned: true }),
-        }))
-
-      const newest = rows[0]
-
-      return newest && Arr.isArrayNonEmpty(posts)
-        ? { room: newest.room, through: newest.sequence, unread: newest.unread, posts }
-        : undefined
-    }),
-    Effect.catchIf(
-      ({ reason: { cause } }) =>
-        Predicate.hasProperty(cause, 'message') && cause.message === 'no such table: room_unread',
-      () => Effect.succeed(undefined),
-    ),
-  )
-
-export const hasUnreadRoomPosts = (sql: Sql, thread: ThreadId) =>
-  sql`
-    SELECT 1 FROM room_unread JOIN room_members USING (thread_id, room)
-    WHERE thread_id = ${thread} LIMIT 1
-  `.pipe(Effect.map((rows) => rows.length > 0))
 
 type Log = { readonly room: RoomId; readonly total: number }
 
@@ -142,9 +67,10 @@ export const agentRoom = Effect.fnUntraced(function* (sql: Sql, source: ThreadId
     return yield* new RoomPostRefused({ reason: 'Refused' })
   }
 
-  const [found] = yield* sql<Log>`
-    SELECT r.id AS room, ${latestSequence(sql)} AS total FROM rooms r
-    WHERE r.id = (SELECT room FROM room_members WHERE thread_id = ${source})
+  const [found] = yield* sql<Log & { readonly name: string }>`
+    SELECT r.id AS room, ${latestSequence(sql)} AS total, COALESCE(json_extract(t.thread_group, '$.name'), r.group_id) AS name
+    FROM room_members m JOIN rooms r ON m.room = r.id JOIN threads t ON t.id = m.thread_id
+    WHERE m.thread_id = ${source}
   `
 
   if (!found) {
@@ -289,6 +215,7 @@ const receipt = (
   receivers: ReadonlyArray<ThreadId> = [],
 ) => ({
   ...handoff(room, false),
+  met: new Array<ThreadId>(),
   post,
   repeated,
   receivers,
@@ -309,7 +236,10 @@ export const savePost = Effect.fnUntraced(function* (sql: Sql, input: AgentPost)
   const saved = yield* roomPost(sql, input.post)
 
   if (saved) {
-    return receipt(saved, true)
+    const listening = yield* roomListeners(sql, saved.room, saved.post.sequence)
+    const paused = roomPaused(yield* roomBudget(sql, saved.room), yield* Clock.currentTimeMillis)
+
+    return { ...receipt(saved, true), listening, paused }
   }
 
   const { threadId, runId, text } = input
@@ -336,9 +266,16 @@ export const savePost = Effect.fnUntraced(function* (sql: Sql, input: AgentPost)
 
   yield* checkMentions(sql, log.room, mentions)
 
-  const { receivers } = yield* insertPost(sql, log, input, mentions, yield* Clock.currentTimeMillis)
+  const now = yield* Clock.currentTimeMillis
+  const { sequence, receivers } = yield* insertPost(sql, log, input, mentions, now)
 
-  return receipt(yield* savedPost(sql, input.post), false, receivers)
+  const listening = mentions.length
+    ? yield* roomListeners(sql, log.room, sequence, now)
+    : new Set<ThreadId>()
+
+  const result = yield* meetRoomWatches(sql, log.room, now)
+
+  return { ...receipt(yield* savedPost(sql, input.post), false, receivers), listening, ...result }
 }, posting)
 
 const invalid = () => new WorkspaceError({ reason: 'InvalidInput' })
@@ -407,9 +344,9 @@ export const savePostOfUser = Effect.fnUntraced(function* (
   const now = yield* Clock.currentTimeMillis
 
   if (saved) {
-    yield* resendRoomDeliveries(sql, log.room, saved.post.sequence, now)
+    const met = yield* resendRoomDeliveries(sql, log.room, saved.post.sequence, now)
 
-    return receipt(yield* savedPost(sql, input.post), true)
+    return { ...receipt(yield* savedPost(sql, input.post), true), met }
   }
 
   const mentions = yield* userMentions(input)
@@ -420,7 +357,9 @@ export const savePostOfUser = Effect.fnUntraced(function* (
 
   yield* insertRoomDeliveries(sql, log.room, sequence, mentions, inputId, now)
 
-  return receipt(yield* savedPost(sql, input.post), false, receivers)
+  const { met } = yield* meetRoomWatches(sql, log.room, now)
+
+  return { ...receipt(yield* savedPost(sql, input.post), false, receivers), met }
 }, posting)
 
 const coordinators = (sql: Sql, project: string, group: string) => sql`

@@ -10,6 +10,34 @@
   border-block-start: 1px solid var(--edge-default);
 }
 
+.room-paused {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  border: var(--edge-hairline-width) solid var(--edge-default);
+  border-radius: var(--rounded-lg);
+  background: var(--surface-tray);
+}
+
+.room-paused strong,
+.room-state {
+  color: var(--ink-text);
+  font-weight: var(--type-weight-medium);
+}
+
+.room-continue .button {
+  transition: none;
+}
+
+@media (pointer: coarse) {
+  .room-continue .button,
+  .room-menu .menu-item {
+    min-height: 44px;
+  }
+}
+
 .room-compose .composer-area {
   position: relative;
   min-width: 0;

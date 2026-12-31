@@ -35,6 +35,27 @@ const addressed = (ids: string) => ({
   })),
 })
 
+test('a broadcast can start a listener but an addressed post goes only to its recipient', () => {
+  const listeners: ReadonlyArray<ThreadSummary> = members.map((member) => ({
+    ...member,
+    group: { id: 'release', name: 'Release' },
+    status: 'Running',
+    waitingFor: ['Room: Release', 'tests'],
+    listening: true,
+  }))
+
+  const checks = listeners.map(({ listening: _, ...check }) => check)
+
+  expect(roomDraftCheck(addressed(''), members).reach).toBe('No mention, so nobody starts')
+  expect(roomDraftCheck(addressed(''), checks).reach).toBe('No mention, so nobody starts')
+
+  expect(roomDraftCheck(addressed(''), listeners).reach).toBe(
+    'No mention. Only listening members may start.',
+  )
+
+  expect(roomDraftCheck(addressed('a'), listeners).reach).toBe('Sends to a')
+})
+
 test('the ninth chip is allowed only if it names an existing recipient', () => {
   expect(roomDraftCheck(addressed('abcdefgha'), members)).toMatchObject({
     valid: true,

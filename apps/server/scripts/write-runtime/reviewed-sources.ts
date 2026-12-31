@@ -7,7 +7,7 @@ export const boundaries = {
   'packages/agent-loop/src/queued-database-append.ts':
     '26020de0536db103ba86860bd29fa741a01fa42c9e74bafc56c8ad5e51b47796',
   'packages/agent-loop/src/database-protocol.ts':
-    'b05077a186d1d06d58ff3f8c8b814e2e348406542bd4a1e15fac4dd2bae40ff6',
+    '4c6f43b7c823289005d87135e4c2b779c9808c6720d8c0bc5317b49e70dba610',
   'packages/agent-loop/src/database-statements.ts':
     '90b4bd0a7ca09a5db90120145b7e227c7cdd2b2f122028ea91e0750dde47b1d8',
   'packages/agent-loop/src/thread-database.ts':
@@ -31,7 +31,7 @@ export const boundaries = {
   'apps/server/scripts/agent-loop-database.ts':
     'df7f3e723352f01ed629c3f89dc560a59ab01a66c1f06534b7ff82ff9fc720f2',
   'packages/agent-loop/src/background-waits.ts':
-    '834731e096033c949d19efd15838a897bd63521dec98fb6b04b893189c88d2e5',
+    'd9062a79882008a1fe5da6349826046e7837a0c5042bda93a7cc457bdd03eaa6',
   'packages/agent-loop/src/request-waits.ts':
     'cc9d73cd3e8bbdd1c4ed7a929949befedfae0b73774c29ed8edd5db82f84928b',
   'packages/agent-loop/src/resident-history.ts':
@@ -41,7 +41,7 @@ export const boundaries = {
   'packages/thread-runtime/src/run-observation.ts':
     '7fd9692c1c1fd437819303f4f30d78c23dd47ef94b662ea28e8e5e1d3ec0a98a',
   'packages/agent-loop/src/thread-store.ts':
-    'b0685f0d560aca40806fa2cfa0068c616b5e2c17031bffeb043016a5ba10cfd1',
+    '06ca2490c3ae2c9ce2b100e5676c81dc61462a5668241bfda6e0da11e8e50ea2',
 }
 
 const locations = new Set(['start', 'end', 'loc', 'trailingComma', 'parenStart'])

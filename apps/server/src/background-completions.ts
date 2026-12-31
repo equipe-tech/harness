@@ -1,13 +1,16 @@
 import { releaseThreadWaits, savedWaits } from '@harness/agent-loop/background-waits'
+import type { SavedWait } from '@harness/agent-loop/background-waits'
 import { decidingRunSucceeded } from '@harness/agent-loop/outcome-wakes'
 import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
+import type { RoomId } from '@harness/contracts/room'
+import type { ThreadEventData } from '@harness/contracts/thread-event'
 import type { SubmitThreadInput, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { isWorker } from '@harness/thread-runtime/thread-runtime'
 import type { SavedThread, ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import type { CommandSessions } from '@harness/tools/command-sessions'
-import { Effect, Option, Queue, Schedule } from 'effect'
+import { Data, Effect, Option, Queue, Schedule } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { completionBatch } from './completion-batch.ts'
@@ -16,13 +19,42 @@ import type { ThreadLookup } from './thread-lookup.ts'
 
 type Commands = CommandSessions['Service']['background']
 
+class RoomWatchChanged extends Data.TaggedError('RoomWatchChanged') {}
+
+const appendBatch = Effect.fnUntraced(function* (
+  store: ThreadStore['Service'],
+  id: ThreadId,
+  batch: ReadonlyArray<ThreadEventData>,
+) {
+  if (batch.length === 0) {
+    return
+  }
+
+  const receipt = batch.find((event) => event._tag === 'InputQueued')
+  const roomWatch = receipt?.background?.find((report) => report.watch?.room)?.id
+  const guard = roomWatch === undefined ? undefined : { threadId: id, roomWatch }
+
+  if (!(yield* store.appendBatch(id, batch, undefined, guard)).length) {
+    return yield* new RoomWatchChanged()
+  }
+})
+
 type Delivery = {
+  readonly roomReleased?: (room: RoomId) => void
   readonly stored: ThreadLookup
   readonly authority: ThreadAuthority
   readonly owned: (id: ThreadId) => boolean
   readonly submit: (request: SubmitThreadInput) => Effect.Effect<unknown, WorkspaceError>
   readonly withdraw: (id: ThreadId, inputId: InputId) => Effect.Effect<void, WorkspaceError>
   readonly changes: ThreadChanges
+}
+
+const refreshRooms = ({ roomReleased }: Delivery, waits: ReadonlyArray<SavedWait>) => {
+  for (const { watch } of waits) {
+    if (watch?.target.kind === 'room') {
+      roomReleased?.(watch.target.room)
+    }
+  }
 }
 
 export const makeBackgroundCompletions = (
@@ -59,6 +91,20 @@ export const makeBackgroundCompletions = (
         Effect.provide(threadDatabaseReader(database)),
       )
 
+    const release = Effect.fnUntraced(function* (
+      sql: SqlClient.SqlClient,
+      thread: ThreadId,
+      waits: ReadonlyArray<SavedWait>,
+      released: ReadonlyArray<number>,
+    ) {
+      yield* savedWaits(sql).release(thread, released)
+
+      refreshRooms(
+        delivery,
+        waits.filter(({ id }) => released.includes(id)),
+      )
+    }, Effect.uninterruptible)
+
     const saveBatch = Effect.fnUntraced(function* (
       id: ThreadId,
       thread: Pick<SavedThread, 'coordinator' | 'sideChat'>,
@@ -89,11 +135,17 @@ export const makeBackgroundCompletions = (
         continues: mayContinue && (yield* decidingRunSucceeded(sql, id)),
       })
 
-      yield* savedWaits(sql).release(id, released)
+      yield* release(sql, id, waits, released)
 
-      if (batch.length > 0) {
-        yield* store.appendBatch(id, batch)
-      }
+      yield* appendBatch(store, id, batch).pipe(
+        Effect.tapErrorTag('RoomWatchChanged', () =>
+          Effect.sync(() => {
+            delivery.changes.publish(id, 'Durable')
+
+            refreshRooms(delivery, waits)
+          }),
+        ),
+      )
 
       if (batch.length > 0 || released.length > 0) {
         delivery.changes.publish(id, 'Durable')
@@ -112,7 +164,9 @@ export const makeBackgroundCompletions = (
       const thread = yield* delivery.stored(id)
 
       if (Option.isSome(thread) && thread.value.archivedAt === null) {
-        return yield* saveBatch(id, thread.value)
+        return yield* saveBatch(id, thread.value).pipe(
+          Effect.retry({ times: 1, while: (error) => error._tag === 'RoomWatchChanged' }),
+        )
       }
 
       yield* releaseThreadWaits(yield* SqlClient.SqlClient, [id])

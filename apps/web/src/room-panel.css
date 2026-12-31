@@ -84,6 +84,16 @@
   justify-content: space-between;
 }
 
+.room-menu {
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.room-menu .menu-item[data-disabled] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .room-title h2,
 .room-message h3 {
   margin: 0;

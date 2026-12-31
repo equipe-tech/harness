@@ -4,7 +4,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceCheckpoint } from '@harness/contracts/workspace-sync'
 import { Schema } from 'effect'
 
-import { heldWaitsSql } from './background-waits.ts'
+import { heldWaitsSql, heldRoomWaitSql } from './background-waits.ts'
 import { workspaceListRow } from './database-protocol.ts'
 import type {
   TaskProgressRow,
@@ -33,6 +33,7 @@ type WorkspaceTables = {
   readonly workspaceState: boolean
   readonly journal: boolean
   readonly waits: boolean
+  readonly roomWatches: boolean
   readonly sideChats: boolean
 }
 
@@ -102,16 +103,19 @@ const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
       UNION ALL SELECT name FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = 'thread_events' AND name IN (${triggerList})
       UNION ALL SELECT 'journal' FROM pragma_table_info('workspace_change_cursor') state, pragma_table_info('workspace_changes') change
         WHERE state.name = 'epoch' AND change.name = 'sequence'
+      UNION ALL SELECT 'background_waits.watch' FROM pragma_table_info('background_waits') WHERE name = 'watch'
       UNION ALL SELECT 'side_chats' FROM pragma_table_info('threads') WHERE name = 'side_finished_at'`,
     )
     .all()
 
   const names = new Set(rows.map(({ name }) => name))
+  const waits = names.has('background_waits') && names.has('request_waits')
 
   return {
     events: names.has('thread_events'),
     journal: names.has('journal'),
-    waits: names.has('background_waits') && names.has('request_waits'),
+    waits,
+    roomWatches: waits && names.has('background_waits.watch'),
     sideChats: names.has('side_chats'),
     workspaceState:
       names.has('thread_workspace_state') &&
@@ -138,7 +142,7 @@ const stateColumnsSql = (events: boolean) =>
 
 const project = 'COALESCE(t.project, t.cwd)'
 
-const buildThreadsSql = ({ events, waits, sideChats }: WorkspaceTables) => `
+const buildThreadsSql = ({ events, waits, roomWatches, sideChats }: WorkspaceTables) => `
   WITH t AS MATERIALIZED (
     SELECT id, cwd, model, thinking, project, title, read_sequence, coordinator, archived_at,
       pinned_at, thread_group, lifecycle, position,
@@ -154,6 +158,7 @@ const buildThreadsSql = ({ events, waits, sideChats }: WorkspaceTables) => `
     t.side_access AS sideAccess, t.side_finished_at AS sideFinishedAt,
     t.archived_at AS archivedAt, t.pinned_at AS pinnedAt, t.thread_group AS threadGroup,
     t.lifecycle AS lifecycle, t.position AS position, ${waits ? heldWaitsSql('t.id') : 'NULL'} AS waits,
+    ${roomWatches ? heldRoomWaitSql('t.id') : 'NULL'} AS heldRoomWait,
     ${stateColumnsSql(events)}
   FROM t
   LEFT JOIN projects p ON p.path = ${project}

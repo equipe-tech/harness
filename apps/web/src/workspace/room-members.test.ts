@@ -4,7 +4,8 @@ import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 
 import { idleArchiveChange } from './components/ThreadArchive.ts'
-import { roomMemberRows, roomMembers } from './room-members.ts'
+import { roomMemberRows, roomMembers, roomWaitText } from './room-members.ts'
+import { waitText } from './thread-summary.ts'
 
 const room = { project: '/project', group: 'group' }
 
@@ -23,6 +24,34 @@ const member = (name: string, fields: Partial<ThreadSummary> = {}) =>
   thread(name, { group: { id: room.group, name: 'Group' }, ...fields })
 
 const completed = member('completed', { lifecycle: { state: 'Completed', revision: '1', at: 1 } })
+
+test('only a sole wait for this room replaces working in the count and only the room shortens it', () => {
+  const one = member('first', { status: 'Running', waitingFor: ['Room: Group'], listening: true })
+
+  const both = member('second', {
+    status: 'Running',
+    waitingFor: ['tests', 'Room: Group'],
+    listening: true,
+  })
+
+  const unrelated = member('third', { status: 'Running', waitingFor: ['Room: Other'] })
+
+  expect(roomMemberRows([one, both, unrelated, completed]).glance).toBe(
+    '2 working · 1 listening · 1 done',
+  )
+
+  expect(roomWaitText(one)).toBe('Listening')
+  expect(roomWaitText(both)).toBe('Listening · Waiting for tests')
+  expect(roomWaitText(unrelated)).toBe('Waiting for Room: Other')
+  expect(waitText(one)).toBe('Waiting for Room: Group')
+})
+
+test('a check named after the room is work, not listening', () => {
+  const check = member('check', { status: 'Running', waitingFor: ['Room: Group'] })
+
+  expect(roomMemberRows([check]).glance).toBe('1 working')
+  expect(roomWaitText(check)).toBe('Waiting for Room: Group')
+})
 
 test('lists inactive coordinators and placed starts, not children, outsiders or archived threads', () => {
   const coordinator = completed.id

@@ -353,6 +353,7 @@ export const threadExecutionLayer = <E>(
         stored,
         authority,
         owned: agentBusy,
+        roomReleased: environment.watches.rooms.released,
         submit,
         withdraw,
         changes,

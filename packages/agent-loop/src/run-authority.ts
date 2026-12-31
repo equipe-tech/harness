@@ -7,7 +7,7 @@ import { submittedInput } from './thread-projections.ts'
 
 type Input = ReturnType<typeof submittedInput>
 
-const writtenByUser = (input: Input) =>
+export const writtenByUser = (input: Input) =>
   input?._tag === 'InputQueued' && !input.origin && !input.background && !input.continuation
 
 const acceptedEvents = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {

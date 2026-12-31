@@ -1,15 +1,12 @@
 import { beforeAll, expect, test } from 'bun:test'
 
-import {
-  hasUnreadRoomPosts,
-  savePost,
-  savePostOfUser,
-  turnOffRoom,
-  turnOnRoom,
-} from '@harness/agent-loop/room-posts'
+import { savedWatches } from '@harness/agent-loop/background-waits'
+import { savePost, savePostOfUser, turnOffRoom, turnOnRoom } from '@harness/agent-loop/room-posts'
+import { roomBudget } from '@harness/agent-loop/room-wakes'
 import { residentDatabaseWorkers, serverDatabase } from '@harness/agent-loop/thread-database'
 import { commitThreadInput } from '@harness/agent-loop/thread-input'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { hasUnreadRoomPosts } from '@harness/agent-loop/unread-room-posts'
 import { InputId, RunId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import { RoomId, RoomPostId } from '@harness/contracts/room'
@@ -357,5 +354,121 @@ test('only the pending delivery may queue input and its receipt outlives the roo
 
       expect(yield* submit()).toEqual({ inputId, interrupt: false })
       expect(yield* store.read(target)).toMatchObject([{ _tag: 'InputQueued', inputId }])
+    }),
+  ))
+
+const metWatch = Effect.fnUntraced(function* ({
+  database,
+  room,
+  source,
+  target,
+}: Effect.Success<typeof deliveryRoom>) {
+  const { store, sql } = yield* open(database)
+
+  yield* savedWatches(sql).save({
+    threadId: target,
+    id: 52,
+    runId,
+    name: 'Room: Build',
+    watch: { startedAt: 0, deadline: 10_000, target: { kind: 'room', room, until: 'post' } },
+  })
+
+  yield* store.append(target, { _tag: 'RunEnded', runId })
+
+  expect(
+    (yield* savePost(sql, {
+      threadId: source,
+      runId,
+      post: RoomPostId.make('wake'),
+      text: 'Ready',
+    })).met,
+  ).toEqual([target])
+
+  expect(yield* store.backgroundWaits(target)).toMatchObject([
+    { id: 52, ready: true, inputId: null, watch: { outcome: { result: 'met' } } },
+  ])
+
+  const inputId = InputId.make('stale-wake')
+
+  const refuse = Effect.gen(function* () {
+    expect(
+      yield* store.appendBatch(
+        target,
+        [
+          {
+            _tag: 'InputQueued',
+            inputId,
+            text: '',
+            delivery: 'FollowUp',
+            continuation: true,
+            background: [
+              {
+                id: 52,
+                status: 'completed',
+                watch: { result: 'met', output: '', room: { posts: 1 } },
+              },
+            ],
+            mentions: [],
+            attachments: [],
+          },
+        ],
+        undefined,
+        { threadId: target, roomWatch: 52 },
+      ),
+    ).toEqual([])
+
+    expect(
+      tagged(yield* store.read(target), 'InputQueued').map((event) => event.inputId),
+    ).not.toContain(inputId)
+
+    expect(yield* store.backgroundWaits(target)).toEqual([
+      {
+        id: 52,
+        runId,
+        name: 'Room: Build',
+        ready: true,
+        inputId: null,
+        watch: { startedAt: 0, deadline: 10_000, target: { kind: 'room', room, until: 'post' } },
+      },
+    ])
+  })
+
+  return { store, sql, refuse }
+})
+
+test('the worker refuses a stale room follow-up after a read refunds its wake', () =>
+  timed(
+    Effect.gen(function* () {
+      const fixture = yield* deliveryRoom
+
+      yield* Effect.gen(function* () {
+        const { store, refuse } = yield* metWatch(fixture)
+        const read = yield* prepare(store, fixture.target)
+
+        expect(yield* read()).toMatchObject([{ _tag: 'RoomPostsRead' }])
+
+        yield* refuse
+      }).pipe(workers(fixture.database))
+    }),
+  ))
+
+test('the worker refunds a met wake if collaboration is turned off before queueing', () =>
+  timed(
+    Effect.gen(function* () {
+      const fixture = yield* deliveryRoom
+
+      yield* Effect.gen(function* () {
+        const { store, sql, refuse } = yield* metWatch(fixture)
+        const { room, target, allow } = fixture
+
+        yield* allow(false)
+
+        expect((yield* roomBudget(sql, room)).used).toBe(1)
+        expect((yield* store.backgroundWaits(target))[0]?.watch?.outcome?.result).toBe('met')
+
+        yield* refuse
+
+        expect((yield* roomBudget(sql, room)).used).toBe(0)
+      }).pipe(workers(fixture.database))
     }),
   ))

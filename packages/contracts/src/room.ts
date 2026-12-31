@@ -17,6 +17,8 @@ export const roomLimits = {
 
 export const roomTextLength = (text: string) => quotedText(text).length - 2
 
+export const roomWaitName = (group: string) => `Room: ${group}`
+
 export { RoomId }
 
 export const RoomPostId = Schema.NonEmptyString.check(Schema.isMaxLength(200)).pipe(
@@ -48,7 +50,19 @@ export const RoomPost = Schema.Struct({
 
 export type RoomPost = typeof RoomPost.Type
 
-export const RoomSettings = Schema.Struct({ collaboration: Schema.Boolean })
+export const RoomBudget = Schema.Struct({
+  preset: Schema.Literals(['interactive', 'autonomous']),
+  limit: Schema.Natural,
+  used: Schema.Natural,
+  deadline: Schema.optionalKey(Schema.Natural),
+})
+
+export type RoomBudget = typeof RoomBudget.Type
+
+export const RoomSettings = Schema.Struct({
+  collaboration: Schema.Boolean,
+  budget: Schema.optionalKey(RoomBudget),
+})
 
 export type RoomSettings = typeof RoomSettings.Type
 
@@ -77,9 +91,21 @@ export const RoomFrame = Schema.TaggedUnion({
 
 export type RoomFrame = typeof RoomFrame.Type
 
+export const RoomHours = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 168 }))
+
 export const RoomAction = Schema.TaggedUnion({
   TurnOn: {},
   TurnOff: { room: RoomId, sequence: Schema.Natural },
+  SetBudget: {
+    room: RoomId,
+    budget: Schema.Union([
+      Schema.Struct({ preset: Schema.Literal('interactive') }),
+      Schema.Struct({
+        preset: Schema.Literal('autonomous'),
+        hours: RoomHours,
+      }),
+    ]),
+  },
 })
 
 export type RoomAction = typeof RoomAction.Type

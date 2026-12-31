@@ -18,7 +18,7 @@ A build older than requests must not open a database that holds requests, notice
 - Authorization from the database owner to replace the thread database.
 - The `sqlite3` command and write access to the database directory.
 - The database path: `HARNESS_DATABASE`, or `~/.harness/threads.sqlite` by default.
-- Whether the older build supports thread requests and notices. This decides which compatibility check to run.
+- Whether the older build supports thread requests, notices, room posts and room watches. This decides which compatibility check to run.
 - Enough free space for a copy of the database and its `threads.sqlite.attachments` directory.
 
 ## Steps
@@ -47,7 +47,17 @@ Do this before you start the newer build for the first time. Collaboration betwe
 
 ### Check compatibility
 
-Set `DATABASE` to the file to check, and run only the check of the build that you return to. The build can open the database if the check prints `0`.
+Set `DATABASE` to the file to check. Run the room watch check first, then the event check for the build that you return to. Each applicable check must print `0`.
+
+If the older build does not support room watches, check the saved waits of the newer build:
+
+```sh
+sqlite3 "$DATABASE" "SELECT COUNT(*) FROM background_waits WHERE json_extract(watch, '$.target.kind') = 'room'"
+```
+
+If the backup predates the table or its `watch` column, skip this check. A single pending room watch prevents the older server from decoding the list of watches at startup. It retries that read, so other watches do not resume either. Even a met watch prevents reading the waits of its thread until the row is gone. The report in a past `InputQueued` event is not a barrier: a build that understands room posts ignores the extra field.
+
+If the count is positive, stay on the newer build. Cancel active room watches in the environment panel or let them end. Let any queued follow-ups finish and do not start new watches. Stop the server and repeat the check. Do not delete wait rows by hand. A build that supports room posts needs no further event check.
 
 - The older build supports notices but not rooms:
 
@@ -89,7 +99,7 @@ Skip this if the older build supports requests. Otherwise do it in the newer bui
 ### Restore
 
 1. Stop the server. `threads.sqlite.server.json` must be absent.
-2. Run the [compatibility check](#check-compatibility) of the older build against `~/.harness/threads.sqlite`. If it prints `0`, keep the database, skip steps 3 and 4, and start the older build.
+2. Run the [compatibility check](#check-compatibility) of the older build against `~/.harness/threads.sqlite`. If every applicable check prints `0`, keep the database, skip steps 3 and 4, and start the older build.
 3. Move the current database aside, with its `-wal` and `-shm` files and its attachments directory if they exist. Keep them together under one new name.
 4. Copy the backup and its attachments back to the original paths.
 5. Start the older build.

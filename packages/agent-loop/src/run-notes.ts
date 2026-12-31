@@ -58,6 +58,15 @@ const watchLine = ({ id, name, exitCode, watch }: Report) => {
   return `#${id} ${JSON.stringify(name ?? 'Watch')}: ${watchResults[watch.result]}${exit}.`
 }
 
+const roomLine = ({ id, name, watch }: Report) => {
+  const count = watch?.room?.posts ?? 0
+
+  const reason =
+    count === 0 ? 'the timeout passed' : `${count} matching ${count === 1 ? 'post' : 'posts'}`
+
+  return `#${id} ${JSON.stringify(name ?? 'Room')}: ${reason}.`
+}
+
 const pullRequestEnds: Record<PullRequestReport['end'], string> = {
   merged: 'it merged',
   closed: 'it closed without merging',
@@ -97,8 +106,13 @@ const backgroundNote = (reports: ReadonlyArray<Report>) =>
     ),
     ...reportSection(
       'A watch ended. To read the last output of its check, use watch with action "output" and the ID.',
-      reports.filter(({ watch }) => watch && !watch.pullRequest),
+      reports.filter(({ watch }) => watch && !watch.pullRequest && !watch.room),
       watchLine,
+    ),
+    ...reportSection(
+      'A room watch ended. To keep listening, start another before you end your turn.',
+      reports.filter(({ watch }) => watch?.room),
+      roomLine,
     ),
     ...reportSection(
       'The watch of a pull request ended. To read the names of failed checks, use watch with action "output" and the ID.',

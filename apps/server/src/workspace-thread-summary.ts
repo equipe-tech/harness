@@ -33,6 +33,7 @@ export const ThreadRow = Schema.Struct({
   lifecycle: Schema.NullOr(Schema.fromJsonString(ThreadLifecycle)),
   position: Schema.optionalKey(Schema.NullOr(Schema.Finite)),
   waits: Schema.optionalKey(Schema.NullOr(WaitNames)),
+  heldRoomWait: Schema.optionalKey(Schema.NullOr(Schema.BooleanFromBit)),
 })
 
 export const ThreadStart = Schema.Struct({
@@ -125,7 +126,7 @@ export const toProjectedSummary = (
 ): ThreadSummary => ({
   ...summaryFields(sources, row, row.title ?? threadSummaryTitle(derivedTitle)),
   status,
-  ...(waitingFor && { waitingFor }),
+  ...(waitingFor && { waitingFor, ...(row.heldRoomWait && { listening: true as const }) }),
   ...summaryAlert(row, alert),
   lastActivityAt: row.lastActivityAt,
   ...(runStartedAt !== null && { runStartedAt }),

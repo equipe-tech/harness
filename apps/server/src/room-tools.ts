@@ -1,11 +1,12 @@
 import { PostRoom, Room } from '@harness/agent-loop/coordination-tools'
 import { agentRoom, roomPage, savePost } from '@harness/agent-loop/room-posts'
+import { roomListeners } from '@harness/agent-loop/room-wakes'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { ToolCallIdentity } from '@harness/agent-loop/tool-registry'
 import type { ThreadId } from '@harness/contracts/ids'
 import { quotedText } from '@harness/contracts/quoted-text'
 import { roomLimits, RoomPostId } from '@harness/contracts/room'
-import type { RoomId, RoomPage, RoomPost } from '@harness/contracts/room'
+import type { RoomId, RoomPage } from '@harness/contracts/room'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
@@ -60,11 +61,20 @@ const postFailure = (error: Effect.Error<ReturnType<typeof savePost>>) => {
   return new ToolFailure({ message: storageFailure })
 }
 
-const receipt = ({ sequence, mentions }: RoomPost) =>
+const receipt = ({
+  post: { sequence, mentions },
+  listening,
+  paused,
+}: Effect.Success<ReturnType<typeof savePost>>) =>
   json({
     sequence,
-    ...(mentions.length && { mentioned: mentions.map((thread) => ({ thread })) }),
-    note: 'Saved, not read. Members read it at their next step or in their next run.',
+    ...(mentions.length && {
+      mentioned: mentions.map((thread) => ({ thread, listening: listening.has(thread) })),
+    }),
+    ...(paused && { paused: true }),
+    note: paused
+      ? 'Saved, not read. The room is paused. Further agent posts wake nobody until the user resumes it. Do not wait for others.'
+      : 'Saved, not read. Members read it at their next step or in their next run.',
   })
 
 const report = ({ posts, hasOlder }: RoomPage) =>
@@ -93,7 +103,15 @@ export const makeRoomTools = (
 
     const ids = rows.map(({ thread }) => thread)
 
-    return json({ members: yield* memberStatuses(reader, authority, source)(ids) })
+    const listening = yield* roomListeners(reader, room)
+    const members = yield* memberStatuses(reader, authority, source)(ids)
+
+    return json({
+      members: members.map((entry) => ({
+        ...entry,
+        ...(listening.has(entry.thread) && { listening: true }),
+      })),
+    })
   })
 
   const read = Effect.fnUntraced(function* (source: ThreadId, input: typeof Room.Type) {
@@ -141,6 +159,6 @@ export const makeRoomTools = (
       Effect.mapError(postFailure),
     )
 
-    return receipt(saved.post)
+    return receipt(saved)
   })
 }

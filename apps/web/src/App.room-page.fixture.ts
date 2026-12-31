@@ -160,7 +160,7 @@ export const confirming = async (refusal = '') => {
 
     await until(`!!${element('[role="menuitem"]')}`)
 
-    await page.press('ArrowDown')
+    await page.press('End')
 
     await page.press('Enter')
   }

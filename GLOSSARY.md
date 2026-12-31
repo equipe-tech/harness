@@ -214,7 +214,7 @@ Something that will continue a coordinator after its run ended: a background com
 _Avoid_: Pending question, thread wait
 
 **Watch**:
-A saved wait for external state that ends once. It runs a check in the checkout, or follows the record of a pull request until its checks finish or it merges.
+A saved wait for external state that ends once. It runs a check in the checkout, follows a pull request or listens for a room post.
 _Avoid_: Background command, monitor
 
 **Inbox**:
@@ -372,6 +372,12 @@ The shared log of one thread group, which the user turns on and off. Its members
 
 **Room post**:
 One text in a room, written by a member or the user. A post of a member is never input.
+
+**Room watch**:
+A watch that a member starts to wake once for a mention or for any post that it receives. The member listens after its turn ends.
+
+**Room budget**:
+The number of times that posts of agents can wake members before the user writes again. The autonomous preset also sets a deadline. A paused room still receives posts.
 
 **Addressed post**:
 A post that mentions members. Only they receive it, and every member can look it up.

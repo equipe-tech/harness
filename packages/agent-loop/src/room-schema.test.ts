@@ -61,6 +61,47 @@ const membership = Effect.fnUntraced(function* (filename: string) {
     .flat()
 })
 
+const upgraded = Effect.fnUntraced(function* (filename: string) {
+  using db = new Database(filename)
+
+  db.exec(`
+    CREATE TABLE threads (
+      id TEXT PRIMARY KEY, cwd TEXT, project TEXT, thread_group TEXT, coordinator TEXT, archived_at INTEGER
+    );
+    INSERT INTO threads (id, cwd, thread_group) VALUES ('reader', '/project', '{"id":"build"}');
+  `)
+
+  yield* openEvents(filename)
+
+  db.exec(`
+    INSERT INTO rooms VALUES ('room', '/project', 'build', 1);
+    INSERT INTO room_posts VALUES ('room', 1, 'post', NULL, NULL, 'hello', '[]', NULL, 1);
+    INSERT INTO room_unread VALUES ('reader', 'room', 1, 0);
+    DROP TABLE background_waits;
+    DROP TABLE room_budgets;
+    DROP TABLE room_wakes;
+    DROP TABLE room_blocked;
+  `)
+
+  yield* openEvents(filename)
+
+  db.exec(`
+    INSERT INTO background_waits (thread_id, id, run_id, name, watch)
+    VALUES ('reader', 1, 'run', 'Room: Build', '{"target":{"kind":"room","room":"room","until":"post"}}');
+    INSERT INTO room_wakes VALUES ('reader', 1, 'room', 'author', 1, 1, 1);
+    DELETE FROM background_waits;
+  `)
+
+  yield* reopen(filename)
+
+  return db
+    .query(`
+    SELECT (SELECT COUNT(*) FROM room_wakes), (SELECT COUNT(*) FROM room_unread),
+      (SELECT text FROM room_posts WHERE room = 'room' AND sequence = 1)
+  `)
+    .values()
+})
+
 const repairRead = Effect.fnUntraced(function* (filename: string) {
   using db = new Database(filename)
 
@@ -87,6 +128,7 @@ const scenario = Effect.gen(function* () {
   yield* openEvents(filename)
 
   return {
+    upgraded: yield* upgraded(join(directory, 'upgraded.sqlite')),
     withoutCatalog: yield* Effect.result(reopen(filename)),
     members: yield* membership(join(directory, 'members.sqlite')),
     unread: yield* repairRead(join(directory, 'members.sqlite')),
@@ -103,6 +145,10 @@ beforeAll(async () => {
     Effect.runPromise,
   )
 }, 40_000)
+
+test('rebuilding background waits restores wake cancellation without clearing room posts', () => {
+  expect(observed.upgraded).toEqual([[0, 1, 'hello']])
+})
 
 test('room members include inactive coordinators and placed starts, not children or archived threads', () => {
   expect(observed.members).toEqual(['completed', 'paused', 'placed', 'snoozed'])

@@ -10,8 +10,8 @@ import type { CellValues } from './cell-values.ts'
 import type { CoordinationGuard } from './coordination-append.ts'
 import type { RetainedOutput } from './retained-output.ts'
 import type { RoomDeliveryGuard } from './room-deliveries.ts'
-import type { RoomGuard } from './room-posts.ts'
 import type { SavedRow } from './saved-thread-history.ts'
+import type { RoomGuard } from './unread-room-posts.ts'
 
 export type CellReceipt =
   | { readonly _tag: 'Started'; readonly snapshot: CellValues }
@@ -31,6 +31,7 @@ export type AppendReceipt = {
 export type AppendGuard =
   | CoordinationGuard
   | { readonly room: RoomGuard | RoomDeliveryGuard }
+  | { readonly threadId: ThreadId; readonly roomWatch: number }
   | { readonly threadId: ThreadId; readonly waits: ReadonlyArray<number> }
   | {
       readonly threadId: ThreadId
@@ -102,6 +103,7 @@ export type WorkspaceThreadRow = {
   readonly completedSequence: number | null
   readonly runStartedAt: number | null
   readonly waits?: string | null
+  readonly heldRoomWait?: number | null
 }
 
 export const workspaceListRow = (row: WorkspaceThreadRow): WorkspaceThreadRow =>

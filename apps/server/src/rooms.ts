@@ -5,6 +5,7 @@ import {
   turnOffRoom,
   turnOnRoom,
 } from '@harness/agent-loop/room-posts'
+import { setRoomBudget } from '@harness/agent-loop/room-wakes'
 import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import type { ToolCallIdentity, ToolFailure } from '@harness/agent-loop/tool-registry'
 import { InputId } from '@harness/contracts/ids'
@@ -50,6 +51,12 @@ const makeRooms = Effect.fnUntraced(function* (database: string, authority: Thre
 
   yield* delivery.subscribe(feed.wake)
 
+  const watches = execution.watches?.rooms
+
+  if (watches) {
+    yield* watches.subscribe(feed.wake)
+  }
+
   let summaries = yield* roomSummaries(reader)
   const syncing = yield* Semaphore.make(1)
 
@@ -83,7 +90,11 @@ const makeRooms = Effect.fnUntraced(function* (database: string, authority: Thre
   )
 
   const refresh = syncing.withPermit(
-    Effect.sync(() => feed.wake()).pipe(
+    Effect.sync(() => {
+      feed.wake()
+
+      watches?.released()
+    }).pipe(
       Effect.andThen(reload),
       Effect.catch(() =>
         pending.open.pipe(Effect.andThen(Effect.logWarning('Could not refresh rooms.'))),
@@ -91,10 +102,26 @@ const makeRooms = Effect.fnUntraced(function* (database: string, authority: Thre
     ),
   )
 
-  const change = ({ action, ...target }: ChangeRoom) =>
-    (action._tag === 'TurnOn'
-      ? turnOnRoom(writer, target)
-      : turnOffRoom(writer, { ...target, room: action.room }, action.sequence)
+  const change = ({ action, ...target }: ChangeRoom) => {
+    if (action._tag === 'SetBudget') {
+      return setRoomBudget(writer, target, action).pipe(
+        Effect.tap(({ met }) =>
+          Effect.sync(() => {
+            feed.wake(action.room)
+
+            watches?.saved(action.room, met)
+          }),
+        ),
+        Effect.asVoid,
+        Effect.uninterruptible,
+        Effect.mapError(translate),
+      )
+    }
+
+    return (
+      action._tag === 'TurnOn'
+        ? turnOnRoom(writer, target)
+        : turnOffRoom(writer, { ...target, room: action.room }, action.sequence)
     ).pipe(
       Effect.flatMap(({ changed }) =>
         changed || action._tag === 'TurnOn' ? refresh : Effect.void,
@@ -102,6 +129,7 @@ const makeRooms = Effect.fnUntraced(function* (database: string, authority: Thre
       Effect.uninterruptible,
       Effect.mapError(translate),
     )
+  }
 
   const handoff = Effect.fnUntraced(function* ({
     room,
@@ -109,8 +137,11 @@ const makeRooms = Effect.fnUntraced(function* (database: string, authority: Thre
     repeated,
     receivers,
     recipients,
+    met,
   }: Effect.Success<ReturnType<typeof savePostOfUser>>) {
     feed.wake(room, repeated && recipients.length ? post.id : undefined)
+
+    watches?.saved(room, met)
 
     for (const thread of receivers) {
       yield* Effect.forkIn(execution.signalRead(thread), scope)

@@ -6,7 +6,13 @@ import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contract
 import { Array as Arr, Context, Effect, Function, Layer, Predicate, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
-import { changedWaitsSql, savedWaits } from './background-waits.ts'
+import {
+  changedWaitsSql,
+  roomWakeRefundSql,
+  roomWatchClaimSql,
+  roomWatchRefundSql,
+  savedWaits,
+} from './background-waits.ts'
 import type { SavedWait } from './background-waits.ts'
 import { storedCells } from './cell-persistence.ts'
 import type { CellPersistence } from './cell-persistence.ts'
@@ -21,8 +27,6 @@ import { awaitedRequests } from './request-waits.ts'
 import { loadEvidence, saveOutput } from './retained-output.ts'
 import type { RetainedOutput } from './retained-output.ts'
 import { roomDeliveryMember } from './room-deliveries.ts'
-import { roomGuardBindings, roomGuardSql, unreadRoomPosts } from './room-posts.ts'
-import type { UnreadRoomPosts } from './room-posts.ts'
 import { makeLogLookup } from './saved-search.ts'
 import { readHistoryRows, readSavedHistory } from './saved-thread-history.ts'
 import type { SavedRow } from './saved-thread-history.ts'
@@ -38,6 +42,8 @@ import { makeLogSearch } from './thread-log.ts'
 import { isReaderAdmissionFailure, ThreadStoreError } from './thread-store-error.ts'
 import { toolFailureOr } from './tool-registry.ts'
 import type { ToolFailure } from './tool-registry.ts'
+import { roomGuardBindings, roomGuardSql, unreadRoomPosts } from './unread-room-posts.ts'
+import type { UnreadRoomPosts } from './unread-room-posts.ts'
 
 export { workspaceWaitIndex, workspaceWaitSequences } from './workspace-thread-waits.ts'
 
@@ -315,6 +321,20 @@ const makeStore = (
   const read = (threadId: ThreadId) =>
     (database ? database.history.read(threadId) : saved(threadId)).pipe(Effect.mapError(readError))
 
+  const roomWatchChanged = Effect.fnUntraced(function* (thread: ThreadId, id: number) {
+    const key = [thread, id]
+
+    if ((yield* sql.unsafe(roomWatchClaimSql, key)).length > 0) {
+      return false
+    }
+
+    if ((yield* sql.unsafe(roomWatchRefundSql, key)).length > 0) {
+      yield* sql.unsafe(roomWakeRefundSql, key)
+    }
+
+    return true
+  })
+
   const superseded = (guard: AppendGuard) => {
     if ('coordination' in guard) {
       return sql
@@ -330,6 +350,10 @@ const makeStore = (
       return sql
         .unsafe(roomGuardSql, roomGuardBindings(guard.room))
         .pipe(Effect.map((rows) => rows.length === 0))
+    }
+
+    if ('roomWatch' in guard) {
+      return roomWatchChanged(guard.threadId, guard.roomWatch)
     }
 
     if ('waits' in guard) {

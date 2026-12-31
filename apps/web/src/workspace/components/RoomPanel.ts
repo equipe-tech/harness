@@ -6,7 +6,6 @@ import { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
 import { describedHint } from '#components/ControlHint'
-import { icon } from '#components/Icon'
 
 import { workerActions } from '../../app-activity.ts'
 import type { RoomPart, RoomView } from '../../app-room-view.ts'
@@ -17,7 +16,6 @@ import { roomChangeFailureText } from '../room-failure.ts'
 import { isArchived } from '../thread-summary.ts'
 import { composerFocus } from '../worker-panel.ts'
 import { isReconnecting } from '../workspace-connection.ts'
-import { choiceMenu } from './ChoiceMenu.ts'
 import { CopyButton } from './CopyButton.ts'
 import { groupMark } from './GroupMark.ts'
 import { panelFrame } from './PanelFrame.ts'
@@ -25,6 +23,7 @@ import { roomAnnouncements } from './RoomAnnouncements.ts'
 import { roomComposer } from './RoomComposer.ts'
 import { roomLog } from './RoomLog.ts'
 import { roomGlance, roomMemberList, roomReconnecting } from './RoomMembers.ts'
+import { roomPauseControls } from './RoomPause.ts'
 import { roomQuestions } from './RoomQuestions.ts'
 
 export const RoomHeading = Html.ref('RoomHeading', 'h2')
@@ -43,33 +42,6 @@ const heading = (h: H, { members }: RoomView) => {
   )
 }
 
-const roomMenu = (h: H, { queries, state, workspace, key }: RoomView, name: string) => {
-  if (workspace.preview || !AsyncResult.isSuccess(queries.room)) {
-    return undefined
-  }
-
-  const offline = roomReconnecting(queries)
-
-  return choiceMenu(h, {
-    key: 'room-options',
-    open: state.rooms.menu === 'Room',
-    label: `Room options for ${name}`,
-    ...(offline && { title: 'Waiting for the connection' }),
-    disabled: offline,
-    look: buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }),
-    content: icon(h, 'more'),
-    choices: [
-      {
-        value: 'TurnOff',
-        label: 'Turn off room…',
-        danger: true,
-        message: AppMessage.RequestedRoomOff({ key }),
-      },
-    ],
-    changed: (open) => AppMessage.ChangedRoomMenu({ menu: open ? 'Room' : null }),
-  })
-}
-
 const turnOnRow = (key: string) => `room-turn-on:${key}`
 
 const LeftTurnOn = Mount.makeStream(
@@ -83,15 +55,15 @@ const LeftTurnOn = Mount.makeStream(
 
 const offRoom = (h: H, view: RoomView, name: string) => {
   const { state, key, workspace, queries } = view
-  const { change } = state.rooms
-  const current = change?.key === key && change.action._tag === 'TurnOn' ? change : null
+  const change = state.rooms.changes[key]
+  const current = change?.action._tag === 'TurnOn' ? change : undefined
   const pending = current?.error === null
   const offline = roomReconnecting(queries)
 
   return h.section.class('room-message').children(
     h.h3.children(`Room for ${name}`),
     h.p.children(
-      'Agents in this group can post what they find to each other, and you see every post. Runs use more tokens.',
+      "Agents in this group can post what they find to each other and start each other's runs, and you see every post. The room pauses after 32 runs without you. Runs use more tokens.",
     ),
     !workspace.preview &&
       h.button
@@ -138,13 +110,17 @@ const missingGroup = (h: H, { state, key, workspace, target }: RoomView) => {
     )
 }
 
-const roomHeader = (h: H, view: RoomView, title: RoomPart, name: string | undefined) => {
-  const glance = roomGlance(h, view)
-  const menu = name && roomMenu(h, view, name)
+const roomHeader = (
+  h: H,
+  view: RoomView,
+  title: RoomPart,
+  { phrase, menu, alert }: ReturnType<typeof roomPauseControls>,
+) => {
+  const glance = roomGlance(h, view, phrase)
 
   return h.header
     .class('room-header')
-    .children(h.div.class('room-headline').children(title ?? glance, menu), title && glance)
+    .children(h.div.class('room-headline').children(title ?? glance, menu), title && glance, alert)
 }
 
 type RoomFocus = ReturnType<typeof AppMessage.FocusedChat> | undefined
@@ -191,11 +167,13 @@ const roomBody = (h: H, view: RoomView, title: RoomPart, focused: RoomFocus): Ro
     )
   }
 
+  const controls = roomPauseControls(h, view, name)
+
   return body.children(
-    roomHeader(h, view, title, name),
+    roomHeader(h, view, title, controls),
     h.div.class('room-status').children(roomQuestions(h, view), roomMemberList(h, view)),
     roomLog(h, view),
-    roomComposer(h, view, view.state.workerPanel.focusedRow === turnOnRow(view.key)),
+    roomComposer(h, view, view.state.workerPanel.focusedRow === turnOnRow(view.key), controls.note),
   )
 }
 

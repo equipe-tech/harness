@@ -4,7 +4,12 @@ import { ThreadId } from '@harness/contracts/ids'
 import { StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import { Predicate, Schema } from 'effect'
 
-import { changedWaitsSql } from './background-waits.ts'
+import {
+  changedWaitsSql,
+  roomWakeRefundSql,
+  roomWatchClaimSql,
+  roomWatchRefundSql,
+} from './background-waits.ts'
 import { coordinationAccessSql, coordinationBindings } from './coordination-append.ts'
 import { serializeSqlError } from './database-protocol.ts'
 import type {
@@ -17,9 +22,9 @@ import type {
 import { applyCell } from './database-worker-cell.ts'
 import { insertOutput, linkOutput, packOutput } from './retained-output.ts'
 import { roomDeliveryBindings, roomDeliverySql } from './room-deliveries.ts'
-import { roomGuardBindings, roomGuardSql } from './room-posts.ts'
 import type { SavedRow } from './saved-thread-history.ts'
 import { storeEventPayload } from './stored-tool-output.ts'
+import { roomGuardBindings, roomGuardSql } from './unread-room-posts.ts'
 
 const maxSequenceSql =
   'SELECT COALESCE(MAX(sequence), 0) AS maxSeq FROM thread_events WHERE thread_id = ?'
@@ -205,6 +210,18 @@ const insertBatch = (
   return { _tag: 'Committed', receipts, ...settleRows(write, cell, canonical, payloads, receipts) }
 }
 
+const roomWatchChanged = (db: Database, thread: ThreadId, id: number) => {
+  if (db.query(roomWatchClaimSql).get(thread, id)) {
+    return false
+  }
+
+  if (db.query(roomWatchRefundSql).get(thread, id)) {
+    db.query(roomWakeRefundSql).run(thread, id)
+  }
+
+  return true
+}
+
 const superseded = (db: Database, guard: AppendGuard) => {
   if ('coordination' in guard) {
     return !db.query(coordinationAccessSql).get(...coordinationBindings(guard))
@@ -214,6 +231,10 @@ const superseded = (db: Database, guard: AppendGuard) => {
     return 'inputId' in guard.room
       ? !db.query(roomDeliverySql).get(...roomDeliveryBindings(guard.room))
       : !db.query(roomGuardSql).get(...roomGuardBindings(guard.room))
+  }
+
+  if ('roomWatch' in guard) {
+    return roomWatchChanged(db, guard.threadId, guard.roomWatch)
   }
 
   return 'waits' in guard

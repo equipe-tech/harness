@@ -1,5 +1,5 @@
 import { RoomAction } from '@harness/contracts/room'
-import { Effect, Equal, Option } from 'effect'
+import { Effect, Option, Record } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Renderer } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
@@ -8,13 +8,12 @@ import { AppDef } from './app-definition.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import type { pickedThread } from './app-thread-navigation.ts'
-import { roomReconnecting } from './workspace/components/RoomMembers.ts'
 import { RoomHeading, TurnOnRoom } from './workspace/components/RoomPanel.ts'
+import { roomPause } from './workspace/room-budget.ts'
+import { blocksRoom, changeableRoom } from './workspace/room-changes.ts'
 import { ChangeRoom } from './workspace/room-commands.ts'
-import { roomMembers } from './workspace/room-members.ts'
 import { onScreenRoom, roomKey } from './workspace/room-panel.ts'
 import { openedRoom } from './workspace/worker-panel.ts'
-import { connectedWorkspace } from './workspace/workspace-connection.ts'
 
 type Update = Parameters<typeof pickedThread>[0]
 
@@ -82,55 +81,77 @@ const opened = AppDef.update('OpenedRoom', ($, { project, group, from }) => {
   }).run(focusHeading())
 })
 
-const busy = ({ change }: AppModel['rooms'], key: string) =>
-  change?.key === key && change.error === null
+type Rooms = AppModel['rooms']
 
-const editable = ({ model, queries }: Update, key: string) => {
-  const { room } = queries
-  const workspace = connectedWorkspace(queries.workspace)
-  const target = onScreenRoom(model)
+const withChange = (rooms: Rooms, key: string, change: Rooms['changes'][string]) => ({
+  ...rooms,
+  changes: { ...rooms.changes, [key]: change },
+})
 
-  if (!target || roomKey(target) !== key || !AsyncResult.isSuccess(room) || room.waiting) {
-    return undefined
-  }
+const withoutChange = (rooms: Rooms, key: string) => ({
+  ...rooms,
+  changes: Record.remove(rooms.changes, key),
+})
 
-  if (
-    workspace?.value.rooms === undefined ||
-    roomReconnecting(queries) ||
-    !roomMembers(workspace.value.threads, target, model.archives).length
-  ) {
-    return undefined
-  }
-
-  return busy(model.rooms, key) ? undefined : { target, page: room.value }
-}
+const busy = ({ model, queries: { room } }: Update, key: string) =>
+  blocksRoom(model.rooms.changes[key], AsyncResult.isSuccess(room) ? room.value : undefined)
 
 const changeRoom = ($: Update, key: string, action: RoomAction) => {
-  const shown = editable($, key)
+  const shown = changeableRoom($.model, $.queries, key)
 
   if (!shown || (action._tag === 'TurnOn') !== (shown.page._tag === 'Off')) {
     return $.model
   }
 
-  const change = { key, action, error: null }
+  const { rooms } = $.model
+  const request = rooms.changeSequence + 1
+  const pending = withChange(rooms, key, { request, action, error: null })
 
-  return $.evolve({ rooms: { ...$.model.rooms, change } }).run(
+  return $.evolve({ rooms: { ...pending, changeSequence: request, menu: null } }).run(
     ChangeRoom.make({ ...shown.target, action }).pipe(
       Command.match({
-        onSuccess: () => AppMessage.SettledRoomChange(change),
-        onFailure: ({ reason }) => AppMessage.SettledRoomChange({ ...change, error: reason }),
+        onSuccess: () => AppMessage.SettledRoomChange({ key, request, error: null }),
+        onFailure: ({ reason }) => AppMessage.SettledRoomChange({ key, request, error: reason }),
       }),
     ),
   )
 }
 
-const requestedOff = AppDef.update('RequestedRoomOff', ($, { key }) => {
-  const { rooms } = $.model
-  const page = editable($, key)?.page
+const pickedBudget = AppDef.update('PickedRoomBudget', ($, { key, room, hours }) => {
+  const { room: watched } = $.queries
+  const page = AsyncResult.isSuccess(watched) ? watched.value : undefined
 
-  return page?._tag === 'Opened'
+  if (page?._tag !== 'Opened' || page.room !== room || !roomPause(page, $.model.sidebarNow)) {
+    return $.model
+  }
+
+  return changeRoom(
+    $,
+    key,
+    RoomAction.cases.SetBudget.make({
+      room,
+      budget: hours === null ? { preset: 'interactive' } : { preset: 'autonomous', hours },
+    }),
+  )
+})
+
+const changedMenu = AppDef.update('ChangedRoomMenu', ($, { menu }) => {
+  const { rooms } = $.model
+  const target = onScreenRoom($.model)
+  const key = target && roomKey(target)
+  const change = key === null ? undefined : rooms.changes[key]
+  const clear = menu && key && change?.action._tag === 'SetBudget' && change.error !== null
+
+  return $.evolve({ rooms: { ...(clear ? withoutChange(rooms, key) : rooms), menu } })
+})
+
+const requestedOff = AppDef.update('RequestedRoomOff', ($, { key, room }) => {
+  const { rooms } = $.model
+  const page = changeableRoom($.model, $.queries, key)?.page
+
+  return page?._tag === 'Opened' && page.room === room
     ? $.evolve({
-        rooms: { ...rooms, turningOff: key, confirmedRoom: page.room, menu: null, change: null },
+        rooms: { ...withoutChange(rooms, key), turningOff: key, confirmedRoom: room, menu: null },
       })
     : $.model
 })
@@ -139,8 +160,8 @@ const closedOff = AppDef.update('ClosedRoomOff', ($) => {
   const { rooms } = $.model
   const { turningOff } = rooms
 
-  return turningOff && showing($.model, turningOff) && !busy(rooms, turningOff)
-    ? $.evolve({ rooms: { ...rooms, turningOff: null, change: null } }).run(
+  return turningOff && showing($.model, turningOff) && !busy($, turningOff)
+    ? $.evolve({ rooms: { ...withoutChange(rooms, turningOff), turningOff: null } }).run(
         FocusRoomOptions.make({}),
       )
     : $.model
@@ -150,38 +171,40 @@ const confirmedOff = AppDef.update('ConfirmedRoomOff', ($, { key, room, sequence
   const { rooms } = $.model
   const action = RoomAction.cases.TurnOff.make({ room, sequence })
 
-  if (rooms.turningOff !== key || busy(rooms, key)) {
+  if (rooms.turningOff !== key || busy($, key)) {
     return $.model
   }
 
   return rooms.confirmedRoom === room
     ? changeRoom($, key, action)
     : $.evolve({
-        rooms: { ...rooms, confirmedRoom: room, change: { key, action, error: 'Changed' } },
+        rooms: {
+          ...withChange(rooms, key, { request: rooms.changeSequence, action, error: 'Changed' }),
+          confirmedRoom: room,
+        },
       })
 })
 
 const afterTurnOff = ({ queries: { room } }: Update) =>
   AsyncResult.isSuccess(room) && room.value._tag === 'Off' ? focusTurnOn() : focusHeading()
 
-const settled = AppDef.update('SettledRoomChange', ($, { key, action, error }) => {
+const settled = AppDef.update('SettledRoomChange', ($, { key, request, error }) => {
   const { rooms } = $.model
-  const { change } = rooms
+  const change = rooms.changes[key]
 
-  if (change?.key !== key || change.error !== null || !Equal.equals(change.action, action)) {
+  if (change?.request !== request || change.error !== null) {
     return $.model
   }
 
   if (error !== null) {
-    return $.evolve({ rooms: { ...rooms, change: { key, action, error } } })
+    return $.evolve({ rooms: withChange(rooms, key, { ...change, error }) })
   }
 
-  const close = action._tag === 'TurnOff' && rooms.turningOff === key
+  const close = change.action._tag === 'TurnOff' && rooms.turningOff === key
 
   const next = $.evolve({
     rooms: {
-      ...rooms,
-      change: null,
+      ...withoutChange(rooms, key),
       ...(close && { turningOff: null }),
     },
   })
@@ -195,16 +218,14 @@ export const roomTurnedOff = AppDef.update('CaughtUpRoom', ($, { key, total }) =
   }
 
   const { rooms } = $.model
-  const { change } = rooms
   const visible = showing($.model, key)
   const dialog = rooms.turningOff === key
-  const clear = change?.key === key && change.action._tag === 'TurnOff'
+  const clear = visible && rooms.changes[key]?.action._tag !== 'TurnOn'
 
   const next = $.evolve({
     rooms: {
-      ...rooms,
+      ...(clear ? withoutChange(rooms, key) : rooms),
       ...(dialog && { turningOff: null }),
-      ...(clear && { change: null }),
       ...(visible && { menu: null, question: 'First', answering: null }),
     },
   })
@@ -214,14 +235,21 @@ export const roomTurnedOff = AppDef.update('CaughtUpRoom', ($, { key, total }) =
 
 export const roomPanelUpdates = {
   OpenedRoom: opened,
+  SawRoomOn: AppDef.update('SawRoomOn', ($, { key, request }) => {
+    const { rooms } = $.model
+    const change = rooms.changes[key]
+
+    return change?.request === request && change.action._tag === 'TurnOn'
+      ? $.evolve({ rooms: withoutChange(rooms, key) })
+      : $.model
+  }),
   RequestedRoomOn: AppDef.update('RequestedRoomOn', ($, { key }) =>
     changeRoom($, key, RoomAction.cases.TurnOn.make({})),
   ),
   RequestedRoomOff: requestedOff,
+  PickedRoomBudget: pickedBudget,
   ClosedRoomOff: closedOff,
   ConfirmedRoomOff: confirmedOff,
   SettledRoomChange: settled,
-  ChangedRoomMenu: AppDef.update('ChangedRoomMenu', ($, { menu }) =>
-    $.evolve({ rooms: { ...$.model.rooms, menu } }),
-  ),
+  ChangedRoomMenu: changedMenu,
 }

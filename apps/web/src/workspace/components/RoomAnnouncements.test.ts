@@ -8,6 +8,7 @@ import { TestClock } from 'effect/testing'
 import { HtmlLocator } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
 
+import { AppMessage } from '../../app-state.ts'
 import { asking, mountRoom, roomProps, runRoom, target } from '../../App.room-questions.fixture.ts'
 import { post } from '../../room-post.fixture.ts'
 import { openPage, roomId } from '../../room-posts.fixture.ts'
@@ -42,6 +43,57 @@ const page = (...posts: Array<RoomPost>) =>
   })
 
 const nextBatch = TestClock.adjust('3 seconds').pipe(Effect.andThen(TestHost.settle))
+
+const timed = (deadline: number, room = roomId) =>
+  ({
+    ...openPage({ room, posts: [], hasOlder: false, total: 0 }),
+    settings: {
+      collaboration: true,
+      budget: { preset: 'autonomous', used: 2, limit: 512, deadline },
+    },
+  }) satisfies WatchedRoom
+
+test('the first clock sample is silent and only later pause transitions in the same connected room speak', () =>
+  runRoom(
+    Effect.gen(function* () {
+      const { play } = yield* mountRoom({
+        ...update(timed(10)),
+        initial: { ...props.initial, sidebarNow: null },
+      })
+
+      play.root.send(AppMessage.UpdatedSidebarTime({ now: 10 }))
+
+      yield* TestHost.settle
+
+      yield* play.expect(status).toHaveText('')
+
+      const replacement = RoomId.make('replacement')
+
+      play.root.setProps(update(timed(20, replacement)))
+
+      yield* TestHost.settle
+
+      yield* play.expect(status).toHaveText('')
+
+      play.root.setProps(update({ ...timed(20, replacement), reconnecting: true }))
+
+      yield* TestHost.settle
+
+      play.root.setProps(update(timed(10, replacement)))
+
+      yield* TestHost.settle
+
+      yield* play.expect(status).toHaveText('')
+
+      play.root.setProps(update(timed(20, replacement)))
+
+      yield* play.expect(status).toHaveText('The room continues.')
+
+      play.root.send(AppMessage.UpdatedSidebarTime({ now: 20 }))
+
+      yield* play.expect(status).toHaveText('The room is paused.')
+    }),
+  ))
 
 test('announces a new question before the batch of new member posts, excluding replays, old rows and user posts', () =>
   runRoom(
@@ -198,31 +250,79 @@ test('turning off elsewhere cancels speech for pending posts and does not repeat
     }),
   ))
 
-test('a local turn off stays silent', () =>
-  runRoom(
-    Effect.gen(function* () {
-      const { initial } = props
+const turningOff = () => {
+  const { initial } = props
+  const key = roomKey(target)
 
-      const { play } = yield* mountRoom({
-        ...update(page()),
-        initial: {
-          ...initial,
-          rooms: {
-            ...initial.rooms,
-            change: {
-              key: roomKey(target),
-              action: { _tag: 'TurnOff', room: roomId, sequence: 0 },
-              error: null,
-            },
+  return mountRoom({
+    ...update(page()),
+    initial: {
+      ...initial,
+      rooms: {
+        ...initial.rooms,
+        turningOff: key,
+        changes: {
+          [key]: {
+            request: 1,
+            action: { _tag: 'TurnOff', room: roomId, sequence: 0 },
+            error: null,
           },
         },
-      })
+      },
+    },
+  })
+}
+
+const receive = AppMessage.SettledRoomChange({ key: roomKey(target), request: 1, error: null })
+
+test.each([false, true])('a local turn off stays silent (receipt first: %s)', (receipt) =>
+  runRoom(
+    Effect.gen(function* () {
+      const { play } = yield* turningOff()
+
+      if (receipt) {
+        play.root.send(receive)
+
+        yield* TestHost.settle
+      }
 
       play.root.setProps(update({ _tag: 'Off' }))
 
+      yield* TestHost.settle
+
       yield* play.expect(status).toHaveText('')
     }),
-  ))
+  ),
+)
+
+test.each([
+  { receipt: false, pending: 1 },
+  { receipt: true, pending: 0 },
+])(
+  'a turn off never silences the closure of a replacement (receipt first: $receipt)',
+  ({ receipt, pending }) =>
+    runRoom(
+      Effect.gen(function* () {
+        const { play } = yield* turningOff()
+
+        play.root.setProps(update({ ...page(), room: RoomId.make('replacement') }))
+
+        yield* TestHost.settle
+
+        if (receipt) {
+          play.root.send(receive)
+
+          yield* TestHost.settle
+        }
+
+        expect(Object.keys(play.root.model()?.rooms.changes ?? {})).toHaveLength(pending)
+
+        play.root.setProps(update({ _tag: 'Off' }))
+
+        yield* play.expect(status).toHaveText('The room was turned off.')
+      }),
+    ),
+)
 
 test('only a member whose form was open announces a closure on another surface', () =>
   runRoom(

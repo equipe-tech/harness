@@ -1,5 +1,6 @@
 import { Schema } from 'effect'
 
+import { RoomId } from './ids.ts'
 import {
   CommitId,
   NodeId,
@@ -42,7 +43,13 @@ const PullRequestWait = Schema.Struct({
 
 export type PullRequestWait = typeof PullRequestWait.Type
 
-const WatchTarget = Schema.Union([CheckTarget, PullRequestWait])
+export const RoomCondition = Schema.Literals(['mention', 'post'])
+
+const WatchTarget = Schema.Union([
+  CheckTarget,
+  PullRequestWait,
+  Schema.Struct({ kind: Schema.Literal('room'), room: RoomId, until: RoomCondition }),
+])
 
 export const WatchResult = Schema.Literals(['met', 'failed', 'broken', 'timedOut'])
 
@@ -77,6 +84,7 @@ export const WatchReport = Schema.Struct({
   result: WatchResult,
   output: Schema.String,
   pullRequest: Schema.optionalKey(PullRequestReport),
+  room: Schema.optionalKey(Schema.Struct({ posts: Schema.Natural })),
 })
 
 export type WatchReport = typeof WatchReport.Type

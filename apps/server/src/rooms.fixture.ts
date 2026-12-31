@@ -4,6 +4,7 @@ import { InputId, RunId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import { RoomPostId } from '@harness/contracts/room'
 import type { PostToRoom } from '@harness/contracts/room'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, Layer } from 'effect'
 import { SqlClient, Statement } from 'effect/sql'
@@ -12,7 +13,7 @@ import { access, workspaceClient } from './attachments.fixture.ts'
 import { localProjectFolders } from './project-folders.ts'
 import { deliveryRoom, holdRoomSubmit } from './room-delivery.fixture.ts'
 import { Rooms } from './rooms.ts'
-import { reply, startedInput } from './scenario.test-utils.ts'
+import { reply, startedInput, tagged } from './scenario.test-utils.ts'
 import { serveWorkspace } from './server.ts'
 import { ThreadArchive } from './thread-archive.ts'
 import { ThreadCreation } from './thread-creation.ts'
@@ -44,6 +45,32 @@ export const liveRooms = (
   provider = scripted(reply('Done.')),
   beforeSignal?: (id: ThreadId) => Effect.Effect<void>,
 ) => requestServer(database, directory, provider, undefined, undefined, undefined, { beforeSignal })
+
+type Server = Effect.Success<ReturnType<typeof liveRooms>>
+
+export const roomEventsAfter = Effect.fnUntraced(function* (
+  { execution, store }: Server,
+  id: ThreadId,
+  done: (events: ReadonlyArray<ThreadEvent>) => boolean,
+) {
+  const inbox = yield* execution.changes.subscribe(id)
+  let events = yield* store.read(id)
+
+  while (!done(events)) {
+    yield* inbox.take
+
+    events = yield* store.read(id)
+  }
+
+  return events
+})
+
+export const roomRunEnded = (server: Server, id: ThreadId, count: number) =>
+  roomEventsAfter(
+    server,
+    id,
+    (events) => tagged(events, 'RunEnded').length >= count && !server.execution.agentBusy(id),
+  )
 
 export const roomClient = Effect.fnUntraced(function* (
   { database, directory }: Room,

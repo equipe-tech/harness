@@ -80,9 +80,14 @@ const OlderPosts = Schema.Struct({
 })
 
 const RoomChange = Schema.Struct({
-  key: RoomKey,
+  request: Schema.Natural,
   action: RoomAction,
   error: Schema.NullOr(RoomReason),
+})
+
+const RoomMenu = Schema.Struct({
+  name: Schema.Literals(['Room', 'Paused']),
+  room: RoomId,
 })
 
 export const RoomOrigin = Schema.Literals(['Group', 'Thread'])
@@ -103,7 +108,8 @@ export const RoomPanel = Schema.Struct({
   question: Schema.Union([RoomQuestion, Schema.Literals(['First', 'None'])]),
   answering: Schema.NullOr(Schema.Struct({ thread: ThreadId, toolCallId: ToolCallId })),
   threadAnswer: Schema.NullOr(Schema.Struct({ ...RoomQuestion.fields, toolCallId: ToolCallId })),
-  change: Schema.NullOr(RoomChange),
+  changes: Schema.Record(RoomKey, RoomChange),
+  changeSequence: Schema.Natural,
   turningOff: Schema.NullOr(RoomKey),
   confirmedRoom: Schema.NullOr(RoomId),
   resending: Schema.NullOr(RoomPostId),
@@ -122,7 +128,7 @@ export const RoomPanel = Schema.Struct({
   unfolded: Schema.NullOr(Schema.Boolean),
   finished: Schema.Boolean,
   origin: Schema.NullOr(Schema.Struct({ from: RoomOrigin, key: RoomKey })),
-  menu: Schema.NullOr(Schema.Literal('Room')),
+  menu: Schema.NullOr(RoomMenu),
 })
 
 export type RoomPanel = typeof RoomPanel.Type
@@ -138,7 +144,8 @@ export const initialRooms = (drafts: RoomPanel['drafts']): RoomPanel => ({
   question: 'First',
   answering: null,
   threadAnswer: null,
-  change: null,
+  changes: {},
+  changeSequence: 0,
   turningOff: null,
   confirmedRoom: null,
   resending: null,

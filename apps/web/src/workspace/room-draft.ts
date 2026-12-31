@@ -11,6 +11,7 @@ import type { Caret } from './composer-trigger.ts'
 import { withoutTargets } from './demoted-chips.ts'
 import { emptyMessage, sameMessage } from './message-draft.ts'
 import type { MessageDraft } from './message-draft.ts'
+import { listensToRoom } from './room-members.ts'
 import type { RoomDraft } from './room-panel.ts'
 import { isReconnecting } from './workspace-connection.ts'
 
@@ -60,9 +61,11 @@ export const roomRecipients = (message: MessageDraft) => {
   return recipients
 }
 
-const destination = (names: ReadonlyArray<string>) => {
+const destination = (names: ReadonlyArray<string>, members: ReadonlyArray<ThreadSummary>) => {
   if (names.length === 0) {
-    return 'No mention, so nobody starts'
+    return members.some(listensToRoom)
+      ? 'No mention. Only listening members may start.'
+      : 'No mention, so nobody starts'
   }
 
   return names.length > 2 ? `Sends to ${names.length} members` : `Sends to ${names.join(' and ')}`
@@ -103,7 +106,12 @@ export const roomDraftCheck = (message: MessageDraft, members: ReadonlyArray<Thr
 
   const alert = warning(count, recipients.size, missing)
 
-  return { count, alert, reach: destination(names), valid: !alert && message.text.trim() !== '' }
+  return {
+    count,
+    alert,
+    reach: destination(names, members),
+    valid: !alert && message.text.trim() !== '',
+  }
 }
 
 export const roomTrigger = (draft: RoomDraft, caret: Caret, edited?: MessageDraft) => {

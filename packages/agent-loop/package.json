@@ -31,6 +31,7 @@
     "./room-deliveries": "./src/room-deliveries.ts",
     "./room-posts": "./src/room-posts.ts",
     "./room-schema": "./src/room-schema.ts",
+    "./room-wakes": "./src/room-wakes.ts",
     "./run-authority": "./src/run-authority.ts",
     "./run-cancellation": "./src/run-cancellation.ts",
     "./schema-update": "./src/schema-update.ts",
@@ -49,6 +50,7 @@
     "./tool-output": "./src/tool-output.ts",
     "./tool-pipeline": "./src/tool-pipeline.ts",
     "./tool-registry": "./src/tool-registry.ts",
+    "./unread-room-posts": "./src/unread-room-posts.ts",
     "./worker-delegation": "./src/worker-delegation.ts",
     "./worker-role": "./src/worker-role.ts"
   },

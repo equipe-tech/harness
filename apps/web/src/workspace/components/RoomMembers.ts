@@ -9,20 +9,28 @@ import type { RoomPart, RoomView } from '../../app-room-view.ts'
 import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
 import { foldRows } from '../finished-fold.ts'
-import { membersExpanded, roomMemberRows } from '../room-members.ts'
-import { activityAge, waitText } from '../thread-summary.ts'
+import { membersExpanded, roomMemberRows, roomWaitText } from '../room-members.ts'
+import { activityAge } from '../thread-summary.ts'
 import { isReconnecting } from '../workspace-connection.ts'
 import { activityRow, finishedToggle } from './ActivityRow.ts'
 
 export const roomReconnecting = ({ workspace, room }: RoomQueries) =>
   isReconnecting(workspace) || (AsyncResult.isSuccess(room) && room.value.reconnecting === true)
 
-export const roomGlance = (h: H, { members, queries }: RoomView): RoomPart => {
+export const roomGlance = (
+  h: H,
+  { members, queries }: RoomView,
+  phrase: string | undefined,
+): RoomPart => {
   const { glance } = roomMemberRows(members)
 
   return h.p
     .class('room-line')
-    .children(roomReconnecting(queries) ? `${glance} · Reconnecting…` : glance)
+    .children(
+      roomReconnecting(queries) ? `${glance} · Reconnecting…` : glance,
+      phrase && ' · ',
+      phrase && h.span.class('room-state').children(phrase),
+    )
 }
 
 type Member = ReturnType<typeof roomMemberRows>['members'][number]
@@ -34,7 +42,7 @@ const memberRow = (
   now: number | null,
 ) => {
   const { id, title, lastActivityAt } = thread
-  const wait = status === 'Running' ? waitText(thread) : undefined
+  const wait = status === 'Running' ? roomWaitText(thread) : undefined
   const label = wait ?? threadStatusLabel[status]
 
   const time =

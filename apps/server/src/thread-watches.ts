@@ -1,22 +1,21 @@
-import { activeWatchLimit, savedWaits, savedWatches } from '@harness/agent-loop/background-waits'
+import { activeWatchLimit, savedWatches } from '@harness/agent-loop/background-waits'
 import type { PendingWatch } from '@harness/agent-loop/background-waits'
 import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
-import type { CommandLog, CommandSummary } from '@harness/contracts/background-command'
 import type { ThreadId } from '@harness/contracts/ids'
+import type { RoomId } from '@harness/contracts/room'
 import type {
   CheckTarget,
   PullRequestReading,
   PullRequestWait,
   ThreadWatch,
   WatchOutcome,
-  WatchReport,
 } from '@harness/contracts/thread-watch'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { CommandSessions } from '@harness/tools/command-sessions'
 import { ThreadWatches } from '@harness/tools/watch-tool'
-import type { ActiveWatch, StartWatch } from '@harness/tools/watch-tool'
+import type { StartWatch } from '@harness/tools/watch-tool'
 import {
   Clock,
   Deferred,
@@ -30,12 +29,15 @@ import {
 } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { checkDelay, checkLog, conclude, isBroken } from './check-watch.ts'
-import type { CheckOutcome, LastCheck } from './check-watch.ts'
+import { checkDelay, conclude, isBroken } from './check-watch.ts'
+import type { CheckOutcome } from './check-watch.ts'
 import { knownPullRequest } from './pull-request-judgment.ts'
-import { awaitPullRequest, readingLog, readingOf, waitName } from './pull-request-wait.ts'
+import { awaitPullRequest, readingOf, waitName } from './pull-request-wait.ts'
 import type { PullRequestFeed } from './pull-request-wait.ts'
+import { makeRoomListening } from './room-listening.ts'
 import { storedThread } from './thread-attempt.ts'
+import { activeOutcome, activeWatch, endedWatch, summary, watchLog } from './watch-status.ts'
+import type { Active } from './watch-status.ts'
 import type { WorktreeReclaim } from './worktree-reclaim.ts'
 
 type CheckoutRecovery = WorktreeReclaim['Service']['recovery']
@@ -46,11 +48,6 @@ const concurrentChecks = 4
 const defaultInterval = 60
 
 type Check = CommandSessions['Service']['check']
-
-type Active = PendingWatch & {
-  readonly last?: LastCheck
-  readonly reading?: PullRequestReading
-}
 
 type StartCheck = Extract<StartWatch, { readonly kind: 'check' }>
 
@@ -69,88 +66,12 @@ export type WatchHost = {
 
 type Listener = (thread: ThreadId, id: number) => void
 
-const activeWatch = ({ id, name, watch, last, reading }: Active): ActiveWatch => {
-  const { target } = watch
-  const deadline = new Date(watch.deadline).toISOString()
-
-  return target.kind === 'check'
-    ? {
-        id,
-        name,
-        command: target.command,
-        interval: target.interval,
-        deadline,
-        ...(last?.exitCode !== undefined && { lastExitCode: last.exitCode }),
-      }
-    : {
-        id,
-        name,
-        deadline,
-        pullRequest: Struct.omit(reading ?? readingOf(target), ['failedChecks']),
-        ...(target.until === 'merged' && {
-          blockers: target.known.blockers.map(({ kind }) => kind),
-        }),
-      }
-}
-
-const summary = ({ id, name, watch }: Active): CommandSummary => ({
-  id,
-  name,
-  completion: 'resume',
-  status: 'running',
-  startedAt: watch.startedAt,
-  watch: true,
-  ...(watch.target.kind === 'pullRequest' && {
-    pullRequest: Struct.pick(watch.target, ['owner', 'name', 'number']),
-  }),
-})
-
-const watchLog = ({ watch: { target }, last, reading }: Active): CommandLog =>
-  target.kind === 'check'
-    ? { command: target.command, output: last ? checkLog(last) : '', truncated: false }
-    : { output: readingLog(reading ?? readingOf(target)), truncated: false }
-
 const savedStore =
   (access: typeof threadDatabaseReader | typeof threadDatabaseWriter, database: string) =>
   <A, E>(use: (saved: ReturnType<typeof savedWatches>) => Effect.Effect<A, E>) =>
     Effect.flatMap(SqlClient.SqlClient, (sql) => use(savedWatches(sql))).pipe(
       Effect.provide(access(database)),
     )
-
-const checkOutcome = ({
-  exitCode,
-  output,
-  pullRequest,
-}: Partial<CheckOutcome> & Pick<WatchReport, 'pullRequest'> = {}) => ({
-  ...(pullRequest ? { pullRequest } : { output: output ?? '' }),
-  ...(exitCode !== undefined && { exitCode }),
-})
-
-const activeOutcome = ({ watch: { target }, last, reading }: Active) =>
-  target.kind === 'check' ? checkOutcome(last) : { pullRequest: reading ?? readingOf(target) }
-
-const endedWatch = (database: string, thread: ThreadId, id: number) =>
-  Effect.gen(function* () {
-    const rows = yield* savedWaits(yield* SqlClient.SqlClient).read(thread)
-    const saved = rows.find((row) => row.id === id)?.watch?.outcome
-
-    if (saved) {
-      return { state: saved.result, ...checkOutcome(saved) }
-    }
-
-    const events = yield* ThreadStore.use((store) => store.read(thread))
-
-    const report = events
-      .flatMap((event) => (event._tag === 'InputQueued' ? (event.background ?? []) : []))
-      .find((entry) => entry.id === id)
-
-    return report?.watch
-      ? { state: report.watch.result, ...checkOutcome({ ...report, ...report.watch }) }
-      : undefined
-  }).pipe(
-    Effect.provide([ThreadStore.sqlite(database), threadDatabaseReader(database)]),
-    Effect.mapError(() => new ToolFailure({ message: 'Could not read the watch.' })),
-  )
 
 export const verifyCheckout = (
   database: string,
@@ -176,6 +97,18 @@ const verified = (host: WatchHost, thread: ThreadId) =>
     host.verify(thread),
     ({ reason }) => new ToolFailure({ message: `The saved checkout cannot be used (${reason}).` }),
   )
+
+const roomDeadline = Effect.fnUntraced(function* (deadline: number) {
+  while (true) {
+    const now = yield* Clock.currentTimeMillis
+
+    if (now >= deadline) {
+      return now
+    }
+
+    yield* Effect.sleep(Math.min(deadline - now, 60 * second))
+  }
+})
 
 const full = () =>
   new ToolFailure({ message: `This thread already has ${activeWatchLimit} active watches.` })
@@ -229,11 +162,13 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
       { threadId, id }: PendingWatch,
       outcome: WatchOutcome,
     ) {
-      yield* store((saved) => saved.settle(threadId, id, outcome))
+      const settled = yield* store((saved) => saved.settle(threadId, id, outcome))
 
       forget(threadId, id)
 
-      host.settled(threadId)
+      if (settled) {
+        host.settled(threadId)
+      }
     })
 
     const waitForPullRequest = (watch: PendingWatch, target: PullRequestWait, since: number) =>
@@ -258,6 +193,15 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
 
         if (target.kind === 'pullRequest') {
           return yield* waitForPullRequest(found.value, target, since)
+        }
+
+        if (target.kind === 'room') {
+          return yield* finish(found.value, {
+            result: 'timedOut',
+            room: { posts: 0 },
+            output: '',
+            finishedAt: yield* roomDeadline(watch.deadline),
+          })
         }
 
         const last = yield* runOnce(found.value, target)
@@ -361,6 +305,21 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
       { threadId, runId, workingDirectory },
     ) {
       const startedAt = yield* Clock.currentTimeMillis
+      const deadline = startedAt + request.timeout * second
+      const id = 100_000 + Math.floor(Math.random() * 2 ** 46)
+
+      if (request.kind === 'room') {
+        const watch = yield* rooms.start(request, {
+          threadId,
+          runId,
+          cwd: workingDirectory,
+          id,
+          startedAt,
+          deadline,
+        })
+
+        return activeWatch(watch)
+      }
 
       const { target, name, reading } = yield* admitted(
         threadId,
@@ -371,10 +330,10 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
 
       const watch: Active = {
         threadId,
-        id: 100_000 + Math.floor(Math.random() * 2 ** 46),
+        id,
         name,
         cwd: workingDirectory,
-        watch: { target, startedAt, deadline: startedAt + request.timeout * second },
+        watch: { target, startedAt, deadline },
         ...(reading && { reading }),
       }
 
@@ -398,18 +357,31 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
         host.changed(thread)
       })
 
-    const cancel = (thread: ThreadId, id: number, startedAt?: number) =>
-      Effect.gen(function* () {
-        const cancelled = yield* store((saved) => saved.cancel(thread, id, startedAt)).pipe(
-          Effect.mapError(() => new ToolFailure({ message: 'Could not cancel the watch.' })),
-        )
+    const rooms = yield* makeRoomListening(database, host, { active, follow: followAll, discard })
 
-        if (cancelled) {
-          yield* discard(thread, id)
-        }
+    const cancelledWatch = Effect.fnUntraced(function* (
+      thread: ThreadId,
+      id: number,
+      room?: RoomId,
+    ) {
+      yield* discard(thread, id)
 
-        return cancelled
-      })
+      if (room) {
+        rooms.released(room)
+      }
+    })
+
+    const cancel = Effect.fnUntraced(function* (thread: ThreadId, id: number, startedAt?: number) {
+      const cancelled = yield* store((saved) => saved.cancel(thread, id, startedAt)).pipe(
+        Effect.mapError(() => new ToolFailure({ message: 'Could not cancel the watch.' })),
+      )
+
+      if (cancelled) {
+        yield* cancelledWatch(thread, id, cancelled.room ?? undefined)
+      }
+
+      return cancelled !== undefined
+    }, Effect.uninterruptible)
 
     const service = ThreadWatches.of({
       start,
@@ -433,9 +405,10 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
       store((saved) => saved.pending),
     ).pipe(
       Effect.provide(ThreadStore.sqlite(database)),
+      Effect.flatMap((rows) => followAll(rows.filter(({ watch }) => watch.target.kind !== 'room'))),
+      Effect.andThen(rooms.refresh),
       Effect.tapError((error) => Effect.logWarning('Could not read the saved watches.', { error })),
       Effect.retry(Schedule.spaced('30 seconds')),
-      Effect.flatMap(followAll),
     )
 
     const restart = Effect.fnUntraced(function* (threads: ReadonlyArray<ThreadId>) {
@@ -450,7 +423,13 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
 
     const prune = Effect.fnUntraced(
       function* (thread: ThreadId) {
-        for (const { id } of list(thread)) {
+        for (const { id, watch } of list(thread)) {
+          if (watch.target.kind === 'room') {
+            rooms.released(watch.target.room)
+
+            continue
+          }
+
           if (Option.isNone(yield* reader((saved) => saved.find(thread, id)))) {
             yield* FiberMap.remove(polls, id)
 
@@ -463,6 +442,7 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
 
     return {
       service,
+      rooms,
       resume,
       restart,
       connect: (feed: PullRequestFeed) => {
@@ -480,7 +460,7 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
         return watch?.threadId === thread ? watchLog(watch) : undefined
       },
       cancel,
-      discard,
+      discard: cancelledWatch,
       subscribe: (listener: Listener) => {
         listeners.add(listener)
 
@@ -493,5 +473,5 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
 
 export type WatchList = Pick<
   Effect.Success<ReturnType<typeof makeThreadWatches>>,
-  'list' | 'log' | 'cancel' | 'subscribe' | 'connect'
+  'list' | 'log' | 'cancel' | 'subscribe' | 'connect' | 'rooms'
 >
