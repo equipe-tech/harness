@@ -19,6 +19,8 @@
 (allow file-read* file-write* (subpath (param "FOLDER"))
   (literal "/dev/null") (literal "/dev/ptmx")
   (require-all (regex #"^/dev/ttys[0-9]+$") (extension "com.apple.sandbox.pty")))
+(deny file-write-create
+  (require-all (subpath (param "FOLDER")) (vnode-type SYMLINK)))
 (allow pseudo-tty)
 (allow file-read* (literal "/") (subpath "/System/Library") (subpath "/usr/lib") (subpath "/usr/share")
   (subpath "/bin") (subpath "/sbin") (subpath "/usr/bin") (subpath "/usr/sbin") (subpath "/usr/libexec")
@@ -39,6 +41,10 @@
 (deny mach-lookup
   (global-name-regex #"^com\.apple\.(SecurityServer|securityd.*|secd.*|security\..*)$")
   (with send-signal SIGKILL))
+(deny user-preference-read user-preference-write)
+(deny mach-lookup
+  (global-name-regex #"^com\.apple\.(pboard|pasteboard|cfprefsd)(\..*)?$")
+  (local-name "com.apple.cfprefsd.agent"))
 (deny network-bind network-inbound network-outbound)
 (allow network-bind network-inbound (subpath (param "FOLDER")))
 (allow network-outbound

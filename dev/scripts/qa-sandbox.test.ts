@@ -42,6 +42,35 @@ const otherTerminal = async (run: (...args: Array<string>) => string | number) =
   }
 }
 
+const defaults = (...args: Array<string>) =>
+  Bun.spawnSync(['/usr/bin/defaults', ...args], { stdout: 'ignore', stderr: 'ignore' }).success
+
+const disposablePreferences = () => {
+  const domain = 'com.harness.qa-probe.' + crypto.randomUUID()
+
+  if (!defaults('write', domain, 'Read', '-bool', 'true')) {
+    throw new Error('Could not set up a disposable QA preference domain')
+  }
+
+  return {
+    domain,
+    [Symbol.dispose]: () => {
+      if (!defaults('delete', domain)) {
+        throw new Error('Could not remove the disposable QA preference domain')
+      }
+    },
+  }
+}
+
+const preferenceAccess = (run: (...args: Array<string>) => string | number) => {
+  using preferences = disposablePreferences()
+
+  return {
+    read: run('/usr/bin/defaults', 'read', preferences.domain, 'Read'),
+    write: run('/usr/bin/defaults', 'write', preferences.domain, 'Write', '-bool', 'true'),
+  }
+}
+
 const probe = async (root: string, allowed: number, denied: number, other: number) => {
   const deadline = performance.now() + probeBudget
   const home = join(root, 'stand-in')
@@ -107,6 +136,15 @@ const probe = async (root: string, allowed: number, denied: number, other: numbe
   const run = (...args: Array<string>) => runFrom(checkout, ...args)
   const evaluate = (code: string) => run(bun, '--no-env-file', '-e', code)
 
+  const access = (...args: Array<string>) =>
+    run(
+      '/bin/sh',
+      '-c',
+      'if "$@" >/dev/null 2>&1; then echo allowed; else echo denied; fi',
+      'probe',
+      ...args,
+    )
+
   const bind = (address: { hostname: string; port: number } | { unix: string }) =>
     evaluate(`try {
       const listener = Bun.listen({ ...${JSON.stringify(address)}, socket: { data() {} } })
@@ -163,6 +201,9 @@ const probe = async (root: string, allowed: number, denied: number, other: numbe
     different: bind({ hostname: '127.0.0.1', port: 0 }),
     local: bind({ unix: join(folder, 'test.sock') }),
     killed: Object.fromEntries(killed),
+    pasteboard: access('/usr/bin/pbpaste'),
+    preferences: preferenceAccess(access),
+    symlink: access('/bin/ln', '-s', marker, join(folder, 'link')),
     security: run('/usr/bin/security', 'find-generic-password', '-s', service),
     secrets: evaluate(
       'await Bun.secrets.get({ service: crypto.randomUUID(), name: crypto.randomUUID() })',
@@ -244,6 +285,18 @@ describe.skipIf(process.platform !== 'darwin')('V193: QA sandbox', () => {
 
     expect(result.security).toBe('SIGKILL')
     expect(result.secrets).toBe('SIGKILL')
+  })
+
+  test('blocks pasteboard reads and user preference reads and writes', () => {
+    expect({ pasteboard: result.pasteboard, ...result.preferences }).toEqual({
+      pasteboard: 'denied',
+      read: 'denied',
+      write: 'denied',
+    })
+  })
+
+  test('denies symlink creation in the QA folder', () => {
+    expect(result.symlink).toBe('denied')
   })
 
   test('denies reads and writes to a custom database outside the home and fixture', () => {
