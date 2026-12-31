@@ -60,10 +60,20 @@ export const fieldSurface = <T>(node: HTMLElement, chips: ChipNodes<T>): FieldSu
   }
 
   const pieceNode = (value: ChipText<T>, piece: Piece<T>, live: Set<T>) => {
-    if (piece._tag === 'Text') {
+    if (piece._tag === 'Link') {
+      const link = document.createElement('span')
+
+      link.className = 'composer-link'
+
+      link.textContent = piece.data
+
+      return link
+    }
+
+    if (piece._tag !== 'Chip') {
       const text = document.createTextNode(piece.data)
 
-      if (piece.spacer) {
+      if (piece._tag === 'Spacer') {
         spacers.add(text)
       }
 
@@ -91,9 +101,13 @@ export const fieldSurface = <T>(node: HTMLElement, chips: ChipNodes<T>): FieldSu
   const domPoint = (offset: number): readonly [Node, number] => {
     const point = pointAt(pieces, offset)
 
-    return point._tag === 'InText'
-      ? [node.childNodes[point.piece] ?? node, point.offset]
-      : [node, point.child]
+    if (point._tag === 'BeforeChild') {
+      return [node, point.child]
+    }
+
+    const child = node.childNodes[point.piece]
+
+    return [child?.firstChild ?? child ?? node, point.offset]
   }
 
   const mark = (selection: Selection) => {
@@ -221,7 +235,15 @@ export const fieldSurface = <T>(node: HTMLElement, chips: ChipNodes<T>): FieldSu
     const children: ReadonlyArray<Node> = [...node.childNodes]
     const piece = pieces[children.indexOf(child)]
 
-    return piece === undefined ? length : offsetInText(piece, container === child ? offset : 1)
+    if (piece === undefined) {
+      return length
+    }
+
+    if (piece._tag === 'Link') {
+      return offsetInText(piece, container === child && offset > 0 ? piece.data.length : offset)
+    }
+
+    return offsetInText(piece, container === child ? offset : 1)
   }
 
   const targetRange = (event: InputEvent) => {

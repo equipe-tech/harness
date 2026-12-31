@@ -4,50 +4,12 @@ import type { Markdown } from 'effect/ui/html'
 import { referenceParts } from './github-links.ts'
 import type { GitHubReference } from './github-links.ts'
 import { messageFileTarget, proseFilePattern } from './message-file-target.ts'
+import { messageUrls } from './web-links.ts'
 
 type MessageLinkPart =
   | string
   | { readonly _tag: 'Url'; readonly url: string }
   | { readonly _tag: 'Reference'; readonly label: string; readonly reference: GitHubReference }
-
-const urlPattern = /(?<![\w@/.-])https?:\/\/[^\s<>"'`]+/gu
-
-const trailingPunctuation = '.,:;!?\'"*~'
-
-const closingSurplus = (raw: string) => {
-  const surplus = { ')': 0, ']': 0 }
-
-  for (const char of raw) {
-    if (char === ')' || char === ']') {
-      surplus[char] += 1
-    } else if (char === '(') {
-      surplus[')'] -= 1
-    } else if (char === '[') {
-      surplus[']'] -= 1
-    }
-  }
-
-  return surplus
-}
-
-const trimmedUrl = (raw: string) => {
-  const surplus = closingSurplus(raw)
-  let end = raw.length
-
-  while (end > 0) {
-    const last = raw.charAt(end - 1)
-
-    if ((last === ')' || last === ']') && surplus[last] > 0) {
-      surplus[last] -= 1
-    } else if (!trailingPunctuation.includes(last)) {
-      break
-    }
-
-    end -= 1
-  }
-
-  return raw.slice(0, end)
-}
 
 const withReferences = (text: string): ReadonlyArray<MessageLinkPart> =>
   referenceParts(text).map((part) =>
@@ -58,14 +20,10 @@ export const messageLinkParts = (text: string): ReadonlyArray<MessageLinkPart> =
   const parts: Array<MessageLinkPart> = []
   let offset = 0
 
-  for (const match of text.matchAll(urlPattern)) {
-    const url = trimmedUrl(match[0])
+  for (const { start, url } of messageUrls(text)) {
+    parts.push(...withReferences(text.slice(offset, start)), { _tag: 'Url', url })
 
-    if (URL.canParse(url) && url.length > 'https://'.length) {
-      parts.push(...withReferences(text.slice(offset, match.index)), { _tag: 'Url', url })
-
-      offset = match.index + url.length
-    }
+    offset = start + url.length
   }
 
   return [...parts, ...withReferences(text.slice(offset))].filter((part) => part !== '')

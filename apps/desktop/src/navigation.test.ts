@@ -24,6 +24,15 @@ test('keeps only the paired origin in the window and never hands non-web links t
   expect(destination(origin, 'vscode://file/tmp/example')).toBe('Blocked')
 })
 
+test('opens same-origin composer links in the browser without relaxing web link validation', () => {
+  const origin = 'http://127.0.0.1:9411'
+
+  expect(destination(origin, `${origin}/?thread=b`, 'harness-composer')).toBe('Browser')
+  expect(destination(origin, `${origin}/?thread=b`, '_blank')).toBe('Workspace')
+  expect(destination(origin, 'http://user@127.0.0.1:9411/', 'harness-composer')).toBe('Blocked')
+  expect(destination(origin, 'file:///tmp/note', 'harness-composer')).toBe('Blocked')
+})
+
 test('limits preview frames to inline documents and blobs of the paired workspace', () => {
   const origin = 'http://127.0.0.1:9411'
 
