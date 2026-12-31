@@ -307,7 +307,7 @@ test('names a thread that an agent starts from its task and keeps a title that t
         }),
       )
 
-      const { execution } = yield* requestServer(
+      const { execution, titled } = yield* requestServer(
         database,
         directory,
         provider,
@@ -327,19 +327,19 @@ test('names a thread that an agent starts from its task and keeps a title that t
 
       yield* execution.submit({ id: source, inputId: InputId.make('first'), text: 'Start both.' })
 
-      const started = yield* pollUntil(
-        reader
-          .readWorkspace()
-          .pipe(
-            Effect.map(({ threads }) =>
-              threads.flatMap(({ id, title }) => (id === source || id === target ? [] : [title])),
-            ),
-          ),
-        (titles) => titles.length === 2 && titles.includes('Invoice PDF export'),
+      yield* pollUntil(
+        Effect.sync(() => titled.size),
+        (size) => size === 3,
+      )
+
+      const { threads } = yield* reader.readWorkspace()
+
+      const started = threads.flatMap(({ id, title }) =>
+        id === source || id === target ? [] : [title],
       )
 
       expect(started.toSorted()).toEqual(['Invoice PDF export', 'My release audit'])
-      expect(named).toEqual(['Start both.', 'Export invoices as PDF files'])
+      expect(named.toSorted()).toEqual(['Export invoices as PDF files', 'Start both.'])
     }),
   ))
 

@@ -123,6 +123,8 @@ export const requestServer = Effect.fnUntraced(function* (
   const catalogContext = yield* Layer.build(threadCatalogLayer(database))
   const catalog = Layer.succeedContext(catalogContext)
   const { organization } = Context.get(catalogContext, ThreadCatalog)
+  const nameThread = automaticThreadTitle(organization, suggest, () => Effect.succeed([]))
+  const titled = new Set<ThreadId>()
 
   const execution = threadExecutionLayer(
     database,
@@ -130,7 +132,8 @@ export const requestServer = Effect.fnUntraced(function* (
     () => provider.layer,
     catalog,
     home,
-    automaticThreadTitle(organization, suggest, () => Effect.succeed([])),
+    (handoff) =>
+      nameThread(handoff).pipe(Effect.ensuring(Effect.sync(() => titled.add(handoff.threadId)))),
     undefined,
     undefined,
     undefined,
@@ -166,6 +169,7 @@ export const requestServer = Effect.fnUntraced(function* (
   )
 
   return {
+    titled,
     coordination: manager.service,
     execution: Context.get(context, ThreadExecution),
     creation: service,
