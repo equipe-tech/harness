@@ -9,7 +9,11 @@ import { rejection } from './thread-attempt.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
-type AgentStart = { readonly source: ThreadId; readonly target: ThreadId; readonly title: string }
+type AgentStart = {
+  readonly source: ThreadId
+  readonly target: ThreadId
+  readonly title: string | undefined
+}
 
 export type AgentBase = Effect.Effect<Option.Option<string>, WorkspaceError>
 
@@ -177,7 +181,7 @@ export const threadStartup = Effect.fnUntraced(function* (
     placeAgent: (
       target: ThreadId,
       request: CreateThread,
-      title: string,
+      title: string | undefined,
       source: ThreadId,
       base?: AgentBase,
     ) => create(request, { source, target, title }, base).pipe(Effect.asVoid),

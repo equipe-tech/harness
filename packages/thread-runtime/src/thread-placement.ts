@@ -24,7 +24,11 @@ type Placement = Omit<typeof StoredThread.Type, 'account'> & {
   readonly group?: string | undefined
   readonly origin?: InputId | undefined
   readonly agent?:
-    | { readonly source: ThreadId; readonly title: string; readonly allocation: string }
+    | {
+        readonly source: ThreadId
+        readonly title: string | undefined
+        readonly allocation: string
+      }
     | undefined
 }
 
@@ -103,7 +107,7 @@ export const storedThreadPlacement = (
         group: group ?? null,
         threadGroup,
         origin: origin ?? null,
-        title,
+        title: title ?? null,
         allocation,
       })
 
