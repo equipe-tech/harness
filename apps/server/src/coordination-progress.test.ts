@@ -13,7 +13,7 @@ import { SqlClient } from 'effect/sql'
 
 import { seedRoom } from '../../../packages/thread-runtime/src/room-logs.fixture.ts'
 import { memberStatuses } from './coordination-progress.ts'
-import { deliveryRoom } from './room-delivery.fixture.ts'
+import { deliveryRoom, openDelivery, timed } from './room-delivery.fixture.ts'
 import { appendEvents, run, startedInput, threadProject } from './scenario.test-utils.ts'
 
 test('member status follows the latest run without decoding earlier runs', () =>
@@ -75,6 +75,37 @@ test('member status follows the latest run without decoding earlier runs', () =>
       )
 
       expect(yield* status).toBe('Failed')
+    }),
+  ))
+
+test('delivery sees the current question without decoding earlier runs', () =>
+  timed(
+    Effect.gen(function* () {
+      const room = yield* deliveryRoom
+      const { store, target, sql } = room
+      const earlier = RunId.make('earlier')
+
+      yield* store.appendBatch(target, [
+        ...startedInput(InputId.make('start'), earlier),
+        { _tag: 'RunEnded', runId: earlier },
+        {
+          _tag: 'QuestionAsked',
+          runId: RunId.make('current'),
+          toolCallId: ToolCallId.make('ask'),
+          questions: [{ question: 'Which file?', field: 'ShortText', options: [] }],
+        },
+      ])
+
+      yield* sql`UPDATE thread_events SET payload = '{"_tag":"QuestionAsked"}'
+        WHERE thread_id = ${target} AND sequence = 2`
+
+      yield* room.save('Review')
+
+      const delivery = yield* openDelivery(room, yield* room.server())
+
+      yield* Effect.raceFirst(delivery.delayed, delivery.changed)
+
+      expect(yield* room.state('Review')).toEqual({ thread: target, state: 'Question' })
     }),
   ))
 

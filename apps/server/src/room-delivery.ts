@@ -15,6 +15,7 @@ import { Clock, Context, Duration, Effect, FiberMap, Layer, Schedule, Schema } f
 import type { Scope } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { latestRunEvents } from './coordination-progress.ts'
 import { ThreadCreation } from './thread-creation.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -87,7 +88,7 @@ const beforeSubmission = Effect.fnUntraced(function* (
     return failed('Unavailable')
   }
 
-  if (!queued && projectPendingQuestion(yield* store.read(thread))) {
+  if (!queued && projectPendingQuestion(yield* latestRunEvents(reader, thread))) {
     return question
   }
 

@@ -18,6 +18,13 @@ import { ThreadRow } from './workspace-thread-summary.ts'
 
 export const decodeEvents = Schema.decodeUnknownEffect(Schema.Array(EventRow))
 
+export const latestRunEvents = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  id: ThreadId,
+) {
+  return (yield* decodeEvents(yield* latestRunRows(sql, sql`${id}`))).map(toEvent)
+})
+
 const receiptEvents = (sql: SqlClient.SqlClient, target: ThreadId) => sql`
   UNION ALL
   SELECT sequence, recorded_at AS recordedAt, json_patch('{}', json_object(
@@ -74,7 +81,7 @@ export const readProgress = Effect.fnUntraced(function* (
       )
     : {
         waits: [],
-        events: (yield* decodeEvents(yield* latestRunRows(sql, sql`${id}`))).map(toEvent),
+        events: yield* latestRunEvents(sql, id),
       }
 
   return {
