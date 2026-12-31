@@ -1,4 +1,4 @@
-const urlPattern = /(?<![\w@/.-])https?:\/\/[^\s<>"'`]+/gu
+const urlPattern = /(?<![\w@/.-])https?:\/\/[^\s<>"'`]+/giu
 
 const trailingPunctuation = '.,:;!?\'"*~'
 
@@ -37,20 +37,22 @@ const trimmedUrl = (raw: string) => {
   return raw.slice(0, end)
 }
 
-export function* messageUrls(text: string) {
-  for (const match of text.matchAll(urlPattern)) {
-    const url = trimmedUrl(match[0])
+export function* messageUrls(text: string, context: 'Draft' | 'Prose' = 'Prose') {
+  const standalone = context === 'Draft' ? text.trim() : undefined
 
-    if (URL.canParse(url) && url.length > 'https://'.length) {
+  for (const match of text.matchAll(urlPattern)) {
+    const url = standalone === match[0] ? match[0] : trimmedUrl(match[0])
+
+    if (URL.canParse(url)) {
       yield { start: match.index, url }
     }
   }
 }
 
-export const openWebLink = (address: string) => {
+export const openWebLink = (address: string, target = '_blank') => {
   const url = URL.parse(address)
 
   if (url?.protocol === 'http:' || url?.protocol === 'https:') {
-    window.open(url.href, '_blank', 'noopener,noreferrer')
+    window.open(url.href, target, 'noopener,noreferrer')
   }
 }

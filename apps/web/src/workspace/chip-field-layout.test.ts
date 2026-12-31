@@ -13,6 +13,15 @@ const value = {
 
 const pieces = fieldPieces(value)
 
+test('recognizes short intranet links but leaves incomplete schemes as text', () => {
+  const text = 'Try http://x or HTTPS://docs. Ignore http://'
+
+  expect(fieldPieces({ text, mentions: [] }).filter((piece) => piece._tag === 'Link')).toEqual([
+    { _tag: 'Link', start: 4, data: 'http://x' },
+    { _tag: 'Link', start: 16, data: 'HTTPS://docs' },
+  ])
+})
+
 test('maps each caret stop to a field point and back', () => {
   const stops = [0, 5, 6, 11, 16]
   const points = stops.map((offset) => pointAt(pieces, offset))

@@ -15,7 +15,11 @@ type FieldPoint =
   | { readonly _tag: 'InText'; readonly piece: number; readonly offset: number }
   | { readonly _tag: 'BeforeChild'; readonly child: number }
 
-function* textPieces(data: string, start: number): Generator<TextPiece> {
+function* textPieces(
+  data: string,
+  start: number,
+  context: 'Draft' | 'Prose' = 'Prose',
+): Generator<TextPiece> {
   if (data === '') {
     yield { _tag: 'Spacer', data: spacer, start }
 
@@ -24,7 +28,7 @@ function* textPieces(data: string, start: number): Generator<TextPiece> {
 
   let at = 0
 
-  for (const { start: index, url } of messageUrls(data)) {
+  for (const { start: index, url } of messageUrls(data, context)) {
     if (index > at) {
       yield { _tag: 'Text', data: data.slice(at, index), start: start + at }
     }
@@ -52,7 +56,7 @@ export const fieldPieces = <T>(value: ChipText<T>): ReadonlyArray<Piece<T>> => {
   const tail = value.text.slice(at)
 
   if (tail !== '' || value.mentions.length > 0) {
-    pieces.push(...textPieces(tail, at))
+    pieces.push(...textPieces(tail, at, value.mentions.length === 0 ? 'Draft' : 'Prose'))
   }
 
   return pieces

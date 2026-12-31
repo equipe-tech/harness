@@ -15,31 +15,57 @@ export const attachComposerLinks = (
   const showModifier = (event: MouseEvent | KeyboardEvent) =>
     node.toggleAttribute('data-follow-link', modified(event))
 
-  const clearModifier = () => node.removeAttribute('data-follow-link')
+  let pressed: Element | undefined
 
-  const follow = (event: MouseEvent) => {
+  const cancel = () => {
+    pressed = undefined
+  }
+
+  const linkAt = (event: MouseEvent) => {
     const link = event.target
 
-    if (
-      event.button !== 0 ||
-      !modified(event) ||
-      composing() ||
-      !isElement(link) ||
-      !link.classList.contains('composer-link')
-    ) {
-      return
-    }
+    return event.button === 0 &&
+      modified(event) &&
+      !composing() &&
+      isElement(link) &&
+      link.classList.contains('composer-link')
+      ? link
+      : undefined
+  }
 
-    event.preventDefault()
+  const press = (event: MouseEvent) => {
+    pressed = linkAt(event)
 
-    if (event.type === 'click') {
-      clearModifier()
-
-      openWebLink(link.textContent)
+    if (pressed) {
+      event.preventDefault()
     }
   }
 
-  node.addEventListener('mousedown', follow, { signal })
+  const follow = (event: MouseEvent) => {
+    const link = pressed
+
+    cancel()
+
+    if (link && link === linkAt(event)) {
+      event.preventDefault()
+
+      openWebLink(link.textContent, 'harness-composer')
+    }
+  }
+
+  node.addEventListener('mousedown', press, { signal })
+
+  node.addEventListener('pointercancel', cancel, { signal })
+
+  document.addEventListener(
+    'mouseup',
+    (event) => {
+      if (event.target !== pressed) {
+        cancel()
+      }
+    },
+    { signal },
+  )
 
   node.addEventListener('click', follow, { signal })
 
@@ -49,5 +75,13 @@ export const attachComposerLinks = (
 
   document.addEventListener('keyup', showModifier, { signal })
 
-  document.defaultView?.addEventListener('blur', clearModifier, { signal })
+  document.defaultView?.addEventListener(
+    'blur',
+    () => {
+      cancel()
+
+      node.removeAttribute('data-follow-link')
+    },
+    { signal },
+  )
 }
