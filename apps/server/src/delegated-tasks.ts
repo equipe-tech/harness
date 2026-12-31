@@ -1,3 +1,4 @@
+import type { RunTarget } from '@harness/agent-loop/run-cancellation'
 import { projectCallReply, taskInputs, workerInput } from '@harness/agent-loop/task-delegation'
 import { serverDatabase } from '@harness/agent-loop/thread-database'
 import { submittedInput } from '@harness/agent-loop/thread-projections'
@@ -488,7 +489,7 @@ export const makeDelegatedTasks = <E>(
       })
 
     return {
-      cancel: (id: ThreadId, runId: RunId) => cancel(id, execution.cancel(id, runId)),
+      cancel: (id: ThreadId, target: RunTarget) => cancel(id, execution.cancel(id, target)),
       cancelInput: (id: ThreadId, inputId: InputId) =>
         cancel(id, execution.cancelInput(id, inputId)),
       taskFinished,

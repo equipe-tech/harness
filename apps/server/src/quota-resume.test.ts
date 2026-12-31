@@ -867,6 +867,190 @@ test('refuses a model switch when the timer finishes the paused run first', () =
     }).pipe(Effect.provide(TestClock.layer())),
   ))
 
+test('refuses a model switch while the timer runs the resumed run', () =>
+  run(
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      let beforeCancel: Effect.Effect<void> = Effect.void
+
+      const { start, seed, detail, events, request, target, provider, database } = yield* fixture(
+        recover,
+        scriptedProvider(
+          [
+            () =>
+              Stream.unwrap(
+                Deferred.succeed(entered, undefined).pipe(
+                  Effect.andThen(Deferred.await(release)),
+                  Effect.as(answer()),
+                ),
+              ),
+            answer,
+          ],
+          withOtherProvider,
+        ),
+        undefined,
+        undefined,
+        {
+          intercept: (authority) => ({
+            isLive: (id) =>
+              Effect.tap(authority.isLive(id), () => Effect.suspend(() => beforeCancel)),
+          }),
+        },
+      )
+
+      yield* seed
+
+      const before = yield* events
+      using db = new Database(database)
+      const execution = yield* start
+
+      yield* execution.setQuotaResume(request)
+
+      beforeCancel = Effect.andThen(TestClock.setTime(2500), Deferred.await(entered))
+
+      const outcome = yield* Effect.result(execution.continueWithModel({ ...target, ...switched }))
+
+      expect(yield* events).toEqual(before)
+
+      expect(db.query('SELECT thread_id FROM thread_quota_resumes').all()).toEqual([
+        { thread_id: target.id },
+      ])
+
+      expect(outcome).toMatchObject({ _tag: 'Failure', failure: { reason: 'Busy' } })
+
+      yield* Deferred.succeed(release, undefined)
+
+      yield* TestClock.withLive(pollUntil(events, (saved) => saved.at(-1)?._tag === 'RunEnded'))
+
+      expect(provider.requests).toHaveLength(1)
+      expect(yield* detail).toMatchObject({ model: 'stub' })
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test('refuses a model switch when the resumed run paused again', () =>
+  run(
+    Effect.gen(function* () {
+      let beforeCancel: Effect.Effect<void> = Effect.void
+      let resetsAt = 2000
+
+      const { start, seed, detail, events, request, target, provider } = yield* fixture(
+        (force) =>
+          Effect.sync(() => ({
+            accounts: [
+              {
+                ...work,
+                windows: [
+                  force
+                    ? { ...available, observedAt: resetsAt }
+                    : { window: 300, usedPercent: 100, resetsAt, observedAt: 0 },
+                ],
+              },
+            ],
+          })),
+        scriptedProvider(
+          [
+            () =>
+              Stream.fail(new ProviderError({ reason: 'UsageLimitReached', message: 'Limited.' })),
+            answer,
+          ],
+          withOtherProvider,
+        ),
+        undefined,
+        undefined,
+        {
+          intercept: (authority) => ({
+            isLive: (id) =>
+              Effect.tap(authority.isLive(id), () =>
+                Effect.suspend(() => {
+                  const next = beforeCancel
+
+                  beforeCancel = Effect.void
+
+                  return next
+                }),
+              ),
+          }),
+        },
+      )
+
+      yield* seed
+
+      const execution = yield* start
+
+      yield* execution.setQuotaResume(request)
+
+      beforeCancel = Effect.gen(function* () {
+        yield* TestClock.setTime(2500)
+
+        const paused = yield* TestClock.withLive(
+          pollUntil(
+            detail,
+            ({ quotaResume }) => (quotaResume?.stopSequence ?? 0) > target.stopSequence,
+          ),
+        )
+
+        resetsAt = 5000
+
+        yield* execution.setQuotaResume({
+          ...target,
+          stopSequence: paused.quotaResume?.stopSequence ?? 0,
+          change: { ...schedule, resetsAt },
+        })
+      }).pipe(Effect.orDie)
+
+      const outcome = yield* Effect.result(execution.continueWithModel({ ...target, ...switched }))
+
+      expect((yield* detail).quotaResume).toMatchObject({ runId, schedule: { resetsAt: 5000 } })
+      expect(outcome).toMatchObject({ _tag: 'Failure', failure: { reason: 'InvalidInput' } })
+
+      yield* TestClock.setTime(5500)
+
+      yield* TestClock.withLive(pollUntil(events, (saved) => saved.at(-1)?._tag === 'RunEnded'))
+
+      expect(provider.requests).toHaveLength(2)
+      expect(provider.requestAt(1)).toMatchObject({ runId, model: 'stub' })
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test('refuses a model switch when a run without a live owner paused again', () =>
+  run(
+    Effect.gen(function* () {
+      let beforeCancel: Effect.Effect<void> = Effect.void
+
+      const { start, seed, store, events, target } = yield* fixture(
+        recover,
+        scriptedProvider([answer], withOtherProvider),
+        undefined,
+        undefined,
+        {
+          intercept: (authority) => ({
+            isLive: (id) =>
+              Effect.tap(authority.isLive(id), () => Effect.suspend(() => beforeCancel)),
+          }),
+        },
+      )
+
+      yield* seed
+
+      const execution = yield* start
+
+      beforeCancel = store
+        .append(target.id, {
+          _tag: 'RunPaused',
+          runId,
+          reason: 'UsageLimitReached',
+          message: 'Newer pause.',
+        })
+        .pipe(Effect.orDie, Effect.asVoid)
+
+      const outcome = yield* Effect.result(execution.continueWithModel({ ...target, ...switched }))
+
+      expect((yield* events).at(-1)).toMatchObject({ _tag: 'RunPaused', message: 'Newer pause.' })
+      expect(outcome).toMatchObject({ _tag: 'Failure', failure: { reason: 'InvalidInput' } })
+    }),
+  ))
+
 test('keeps the schedule of a newer pause when a model switch cancels the older one', () =>
   run(
     Effect.gen(function* () {

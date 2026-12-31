@@ -18,7 +18,7 @@ import type { RequestStart } from './response-recovery.ts'
 import { responseTools } from './response-tools.ts'
 import { makeAccountChoice } from './run-account.ts'
 import { cancelAtGate, claimInput, withdrawInput } from './run-cancellation.ts'
-import type { AgentCancellation, AgentCancellationResult } from './run-cancellation.ts'
+import type { AgentCancellation, AgentCancellationResult, RunTarget } from './run-cancellation.ts'
 import { recordRunEnd } from './run-end.ts'
 import { endOnFailure, recordOpenRunPause } from './run-failure.ts'
 import { recoveredRun, recoverRun, runStartReader } from './run-recovery.ts'
@@ -73,7 +73,10 @@ export class AgentLoop extends Context.Service<
       inputId: InputId,
       model?: string,
     ) => Effect.Effect<InputId, ThreadStoreError | InputRejection>
-    readonly cancel: (threadId: ThreadId, runId?: RunId) => Effect.Effect<void, ThreadStoreError>
+    readonly cancel: (
+      threadId: ThreadId,
+      target?: RunTarget,
+    ) => Effect.Effect<void, ThreadStoreError>
     readonly cancelAgent: (
       threadId: ThreadId,
       target: AgentCancellation,
@@ -411,7 +414,7 @@ export class AgentLoop extends Context.Service<
           ),
         )
 
-      const stop = (threadId: ThreadId, target?: RunId | AgentCancellation) =>
+      const stop = (threadId: ThreadId, target?: RunTarget | AgentCancellation) =>
         guarded(threadId, (control) =>
           cancelAtGate(store, threadId, target, { control, pausedRuns, cells }),
         ).pipe(
@@ -420,7 +423,8 @@ export class AgentLoop extends Context.Service<
           ),
         )
 
-      const cancel = (threadId: ThreadId, runId?: RunId) => Effect.asVoid(stop(threadId, runId))
+      const cancel = (threadId: ThreadId, target?: RunTarget) =>
+        Effect.asVoid(stop(threadId, target))
 
       const commitAt = (control: ThreadControl, threadId: ThreadId, submission: LoopInput) =>
         commitThreadInput(store, threadId, submission, imageInput, attachments).pipe(

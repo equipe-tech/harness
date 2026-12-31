@@ -1,7 +1,8 @@
 import { selectModelSettings } from '@harness/agent-loop/model-provider'
 import { cancelledRun } from '@harness/agent-loop/run-cancellation'
+import type { PausedRun } from '@harness/agent-loop/run-cancellation'
 import { submittedInput } from '@harness/agent-loop/thread-projections'
-import type { RunId, ThreadId } from '@harness/contracts/ids'
+import type { ThreadId } from '@harness/contracts/ids'
 import type { AccountTarget, ProviderUsage } from '@harness/contracts/provider-account'
 import type { ThreadSettingsError, UpdateThreadSettings } from '@harness/contracts/thread-settings'
 import { matchingQuota, WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -45,7 +46,7 @@ type Execution = {
     id: ThreadId,
     claim: ContinuationClaim,
   ) => Effect.Effect<Deferred.Deferred<void, WorkspaceError>>
-  readonly cancel: (id: ThreadId, runId: RunId) => Effect.Effect<void, WorkspaceError>
+  readonly cancel: (id: ThreadId, target: PausedRun) => Effect.Effect<void, WorkspaceError>
   readonly resume: (id: ThreadId) => Effect.Effect<void>
   readonly updateSettings: (
     request: UpdateThreadSettings,
@@ -293,7 +294,14 @@ const setup = Effect.fnUntraced(function* (
       return yield* new WorkspaceError({ reason: 'Busy' })
     }
 
-    yield* execution.cancel(id, runId)
+    yield* execution.cancel(id, {
+      runId,
+      paused: (saved) => {
+        const current = quotaPause(saved)
+
+        return current?.runId === runId && current.stopSequence === stopSequence
+      },
+    })
 
     yield* unschedule(request)
 
