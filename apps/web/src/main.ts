@@ -1,6 +1,5 @@
-import { workspaceSocketPath } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Stream } from 'effect'
-import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
+import { FetchHttpClient } from 'effect/http'
 import { KeyValueStore } from 'effect/persistence'
 import { Socket } from 'effect/socket'
 import { BrowserHost } from 'effect/ui/html'
@@ -20,9 +19,7 @@ import { RememberThread } from './workspace/remember-thread.ts'
 import { keepRowFocus } from './workspace/row-focus.ts'
 import { loadGroupDrafts, loadNewChatDraft, loadSavedDrafts } from './workspace/saved-drafts.ts'
 import { loadRoomDrafts } from './workspace/saved-room-drafts.ts'
-import { openedSocketLayer } from './workspace/services/opened-socket.ts'
-import { workspaceRecoveryReports } from './workspace/services/workspace-recovery.ts'
-import { workspaceSocketProtocol, workspaceWatches } from './workspace/services/WorkspaceClient.ts'
+import { workspaceConnection } from './workspace/services/EnvironmentConnection.ts'
 import { loadShellLayout } from './workspace/shell-layout.ts'
 import { ThreadHistory, threadHistoryChange, threadOfUrl } from './workspace/thread-history.ts'
 import { keepTouchDrag } from './workspace/touch-drag.ts'
@@ -61,7 +58,6 @@ if (pairing) {
 
 if (container) {
   const access = openAccess()
-  const token = access.token()
 
   access.signal.addEventListener(
     'abort',
@@ -76,30 +72,10 @@ if (container) {
 
   keepTouchDrag(container)
 
-  const http = Layer.effect(
-    HttpClient.HttpClient,
-    Effect.map(HttpClient.HttpClient, (client) =>
-      (token === undefined
-        ? client
-        : HttpClient.mapRequest(client, HttpClientRequest.bearerToken(token))
-      ).pipe(
-        HttpClient.tap((response) =>
-          response.status === 401 ? Effect.sync(access.lock) : Effect.void,
-        ),
-      ),
-    ),
-  ).pipe(Layer.provide(FetchHttpClient.layer))
-
   const selected = threadOfUrl(location.href)
 
-  const socketUrl = new URL(workspaceSocketPath, location.origin)
-
-  socketUrl.protocol = socketUrl.protocol === 'https:' ? 'wss:' : 'ws:'
-
-  const socket = workspaceSocketProtocol.pipe(
-    Layer.provide(
-      openedSocketLayer(socketUrl.href).pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal)),
-    ),
+  const connection = workspaceConnection(access.target, access.lock).pipe(
+    Layer.provide([FetchHttpClient.layer, Socket.layerWebSocketConstructorGlobal]),
   )
 
   const storage = KeyValueStore.layerStorage(() => access.storage)
@@ -156,13 +132,11 @@ if (container) {
   }).pipe(
     Effect.scoped,
     Effect.provide([
-      http,
+      connection,
       completionSoundLayer(() => new Audio()),
       rememberThread,
       threadHistory,
       storage,
-      workspaceRecoveryReports(token).pipe(Layer.provide(FetchHttpClient.layer)),
-      workspaceWatches(socket, access),
     ]),
     Effect.provideService(BrowserAccessSignal, access.signal),
     (app) => Effect.runFork(app, { signal: access.signal }),

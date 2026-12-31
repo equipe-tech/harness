@@ -2,7 +2,14 @@ import { basename } from 'node:path'
 
 import { BunHttpServer } from '@effect/platform-bun'
 import { GitHubStatus } from '@harness/contracts/github-connection'
+import type { EnvironmentId } from '@harness/contracts/ids'
 import { attachmentSizeLimit } from '@harness/contracts/input-attachment'
+import {
+  challengeHeader,
+  environmentHeader,
+  environmentPath,
+  WorkspaceEnvironment,
+} from '@harness/contracts/workspace-environment'
 import {
   WorkspaceAccess,
   WorkspaceError,
@@ -14,7 +21,7 @@ import {
   workspaceSocketPath,
   workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
-import { ByteSize, Clock, Effect, Layer, Redacted } from 'effect'
+import { ByteSize, Clock, Effect, Layer, Redacted, Schema } from 'effect'
 import type { Mac, SecureRandom } from 'effect/crypto'
 import { HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import { RpcSerialization, RpcServer } from 'effect/rpc'
@@ -23,6 +30,7 @@ import {
   mintSession,
   pairingCodes,
   pairingLink,
+  proveEnvironment,
   sessionCrypto,
   sessionKey,
   verifySession,
@@ -117,16 +125,41 @@ const pairingPath = '/pairing'
 
 const monotonicMillis = Effect.map(Clock.monotonicTimeNanos, (nanos) => Number(nanos / 1_000_000n))
 
-const browserSessions = (bytes: Uint8Array, url: URL) =>
+const encodeEnvironment = Schema.encodeSync(Schema.fromJsonString(WorkspaceEnvironment))
+
+const browserSessions = (bytes: Uint8Array, url: URL, id?: EnvironmentId) =>
   Effect.gen(function* () {
     const key = yield* sessionKey(bytes)
     const crypto = yield* Effect.context<Mac.Mac | SecureRandom.SecureRandom>()
     const codes = pairingCodes()
-    const scope = yield* workspaceScope(key)
+    const scope = yield* workspaceScope(key, id)
+
+    const descriptor =
+      id &&
+      encodeEnvironment({
+        id,
+        protocol: 1,
+        capabilities: { commands: true, uploads: true, live: true },
+      })
+
+    const prove = (challenge: string | undefined) =>
+      Clock.currentTimeMillis.pipe(
+        Effect.flatMap((now) =>
+          id ? proveEnvironment(key, id, challenge, now) : Effect.succeed(undefined),
+        ),
+        Effect.provideContext(crypto),
+      )
+
+    const identify = Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest
+      const proof = yield* prove(request.headers[challengeHeader])
+
+      return proof ? HttpServerResponse.text(proof) : denied(401)
+    })
 
     const verify = (session: string) =>
       Clock.currentTimeMillis.pipe(
-        Effect.flatMap((now) => verifySession(key, session, now)),
+        Effect.flatMap((now) => verifySession(key, session, now, id)),
         Effect.provideContext(crypto),
       )
 
@@ -135,8 +168,11 @@ const browserSessions = (bytes: Uint8Array, url: URL) =>
       const code = yield* Effect.orElseSucceed(request.text, () => '')
 
       return (yield* codes.redeem(code, yield* monotonicMillis))
-        ? HttpServerResponse.text(yield* mintSession(key, yield* Clock.currentTimeMillis), {
-            headers: { [workspaceScopeHeader]: scope },
+        ? HttpServerResponse.text(yield* mintSession(key, yield* Clock.currentTimeMillis, id), {
+            headers: {
+              [workspaceScopeHeader]: scope,
+              ...(descriptor && { [environmentHeader]: descriptor }),
+            },
           })
         : denied(401)
     }).pipe(Effect.provideContext(crypto))
@@ -146,7 +182,7 @@ const browserSessions = (bytes: Uint8Array, url: URL) =>
       Effect.provideContext(crypto),
     )
 
-    return { verify, pair, link }
+    return { verify, pair, link, identify, prove }
   }).pipe(Effect.provide(sessionCrypto))
 
 type BrowserSessions = Effect.Success<ReturnType<typeof browserSessions>>
@@ -188,6 +224,7 @@ const pages = (sessions: BrowserSessions | undefined, { scripts, file }: Browser
       : Layer.mergeAll(
           HttpRouter.add('GET', '/pair', fileResponse('pair.html')),
           HttpRouter.add('POST', sessionPath, sessions.pair),
+          HttpRouter.add('POST', environmentPath, sessions.identify),
           HttpRouter.add('POST', pairingPath, Effect.map(sessions.link, HttpServerResponse.text)),
         ),
     ...browserEntries.map((entry) => scriptRoute(scripts, `/${entry}.js`)),
@@ -195,6 +232,8 @@ const pages = (sessions: BrowserSessions | undefined, { scripts, file }: Browser
     ...staticAssets.map((path) => HttpRouter.add('GET', `/${basename(path)}`, fileResponse(path))),
   )
 }
+
+const handshakes = new Set([sessionPath, environmentPath])
 
 const requestGuard = (url: URL, authorize: Authorize) =>
   HttpRouter.middleware(
@@ -217,7 +256,7 @@ const requestGuard = (url: URL, authorize: Authorize) =>
 
         if (
           request.method === 'POST' &&
-          path !== sessionPath &&
+          !handshakes.has(path) &&
           !(yield* authorize(incoming.authorization))
         ) {
           return denied(401)
@@ -242,6 +281,7 @@ const requestGuard = (url: URL, authorize: Authorize) =>
 
 type ServeOptions = {
   readonly port: number
+  readonly environmentId?: EnvironmentId
   readonly token?: Redacted.Redacted<string>
   readonly sessionKey?: Uint8Array
   readonly workspace: Layer.Layer<WorkspaceReader>
@@ -351,7 +391,7 @@ export const serveWorkspace = (options: ServeOptions) =>
     const sessions =
       expected === undefined || options.sessionKey === undefined
         ? undefined
-        : yield* browserSessions(options.sessionKey, url)
+        : yield* browserSessions(options.sessionKey, url, options.environmentId)
 
     const authorize: Authorize = (header = '') =>
       expected === undefined || header === expected
@@ -371,7 +411,7 @@ export const serveWorkspace = (options: ServeOptions) =>
     const layers = commandLayers(options, live)
     const { execution, creation, archive, deletion, accounts, github, repositories } = layers
 
-    const runtime = workspaceHandlers(live, port).pipe(
+    const runtime = workspaceHandlers(live, port, sessions?.prove).pipe(
       Layer.provide([
         layers.status,
         layers.maintenance,

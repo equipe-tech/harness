@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 
+import { EnvironmentId } from '@harness/contracts/ids'
 import {
   WorkspaceError,
   WorkspaceRpc,
@@ -173,6 +174,28 @@ test('accepts a session for thirty days and only with its own key and expiry', a
   )
 
   expect(accepted).toEqual([true, false, false, false])
+})
+
+test('a bound session cannot authorize a second database with the same key', async () => {
+  const first = EnvironmentId.make(crypto.randomUUID())
+  const second = EnvironmentId.make(crypto.randomUUID())
+
+  const accepted = await withKeys((key) =>
+    Effect.gen(function* () {
+      const session = yield* mintSession(key, minted, first)
+      const legacy = yield* mintSession(key, minted)
+
+      return [
+        yield* verifySession(key, session, minted, first),
+        yield* verifySession(key, session, minted, second),
+        yield* verifySession(key, session, minted),
+        yield* verifySession(key, session, minted + 30 * day, first),
+        yield* verifySession(key, legacy, minted, first),
+      ]
+    }),
+  )
+
+  expect(accepted).toEqual([true, false, false, false, true])
 })
 
 test('pairs the browser once and returns the session in the body without a cookie', async () => {

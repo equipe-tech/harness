@@ -1,3 +1,4 @@
+import { WorkspaceEnvironment } from '@harness/contracts/workspace-environment'
 import { Option, Redacted, Schema } from 'effect'
 
 import { isNewChatDraftKey, isSavedDraftKey, newChatDraftKey } from './workspace/saved-drafts.ts'
@@ -5,11 +6,22 @@ import { isNewChatDraftKey, isSavedDraftKey, newChatDraftKey } from './workspace
 const sessionKey = 'harness/session'
 
 const pairing = Schema.fromJsonString(
-  Schema.Struct({ session: Schema.NonEmptyString, workspace: Schema.NonEmptyString }),
+  Schema.Struct({
+    session: Schema.NonEmptyString,
+    workspace: Schema.NonEmptyString,
+    environment: Schema.optionalKey(WorkspaceEnvironment),
+  }),
 )
 
-export const storeAccess = (session: string, workspace: string) =>
-  localStorage.setItem(sessionKey, Schema.encodeSync(pairing)({ session, workspace }))
+export const storeAccess = (
+  session: string,
+  workspace: string,
+  environment?: typeof WorkspaceEnvironment.Type,
+) =>
+  localStorage.setItem(
+    sessionKey,
+    Schema.encodeSync(pairing)({ session, workspace, ...(environment && { environment }) }),
+  )
 
 const guardedStorage = (active: () => boolean, prefix: string): Storage => {
   const scoped = (key: string) => (isSavedDraftKey(key) ? prefix + key : key)
@@ -65,11 +77,22 @@ const guardedStorage = (active: () => boolean, prefix: string): Storage => {
   }
 }
 
+const needsBinding = (session: string | null) =>
+  session !== null && (session.includes('.v1.') || session.trimStart().startsWith('{'))
+
+const readPairing = (saved: string | null) => {
+  const paired = Option.getOrUndefined(Schema.decodeUnknownOption(pairing)(saved))
+  const session = paired?.session ?? saved
+  const invalid = !paired?.environment && needsBinding(session)
+  const token = session === null || invalid ? undefined : Redacted.make(session)
+  const prefix = paired ? `harness/workspace/${paired.workspace}/` : ''
+
+  return { invalid, token, prefix, environment: paired?.environment }
+}
+
 export const openAccess = () => {
   const saved = localStorage.getItem(sessionKey)
-  const paired = Option.getOrUndefined(Schema.decodeUnknownOption(pairing)(saved))
-  const token = saved === null ? undefined : Redacted.make(paired?.session ?? saved)
-  const prefix = paired ? `harness/workspace/${paired.workspace}/` : ''
+  const { invalid, token, prefix, environment } = readPairing(saved)
   const current = () => saved === localStorage.getItem(sessionKey)
   const lifetime = new AbortController()
 
@@ -111,9 +134,16 @@ export const openAccess = () => {
     }
   }
 
+  if (invalid) {
+    redirect()
+  }
+
   return {
     signal: lifetime.signal,
-    token: () => token,
+    target:
+      token && environment
+        ? { _tag: 'Paired' as const, expected: environment.id, origin: location.origin, token }
+        : { _tag: 'Local' as const, token },
     lock,
     storage: guardedStorage(() => !lifetime.signal.aborted && current(), prefix),
   }

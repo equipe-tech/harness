@@ -408,11 +408,25 @@ export const workspaceWatches = (
   access: {
     readonly token: () => Redacted.Redacted<string> | undefined
     readonly lock: () => void
+    readonly verify?: (
+      exchange: (challenge: string) => Effect.Effect<string, WorkspaceError>,
+    ) => Effect.Effect<void, WorkspaceError>
+    readonly guard?: <A>(
+      stream: Stream.Stream<A, WorkspaceError>,
+    ) => Stream.Stream<A, WorkspaceError>
   },
 ) => {
   const open: OpenWatch = (request) =>
     Stream.unwrap(
-      Effect.map(watchClient, (client) => {
+      Effect.gen(function* () {
+        const client = yield* watchClient
+
+        if (access.verify) {
+          yield* access.verify((challenge) =>
+            requireServerSupport(client.ProveEnvironment({ challenge })),
+          )
+        }
+
         const token = access.token()
 
         const headers =
@@ -423,6 +437,7 @@ export const workspaceWatches = (
     ).pipe(
       Stream.provide(socketProtocol),
       Stream.mapError(workspaceFailure),
+      (stream) => (access.guard ? access.guard(stream) : stream),
       Stream.tapError(({ reason }) =>
         reason === 'Unauthorized' ? Effect.sync(access.lock) : Effect.void,
       ),
