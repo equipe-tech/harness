@@ -41,7 +41,7 @@ A project can have a captain: one coordinator that plans, delegates and follows 
 ### The standing orders
 
 7. A project has one text of standing orders, of at most 8,000 characters. It holds what the user would otherwise repeat to each thread, such as which model implements and which one reviews. Only the user saves it. An agent can suggest a change in its reply.
-8. The captain and the threads that it started get the current text as instructions in every model request, so a compaction cannot drop it. A run keeps the version that it began with. A side chat of such a thread gets the version that the last run of its parent used, so both share the cached prefix. A thread that the user started does not get it, also when the captain writes to it.
+8. The captain and the threads that it started get the current text as instructions in every model request, so a compaction cannot drop it. A run keeps the version that it began with. A side chat of such a thread gets the version of the run that it forked from, so both share the cached prefix. A thread that the user started does not get it, also when the captain writes to it.
 9. The text has the rank of project instructions. It does not authorize a merge, a deploy or a publication.
 
 ### The tools

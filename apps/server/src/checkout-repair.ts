@@ -58,6 +58,7 @@ const assessment = (
     head: null,
     remote: null,
     alternate: null,
+    ...(thread.captain && { reconnectBlocked: 'Captain' as const }),
     ...fields,
   }
 

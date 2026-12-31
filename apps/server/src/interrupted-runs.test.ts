@@ -301,6 +301,15 @@ test('startup continues a captain only while its first message waits in a listed
         })
 
       const id = yield* appoint(cwd, first.inputId)
+
+      {
+        using db = new Database(database)
+
+        db.run('DELETE FROM projects WHERE path = ?', [cwd])
+      }
+
+      expect(yield* catalog.hasProject(cwd)).toBe(true)
+
       const removed = yield* appoint('/removed', InputId.make('removed-plan'))
       const stopped = yield* appoint('/stopped', InputId.make('stopped-plan'))
 

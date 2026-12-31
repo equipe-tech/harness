@@ -88,7 +88,7 @@ const available = (report: CheckoutReport, source: Source) => {
     case 'Fetch':
       return missing && report.fetchFrom !== undefined
     case 'Reconnect':
-      return true
+      return report.reconnectBlocked === undefined
   }
 }
 
@@ -195,6 +195,20 @@ const failureCopy = new Map<WorkspaceError['reason'], string>([
   ['OpenRun', 'Stop the active run before changing the checkout.'],
 ])
 
+const checkedStatus = (report: CheckoutReport, failure: CheckoutFailure) => {
+  if (report.reconnectBlocked === 'Captain') {
+    if (failure === 'WorkingDirectoryMissing') {
+      return 'The working folder is missing. Check its location.'
+    }
+
+    if (failure === 'WorktreeMissing') {
+      return 'The worktree is missing. Restore it in its original folder.'
+    }
+  }
+
+  return checkoutCopy[failure]
+}
+
 const status = (model: Model, failure: CheckoutFailure) => {
   if (model._tag === 'Checking') {
     return model.initial
@@ -211,7 +225,7 @@ const status = (model: Model, failure: CheckoutFailure) => {
   }
 
   if (model.report.failure !== null) {
-    return checkoutCopy[model.report.failure]
+    return checkedStatus(model.report, model.report.failure)
   }
 
   if (failure === 'InsufficientDiskSpace' || failure === 'PermissionDenied') {
@@ -251,6 +265,12 @@ const recoveryActions = (
         ),
   )
 
+const captainRestriction = (h: H, report: CheckoutReport | undefined) =>
+  report?.reconnectBlocked === 'Captain' &&
+  report.failure !== null &&
+  !Source.literals.some((source) => available(report, source)) &&
+  h.p.children('A captain cannot move to another folder.')
+
 const recoveryView = (h: H, model: Model, failure: CheckoutFailure) => {
   const report = 'report' in model ? model.report : undefined
   const pending = model._tag === 'Checking' || model._tag === 'Repairing'
@@ -267,6 +287,7 @@ const recoveryView = (h: H, model: Model, failure: CheckoutFailure) => {
         .attr('role', pending || reason === null ? 'status' : 'alert')
         .children(status(model, failure)),
       report && h.p.class('dialog-mono').children(report.path),
+      captainRestriction(h, report),
       recoveryActions(h, model, report, pending),
       'source' in model && confirmation(h, model),
     )

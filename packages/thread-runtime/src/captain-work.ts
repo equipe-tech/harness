@@ -1,94 +1,16 @@
 import { eventWriter } from '@harness/agent-loop/event-writer'
 import { notificationId } from '@harness/agent-loop/request-waits'
 import { threadDatabaseReader } from '@harness/agent-loop/thread-database'
-import { projectPendingQuestion, projectThreadRun } from '@harness/agent-loop/thread-status'
-import {
-  deliverySettlement,
-  lifecycleEvent,
-  receiptEvent,
-  requestedEvent,
-} from '@harness/agent-loop/thread-store'
 import type { CaptainWork, CaptainWorkTarget } from '@harness/contracts/captain'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
-import { StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
-import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { threadSummaryTitle } from '@harness/contracts/workspace-sync'
-import { Effect, Schema } from 'effect'
-import { SqlClient, SqlSchema } from 'effect/sql'
+import { Effect, HashMap, HashSet, Option } from 'effect'
+import { SqlClient } from 'effect/sql'
 
+import { readCaptainFacts } from './captain-work-history.ts'
 import { onFindError, onUpdateError } from './thread-catalog-error.ts'
 import { firstAcceptedInput } from './thread-organization.ts'
-
-const savedFacts = (sql: SqlClient.SqlClient, id: ThreadId) => {
-  const fields = sql`sequence, recorded_at AS recordedAt, payload AS data`
-
-  return SqlSchema.findAll({
-    Request: Schema.Void,
-    Result: Schema.Struct({
-      sequence: ThreadSequence,
-      recordedAt: Schema.NullOr(Schema.Natural),
-      data: Schema.fromJsonString(StoredThreadEventData),
-    }),
-    execute: () => sql`
-      SELECT ${fields} FROM thread_events INDEXED BY thread_events_lifecycle
-      WHERE thread_id = ${id} AND ${lifecycleEvent(sql)} AND json_valid(payload)
-      UNION ALL
-      SELECT ${fields} FROM thread_events INDEXED BY thread_events_input_receipt
-      WHERE thread_id = ${id} AND ${receiptEvent(sql)} AND json_extract(payload, '$._tag') = 'InputQueued'
-      UNION ALL
-      SELECT ${fields} FROM thread_events INDEXED BY thread_events_requests
-      WHERE thread_id = ${id} AND ${requestedEvent(sql)}
-      UNION ALL
-      SELECT ${fields} FROM thread_events INDEXED BY thread_events_delivery_settled_case
-      WHERE thread_id = ${id} AND ${deliverySettlement(sql)}
-      ORDER BY sequence
-    `,
-  })(undefined).pipe(
-    Effect.map((rows): ReadonlyArray<ThreadEvent> =>
-      rows.map(({ sequence, recordedAt, data }) => ({ sequence, recordedAt, ...data })),
-    ),
-  )
-}
-
-const inputFacts = (events: ReadonlyArray<ThreadEvent>) => {
-  const queued = new Map<InputId, Extract<ThreadEvent, { _tag: 'InputQueued' }>>()
-  const requests = new Map<InputId, Extract<ThreadEvent, { _tag: 'ThreadRequested' }>>()
-  const closed = new Set<InputId>()
-  const skipped = new Set<InputId>()
-
-  for (const event of events) {
-    switch (event._tag) {
-      case 'InputQueued':
-        queued.set(event.inputId, event)
-
-        break
-      case 'InputAccepted':
-      case 'InputWithdrawn':
-        queued.delete(event.inputId)
-
-        break
-      case 'ThreadRequested':
-        requests.set(event.request, event)
-
-        break
-      case 'ThreadRequestClosed':
-        closed.add(event.request)
-
-        break
-      case 'ThreadNotificationSkipped':
-        if (event.captainDiscarded) {
-          skipped.add(event.request)
-        }
-
-        break
-      default:
-        break
-    }
-  }
-
-  return { queued, requests, closed, skipped }
-}
 
 const hasTable = (sql: SqlClient.SqlClient, name: string) =>
   sql`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ${name}`.pipe(
@@ -108,10 +30,12 @@ const targetTitle = (sql: SqlClient.SqlClient, target: ThreadId, requested: stri
     )) AS title FROM threads WHERE id = ${target}
   `.pipe(Effect.map(([row]) => threadSummaryTitle(row?.title ?? requested ?? null)))
 
-const requestWork = Effect.fnUntraced(function* (
+type Facts = NonNullable<Effect.Success<ReturnType<typeof readCaptainFacts>>['facts']>
+
+const currentRequests = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   id: ThreadId,
-  { queued, requests, closed, skipped }: ReturnType<typeof inputFacts>,
+  { queued, requests, open }: Facts,
 ) {
   const waits = (yield* hasTable(sql, 'request_waits'))
     ? yield* sql<{
@@ -119,47 +43,72 @@ const requestWork = Effect.fnUntraced(function* (
       }>`SELECT request FROM request_waits WHERE thread_id = ${id}`
     : []
 
-  const awaited = new Set(waits.map(({ request }) => request))
-  const work: Array<CaptainWork> = []
+  const current = new Set(open)
 
-  for (const { request, target, title } of requests.values()) {
-    const answered = closed.has(request)
+  for (const { request } of waits) {
+    current.add(request)
+  }
 
-    if (!answered || awaited.has(request) || queued.has(notificationId(request))) {
-      const state = answered ? 'Answered' : skipped.has(request) ? 'Cancelling' : 'Open'
-
-      work.push({
-        _tag: 'Request',
-        request,
-        target,
-        title: yield* targetTitle(sql, target, title),
-        state,
-      })
+  for (const { outcome } of HashMap.values(queued)) {
+    if (outcome !== undefined) {
+      current.add(outcome)
     }
   }
 
-  return work
+  return Array.from(current).flatMap((id) => Option.toArray(HashMap.get(requests, id)))
 })
 
-const captainWork = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, id: ThreadId) {
-  if (!(yield* hasTable(sql, 'thread_events'))) {
+const requestWork = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  id: ThreadId,
+  facts: Facts,
+) {
+  const current = (yield* currentRequests(sql, id, facts)).sort(
+    (left, right) => left.order - right.order,
+  )
+
+  return yield* Effect.forEach(current, ({ request, target, title }) =>
+    Effect.map(targetTitle(sql, target, title), (title): CaptainWork => ({
+      _tag: 'Request',
+      request,
+      target,
+      title,
+      state: HashSet.has(facts.closed, request)
+        ? 'Answered'
+        : HashSet.has(facts.skipped, request)
+          ? 'Cancelling'
+          : 'Open',
+    })),
+  )
+})
+
+const captainWork = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  id: ThreadId,
+  facts: Facts | undefined,
+) {
+  if (facts === undefined) {
     return []
   }
 
-  const events = yield* savedFacts(sql, id)
-  const { runId, failure } = projectThreadRun(events)
+  const {
+    run: { runId, failure },
+    questions,
+    queued,
+  } = facts
+
   const work: Array<CaptainWork> = []
 
   if (runId !== undefined) {
-    const state = failure ? 'Paused' : projectPendingQuestion(events, runId) ? 'Asking' : 'Running'
+    const state = failure ? 'Paused' : HashSet.has(questions, runId) ? 'Asking' : 'Running'
 
     work.push({ _tag: 'Run', runId, state })
   }
 
-  const facts = inputFacts(events)
+  const inputs = Array.from(HashMap.values(queued)).sort((left, right) => left.order - right.order)
 
-  for (const { inputId, text, origin, background } of facts.queued.values()) {
-    if (origin?.kind !== 'Outcome' && background === undefined) {
+  for (const { inputId, text, visible } of inputs) {
+    if (visible) {
       work.push({ _tag: 'Input', inputId, text })
     }
   }
@@ -179,7 +128,24 @@ export const ensureCaptainIdle = Effect.fnUntraced(function* (
 ) {
   const appointed = yield* sql`SELECT 1 FROM threads WHERE id = ${id} AND captain = 'Appointed'`
 
-  if (appointed.length > 0 && (yield* captainWork(sql, id)).length > 0) {
+  if (appointed.length === 0) {
+    return
+  }
+
+  const { facts } = yield* readCaptainFacts(sql, sql, id)
+
+  if (facts === undefined) {
+    return
+  }
+
+  const { run, queued } = facts
+
+  if (
+    run.runId !== undefined ||
+    Array.from(HashMap.values(queued)).some(({ visible }) => visible) ||
+    (yield* currentRequests(sql, id, facts)).length > 0 ||
+    ((yield* hasTable(sql, 'background_waits')) && (yield* watchWork(sql, id)).length > 0)
+  ) {
     return yield* new WorkspaceError({ reason: 'CaptainHasWork' })
   }
 })
@@ -220,16 +186,16 @@ const discardOutcome = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   id: ThreadId,
   target: Extract<CaptainWork, { _tag: 'Request' }>,
+  { queued, skipped }: Facts,
 ) {
   const write = eventWriter(sql)
   const inputId = notificationId(target.request)
-  const { queued, skipped } = inputFacts(yield* savedFacts(sql, id))
 
-  if (queued.has(inputId)) {
+  if (HashMap.has(queued, inputId)) {
     yield* write(id, { _tag: 'InputWithdrawn', inputId })
   }
 
-  if (!skipped.has(target.request)) {
+  if (!HashSet.has(skipped, target.request)) {
     yield* write(id, {
       _tag: 'ThreadNotificationSkipped',
       request: target.request,
@@ -246,7 +212,24 @@ export const storedCaptainWork = (sql: SqlClient.SqlClient, filename: string) =>
     sql.withTransaction(ensureCaptainIdle(sql, id)).pipe(Effect.mapError(workError)),
   get: (id: ThreadId) =>
     Effect.flatMap(SqlClient.SqlClient, (reader) =>
-      reader.withTransaction(Effect.andThen(requireCaptain(reader, id), captainWork(reader, id))),
+      reader
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* requireCaptain(reader, id)
+
+            const { facts, remember } = yield* readCaptainFacts(reader, sql, id)
+            const work = yield* captainWork(reader, id, facts)
+
+            return { work, remember }
+          }),
+        )
+        .pipe(
+          Effect.map(({ work, remember }) => {
+            remember()
+
+            return work
+          }),
+        ),
     ).pipe(
       Effect.provide(threadDatabaseReader(filename)),
       Effect.mapError((error) => (error instanceof WorkspaceError ? error : onFindError(error))),
@@ -257,14 +240,15 @@ export const storedCaptainWork = (sql: SqlClient.SqlClient, filename: string) =>
         Effect.gen(function* () {
           yield* requireCaptain(sql, id)
 
-          const item = findWork(yield* captainWork(sql, id), target)
+          const { facts } = yield* readCaptainFacts(sql, sql, id)
+          const item = findWork(yield* captainWork(sql, id, facts), target)
 
           if (item && changedSince(item, target)) {
             return undefined
           }
 
-          if (item?._tag === 'Request') {
-            yield* discardOutcome(sql, id, item)
+          if (item?._tag === 'Request' && facts) {
+            yield* discardOutcome(sql, id, item, facts)
           }
 
           return item

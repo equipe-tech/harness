@@ -63,9 +63,7 @@ export const captainActions = (
 
     const id = saved ?? (yield* place({ ...request, checkout: { _tag: 'Current' } }, replaces)).id
 
-    const pending = yield* work(id).pipe(Effect.orElseSucceed(() => []))
-
-    if (pending.some((item) => item._tag === 'Input' && item.inputId === inputId)) {
+    if (yield* catalog.captain.firstInputQueued(id, inputId).pipe(Effect.mapError(captainError))) {
       yield* execution.continueRun(id)
     }
 
@@ -89,7 +87,7 @@ export const captainActions = (
         return
       case 'Watch':
         return yield* (
-          execution.watches?.cancel(id, item.id, undefined, item.state === 'Ended', (operation) =>
+          execution.watches?.cancel(id, item.id, undefined, item.state, (operation) =>
             execution.withInputGate(id, operation).pipe(
               Effect.catchIf(
                 (error) => error instanceof WorkspaceError && error.reason === 'Busy',

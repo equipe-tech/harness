@@ -258,7 +258,7 @@ export const savedWatches = (sql: SqlClient.SqlClient) => {
         WHERE thread_id = ${thread} AND id = ${id} AND ${pending}
         RETURNING id
       `.pipe(Effect.map((rows) => rows.length > 0)),
-    cancel: (thread: ThreadId, id: number, startedAt?: number, discardEnded = false) =>
+    cancel: (thread: ThreadId, id: number, startedAt?: number, expectedState?: 'Open' | 'Ended') =>
       sql.withTransaction(
         Effect.gen(function* () {
           const [removed] = yield* sql<{
@@ -267,11 +267,11 @@ export const savedWatches = (sql: SqlClient.SqlClient) => {
           }>`
           DELETE FROM background_waits WHERE thread_id = ${thread} AND id = ${id}
             AND ${
-              discardEnded
-                ? sql`watch IS NOT NULL`
-                : sql`(
-              ${pending} OR (input_id IS NULL AND json_extract(watch, '$.target.kind') = 'room')
-            )`
+              expectedState === 'Ended'
+                ? sql`watch IS NOT NULL AND json_type(watch, '$.outcome') IS NOT NULL`
+                : expectedState === 'Open'
+                  ? pending
+                  : sql`(${pending} OR (input_id IS NULL AND json_extract(watch, '$.target.kind') = 'room'))`
             }
             AND ${startedAt === undefined ? sql`1` : sql`json_extract(watch, '$.startedAt') = ${startedAt}`}
           RETURNING json_extract(watch, '$.target.room') AS room, input_id AS inputId

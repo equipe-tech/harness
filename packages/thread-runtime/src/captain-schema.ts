@@ -34,9 +34,10 @@ export const migrateCaptains = (sql: SqlClient.SqlClient, named: (column: string
 
     yield* sql`
       CREATE TABLE IF NOT EXISTS run_orders (
-        thread_id TEXT PRIMARY KEY NOT NULL,
+        thread_id TEXT NOT NULL,
         run_id TEXT NOT NULL,
-        text TEXT NOT NULL
+        text TEXT NOT NULL,
+        PRIMARY KEY (thread_id, run_id)
       ) WITHOUT ROWID
     `
 

@@ -24,6 +24,11 @@ const outcomePrefix = 'outcome:'
 
 export const notificationId = (request: InputId) => InputId.make(outcomePrefix + request)
 
+export const outcomeRequestId = (input: InputId) =>
+  input.startsWith(outcomePrefix) && input.length > outcomePrefix.length
+    ? InputId.make(input.slice(outcomePrefix.length))
+    : undefined
+
 export const notificationIdSql = (request: string) => `'${outcomePrefix}' || ${request}`
 
 const tableSql = `CREATE TABLE ${table} (

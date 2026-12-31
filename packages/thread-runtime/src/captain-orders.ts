@@ -1,6 +1,6 @@
 import { StandingOrders as OrdersService } from '@harness/agent-loop/standing-orders'
 import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
-import { ThreadStoreError } from '@harness/agent-loop/thread-store'
+import { lifecycleEvent, ThreadStoreError } from '@harness/agent-loop/thread-store'
 import type { StandingOrders } from '@harness/contracts/captain'
 import type { RunId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -80,13 +80,23 @@ const pinnedOrders = (sql: SqlClient.SqlClient, threadId: ThreadId, runId: RunId
 const pinOrders = (sql: SqlClient.SqlClient, threadId: ThreadId, runId: RunId) =>
   sql<{ readonly text: string }>`
     INSERT INTO run_orders (thread_id, run_id, text)
-    SELECT t.id, ${runId}, COALESCE(parent_pin.text, orders.text, '')
+    SELECT t.id, ${runId}, CASE
+      WHEN t.side_access IS NOT NULL THEN COALESCE(parent_pin.text, '')
+      ELSE COALESCE(orders.text, '')
+    END
     FROM ${ordersOwner(sql)}
-    LEFT JOIN run_orders parent_pin ON parent_pin.thread_id = t.coordinator AND t.side_access IS NOT NULL
+    LEFT JOIN run_orders parent_pin ON t.side_access IS NOT NULL AND parent_pin.thread_id = t.inherited_from
+      AND parent_pin.run_id = (
+        SELECT json_extract(payload, '$.runId')
+        FROM thread_events INDEXED BY thread_events_lifecycle
+        WHERE thread_id = t.inherited_from AND sequence <= t.inherited_through
+          AND ${lifecycleEvent(sql)} AND json_valid(payload)
+        ORDER BY sequence DESC LIMIT 1
+      )
     LEFT JOIN standing_orders orders ON orders.project = COALESCE(source.project, source.cwd)
       AND NOT EXISTS (SELECT 1 FROM projects WHERE path = orders.project AND removed_at IS NOT NULL)
     WHERE t.id = ${threadId} AND ${receivesOrders(sql)}
-    ON CONFLICT (thread_id) DO UPDATE SET run_id = excluded.run_id, text = excluded.text
+    ON CONFLICT (thread_id, run_id) DO UPDATE SET text = run_orders.text
     RETURNING text
   `
 

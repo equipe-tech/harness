@@ -23,6 +23,7 @@ import { createThread, pollUntil, run, tagged, threadProject } from './scenario.
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 import { attemptOutcomes, requestServer, runsEnded, views } from './thread-requests.fixture.ts'
 import { makeThreadWatches } from './thread-watches.ts'
+import { unavailable } from './workspace-unavailable.ts'
 
 const appointment = (project: string, inputId = 'captain') => ({
   project,
@@ -106,6 +107,87 @@ test('commits the compatibility event and first input once, without a startup re
       expect(
         db.query('SELECT COUNT(*) AS total FROM threads WHERE captain = ?').get('Appointed'),
       ).toEqual({ total: 1 })
+    }),
+  ))
+
+test('returns a retryable failure for an unreadable first receipt and only retries that input', () =>
+  run(
+    Effect.gen(function* () {
+      const { cwd, catalog, execution, store, database } = yield* server
+      const request = appointment(cwd)
+
+      const pending = {
+        _tag: 'InputQueued',
+        inputId: request.inputId,
+        text: request.text,
+        delivery: 'Interrupt',
+        attachments: [],
+        mentions: [],
+      } as const
+
+      using db = new Database(database)
+
+      const update = db.query(
+        'UPDATE thread_events SET payload = ? WHERE thread_id = ? AND sequence = 2',
+      )
+
+      const continued: Array<ThreadId> = []
+
+      const actions = captainActions(
+        catalog,
+        {
+          ...execution,
+          continueRun: (id) =>
+            Effect.sync(() => {
+              continued.push(id)
+            }),
+        },
+        () =>
+          Effect.gen(function* () {
+            const id = yield* catalog.captain
+              .appoint({
+                ...request,
+                cwd,
+                systemPrompt: '',
+                account: null,
+                replaces: undefined,
+                first: pending,
+              })
+              .pipe(Effect.mapError(unavailable))
+
+            update.run(JSON.stringify({ ...pending, text: 0 }), id)
+
+            return { id }
+          }),
+      )
+
+      expect(yield* actions.appoint(request).pipe(Effect.flip)).toMatchObject({
+        reason: 'Unavailable',
+      })
+
+      const id = yield* catalog.captain.origin(cwd, request.inputId)
+
+      expect(id).toBeString()
+
+      if (!id) {
+        return yield* Effect.die('The appointment did not commit.')
+      }
+
+      expect(continued).toEqual([])
+
+      update.run(JSON.stringify(pending), id)
+
+      expect(yield* actions.appoint(request)).toBe(id)
+      expect(continued).toEqual([id])
+
+      yield* store.appendBatch(id, [
+        { _tag: 'InputAccepted', inputId: request.inputId, runId: RunId.make('stopped') },
+        { _tag: 'RunCancelled', runId: RunId.make('stopped') },
+        { ...pending, inputId: InputId.make('later') },
+      ])
+
+      expect(yield* actions.appoint(request)).toBe(id)
+      expect(continued).toEqual([id])
     }),
   ))
 
@@ -441,6 +523,71 @@ test('applies the saved appointment to the Git checkout rule and counts a user-s
       expect(yield* send(31).pipe(Effect.flip)).toMatchObject({
         message: expect.stringContaining('Only the appointed captain'),
       })
+    }),
+  ))
+
+test('a captain can start work outside Git but cannot start in an unreadable repository', () =>
+  run(
+    Effect.gen(function* () {
+      const { cwd, fs, actions, store, execution, coordination } = yield* server
+      const id = yield* actions.appoint(appointment(cwd))
+
+      yield* runsEnded({ store, execution }, id, 1)
+
+      const runId = RunId.make('checkout-probe')
+
+      yield* begin(store, id, runId)
+
+      const start = (name: string) =>
+        coordination.execute(
+          { threadId: id, runId, toolCallId: ToolCallId.make(name) },
+          'start_thread',
+          { title: 'Review', task: 'Check the project.', checkout: 'current' },
+        )
+
+      yield* start('outside')
+
+      yield* fs.makeDirectory(cwd + '/objects')
+
+      yield* fs.makeDirectory(cwd + '/refs')
+
+      const trace = process.env['GIT_TRACE']
+
+      process.env['GIT_TRACE'] = '1'
+
+      yield* start('traced').pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (trace === undefined) {
+              delete process.env['GIT_TRACE']
+            } else {
+              process.env['GIT_TRACE'] = trace
+            }
+          }),
+        ),
+      )
+
+      yield* fs.remove(cwd + '/objects', { recursive: true })
+
+      yield* fs.remove(cwd + '/refs', { recursive: true })
+
+      yield* fs.makeDirectory(cwd + '/.git')
+
+      expect(yield* start('corrupt').pipe(Effect.flip)).toMatchObject({
+        message: expect.stringContaining('could not verify'),
+      })
+
+      yield* fs.remove(cwd + '/.git')
+
+      yield* git(cwd, ['init', '--bare', '--quiet'])
+
+      yield* fs.remove(cwd + '/HEAD')
+
+      expect(yield* start('corrupt-bare').pipe(Effect.flip)).toMatchObject({
+        message: expect.stringContaining('could not verify'),
+      })
+
+      expect(tagged(yield* store.read(id), 'ThreadRequested')).toHaveLength(2)
     }),
   ))
 
@@ -780,5 +927,52 @@ test('discard waits for the live captain that already read the watch follow-up',
       ])
 
       expect(tagged(events, 'InputWithdrawn')).toEqual([])
+    }),
+  ))
+
+test('cancelling an open room watch leaves its newly ended result for the user', () =>
+  run(
+    Effect.gen(function* () {
+      const { cwd, database, actions, execution, store, catalog } = yield* server
+      const id = yield* actions.appoint(appointment(cwd))
+
+      yield* runsEnded({ store, execution }, id, 1)
+
+      using db = new Database(database)
+
+      const watch = {
+        target: { kind: 'room', room: 'release', pattern: 'ready' },
+        startedAt: 0,
+        deadline: 100,
+      }
+
+      db.run(
+        'INSERT INTO background_waits (thread_id, id, run_id, name, watch) VALUES (?, 1, ?, ?, ?)',
+        [id, 'watch-run', 'Release room', JSON.stringify(watch)],
+      )
+
+      const guarded = captainActions(
+        catalog,
+        {
+          ...execution,
+          withInputGate: (_thread, operation) =>
+            Effect.sync(() => {
+              db.run('UPDATE background_waits SET watch = ? WHERE thread_id = ? AND id = 1', [
+                JSON.stringify({
+                  ...watch,
+                  outcome: { result: 'met', output: 'Ready', finishedAt: 10 },
+                }),
+                id,
+              ])
+            }).pipe(Effect.andThen(operation)),
+        },
+        () => Effect.die('Unexpected placement'),
+      )
+
+      expect(yield* guarded.end(id, { _tag: 'Watch', id: 1, state: 'Open' })).toEqual([
+        { _tag: 'Watch', id: 1, name: 'Release room', state: 'Ended' },
+      ])
+
+      expect(yield* actions.end(id, { _tag: 'Watch', id: 1, state: 'Ended' })).toEqual([])
     }),
   ))

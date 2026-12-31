@@ -15,6 +15,7 @@ import {
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import type { RunId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
+import { projectListing } from '@harness/thread-runtime/thread-runtime'
 import { Clock, Context, Duration, Effect, Layer, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
@@ -40,9 +41,7 @@ const readRecent = Effect.fnUntraced(function* (since: number) {
           ORDER BY sequence DESC LIMIT 1
         ) >= ${time}
         AND NOT EXISTS (SELECT 1 FROM thread_starts WHERE id = t.id)
-        AND NOT EXISTS (
-          SELECT 1 FROM projects WHERE path = COALESCE(t.project, t.cwd) AND removed_at IS NOT NULL
-        )
+        AND COALESCE(${projectListing(sql, sql`COALESCE(t.project, t.cwd)`)}, 1)
       ORDER BY t.id
     `,
   })
@@ -57,9 +56,9 @@ const appointed = (database: string) =>
       Result: Schema.Struct({ id: ThreadId, inputId: InputId }),
       execute: () => sql`
         SELECT t.id, t.origin_input AS inputId FROM threads t
-        JOIN projects p ON p.path = COALESCE(t.project, t.cwd)
         WHERE t.captain = 'Appointed' AND t.archived_at IS NULL AND t.read_only = 0
-          AND p.removed_at IS NULL AND t.origin_input IS NOT NULL
+          AND COALESCE(${projectListing(sql, sql`COALESCE(t.project, t.cwd)`)}, 1)
+          AND t.origin_input IS NOT NULL
       `,
     })(undefined),
   ).pipe(Effect.provide(threadDatabaseReader(database)))

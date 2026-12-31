@@ -386,13 +386,13 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
       thread: ThreadId,
       id: number,
       startedAt?: number,
-      discardEnded: boolean = false,
+      expectedState?: 'Open' | 'Ended',
       gate: <A, E>(
         operation: Effect.Effect<A, E>,
       ) => Effect.Effect<A | undefined, E | WorkspaceError> = (work) => work,
     ) {
       const cancelled = yield* gate(
-        store((saved) => saved.cancel(thread, id, startedAt, discardEnded)),
+        store((saved) => saved.cancel(thread, id, startedAt, expectedState)),
       ).pipe(Effect.mapError(() => new ToolFailure({ message: 'Could not cancel the watch.' })))
 
       if (cancelled) {

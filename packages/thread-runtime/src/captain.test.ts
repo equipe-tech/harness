@@ -6,6 +6,7 @@ import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Context, Effect, Layer, Option } from 'effect'
+import { Statement } from 'effect/sql'
 
 import { threadStandingOrders } from './captain-orders.ts'
 import { makeCoordination } from './coordination.ts'
@@ -107,6 +108,7 @@ test('pins even empty standing orders across restart and shares the parent pin w
       const { catalog, filename, captain, cwd, first, thread } = yield* fixture
       const open = StandingOrders.pipe(Effect.provide(threadStandingOrders(filename)))
       const initial = yield* open
+      const store = Context.get(yield* Layer.build(ThreadStore.sqlite(filename)), ThreadStore)
       const run = RunId.make('initial-run')
       const nextRun = RunId.make('next-run')
       const side = ThreadId.make('side')
@@ -114,7 +116,13 @@ test('pins even empty standing orders across restart and shares the parent pin w
 
       expect(yield* catalog.standingOrders.get(cwd)).toEqual({ text: '', revision: 0 })
 
+      const [accepted] = yield* store.appendBatch(captain, [
+        { _tag: 'InputAccepted', inputId: first.inputId, runId: run },
+      ])
+
       expect(yield* initial.forRun(captain, run)).toBe('')
+
+      const through = accepted?.sequence ?? 0
 
       expect(
         yield* catalog.standingOrders.save(cwd, { text: 'Review twice.', revision: 0 }),
@@ -133,7 +141,7 @@ test('pins even empty standing orders across restart and shares the parent pin w
       const editChat = {
         id: side,
         parent: captain,
-        through: 1,
+        through,
         access: 'Edits',
         settings,
         account: null,
@@ -146,7 +154,7 @@ test('pins even empty standing orders across restart and shares the parent pin w
       yield* catalog.sideChats.create({
         id: side,
         parent: captain,
-        through: 1,
+        through,
         access: 'ReadOnly',
         settings,
         account: null,
@@ -155,10 +163,29 @@ test('pins even empty standing orders across restart and shares the parent pin w
       expect(yield* catalog.sideChats.setAccess(side, 'Edits')).toBe(false)
       expect(yield* reopened.forRun(side, run)).toBe('')
 
+      const [, nextAccepted] = yield* store.appendBatch(captain, [
+        { _tag: 'RunEnded', runId: run },
+        { _tag: 'InputAccepted', inputId: InputId.make('next'), runId: nextRun },
+      ])
+
       expect(yield* reopened.forRun(captain, nextRun)).toBe('Review twice.')
       expect(yield* reopened.forRun(side, run)).toBe('')
+      expect(yield* reopened.forRun(side, nextRun)).toBe('')
 
-      expect(yield* reopened.forRun(side, nextRun)).toBe('Review twice.')
+      const late = ThreadId.make('late-side')
+
+      yield* catalog.sideChats.create({ ...editChat, id: late, access: 'ReadOnly' })
+
+      expect(yield* reopened.forRun(late, nextRun)).toBe('')
+
+      const recent = ThreadId.make('recent-side')
+
+      yield* catalog.sideChats.create({
+        ...editChat,
+        id: recent,
+        through: nextAccepted?.sequence ?? 0,
+        access: 'ReadOnly',
+      })
 
       expect(yield* catalog.standingOrders.save(cwd, { text: '', revision: 1 })).toEqual({
         text: '',
@@ -167,15 +194,68 @@ test('pins even empty standing orders across restart and shares the parent pin w
 
       expect(yield* reopened.forRun(captain, nextRun)).toBe('Review twice.')
 
-      const store = Context.get(yield* Layer.build(ThreadStore.sqlite(filename)), ThreadStore)
+      const finalRun = RunId.make('final-run')
 
-      yield* store.append(captain, { _tag: 'InputWithdrawn', inputId: first.inputId })
+      yield* store.appendBatch(captain, [
+        { _tag: 'RunEnded', runId: nextRun },
+        { _tag: 'InputAccepted', inputId: InputId.make('last'), runId: finalRun },
+        { _tag: 'RunEnded', runId: finalRun },
+      ])
+
+      expect(yield* reopened.forRun(captain, finalRun)).toBe('')
+      expect(yield* reopened.forRun(recent, finalRun)).toBe('Review twice.')
 
       yield* catalog.deletions.remove(captain, yield* catalog.deletions.snapshot(captain), null)
 
       using db = new Database(filename)
 
       expect(db.query('SELECT count(*) AS total FROM run_orders').get()).toEqual({ total: 0 })
+    }),
+  ))
+
+test('a side chat inherits no orders from an ordinary thread or an unpinned fork', () =>
+  runScenario(
+    Effect.gen(function* () {
+      const { catalog, filename, captain, cwd, first, thread } = yield* fixture
+      const orders = yield* StandingOrders.pipe(Effect.provide(threadStandingOrders(filename)))
+      const store = Context.get(yield* Layer.build(ThreadStore.sqlite(filename)), ThreadStore)
+      const ordinary = yield* catalog.create(thread)
+
+      const fork = Effect.fnUntraced(function* (id: string, parent: ThreadId, through: number) {
+        const chat = ThreadId.make(id)
+
+        yield* catalog.sideChats.create({
+          id: chat,
+          parent,
+          through,
+          access: 'ReadOnly',
+          settings,
+          account: null,
+        })
+
+        return chat
+      })
+
+      yield* catalog.standingOrders.save(cwd, { text: 'Review twice.', revision: 0 })
+
+      const neverRan = yield* fork('never-ran', captain, 2)
+      const ordinaryChat = yield* fork('ordinary-chat', ordinary, 0)
+      const oldRun = RunId.make('before-orders')
+
+      const [accepted] = yield* store.appendBatch(captain, [
+        { _tag: 'InputAccepted', inputId: first.inputId, runId: oldRun },
+        { _tag: 'RunEnded', runId: oldRun },
+      ])
+
+      const oldChat = yield* fork('old-chat', captain, accepted?.sequence ?? 0)
+
+      yield* orders.forRun(captain, RunId.make('later'))
+
+      const sideRun = RunId.make('side-run')
+
+      expect(yield* orders.forRun(neverRan, sideRun)).toBe('')
+      expect(yield* orders.forRun(oldChat, sideRun)).toBe('')
+      expect(yield* orders.forRun(ordinaryChat, sideRun)).toBeUndefined()
     }),
   ))
 
@@ -421,5 +501,85 @@ test('captain work stays readable while another connection owns the write lock',
           { _tag: 'Input', inputId: InputId.make('plan'), text: 'Plan' },
         ])
       }).pipe(Effect.provide(threadDatabaseWorkers(filename)))
+    }),
+  ))
+
+test('captain polls do not reread settled history and the idle guard does not resolve request titles', () =>
+  runScenario(
+    Effect.gen(function* () {
+      const { catalog, filename, captain, first, thread } = yield* fixture
+      const store = Context.get(yield* Layer.build(ThreadStore.sqlite(filename)), ThreadStore)
+      const target = yield* catalog.create(thread)
+      const runId = RunId.make('run')
+      const request = InputId.make('review')
+
+      yield* store.appendBatch(captain, [
+        { _tag: 'InputAccepted', inputId: first.inputId, runId },
+        { _tag: 'RunEnded', runId },
+      ])
+
+      expect(yield* catalog.captainWork.get(captain)).toEqual([])
+
+      const reads: Array<ReadonlyArray<unknown>> = []
+      const titles: Array<string> = []
+
+      const trace = Statement.CurrentTransformer.of((statement) =>
+        Effect.sync(() => {
+          const [query, parameters] = statement.compile()
+
+          if (query.includes('payload AS data')) {
+            reads.push(parameters.filter((value) => typeof value === 'number'))
+          }
+
+          if (query.includes('SELECT COALESCE(title,')) {
+            titles.push(query)
+          }
+
+          return statement
+        }),
+      )
+
+      expect(
+        yield* catalog.captainWork
+          .get(captain)
+          .pipe(Effect.provideService(Statement.CurrentTransformer, trace)),
+      ).toEqual([])
+
+      expect(reads).toEqual([])
+
+      yield* store.append(captain, {
+        _tag: 'ThreadRequested',
+        request,
+        runId,
+        toolCallId: ToolCallId.make('call'),
+        target,
+        text: 'Review this.',
+        title: 'Reviewer',
+        notify: false,
+      })
+
+      expect(
+        yield* catalog.captainWork
+          .ensureIdle(captain)
+          .pipe(Effect.provideService(Statement.CurrentTransformer, trace), Effect.flip),
+      ).toMatchObject({ reason: 'CaptainHasWork' })
+
+      expect(titles).toEqual([])
+      expect(reads).toEqual([[4, 4, 4, 4]])
+
+      expect(yield* catalog.captainWork.get(captain)).toEqual([
+        { _tag: 'Request', request, target, title: 'Reviewer', state: 'Open' },
+      ])
+
+      using db = new Database(filename)
+
+      db.run(
+        "UPDATE thread_events SET payload = json_set(payload, '$.text', 1) WHERE thread_id = ? AND sequence = 2",
+        [captain],
+      )
+
+      expect(yield* catalog.captainWork.get(captain).pipe(Effect.flip)).toMatchObject({
+        operation: 'find',
+      })
     }),
   ))

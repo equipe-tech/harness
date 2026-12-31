@@ -1,5 +1,6 @@
 import { eventWriter } from '@harness/agent-loop/event-writer'
-import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { isQueuedInput } from '@harness/agent-loop/thread-projections'
+import { readInputReceiptEvents, ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import type { InputId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
@@ -100,6 +101,11 @@ export const storedCaptainAppointment = (
 
   return {
     origin: (project: string, inputId: InputId) => origin(project, inputId).pipe(mapError),
+    firstInputQueued: (id: ThreadId, inputId: InputId) =>
+      readInputReceiptEvents(filename, id, inputId).pipe(
+        Effect.map((events) => isQueuedInput(events, inputId)),
+        mapError,
+      ),
     appoint,
   }
 }

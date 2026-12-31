@@ -66,6 +66,8 @@ import { storedWorkspaceSettings } from './workspace-settings.ts'
 import { storedWorktreeRemovals } from './worktree-removals.ts'
 import type { WorktreeRemovals } from './worktree-removals.ts'
 
+export { projectListing } from './saved-projects.ts'
+
 export { isWorker, readStoredThread }
 
 export type { SavedThread }
