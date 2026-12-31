@@ -1,39 +1,15 @@
-import { BunServices, BunSocket } from '@effect/platform-bun'
-import { workspaceSocketPath } from '@harness/contracts/workspace-rpc'
-import { Console, Effect, Equal, Layer, Stream } from 'effect'
-import { Socket } from 'effect/socket'
+import { BunServices } from '@effect/platform-bun'
+import { Console, Effect, Equal, Stream } from 'effect'
 
-import {
-  workspaceSocketProtocol,
-  WorkspaceWatch,
-  workspaceWatches,
-} from '../../web/src/workspace/services/WorkspaceClient.ts'
+import { WorkspaceWatch } from '../../web/src/workspace/services/WorkspaceClient.ts'
 import { access, setup } from '../src/attachments.fixture.ts'
+import { benchmarkWatches } from './benchmark-workspace-client.ts'
 
 const updates = 24
 const clients = 10
 
-const subscribe = (url: URL) => {
-  const address = new URL(workspaceSocketPath, url)
-
-  address.protocol = 'ws:'
-
-  const protocol = workspaceSocketProtocol.pipe(
-    Layer.provide(
-      Socket.layerWebSocket(address.href, { headers: { Origin: url.origin } }).pipe(
-        Layer.provide(BunSocket.layerWebSocketConstructor),
-      ),
-    ),
-  )
-
-  const watches = workspaceWatches(protocol, {
-    token: () => access,
-    lock: () => {
-      throw new Error('Benchmark session refused')
-    },
-  })
-
-  return Effect.gen(function* () {
+const subscribe = (url: URL) =>
+  Effect.gen(function* () {
     const pull = yield* Stream.toPull(yield* WorkspaceWatch)
     const [initial] = yield* pull
 
@@ -42,8 +18,7 @@ const subscribe = (url: URL) => {
     }
 
     return pull
-  }).pipe(Effect.provide(watches))
-}
+  }).pipe(Effect.provide(benchmarkWatches(url, access)))
 
 const benchmark = Effect.gen(function* () {
   const { id, rpc, url } = yield* setup()
