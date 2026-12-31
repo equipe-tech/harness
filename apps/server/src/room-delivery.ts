@@ -80,11 +80,11 @@ const beforeSubmission = Effect.fnUntraced(function* (
   }
 
   if (yield* store.stoppedSince(thread, requestedAt)) {
-    return queued ? sent : failed('Stopped')
+    return failed('Stopped')
   }
 
   if ((yield* Clock.currentTimeMillis) - requestedAt > maxAge) {
-    return queued ? sent : failed('Unavailable')
+    return failed('Unavailable')
   }
 
   if (!queued && projectPendingQuestion(yield* store.read(thread))) {
@@ -114,9 +114,23 @@ const makeRoomDelivery = Effect.fnUntraced(function* (database: string) {
   const launch = yield* FiberMap.runtime(workers)()
   const rescan = new Set<ThreadId>()
 
+  const receiptOf = (row: Pending) =>
+    readInputReceiptEvents(database, row.thread, row.inputId).pipe(
+      Effect.map((events) => events.at(-1)?._tag),
+    )
+
+  const reconcile = Effect.fnUntraced(function* (row: Pending, error: WorkspaceError) {
+    const receipt = yield* retryStorage(receiptOf(row))
+
+    if (receipt === 'InputQueued' || receipt === 'InputAccepted') {
+      return sent
+    }
+
+    return receipt === 'InputWithdrawn' ? failed('Withdrawn') : rejected(error)
+  })
+
   const disposition = Effect.fnUntraced(function* (row: Pending) {
-    const events = yield* readInputReceiptEvents(database, row.thread, row.inputId)
-    const receipt = events.at(-1)?._tag
+    const receipt = yield* receiptOf(row)
 
     if (receipt === 'InputAccepted') {
       return sent
@@ -126,7 +140,10 @@ const makeRoomDelivery = Effect.fnUntraced(function* (database: string) {
       return failed('Withdrawn')
     }
 
-    return yield* beforeSubmission(reader, store, row, receipt === 'InputQueued')
+    const queued = receipt === 'InputQueued'
+    const state = yield* beforeSubmission(reader, store, row, queued)
+
+    return queued && state ? sent : state
   })
 
   const submit = Effect.fnUntraced(function* (row: Pending) {
@@ -178,7 +195,7 @@ const makeRoomDelivery = Effect.fnUntraced(function* (database: string) {
         while: ({ reason }) => reason === 'Busy' || reason === 'Unavailable',
         schedule: retryBefore(row.requestedAt + retryWindow),
       }),
-      Effect.catch((error) => Effect.succeed(rejected(error))),
+      Effect.catch((error) => reconcile(row, error)),
     )
 
     if (state && (yield* retryStorage(finishRoomDelivery(writer, row, state)))) {
