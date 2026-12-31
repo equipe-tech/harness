@@ -11,6 +11,7 @@ import { askTool, decodeAsk } from './ask-tool.ts'
 import { ProviderError } from './model-provider.ts'
 import type { ModelProvider, ModelRequest, ProviderEvent } from './model-provider.ts'
 import { traceModelResponse } from './model-response-span.ts'
+import { hasPrivateToolArguments } from './private-tool-arguments.ts'
 import { promptCharacters } from './prompt-characters.ts'
 import type { QuotaLedger } from './quota-ledger.ts'
 import { snapshotWaits } from './task-checkouts.ts'
@@ -32,12 +33,16 @@ export type Run = {
   readonly callIds: Set<ToolCallId>
 }
 
-export type Streaming = {
+type ResponseAttempt = {
+  readonly request: ModelRequest
+  readonly executeCall: ReturnType<typeof makeToolPipeline>
+}
+
+export type Streaming = ResponseAttempt & {
   readonly _tag: 'Streaming'
   readonly run: Run
   readonly gate: Semaphore.Semaphore
-  readonly request: ModelRequest
-  readonly refresh: Effect.Effect<ModelRequest>
+  readonly refresh: Effect.Effect<ResponseAttempt>
   readonly pendingWorkers: ReadonlySet<ThreadId>
   readonly waitingForThread: boolean
   readonly stop: Deferred.Deferred<void>
@@ -46,7 +51,6 @@ export type Streaming = {
   readonly withheldForRejection: boolean
   readonly retries: number
   readonly startAt: number
-  readonly executeCall: ReturnType<typeof makeToolPipeline>
 }
 
 type ToolFiber = Fiber.Fiber<void, ThreadStoreError>
@@ -147,7 +151,17 @@ export const makeResponseRunner = (
         })
       }
 
-      yield* store.append(threadId, { _tag: 'ItemCompleted', runId, responseId, item })
+      const savedItem =
+        item._tag === 'ToolCall' && hasPrivateToolArguments(item.name)
+          ? {
+              _tag: 'ToolCall' as const,
+              name: item.name,
+              toolCallId: item.toolCallId,
+              arguments: {},
+            }
+          : item
+
+      yield* store.append(threadId, { _tag: 'ItemCompleted', runId, responseId, item: savedItem })
 
       if (item._tag !== 'ToolCall') {
         return Option.none<ToolFiber>()
@@ -181,12 +195,19 @@ export const makeResponseRunner = (
       )
     })
 
-  const streamResponse = (phase: Streaming, settle: Effect.Effect<void>) =>
+  const streamResponse = (opened: Streaming, settle: Effect.Effect<void>) =>
     Effect.scopedWith((toolScope) =>
       Effect.gen(function* () {
+        const { refresh, stop, notice, startAt, pendingWorkers } = opened
+        const remaining = startAt - (yield* Clock.currentTimeMillis)
+
+        if (remaining > 0) {
+          yield* Effect.raceFirst(Effect.sleep(Duration.millis(remaining)), Deferred.await(stop))
+        }
+
+        const phase = startAt > 0 ? { ...opened, ...(yield* refresh) } : opened
+        const { request } = phase
         const tools: Array<ToolFiber> = []
-        const { refresh, stop, notice, startAt, pendingWorkers } = phase
-        let { request } = phase
         let ended = Option.none<ReturnType<typeof responseEndEvent>>()
         const waits: Array<RunWait> = []
         const isolated = new Set<ToolCallId>()
@@ -303,14 +324,6 @@ export const makeResponseRunner = (
             }
           })
 
-        const remaining = startAt - (yield* Clock.currentTimeMillis)
-
-        if (remaining > 0) {
-          yield* Effect.raceFirst(Effect.sleep(Duration.millis(remaining)), Deferred.await(stop))
-
-          request = yield* refresh
-        }
-
         const superseded = Deferred.isDoneUnsafe(notice)
 
         const response = yield* traceModelResponse(provider.models, request, (observe) =>
@@ -330,6 +343,7 @@ export const makeResponseRunner = (
         yield* Fiber.joinAll(tools)
 
         return {
+          request,
           response,
           ended,
           decision: Option.isSome(ended)

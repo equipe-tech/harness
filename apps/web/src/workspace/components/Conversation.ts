@@ -12,7 +12,8 @@ import { icon } from '#components/Icon'
 import type { WorkDisplay } from '../../settings/preferences.ts'
 import { commandOutcome } from '../background-commands.ts'
 import { conversationPages, pageEntries, visibleStep } from '../conversation-pages.ts'
-import type { ConversationEntry } from '../conversation-pages.ts'
+import type { ConversationEntry, InlineDecisions } from '../conversation-pages.ts'
+import { decisionIndex } from '../decision-index.ts'
 import { limitPause, quotaPaused } from '../quota-pause.ts'
 import { retryWait, runActivity, runActivityMark } from '../run-activity.ts'
 import { recordedStop, runStopText, unrecordedStopText } from '../run-stop.ts'
@@ -89,7 +90,7 @@ type Workers = ReadonlyArray<ThreadSummary>
 type Participants<M> = {
   readonly workers: Workers
   readonly links: ThreadLinks<M> | undefined
-  readonly decisions: ProjectDecisions | null
+  readonly decisions: InlineDecisions | undefined
 }
 
 const noWorkers: Workers = []
@@ -240,8 +241,7 @@ const entriesView = <M>(
         first.sentAt !== null &&
         messageTime(h, first.sentAt).key('started').class('timeline-time'),
       row,
-      (entry._tag === 'Message' || entry._tag === 'Answer') &&
-        inlineDecisions(h, participants.decisions, entry.sequence),
+      inlineDecisions(h, participants.decisions?.get(entry.sequence), entry),
     ]
   })
 
@@ -268,7 +268,7 @@ const pageList = <M>(
   thread: ThreadDetail,
   participants: Participants<M>,
   display: WorkDisplay,
-  { items, keys, candidates, withRetry }: Pages['history'],
+  { items, keys, candidatesFor }: Pages['history'],
   first: Message | undefined,
   kind: 'History' | 'Latest',
   retry: StopRetry<M> | undefined,
@@ -295,7 +295,7 @@ const pageList = <M>(
       count: items.length,
       keys,
       entries: pageEntries(items),
-      candidates: retry ? withRetry(retry.stop) : candidates,
+      candidates: candidatesFor(retry?.stop, participants.decisions),
     },
     view: ({ list, indices }) =>
       list(h.div.class('turn').attrs({ role: 'list', 'data-history-window': kind })).children(
@@ -458,7 +458,11 @@ export const conversation = <M>(
       const content = contentView(
         h,
         thread,
-        { workers, links, decisions },
+        {
+          workers,
+          links,
+          decisions: decisions ? decisionIndex(decisions).inline(thread) : undefined,
+        },
         workDisplay,
         pending,
         retry,

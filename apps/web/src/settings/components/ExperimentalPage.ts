@@ -170,7 +170,8 @@ const enabledRow = (h: H, { observer, supported, editable }: View) =>
   switchRow(h, {
     id: 'observer-enabled',
     title: 'Suggest decisions',
-    detail: 'Turn choices from your chats into decisions that guide the next ones.',
+    detail:
+      'Review suggestions from the observer and your agent. Approved decisions guide chats and workers in the same project.',
     checked: observer.enabled,
     disabled: !editable || (!observer.enabled && !supported),
     toggled: (enabled) => Message.ToggledObserver({ enabled }),

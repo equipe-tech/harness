@@ -94,7 +94,7 @@ export const loopTaps = {
     ],
   },
   'packages/agent-loop/src/run-request.ts': {
-    hash: 'de96d1194f299d7c83bb194c65cbab8d06e8ef3ab29b72aa4cbd3ecc172a3a2e',
+    hash: '9e16157a4744c2aa2b343cc8b364312730f881847d98229e5369be2f5e684483',
     edits: [
       [
         'const opening = withAcceptedInput(history, input, runId)',
@@ -121,8 +121,16 @@ export const loopTaps = {
         "const { messages, guided } = hp.project(trace, 'messages', () => requestMessages(model, compacted, context, inheritance, parent))",
       ],
       [
-        'return { request, refresh,',
-        'trace.responseId = request.responseId\n    trace.end = performance.now()\n    return { request, refresh,',
+        `    return {
+      initial: prepare(yield* memory.include(messages, compactions.length > 0)),
+      refresh: Effect.map(memory.refresh(messages), prepare),
+    }`,
+        `    const initial = prepare(yield* memory.include(messages, compactions.length > 0))
+    const refresh = Effect.map(memory.refresh(messages), prepare)
+
+    trace.responseId = initial.request.responseId
+    trace.end = performance.now()
+    return { initial, refresh }`,
       ],
     ],
   },

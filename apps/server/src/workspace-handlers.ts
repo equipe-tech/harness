@@ -141,10 +141,16 @@ export const workspaceHandlers = (live: boolean, port: number) =>
 
         const published = () => Effect.sync(() => execution.changes.publishWorkspace())
 
-        const archiveReceipt = (id: ThreadId) => (worktree: WorktreeOutcome) => ({
-          revision: execution.changes.publishArchive(id),
-          worktree,
-        })
+        const archived =
+          (id: ThreadId) =>
+          <E, R>(archiving: Effect.Effect<WorktreeOutcome, E, R>) =>
+            archiving.pipe(
+              Effect.map((worktree) => ({
+                revision: execution.changes.publishArchive(id),
+                worktree,
+              })),
+              Effect.tap(() => decisions.refresh(null)),
+            )
 
         return {
           GetBoardSetting: () => board.get,
@@ -341,9 +347,9 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           ListSkills: sources.listSkills,
           CreateThread: createThread,
           CreateThreadInGroup: createThread,
-          ArchiveThread: ({ id }) => archive.archive(id).pipe(Effect.map(archiveReceipt(id))),
+          ArchiveThread: ({ id }) => archive.archive(id).pipe(archived(id)),
           ArchiveCompletedThread: ({ id, completedRevision }) =>
-            archive.archive(id, { completedRevision }).pipe(Effect.map(archiveReceipt(id))),
+            archive.archive(id, { completedRevision }).pipe(archived(id)),
           UnarchiveThread: ({ id }) =>
             archive.unarchive(id).pipe(Effect.map(() => execution.changes.publishArchive(id))),
           RenameThread: ({ id, title }) =>

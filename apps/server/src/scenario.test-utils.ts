@@ -1,10 +1,12 @@
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
+import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ModelRequest, ProviderError, ProviderEvent } from '@harness/agent-loop/model-provider'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, RunId } from '@harness/contracts/ids'
 import { ThreadId } from '@harness/contracts/ids'
+import type { DecisionScope } from '@harness/contracts/project-decisions'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import {
@@ -13,7 +15,17 @@ import {
   makeThreadAuthority,
 } from '@harness/thread-runtime/thread-runtime'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
-import { Context, Deferred, Effect, FileSystem, Layer, Result, Schedule, Stream } from 'effect'
+import {
+  Context,
+  Deferred,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Result,
+  Schedule,
+  Stream,
+} from 'effect'
 import type { Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
@@ -23,6 +35,9 @@ import {
   scriptedProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
+import type { WorkspaceDecisions } from './workspace-decisions.ts'
+
+type ExecutionParts = Parameters<typeof threadExecutionLayer>
 
 export const run = <A, E>(program: Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope>) =>
   Effect.runPromise(
@@ -74,18 +89,61 @@ export const serve = (
   database: string,
   provider: ReturnType<typeof scriptedProvider>,
   home?: string,
+  {
+    catalog,
+    loop,
+    observe,
+  }: {
+    readonly catalog?: ExecutionParts[3]
+    readonly loop?: ExecutionParts[6]
+    readonly observe?: ExecutionParts[10]
+  } = {},
 ) =>
   Effect.gen(function* () {
     const authority = yield* makeThreadAuthority
 
     const execution = yield* Layer.build(
-      threadExecutionLayer(database, authority, () => provider.layer, undefined, home).pipe(
-        Layer.provide(BunServices.layer),
-      ),
+      threadExecutionLayer(
+        database,
+        authority,
+        () => provider.layer,
+        catalog,
+        home,
+        undefined,
+        loop,
+        undefined,
+        undefined,
+        undefined,
+        observe,
+      ).pipe(Layer.provide(BunServices.layer)),
     )
 
     return { ...Context.get(execution, ThreadExecution), authority }
   })
+
+export const watchHost = {
+  settled: () => undefined,
+  changed: () => undefined,
+  verify: () => Effect.void,
+}
+
+export const reviewProvider = ({ layer }: ReturnType<typeof scriptedProvider>) =>
+  Effect.map(ModelProvider, (provider) => ({
+    ...provider,
+    accounts: () =>
+      Effect.succeed([{ provider: 'Claude' as const, id: 'review', label: 'Observer' }]),
+  })).pipe(Effect.provide(layer))
+
+export const nextSuggestion = (
+  { service }: { readonly service: Pick<WorkspaceDecisions['Service'], 'watch'> },
+  scope: DecisionScope,
+  previous?: string,
+) =>
+  service.watch(scope).pipe(
+    Stream.filter(({ proposal }) => proposal !== null && proposal.id !== previous),
+    Stream.runHead,
+    Effect.map(Option.getOrThrow),
+  )
 
 type Reply = () => Stream.Stream<ProviderEvent, ProviderError>
 

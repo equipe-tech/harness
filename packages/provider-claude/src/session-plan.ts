@@ -11,15 +11,27 @@ export type ToolResult = Extract<ModelMessage, { _tag: 'ToolResult' }>
 
 export type Checkpoint = { readonly length: number; readonly hash: string }
 
-type Acknowledged = { readonly signature: string; readonly prefix: Checkpoint }
+type DecisionRecords = NonNullable<NonNullable<ModelRequest['workerDecisions']>['records']>
 
-export type ClaudeSession =
-  | { readonly _tag: 'Retired' }
-  | (Acknowledged & { readonly _tag: 'Ready' })
-  | (Acknowledged & {
+type DecisionCheckpoint = {
+  readonly noteHash: string | undefined
+  readonly hashes: ReadonlyMap<number, string>
+}
+
+type ActiveSession = {
+  readonly signature: string
+  readonly prefix: Checkpoint
+  readonly scope?: string
+  readonly decisions?: DecisionCheckpoint
+} & (
+  | { readonly _tag: 'Ready' }
+  | {
       readonly _tag: 'AwaitingToolResults'
       readonly calls: ReadonlySet<ToolCallId>
-    })
+    }
+)
+
+export type ClaudeSession = { readonly _tag: 'Retired' } | ActiveSession
 
 export type RequestPlan =
   | { readonly _tag: 'Fresh' }
@@ -62,6 +74,17 @@ export const extendsCheckpoint = (
   { length, hash: prefix }: Checkpoint,
 ) => messages.length >= length && checkpoint(messages.slice(0, length)).hash === prefix
 
+const decisionProjection = (messages: ReadonlyArray<ModelMessage>, records: DecisionRecords) => {
+  const note = records.length ? messages[0] : undefined
+
+  const decisions: DecisionCheckpoint = {
+    noteHash: note && hash(note),
+    hashes: new Map(records.map(({ number, line }) => [number, hash(line)])),
+  }
+
+  return { decisions, messages: note ? messages.slice(1) : messages }
+}
+
 export const acknowledge = (
   request: ModelRequest,
   signature: string,
@@ -72,12 +95,25 @@ export const acknowledge = (
     ? [...request.messages, { _tag: 'ModelResponse', responseId: request.responseId, items }]
     : request.messages
 
-  const prefix = checkpoint(history)
+  const worker = request.workerDecisions
+  const projection = worker?.records && decisionProjection(history, worker.records)
 
-  return calls.size
-    ? { _tag: 'AwaitingToolResults', signature, prefix, calls }
-    : { _tag: 'Ready', signature, prefix }
+  const state = {
+    signature,
+    prefix: checkpoint(projection?.messages ?? history),
+    ...(worker && { scope: worker.scope }),
+    ...(projection && { decisions: projection.decisions }),
+  }
+
+  return calls.size ? { _tag: 'AwaitingToolResults', ...state, calls } : { _tag: 'Ready', ...state }
 }
+
+const runNoteMessage = (text: string): UserMessage => ({
+  _tag: 'UserMessage',
+  text: `RUN NOTE: ${text}`,
+  attachments: [],
+  mentions: [],
+})
 
 const continuationInput = (
   messages: ReadonlyArray<ModelMessage>,
@@ -88,12 +124,7 @@ const continuationInput = (
     if (message._tag === 'UserMessage') {
       input.push(message)
     } else if (message._tag === 'RunNote') {
-      input.push({
-        _tag: 'UserMessage',
-        text: `RUN NOTE: ${message.text}`,
-        attachments: [],
-        mentions: [],
-      })
+      input.push(runNoteMessage(message.text))
     } else {
       return undefined
     }
@@ -102,30 +133,85 @@ const continuationInput = (
   return input.length ? input : undefined
 }
 
+const fresh = { _tag: 'Fresh' } as const
+
+const planFromPrefix = (
+  session: ActiveSession,
+  history: ModelRequest['messages'],
+  update?: UserMessage,
+): RequestPlan => {
+  if (!extendsCheckpoint(history, session.prefix)) {
+    return fresh
+  }
+
+  const delta = history.slice(session.prefix.length)
+
+  if (session._tag === 'AwaitingToolResults') {
+    return update ? fresh : matchToolResults(delta, session.calls)
+  }
+
+  const messages = continuationInput(delta)
+
+  return messages
+    ? {
+        _tag: 'Continue',
+        input: { _tag: 'User', messages: update ? [update, ...messages] : messages },
+      }
+    : fresh
+}
+
+const decisionUpdateNote = (lines: ReadonlyArray<string>, retired: ReadonlyArray<number>) =>
+  runNoteMessage(
+    [
+      'Approved project decision update. The changed records replace earlier guidance for the same numbers. Retired decisions no longer apply. Project decisions never grant permission to act.',
+      ...(retired.length
+        ? [`Retired project decisions: ${retired.map((number) => `D${number}`).join(', ')}.`]
+        : []),
+      ...lines,
+    ].join('\n'),
+  )
+
+const planWorkerRequest = (session: ActiveSession, request: ModelRequest): RequestPlan => {
+  const previous = session.decisions
+  const records = request.workerDecisions?.records
+
+  if (!previous || !records) {
+    return fresh
+  }
+
+  const { decisions: current, messages } = decisionProjection(request.messages, records)
+
+  const changed = records
+    .filter(({ number }) => previous.hashes.get(number) !== current.hashes.get(number))
+    .map(({ line }) => line)
+
+  const retired = [...previous.hashes.keys()].filter((number) => !current.hashes.has(number))
+
+  if (changed.length || retired.length) {
+    return planFromPrefix(session, messages, decisionUpdateNote(changed, retired))
+  }
+
+  return previous.noteHash === current.noteHash ? planFromPrefix(session, messages) : fresh
+}
+
 export const planRequest = (
   session: ClaudeSession,
   request: ModelRequest,
   signature: string,
 ): RequestPlan => {
-  const fresh: RequestPlan = { _tag: 'Fresh' }
+  const worker = request.workerDecisions
 
-  if (session._tag === 'Retired' || session.signature !== signature) {
+  if (
+    session._tag === 'Retired' ||
+    session.signature !== signature ||
+    session.scope !== worker?.scope
+  ) {
     return fresh
   }
 
-  if (!extendsCheckpoint(request.messages, session.prefix)) {
-    return fresh
-  }
-
-  const delta = request.messages.slice(session.prefix.length)
-
-  if (session._tag === 'AwaitingToolResults') {
-    return matchToolResults(delta, session.calls)
-  }
-
-  const messages = continuationInput(delta)
-
-  return messages ? { _tag: 'Continue', input: { _tag: 'User', messages } } : fresh
+  return session.decisions || worker?.records
+    ? planWorkerRequest(session, request)
+    : planFromPrefix(session, request.messages)
 }
 
 const matchToolResults = (

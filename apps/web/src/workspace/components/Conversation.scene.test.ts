@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import { ProjectDecisions } from '@harness/contracts/project-decisions'
 import { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Schema, Struct } from 'effect'
 import { Html } from 'effect/ui/html'
@@ -17,6 +18,7 @@ const Timeline = Html.component({
     thread: ThreadDetail,
     display: WorkDisplay,
     pending: Schema.optionalKey(Schema.Struct({ text: Schema.String })),
+    decisions: Schema.optionalKey(ProjectDecisions),
   }),
   model: Schema.Struct({}),
   message: Schema.Never,
@@ -24,7 +26,10 @@ const Timeline = Html.component({
   init: () => ({}),
   update: ($) => $.model,
   view: (h) =>
-    conversation(h, h.props.thread, false, [], h.props.display, { pending: h.props.pending }),
+    conversation(h, h.props.thread, false, [], h.props.display, {
+      pending: h.props.pending,
+      decisions: h.props.decisions ?? null,
+    }),
 })
 
 const worker: ThreadDetail = {
@@ -112,6 +117,47 @@ test('follows the turn that Zen renders when it hides the reply between two mess
     .expect(Locator.className('turn-latest'))
     .toHaveAttribute('data-turn', '1')
     .expectMount(FollowLatestTurn({ id: worker.id, turn: 1, input: InputId.make('fix') }))
+})
+
+test('keeps an offscreen page reachable by keyboard when its only control is a decision', () => {
+  const thread: ThreadDetail = {
+    ...worker,
+    timeline: Array.from({ length: 60 }, (_, index) => ({
+      _tag: 'RunContinued',
+      sequence: 10 * index + 1,
+    })),
+    sequence: 600,
+  }
+
+  HtmlScene.start(Timeline, {
+    thread,
+    display: 'Zen',
+    decisions: {
+      project: thread.project,
+      thread: thread.id,
+      version: 'v1',
+      permitted: true,
+      observer: { enabled: true, model: 'observer', thinking: 'low' },
+      decisions: [
+        {
+          number: 1,
+          choice: 'Round once.',
+          instead: null,
+          why: null,
+          replaces: null,
+          retired: false,
+          author: 'Agent',
+          source: { thread: thread.id, sequence: 205, revision: 0 },
+          at: 0,
+        },
+      ],
+      proposal: null,
+    },
+  })
+    .expect(Locator.className('decision-callouts'))
+    .toExist()
+    .expect(Locator.attr('data-page', '191'))
+    .toBeAbsent()
 })
 
 test('bounds worker notices inside a single long Zen turn and includes both ends', () => {

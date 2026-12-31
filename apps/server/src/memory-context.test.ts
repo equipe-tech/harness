@@ -221,6 +221,54 @@ test('the context meter includes approved notes only while enabled and keeps the
     }).pipe(Effect.timeout('10 seconds')),
   ))
 
+test('an open thread refreshes its context meter when only the decide tool becomes available', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id, send } = yield* runtime(scriptedProvider([stop], models))
+
+      yield* send('Continue.')
+
+      const catalog = Layer.succeedContext(yield* Layer.build(threadCatalogLayer(database)))
+      const { decisions } = yield* ThreadCatalog.pipe(Effect.provide(catalog))
+
+      const workspace = yield* WorkspaceReader.pipe(
+        Effect.provide(
+          localWorkspace(database, yield* makeThreadAuthority, catalog, {
+            ...noMeterSources,
+            models,
+            tools: {
+              ...noMeterSources.tools,
+              decide: { name: 'decide', description: 'x'.repeat(400), inputSchema: {} },
+            },
+          }),
+        ),
+      )
+
+      const changes = makeThreadChanges()
+
+      const pull = yield* Stream.toPull(
+        watchThread(workspace, { changes, tail: () => undefined }, id),
+      )
+
+      const watched = Effect.map(pull, ([frame]) =>
+        frame._tag === 'Detail' ? frame.thread.meters?.contextSize?.tokens : frame._tag,
+      )
+
+      const prior = (yield* workspace.GetThread({ id })).meters?.contextSize?.tokens ?? 0
+
+      expect(yield* watched).toBe(prior)
+
+      yield* decisions.configure({
+        version: 'initial',
+        observer: { enabled: true, model: 'observer', thinking: 'low' },
+      })
+
+      changes.publish(id, 'Interactive')
+
+      expect(yield* watched).toBe(prior + 113)
+    }).pipe(Effect.timeout('4 seconds')),
+  ))
+
 test('saved context only reaches model requests, with stable prefixes and no replay of forgotten records', () =>
   run(
     Effect.gen(function* () {

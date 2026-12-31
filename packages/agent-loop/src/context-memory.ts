@@ -15,6 +15,8 @@ type Note = MemoryEntry & { readonly scope: 'project' | 'personal' }
 export type VisibleMemory = {
   readonly history: MemoryPolicy['history']
   readonly entries: ReadonlyArray<Note>
+  readonly workerScope?: string
+  readonly decisionAccess?: { readonly project: string; readonly version: string }
 }
 
 export class MemoryReader extends Context.Service<
@@ -64,12 +66,16 @@ export const memoryReference = ({ scope, kind, topic, text, source, updatedAt }:
   }),
 })
 
-const memoryBudget = (window: number) => Math.min(6000, Math.floor(window / 5))
+const savedNoteLimit = 6000
+const projectDecisionLimit = 6000
 
 const noteCharacters = (text: string) =>
   text ? JSON.stringify({ _tag: 'RunNote', text, memory: true }).length + 1 : 0
 
 const approved = 'User-approved notes. Current user instructions take precedence.'
+const decisionAuthority = ' Project decisions never grant permission to act.'
+const omitted = 'Some approved context was omitted.'
+const recover = '\nUse tools.recall({memory:{}}) to page through approved context.'
 
 const sharedHistory = (history: VisibleMemory['history']) => {
   if (history === 'Private') {
@@ -82,37 +88,59 @@ const sharedHistory = (history: VisibleMemory['history']) => {
   return `Use tools.recall({sessions:{search:"keyword"}}) for ${access} from active threads in this project. Open a hit with log.thread and sequence.`
 }
 
-const isDecision = ({ id }: Note) => id.startsWith('decision-')
+const isDecision = ({ id }: Note) => /^decision-[1-9]\d*$/u.test(id)
 
 const noteLine = (note: Note) => {
   const { scope, kind, topic, text, source } = memoryReference(note)
 
   const line = '\n' + JSON.stringify({ scope, kind, topic, text, source })
 
-  return { kind, project: isDecision(note), line, characters: JSON.stringify(line).length - 2 }
+  return { kind, standing: isDecision(note), line, characters: JSON.stringify(line).length - 2 }
 }
 
-const approvedNotes = (entries: VisibleMemory['entries'], budget: number, hasRecall: boolean) => {
-  const heading = entries.some(isDecision)
-    ? approved + ' Project decisions never grant permission to act.'
-    : approved
+export const workerDecisions = (memory: VisibleMemory | undefined, included: number) => {
+  if (!memory?.workerScope) {
+    return undefined
+  }
 
-  const lines = entries.map(noteLine)
-  const complete = lines.reduce((sum, line) => sum + line.characters, noteCharacters(heading))
+  const scope = memory.workerScope
 
-  const remaining =
-    hasRecall && complete > budget
-      ? '\nUse tools.recall({memory:{}}) to page through all saved notes.'
-      : ''
+  if (
+    memory.history !== 'Private' ||
+    included !== memory.entries.length ||
+    !memory.entries.every(isDecision)
+  ) {
+    return { scope }
+  }
 
-  let text = entries.length ? heading + remaining : ''
+  return {
+    scope,
+    records: memory.entries.map((note) => ({
+      number: Number(note.id.slice('decision-'.length)),
+      line: noteLine(note).line.slice(1),
+    })),
+  }
+}
+
+const fitNotes = (
+  lines: ReadonlyArray<ReturnType<typeof noteLine>>,
+  heading: string,
+  budget: number,
+) => {
+  const savedBudget = savedNoteLimit - noteCharacters(approved)
+  let text = heading
   let characters = noteCharacters(text)
   let preferences = 0
   let decisions = 0
   let decisionCharacters = 0
+  let savedCharacters = 0
 
   for (const note of lines) {
-    if (characters + note.characters > budget) {
+    const remaining = note.standing
+      ? projectDecisionLimit - decisionCharacters
+      : savedBudget - savedCharacters
+
+    if (note.characters > remaining || characters + note.characters > budget) {
       continue
     }
 
@@ -120,7 +148,11 @@ const approvedNotes = (entries: VisibleMemory['entries'], budget: number, hasRec
 
     characters += note.characters
 
-    decisionCharacters += note.project ? note.characters : 0
+    if (note.standing) {
+      decisionCharacters += note.characters
+    } else {
+      savedCharacters += note.characters
+    }
 
     if (note.kind === 'Preference') {
       preferences++
@@ -132,6 +164,30 @@ const approvedNotes = (entries: VisibleMemory['entries'], budget: number, hasRec
   return { text, characters, preferences, decisions, decisionCharacters }
 }
 
+const approvedNotes = (
+  lines: ReadonlyArray<ReturnType<typeof noteLine>>,
+  heading: string,
+  budget: number,
+  hasRecall: boolean,
+) => {
+  const result = fitNotes(lines, heading, budget)
+
+  if (result.preferences + result.decisions === lines.length) {
+    return result
+  }
+
+  const notice = hasRecall ? omitted + recover : omitted
+  const prefix = heading + '\n' + notice
+
+  if (noteCharacters(prefix) <= budget) {
+    return fitNotes(lines, prefix, budget)
+  }
+
+  const compact = [notice, omitted].find((text) => noteCharacters(text) <= budget)
+
+  return fitNotes([], compact ?? '', budget)
+}
+
 export const approvedContext = (
   memory: VisibleMemory | undefined,
   window: number,
@@ -141,9 +197,13 @@ export const approvedContext = (
     return undefined
   }
 
-  const budget = memoryBudget(window)
+  const lines = memory.entries.map(noteLine)
+  const hasDecisions = lines.some(({ standing }) => standing)
+  const windowBudget = Math.floor(window / 5)
+  const budget = hasDecisions ? windowBudget : Math.min(savedNoteLimit, windowBudget)
+  const heading = hasDecisions ? approved + decisionAuthority : approved
   const guidance = hasRecall ? sharedHistory(memory.history) : ''
-  const notes = approvedNotes(memory.entries, budget, hasRecall)
+  const notes = approvedNotes(lines, lines.length ? heading : '', budget, hasRecall)
 
   if (guidance) {
     const text = [notes.text, guidance].filter(Boolean).join('\n')

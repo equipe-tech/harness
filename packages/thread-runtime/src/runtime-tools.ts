@@ -8,7 +8,7 @@ import { DirectoryInstructions } from '@harness/agent-loop/directory-instruction
 import type { ModelCapability } from '@harness/agent-loop/model-provider'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { readOnlyDefinitions, ToolRegistry } from '@harness/agent-loop/tool-registry'
-import type { Tool } from '@harness/agent-loop/tool-registry'
+import type { DecisionTool, Tool } from '@harness/agent-loop/tool-registry'
 import { CommandSessions } from '@harness/tools/command-sessions'
 import { FileMutationLocks } from '@harness/tools/file-mutation-locks'
 import { ThreadWatches, watchToolName } from '@harness/tools/watch-tool'
@@ -48,6 +48,7 @@ export const runtimeToolDefinitions = (
   models: ReadonlyArray<ModelCapability>,
   renameBranch?: Tool,
   board?: BoardTool,
+  decide?: DecisionTool,
 ) => {
   const coordinatorTools = [renameBranch, board?.tool].filter((tool) => tool !== undefined)
   const registry = makeWorkTools(...coordinatorTools)
@@ -73,12 +74,13 @@ export const runtimeToolDefinitions = (
 
     return {
       hasRecall: catalog.hasRecall,
+      ...(decide && { decide: decide.definition }),
       get coordinator() {
         return coordinator().coordinator
       },
       worker: worker.worker,
       readOnlyWorker: codeModeCatalog(readOnlyDefinitions(built)).worker,
-      loop: AgentLoop.make((delegates) => (delegates ? coordinator() : worker)).pipe(
+      loop: AgentLoop.make((delegates) => (delegates ? coordinator() : worker), decide).pipe(
         Effect.provideServiceEffect(ToolRegistry, registry),
       ),
     }

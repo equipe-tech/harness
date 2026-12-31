@@ -5,6 +5,7 @@ import { MemorySource } from './memory.ts'
 
 const number = Schema.Int.check(Schema.isGreaterThan(0))
 const phrase = Schema.NonEmptyString.check(Schema.isTrimmed(), Schema.isMaxLength(320))
+const author = Schema.optionalKey(Schema.Literals(['Agent', 'User']))
 
 export const DecisionText = Schema.Struct({
   choice: phrase,
@@ -40,6 +41,7 @@ export const ProjectDecision = Schema.Struct({
   number,
   replaces: Schema.NullOr(number),
   retired: Schema.Boolean,
+  author,
   source: Schema.NullOr(MemorySource),
   at: Schema.Natural,
 })
@@ -51,9 +53,14 @@ export const DecisionProposal = Schema.Struct({
   id: Schema.NonEmptyString,
   operation: Schema.Literals(['Add', 'Replace', 'Retire']),
   target: Schema.NullOr(number),
+  author,
   source: MemorySource,
-  quote: Schema.NonEmptyString,
-})
+  quote: Schema.NullOr(Schema.NonEmptyString),
+}).check(
+  Schema.makeFilter(({ author, quote, operation, target }) =>
+    author === 'Agent' ? quote === null && operation === 'Add' && target === null : quote !== null,
+  ),
+)
 
 export type DecisionProposal = typeof DecisionProposal.Type
 

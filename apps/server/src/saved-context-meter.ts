@@ -12,7 +12,7 @@ import { readThreadMemory } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Option } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
-import { contextMeter, memoryCharacters, meteredModel } from './workspace-meters.ts'
+import { contextMeter, memoryCharacters, meteredModel, offeredDecide } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
 
 type InheritingRow = Parameters<typeof contextMeter>[0] & {
@@ -128,10 +128,11 @@ export const savedContextMeter = (
       const model = sources.models.find((capability) => capability.id === saved.model)
 
       return model && saved.sequence > 0
-        ? Effect.map(readThreadMemory(sql, id), (memory) =>
-            memoryCharacters(model, sources, memory),
-          )
-        : Effect.succeed(0)
+        ? Effect.map(readThreadMemory(sql, id), (memory) => ({
+            characters: memoryCharacters(model, sources, memory),
+            decide: offeredDecide(sources, memory) !== undefined,
+          }))
+        : Effect.succeed({ characters: 0, decide: false })
     },
   }
 }

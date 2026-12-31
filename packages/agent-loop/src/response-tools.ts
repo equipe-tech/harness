@@ -16,7 +16,13 @@ import { ThreadCoordination } from './thread-coordination.ts'
 import type { ThreadStore } from './thread-store.ts'
 import type { ToolOutputSpill } from './tool-output.ts'
 import { makeToolPipeline } from './tool-pipeline.ts'
-import { registryFileOperations, ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
+import {
+  registryFileOperations,
+  ToolRegistry,
+  ToolWorkingDirectory,
+  withDecide,
+} from './tool-registry.ts'
+import type { DecisionTool, Tool } from './tool-registry.ts'
 
 type RequestOwner = {
   readonly threadId: ThreadId
@@ -31,6 +37,7 @@ export const responseTools = Effect.fnUntraced(function* (
   provided: LoopCatalog | undefined,
   cells: CodeModeCells['Service'],
   render: ToolOutputSpill['Service']['render'],
+  decide?: DecisionTool,
 ) {
   const registry = yield* ToolRegistry
   const directories = yield* ToolWorkingDirectory
@@ -50,16 +57,17 @@ export const responseTools = Effect.fnUntraced(function* (
       run: Run,
       history: ReadonlyArray<ThreadEvent>,
       control: ThreadControl,
+      proposal?: Tool,
     ) => {
       const owner = { threadId, runId: run.id }
 
-      const direct = ToolRegistry.make(
-        codeModeTools(cells, owner, history, catalog, render, (call, project) =>
-          nested(threadId, run, call, project, pendingInterrupt(control, run)),
-        ),
+      const direct = codeModeTools(cells, owner, history, catalog, render, (call, project) =>
+        nested(threadId, run, call, project, pendingInterrupt(control, run)),
       )
 
-      return makeToolPipeline(store, direct, directories, catalog.directCallError, false, refusal)
+      const handlers = ToolRegistry.make(proposal ? [...direct, proposal] : direct)
+
+      return makeToolPipeline(store, handlers, directories, catalog.directCallError, false, refusal)
     }
 
     return { tools: models ? catalog.coordinator : catalog.worker, pipeline }
@@ -85,6 +93,8 @@ export const responseTools = Effect.fnUntraced(function* (
 
   bindings(base)
 
+  const proposal = models && !settings.sideChat ? decide : undefined
+
   const select = Effect.fnUntraced(function* (
     threadId: ThreadId,
     runId: RunId,
@@ -100,12 +110,26 @@ export const responseTools = Effect.fnUntraced(function* (
         : base,
     )
 
-    return scoped &&
-      coordination &&
-      scope &&
-      (yield* coordination.allowed(owner.threadId, owner.runId))
-      ? scoped[scope]
-      : standard
+    const selected =
+      scoped && coordination && scope && (yield* coordination.allowed(owner.threadId, owner.runId))
+        ? scoped[scope]
+        : standard
+
+    return (access: Parameters<DecisionTool['bind']>[0] | undefined) => {
+      if (!proposal || !access) {
+        return selected
+      }
+
+      return {
+        tools: withDecide(proposal.definition)(selected.tools),
+        pipeline: (
+          id: ThreadId,
+          run: Run,
+          history: ReadonlyArray<ThreadEvent>,
+          control: ThreadControl,
+        ) => selected.pipeline(id, run, history, control, proposal.bind(access)),
+      }
+    }
   })
 
   return {

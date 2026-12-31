@@ -7,8 +7,18 @@ export const migrateMemory = Effect.fnUntraced(function* (sql: SqlClient.SqlClie
     version TEXT NOT NULL,
     enabled INTEGER NOT NULL,
     history TEXT NOT NULL,
-    workers INTEGER NOT NULL
+    workers INTEGER NOT NULL,
+    access_version TEXT NOT NULL DEFAULT 'initial'
   ) WITHOUT ROWID`
+
+  const [accessVersion] =
+    yield* sql`SELECT 1 FROM pragma_table_info('memory_settings') WHERE name='access_version'`
+
+  if (!accessVersion) {
+    yield* sql`ALTER TABLE memory_settings ADD COLUMN access_version TEXT NOT NULL DEFAULT 'initial'`
+
+    yield* sql`UPDATE memory_settings SET access_version=version`
+  }
 
   yield* sql`CREATE TABLE IF NOT EXISTS memory_entries (
     scope TEXT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL, topic TEXT NOT NULL,

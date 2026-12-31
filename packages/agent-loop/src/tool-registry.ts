@@ -1,6 +1,6 @@
 import type { CellId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { CellDelivery } from '@harness/contracts/thread-event'
-import { Context, Data, Effect, Layer, Option, Schema, SchemaIssue } from 'effect'
+import { Context, Data, Effect, Function, Layer, Option, Schema, SchemaIssue } from 'effect'
 import type { SqlError } from 'effect/sql/SqlError'
 
 export type ToolOutput = Schema.Json
@@ -92,6 +92,15 @@ export type Tool = {
     nested?: boolean,
   ) => Effect.Effect<ToolExecution, ToolFailure>
 }
+
+export type DecisionTool = {
+  readonly definition: ToolDefinition
+  readonly bind: (access: { readonly project: string; readonly version: string }) => Tool
+}
+
+export const withDecide = Function.memoize((decide: ToolDefinition) =>
+  Function.memoize((tools: ReadonlyArray<ToolDefinition>) => [...tools, decide]),
+)
 
 type DefinitionInput<A, O = never> = {
   readonly name: string

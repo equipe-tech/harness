@@ -87,28 +87,40 @@ const nextPolicy = (change: MemoryChange, current: MemoryPolicy) => {
   }
 }
 
+const workerAccessChanged = (before: MemoryPolicy, after: MemoryPolicy) =>
+  before.enabled !== after.enabled ||
+  before.workers !== after.workers ||
+  (after.workers && before.history !== after.history)
+
 const updateScope = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   current: MemoryView,
   change: MemoryChange,
 ) {
   const { project, version } = current
-  const { enabled, history, workers } = nextPolicy(change, current.policy)
+  const previous = current.policy
+  const policy = nextPolicy(change, previous)
+  const { enabled, history, workers } = policy
 
   if (!project && (history !== 'Private' || workers)) {
     return yield* invalid()
   }
 
-  const rows = yield* sql`INSERT INTO memory_settings(scope,version,enabled,history,workers)
-    VALUES(${project ?? ''},${crypto.randomUUID()},${Number(enabled)},${history},${Number(workers)})
-    ON CONFLICT(scope) DO UPDATE SET version=excluded.version,enabled=excluded.enabled,history=excluded.history,workers=excluded.workers
+  const revision = crypto.randomUUID()
+  const accessVersion = workerAccessChanged(previous, policy) ? revision : null
+
+  const rows =
+    yield* sql`INSERT INTO memory_settings(scope,version,enabled,history,workers,access_version)
+    VALUES(${project ?? ''},${revision},${Number(enabled)},${history},${Number(workers)},COALESCE(${accessVersion},'initial'))
+    ON CONFLICT(scope) DO UPDATE SET version=excluded.version,enabled=excluded.enabled,history=excluded.history,
+      workers=excluded.workers,access_version=COALESCE(${accessVersion},memory_settings.access_version)
     WHERE memory_settings.version=${version} RETURNING version`
 
   if (rows.length === 0) {
     return yield* changed()
   }
 
-  if (project && enabled && !current.policy.enabled) {
+  if (project && enabled && !previous.enabled) {
     const since = yield* Clock.currentTimeMillis
 
     yield* sql`INSERT INTO decision_projects(project, version, since)

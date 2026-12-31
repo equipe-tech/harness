@@ -115,6 +115,10 @@ export type ModelRequest = ModelConfiguration & {
   readonly account: Option.Option<string>
   readonly authorize?: Effect.Effect<void, ProviderError>
   readonly firstAcceptedSequence?: number | undefined
+  readonly workerDecisions?: {
+    readonly scope: string
+    readonly records?: ReadonlyArray<{ readonly number: number; readonly line: string }>
+  }
   readonly memory?: {
     readonly characters: number
     readonly preferences: number

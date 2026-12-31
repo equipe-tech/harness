@@ -1,6 +1,6 @@
 import type { DecisionProposal } from '@harness/contracts/project-decisions'
 
-import { approval, decisionAlternative } from '../decision-index.ts'
+import { approval, decisionAlternative, decisionProvenance } from '../decision-index.ts'
 import {
   decisionAction,
   decisionFeedback,
@@ -17,6 +17,14 @@ const prompts: Record<DecisionProposal['operation'], (target: number | null) => 
   Replace: (target) => `Replace D${target} with this decision?`,
   Retire: (target) => `Retire D${target}?`,
 }
+
+const provenance = (h: DecisionHtml, proposal: DecisionProposal) =>
+  h.p
+    .class('question-hint')
+    .children(
+      decisionProvenance(proposal.author ?? 'User'),
+      proposal.author !== 'Agent' && [': ', h.q.children(proposal.quote)],
+    )
 
 const draft = (h: DecisionHtml, proposal: DecisionProposal, session: DecisionSession) => {
   const alternative = session.view && decisionAlternative(proposal, session.view)
@@ -102,7 +110,7 @@ export const decisionCard = (
         .class('question-prompt')
         .children(
           h.p.class('question-text').children(prompts[proposal.operation](proposal.target)),
-          h.p.class('question-hint').children(`“${proposal.quote}”`),
+          provenance(h, proposal),
         ),
       body,
       h.div

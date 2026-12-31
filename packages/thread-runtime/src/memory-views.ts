@@ -80,51 +80,82 @@ export const readMemory = Effect.fnUntraced(function* (
   return { project, policy, version, entries: notes.map(({ scope: _scope, ...entry }) => entry) }
 })
 
-const decodeOwner = Schema.decodeUnknownEffect(
-  Schema.Array(
-    Schema.Struct({
-      project: Schema.NonEmptyString,
-      coordinator: ThreadId,
-      ...StoredPolicy.fields,
-    }),
-  ),
-)
+const StoredOwner = Schema.Struct({
+  project: Schema.NonEmptyString,
+  coordinator: ThreadId,
+  ...StoredPolicy.fields,
+})
 
-const ownerRow = (sql: SqlClient.SqlClient, caller: ThreadId) => sql`
+const decodeOwner = Schema.decodeUnknownEffect(Schema.Array(StoredOwner))
+
+const SnapshotOwner = Schema.Struct({
+  ...StoredOwner.fields,
+  worker: Schema.BooleanFromBit,
+  notesAllowed: Schema.BooleanFromBit,
+  observerVersion: Schema.NullOr(Schema.NonEmptyString),
+  accessVersion: Schema.NonEmptyString,
+  projectVersion: Schema.NonEmptyString,
+})
+
+const decodeSnapshotOwner = Schema.decodeUnknownEffect(Schema.Array(SnapshotOwner))
+
+const decisionAccess = (owner: typeof SnapshotOwner.Type) => {
+  const { observerVersion, project, projectVersion, accessVersion, coordinator } = owner
+
+  if (!observerVersion) {
+    return {}
+  }
+
+  return owner.worker
+    ? { workerScope: JSON.stringify([coordinator, project, observerVersion, accessVersion]) }
+    : { decisionAccess: { project, version: `${observerVersion}:${projectVersion}` } }
+}
+
+const callerScope = (sql: SqlClient.SqlClient, caller: ThreadId) => sql`
   SELECT COALESCE(t.project,t.cwd) AS project,c.id AS coordinator,
-    COALESCE(m.enabled,1) AS enabled, COALESCE(m.history,'Private') AS history, COALESCE(m.workers,0) AS workers
+    COALESCE(m.enabled,1) AS enabled, COALESCE(m.history,'Private') AS history, COALESCE(m.workers,0) AS workers,
+    ${workerRow(sql)} AS worker,
+    COALESCE(${ordinaryRow(sql)} OR (m.enabled=1 AND m.workers=1),0) AS notesAllowed,
+    CASE WHEN t.side_access IS NULL
+      AND json_extract(s.value,'$.observer.enabled')=1 THEN json_extract(s.value,'$.version') END AS observerVersion,
+    COALESCE(m.access_version,'initial') AS accessVersion, COALESCE(d.version,'initial') AS projectVersion
   FROM threads t JOIN threads c ON c.id=CASE WHEN ${workerRow(sql)} THEN t.coordinator ELSE t.id END
     AND (c.coordinator IS NULL OR c.id=t.id) AND c.archived_at IS NULL AND COALESCE(c.project,c.cwd)=COALESCE(t.project,t.cwd)
   LEFT JOIN projects p ON p.path=COALESCE(t.project,t.cwd)
   LEFT JOIN memory_settings m ON m.scope=COALESCE(t.project,t.cwd)
-  WHERE t.id=${caller} AND t.archived_at IS NULL AND p.removed_at IS NULL
-    AND (${ordinaryRow(sql)} OR (m.enabled=1 AND m.workers=1))`
+  LEFT JOIN workspace_settings s ON s.name='decision_observer'
+  LEFT JOIN decision_projects d ON d.project=COALESCE(t.project,t.cwd)
+  WHERE t.id=${caller} AND t.archived_at IS NULL AND p.removed_at IS NULL`
 
 export const memoryOwner = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   caller: ThreadId,
 ) {
-  const [owner] = yield* decodeOwner(yield* ownerRow(sql, caller))
+  const [owner] = yield* decodeOwner(
+    yield* sql`
+    SELECT project,coordinator,enabled,history,workers
+    FROM (${callerScope(sql, caller)}) WHERE notesAllowed=1`,
+  )
 
   return owner
 })
 
 const ownerNotes = (sql: SqlClient.SqlClient, caller: ThreadId, available: Statement.Fragment) =>
   sql<{ readonly id: string | null; readonly source: string | null }>`
-    WITH owner AS (${ownerRow(sql, caller)})
+    WITH owner AS (${callerScope(sql, caller)})
     SELECT owner.*, ${noteColumns(sql, available)}
     FROM owner
-    LEFT JOIN memory_settings s ON owner.enabled=1 AND s.scope IN (owner.project,'') AND s.enabled=1
+    LEFT JOIN memory_settings s ON owner.notesAllowed=1 AND owner.enabled=1 AND s.scope IN (owner.project,'') AND s.enabled=1
     LEFT JOIN memory_entries m ON m.scope=s.scope
+    WHERE owner.notesAllowed=1 OR owner.observerVersion IS NOT NULL
     UNION ALL
     SELECT owner.*,owner.project AS scope,'decision-' || d.number AS id,'Decision' AS kind,
       'D' || d.number AS topic,
       d.choice || COALESCE(' Instead of: ' || d.instead, '') || COALESCE(' Why: ' || d.why, '') AS text,
       d.created_at AS updatedAt,NULL AS source,1 AS available
-    FROM owner JOIN workspace_settings s ON s.name='decision_observer' AND json_extract(s.value,'$.observer.enabled')=1
+    FROM owner
     JOIN project_decisions d ON d.project=owner.project AND d.retired=0
-    WHERE owner.enabled=1 AND EXISTS (
-      SELECT 1 FROM threads t WHERE t.id=${caller} AND t.coordinator IS NULL)
+    WHERE owner.enabled=1 AND owner.observerVersion IS NOT NULL
     ORDER BY updatedAt DESC,id`
 
 const missingHistory = ({ reason }: SqlError) =>
@@ -145,7 +176,7 @@ export const visibleMemorySnapshot = Effect.fnUntraced(function* (
     ),
   )
 
-  const [owner] = yield* decodeOwner(rows.slice(0, 1))
+  const [owner] = yield* decodeSnapshotOwner(rows.slice(0, 1))
 
   if (!owner?.enabled) {
     return { value: undefined, cacheable: true }
@@ -162,7 +193,8 @@ export const visibleMemorySnapshot = Effect.fnUntraced(function* (
 
   return {
     value: {
-      history: owner.history,
+      history: owner.notesAllowed ? owner.history : ('Private' as const),
+      ...decisionAccess(owner),
       entries: [
         ...local.map((note) => ({ ...note, scope: 'project' as const })),
         ...personal.map((note) => ({ ...note, scope: 'personal' as const })),

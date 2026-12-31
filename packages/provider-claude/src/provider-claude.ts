@@ -65,6 +65,7 @@ const resume = Effect.fnUntraced(function* (
   input: Extract<RequestPlan, { _tag: 'Continue' }>['input'],
   aliases: ToolAliases,
   images: RequestImages,
+  checkDispatch: Effect.Effect<void, ProviderError>,
 ) {
   const child = session.process
   const exchange = makeExchange(child, aliases)
@@ -82,7 +83,7 @@ const resume = Effect.fnUntraced(function* (
     )
   }
 
-  yield* session.held.supply(input.results, images)
+  yield* session.held.supply(input.results, { images, checkDispatch })
 
   return { child, exchange, dispatch: { held: session.held } }
 })
@@ -331,7 +332,9 @@ const makeProvider = Effect.fnUntraced(function* (
 
     const { child, exchange, dispatch } = continuing
       ? yield* checkDispatch.pipe(
-          Effect.andThen(resume(continuing.parked, continuing.input, aliases, images)),
+          Effect.andThen(
+            resume(continuing.parked, continuing.input, aliases, images, checkDispatch),
+          ),
         )
       : yield* start
 
