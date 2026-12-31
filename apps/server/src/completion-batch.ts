@@ -178,11 +178,13 @@ const watchClosure = ({ id, name, runId, watch }: SavedWait): ReadonlyArray<Thre
     return []
   }
 
-  const { result, exitCode, finishedAt, pullRequest } = watch.outcome
+  const { result, exitCode, finishedAt, pullRequest, room } = watch.outcome
 
   const diagnostic = pullRequest
     ? pullRequestDiagnostics[pullRequest.end]
-    : watchDiagnostics[result]
+    : room && result === 'timedOut'
+      ? 'The room watch timed out.'
+      : watchDiagnostics[result]
 
   return [
     {
@@ -204,14 +206,14 @@ const watchClosure = ({ id, name, runId, watch }: SavedWait): ReadonlyArray<Thre
 
 const watchReport = (
   { id, name }: SavedWait,
-  { result, output, exitCode, pullRequest }: WatchOutcome,
+  { result, output, exitCode, pullRequest, room }: WatchOutcome,
 ): Reports => [
   {
     id,
     name,
     status: result === 'met' ? 'completed' : 'error',
     ...(exitCode !== undefined && { exitCode }),
-    watch: { result, output, ...(pullRequest && { pullRequest }) },
+    watch: { result, output, ...(pullRequest && { pullRequest }), ...(room && { room }) },
   },
 ]
 

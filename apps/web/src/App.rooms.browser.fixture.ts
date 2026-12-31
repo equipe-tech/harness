@@ -180,9 +180,11 @@ Effect.gen(function* () {
         ChangeRoom: ({ action }) =>
           action._tag === 'TurnOn'
             ? SubscriptionRef.set(room, page)
-            : confirm(action.sequence).pipe(
-                Effect.andThen(SubscriptionRef.set(room, { _tag: 'Off' })),
-              ),
+            : action._tag === 'SetBudget'
+              ? unavailable()
+              : confirm(action.sequence).pipe(
+                  Effect.andThen(SubscriptionRef.set(room, { _tag: 'Off' })),
+                ),
       }),
     ),
   )

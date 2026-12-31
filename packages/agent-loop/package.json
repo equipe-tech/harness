@@ -30,6 +30,7 @@
     "./room-deliveries": "./src/room-deliveries.ts",
     "./room-posts": "./src/room-posts.ts",
     "./room-schema": "./src/room-schema.ts",
+    "./room-wakes": "./src/room-wakes.ts",
     "./run-authority": "./src/run-authority.ts",
     "./run-cancellation": "./src/run-cancellation.ts",
     "./schema-update": "./src/schema-update.ts",

@@ -83,8 +83,16 @@ export const makeThreadEnvironment = <E>(
 
     const tools = yield* Layer.build(workToolServices(database, commands))
     const sessions = Context.get(tools, CommandSessions)
-    const worker = Context.add(tools, RunObserver, observe)
     const watches = yield* makeThreadWatches(database, sessions.check, watchHost)
+
+    const worker = Context.add(tools, RunObserver, (output) => {
+      observe(output)
+
+      if (output._tag === 'EventAppended') {
+        watches.rooms.observe(output.threadId, output.event)
+      }
+    })
+
     const taskWorktrees = yield* makeTaskWorktrees(database, catalog, home, sessions.closeThread)
 
     const workerLimit = readWorkerLimit(database).pipe(

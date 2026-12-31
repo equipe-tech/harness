@@ -24,6 +24,7 @@ import type { SqlClient, Statement } from 'effect/sql'
 import { coordinationAccessSql, coordinationBindings } from './coordination-append.ts'
 import { WriterOperation } from './database-statements.ts'
 import { insertRoomDeliveries, resendRoomDeliveries, roomMarks } from './room-deliveries.ts'
+import { meetRoomWatches, roomBudget, roomListeners, roomPaused } from './room-wakes.ts'
 
 type Sql = SqlClient.SqlClient
 
@@ -138,9 +139,10 @@ export const agentRoom = Effect.fnUntraced(function* (sql: Sql, source: ThreadId
     return yield* new RoomPostRefused({ reason: 'Refused' })
   }
 
-  const [found] = yield* sql<Log>`
-    SELECT r.id AS room, ${latestSequence(sql)} AS total FROM rooms r
-    WHERE r.id = (SELECT room FROM room_members WHERE thread_id = ${source})
+  const [found] = yield* sql<Log & { readonly name: string }>`
+    SELECT r.id AS room, ${latestSequence(sql)} AS total, COALESCE(json_extract(t.thread_group, '$.name'), r.group_id) AS name
+    FROM room_members m JOIN rooms r ON m.room = r.id JOIN threads t ON t.id = m.thread_id
+    WHERE m.thread_id = ${source}
   `
 
   if (!found) {
@@ -285,6 +287,7 @@ const receipt = (
   receivers: ReadonlyArray<ThreadId> = [],
 ) => ({
   ...handoff(room, false),
+  met: new Array<ThreadId>(),
   post,
   repeated,
   receivers,
@@ -305,7 +308,10 @@ export const savePost = Effect.fnUntraced(function* (sql: Sql, input: AgentPost)
   const saved = yield* roomPost(sql, input.post)
 
   if (saved) {
-    return receipt(saved, true)
+    const listening = yield* roomListeners(sql, saved.room)
+    const paused = roomPaused(yield* roomBudget(sql, saved.room), yield* Clock.currentTimeMillis)
+
+    return { ...receipt(saved, true), listening, paused }
   }
 
   const { threadId, runId, text } = input
@@ -332,9 +338,12 @@ export const savePost = Effect.fnUntraced(function* (sql: Sql, input: AgentPost)
 
   yield* checkMentions(sql, log.room, mentions)
 
-  const { receivers } = yield* insertPost(sql, log, input, mentions, yield* Clock.currentTimeMillis)
+  const now = yield* Clock.currentTimeMillis
+  const { receivers } = yield* insertPost(sql, log, input, mentions, now)
+  const listening = mentions.length ? yield* roomListeners(sql, log.room) : new Set<ThreadId>()
+  const result = yield* meetRoomWatches(sql, log.room, now)
 
-  return receipt(yield* savedPost(sql, input.post), false, receivers)
+  return { ...receipt(yield* savedPost(sql, input.post), false, receivers), listening, ...result }
 }, posting)
 
 const invalid = () => new WorkspaceError({ reason: 'InvalidInput' })
@@ -416,7 +425,9 @@ export const savePostOfUser = Effect.fnUntraced(function* (
 
   yield* insertRoomDeliveries(sql, log.room, sequence, mentions, inputId, now)
 
-  return receipt(yield* savedPost(sql, input.post), false, receivers)
+  const { met } = yield* meetRoomWatches(sql, log.room, now)
+
+  return { ...receipt(yield* savedPost(sql, input.post), false, receivers), met }
 }, posting)
 
 const coordinators = (sql: Sql, project: string, group: string) => sql`

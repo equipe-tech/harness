@@ -31,6 +31,7 @@ export type AppendReceipt = {
 export type AppendGuard =
   | CoordinationGuard
   | { readonly room: RoomGuard | RoomDeliveryGuard }
+  | { readonly threadId: ThreadId; readonly roomWatch: number }
   | { readonly threadId: ThreadId; readonly waits: ReadonlyArray<number> }
   | {
       readonly threadId: ThreadId

@@ -4,7 +4,7 @@ import { ThreadId } from '@harness/contracts/ids'
 import { StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import { Predicate, Schema } from 'effect'
 
-import { changedWaitsSql } from './background-waits.ts'
+import { changedWaitsSql, roomWatchClaimSql } from './background-waits.ts'
 import { coordinationAccessSql, coordinationBindings } from './coordination-append.ts'
 import { serializeSqlError } from './database-protocol.ts'
 import type {
@@ -214,6 +214,10 @@ const superseded = (db: Database, guard: AppendGuard) => {
     return 'inputId' in guard.room
       ? !db.query(roomDeliverySql).get(...roomDeliveryBindings(guard.room))
       : !db.query(roomGuardSql).get(...roomGuardBindings(guard.room))
+  }
+
+  if ('roomWatch' in guard) {
+    return !db.query(roomWatchClaimSql).get(guard.threadId, guard.roomWatch)
   }
 
   return 'waits' in guard

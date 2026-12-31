@@ -137,7 +137,11 @@ export const previewRooms = (now: number) => {
     const latest = page({ ...target, limit: roomLimits.page })
 
     const frame: RoomFrame = latest
-      ? { _tag: 'Opened', ...latest, settings: { collaboration: true } }
+      ? {
+          _tag: 'Opened',
+          ...latest,
+          settings: { collaboration: true, budget: { preset: 'interactive', limit: 32, used: 6 } },
+        }
       : { _tag: 'Off' }
 
     return Stream.make(frame).pipe(Stream.concat(Stream.never))

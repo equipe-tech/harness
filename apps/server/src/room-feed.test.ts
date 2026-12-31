@@ -92,7 +92,7 @@ test('an opening snapshot and concurrent posts join once, then settings, closing
       expect(yield* Fiber.join(initial)).toEqual([
         {
           _tag: 'Opened',
-          settings: { collaboration: true },
+          settings: { collaboration: true, budget: { preset: 'interactive', limit: 32, used: 0 } },
           room: room.room,
           posts: [oldest],
           hasOlder: false,
@@ -125,7 +125,12 @@ test('an opening snapshot and concurrent posts join once, then settings, closing
 
       yield* nextRead
 
-      expect(yield* pull).toEqual([{ _tag: 'Changed', settings: { collaboration: false } }])
+      expect(yield* pull).toEqual([
+        {
+          _tag: 'Changed',
+          settings: { collaboration: false, budget: { preset: 'interactive', limit: 32, used: 0 } },
+        },
+      ])
 
       yield* rooms.change({ ...target, action: { _tag: 'TurnOff', room: room.room, sequence: 3 } })
 
@@ -140,7 +145,7 @@ test('an opening snapshot and concurrent posts join once, then settings, closing
       expect(yield* pull).toEqual([
         {
           _tag: 'Opened',
-          settings: { collaboration: false },
+          settings: { collaboration: false, budget: { preset: 'interactive', limit: 32, used: 0 } },
           room: expect.any(String),
           posts: [],
           hasOlder: false,

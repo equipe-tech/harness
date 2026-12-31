@@ -1,4 +1,5 @@
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import type { RoomId } from '@harness/contracts/room'
 import { ThreadWatch } from '@harness/contracts/thread-watch'
 import type { WatchOutcome } from '@harness/contracts/thread-watch'
 import { Effect, Schema } from 'effect'
@@ -107,6 +108,10 @@ export const heldWaitsSql = (threadId: string, names = derivedNamesSql) =>
     ORDER BY held.name
   ) HAVING COUNT(*) > 0) END`
 
+export const roomWatchClaimSql = `SELECT 1 FROM background_waits
+  WHERE thread_id = ? AND id = ? AND input_id IS NULL
+    AND json_extract(watch, '$.target.kind') = 'room' AND json_type(watch, '$.outcome') IS NOT NULL`
+
 export const changedWaitsSql = `SELECT 1 WHERE ? <> (
   SELECT json_group_array(id) FROM (SELECT id FROM ${table} WHERE thread_id = ? ORDER BY id)
 )`
@@ -198,6 +203,15 @@ export const savedWatches = (sql: SqlClient.SqlClient) => {
       Result: PendingWatch,
       execute: () => select,
     })(undefined),
+    rooms: (room?: RoomId) =>
+      SqlSchema.findAll({
+        Request: Schema.Void,
+        Result: PendingWatch,
+        execute: () => sql`
+          ${select} AND w.input_id IS NULL AND json_extract(w.watch, '$.target.kind') = 'room'
+          ${room ? sql`AND json_extract(w.watch, '$.target.room') = ${room}` : sql``}
+        `,
+      })(undefined),
     find: (thread: ThreadId, id: number) =>
       SqlSchema.findOneOption({
         Request: Schema.Void,
@@ -222,7 +236,8 @@ export const savedWatches = (sql: SqlClient.SqlClient) => {
       `.pipe(Effect.map((rows) => rows.length > 0)),
     cancel: (thread: ThreadId, id: number, startedAt?: number) =>
       sql`
-        DELETE FROM background_waits WHERE thread_id = ${thread} AND id = ${id} AND ${pending}
+        DELETE FROM background_waits WHERE thread_id = ${thread} AND id = ${id}
+          AND (${pending} OR (input_id IS NULL AND json_extract(watch, '$.target.kind') = 'room'))
           AND ${startedAt === undefined ? sql`1` : sql`json_extract(watch, '$.startedAt') = ${startedAt}`}
         RETURNING id
       `.pipe(Effect.map((rows) => rows.length > 0)),

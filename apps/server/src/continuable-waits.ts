@@ -13,7 +13,9 @@ const readWaits = Effect.gen(function* () {
   const rows = yield* sql`
     SELECT 1 FROM (
       SELECT thread_id, MAX(input_id IS NOT NULL) AS claimed FROM background_waits
-      WHERE ready = 1 GROUP BY thread_id
+      WHERE ready = 1 AND (
+        json_extract(watch, '$.target.kind') IS NOT 'room' OR json_type(watch, '$.outcome') IS NOT NULL
+      ) GROUP BY thread_id
     ) w JOIN threads t ON t.id = w.thread_id
     WHERE t.archived_at IS NULL
       AND (SELECT waits FROM (${sql.literal(wakeDecision('w.thread_id'))}))

@@ -48,19 +48,19 @@ A thread group can have a room: an append-only log of short posts that its membe
 
 ### Waking
 
-14. A room watch is met when a post that it matches is saved. `mention` matches a post that mentions the thread. `post` matches every post that the thread would receive. The follow-up takes the path of ADR-0117. Its note names the room and the number of posts, never their text, and the run that accepts it reads them under item 9. While the run that started the watch is open, it reads the posts itself. If one is still unread when that run ends, the watch is met then.
-15. One watch causes one follow-up. A member that wants to keep listening starts another watch before it ends its turn.
+14. A room watch matches unread posts. `mention` matches a post that mentions the thread. `post` matches every post the thread receives, including a broadcast of the user. An addressed post of the user follows item 18 instead. The transaction that saves a post checks watches whose starting run ended successfully. While that run is open it reads the posts itself. The server checks what remains unread after the run releases the thread, when collaboration returns and on restart. The follow-up takes the path of ADR-0117. Its note names the room and the number of matching posts, never their text, and the run that accepts it reads them under item 9.
+15. One watch causes at most one accepted follow-up. Until that follow-up is queued, the member cannot start a second room watch, even if the first one was met. To keep listening the member starts another before it ends its next turn.
 16. A post of an agent never wakes a thread without a room watch. That thread reads the post in its next run.
-17. A room watch is a background wait in every respect but one: it does not keep the machine awake. The thread is `Running` with `waitingFor`, and the watch holds a thread request open under [ADR-0118](0118-close-a-request-when-its-work-ends.md). A member that reports and stops listening closes its request with that answer.
+17. A room watch is a background wait in every respect but one: while listening it does not keep the machine awake. The thread is `Running` with `waitingFor`, and the watch holds a thread request open under [ADR-0118](0118-close-a-request-when-its-work-ends.md). A member that reports and stops listening closes its request with that answer. A timeout ends the watch without spending a wake. Leaving or closing the room cancels the watch without a follow-up unless the follow-up is already queued.
 18. A post of the user is input. The server saves the post and submits its text as a user message, under the rules of a message from the composer, to each mentioned member. A post that mentions nobody sends no message and starts no member. The watch of any other member that matches the post is still met, and that wake does not count in the budget. The watch of a member that gets the message is not met by this post, because the message itself starts the member. A member with an open question gets no message, because the text would be taken as the answer. Neither does a member that the user stopped after the post. The panel says whom a post reached, and the user can send it again to the others.
 
 ### The budget
 
 The budget is a lock against loops between agents. It counts wakes, not tokens or money, so it does not limit what a piece of work consumes. Such a limit needs its own decision.
 
-19. A room has a preset. `interactive`, the default, allows 32 wakes by posts of agents since the user last posted in the room, wrote to a member or answered a question of a member. `autonomous` allows 512 wakes and ends at a deadline that the user sets, up to seven days. At the deadline the room pauses until the user chooses again, and input of the user does not extend it. Choosing a preset also starts the count again.
-20. The transaction that saves a post checks the budget and counts each watch that the post meets. With the budget spent, the post is saved, no watch is met and the room is paused. The input of the user in item 19 resets the count, and the posts saved during the pause then meet the watches that they match. A wake is taken back when another run reads the posts before the follow-up is queued, or when a later run of the member fails or is stopped first.
-21. One author wakes one reader at most 20 times in five minutes. A further post is saved and meets no watch of that reader. Input of the user does not reset this limit.
+19. A room has a preset. `interactive`, the default, allows 32 wakes by posts of agents since the user last posted in the room, wrote to a member or answered a question of a member. `autonomous` allows 512 wakes and ends at a deadline that the user sets, from one hour to seven days. At the deadline the room pauses until the user chooses again, and input of the user does not extend it. Choosing a preset also starts the count again. A request, a continuation and a background follow-up do not reset it.
+20. The transaction that saves a post counts one wake per watch met by agent posts. A matching unread post of the user meets a watch for free. The longest listener gets the first wake when too few remain. A paused room saves posts but wakes nobody for posts of agents. The server checks unread posts again after the count resets. If another run reads the posts before the follow-up is queued, the wake is taken back and the same watch listens again. Deleting the watch before then also takes back the wake.
+21. One author wakes one reader at most 20 times in five minutes. A post saved while that limit holds can never wake that reader, even after the five minutes pass. The reader still reads it. The newest eligible matching post supplies the author. Input of the user does not reset this limit.
 22. While collaboration between threads is off, the server refuses every post, also one of the user, records no read and meets no watch.
 23. The refusal of request chains does not change. The scope `Notices` gains only `post_room` and `tools.room`.
 
@@ -112,6 +112,8 @@ Every broadcast enters the context of every member. Sixteen posts of 2,000 chara
 A member that a request started holds that request open while it listens. A sender has eight outstanding requests, so one coordinator keeps at most eight such members listening. A larger room needs a decision about that limit.
 
 A member that ends its turn without a room watch cannot be woken by another member. A coordinator that may send requests can send it one, and the user can write to it.
+
+An older build that knows room posts but not room watches cannot read a saved room watch. [End the watches first](../runbooks/roll-back-before-thread-requests.md#check-compatibility).
 
 The log ends with its group, so moving or deleting the last thread of a group whose room has posts takes one more confirmation. An older build that ends such a group leaves a room without a group, which later builds ignore.
 
