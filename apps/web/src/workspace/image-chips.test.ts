@@ -8,6 +8,7 @@ import {
   failedImage,
   ImageKey,
   removedImage,
+  restoredImage,
   uploadedImage,
   uploadFailureText,
 } from './attachment-draft.ts'
@@ -67,6 +68,28 @@ test('uploads the image of a chip that enters the text and keeps a thumbnail add
 
   expect(typed.uploads).toEqual([])
   expect(keys(typed.draft)).toEqual([ImageKey.make('button'), chart.key])
+})
+
+test('an undone deletion of a restored image brings its attachment back without an upload', () => {
+  const { attachment, file, key } = restoredImage({ ...imageAttachment, name: 'chart.png' })
+  const target = ChipTarget.Image({ key, file, attachment })
+  const renewed = renewedChip(target, true) ?? target
+  const undone = { ...withChart, mentions: [{ start: 8, end: 17, target: renewed }] }
+
+  const alone = editedChips(blankDraft, undone)
+  const button = uploadedImage(addedImages(blankDraft, [chart]).draft, chart.key, attachment)
+  const beside = editedChips(button, undone)
+
+  expect(renewed).not.toMatchObject({ key })
+
+  expect(alone).toMatchObject({
+    uploads: [],
+    draft: { message: undone, images: [{ _tag: 'Uploaded', attachment }] },
+  })
+
+  expect(beside.uploads).toEqual([])
+  expect(keys(beside.draft)).toEqual([chart.key])
+  expect(submittedMentions(beside.draft)).toHaveLength(1)
 })
 
 test('removes the image of a chip deleted from the text', () => {

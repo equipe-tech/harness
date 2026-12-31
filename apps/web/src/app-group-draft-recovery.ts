@@ -23,6 +23,9 @@ export const missingGroup = (workspace: WorkspaceResult, project: string, group:
   return threads !== undefined && !currentGroup(threads, project, group)
 }
 
+export const listedProjectName = (threads: Threads, project: string) =>
+  threads.find((row) => row.project === project)?.projectName ?? fileName(project)
+
 type GroupDraft = {
   readonly key: string
   readonly project: string
@@ -36,7 +39,7 @@ const recoveryRow = (
   threads: Threads,
   name: string | undefined,
 ) => {
-  const folder = threads.find((row) => row.project === project)?.projectName ?? fileName(project)
+  const folder = listedProjectName(threads, project)
   const preview = text.trim().slice(0, 100) || 'Untitled draft'
 
   return h.li.key(key).children(

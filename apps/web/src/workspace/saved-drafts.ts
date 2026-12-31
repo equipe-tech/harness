@@ -1,14 +1,17 @@
 import { ThreadId } from '@harness/contracts/ids'
+import { AttachmentId, InputAttachment } from '@harness/contracts/input-attachment'
 import { mentionsFit } from '@harness/contracts/mention'
 import { ThreadSequence } from '@harness/contracts/thread-event'
 import { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
-import { Array as Arr, Clock, Effect, Option, Order, Schema, Struct } from 'effect'
+import { Array as Arr, Clock, Context, Effect, Option, Order, Schema, Struct } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { Command } from 'effect/ui'
 
 import { withStorageLock } from '../settings/storage-lock.ts'
+import { DraftImage, restoredImage } from './attachment-draft.ts'
 import { withoutChips } from './chip-text.ts'
 import { unchangedDraft } from './draft-submission.ts'
+import { submittedMentions } from './image-chips.ts'
 import { ChipTarget } from './message-draft.ts'
 import type { MessageDraft } from './message-draft.ts'
 import {
@@ -85,31 +88,63 @@ export const draftSaveDelay = '500 millis'
 
 const isImage = ChipTarget.is('Image')
 
-export const savedMessage = (message: MessageDraft): SavedMessage => {
-  const kept = withoutChips(message, isImage)
+const withPlainImages = ({ text, mentions }: MessageDraft): SavedMessage => ({
+  text,
+  mentions: mentions.flatMap(({ start, end, target }) =>
+    isImage(target) ? [] : [{ start, end, target }],
+  ),
+})
 
-  return {
-    text: kept.text,
-    mentions: kept.mentions.flatMap(({ start, end, target }) =>
-      isImage(target) ? [] : [{ start, end, target }],
-    ),
-  }
-}
+export const savedMessage = (message: MessageDraft) =>
+  withPlainImages(withoutChips(message, isImage))
+
+const SavedImageChip = Schema.Struct({
+  start: Schema.Natural,
+  end: Schema.Natural,
+  attachmentId: AttachmentId,
+})
 
 const SavedNewChatDraft = Schema.Struct({
   ...newChatTarget,
   message: SavedMessage,
+  images: Schema.optionalKey(Schema.Array(InputAttachment)),
+  imageChips: Schema.optionalKey(Schema.Array(SavedImageChip)),
   submitted: Schema.optionalKey(NewChatDraft.fields.submitted),
   settings: Schema.optionalKey(NewChatDraft.fields.settings),
 })
+
+const restoredChat = ({
+  images: attachments = [],
+  imageChips = [],
+  message: { text, mentions },
+  ...saved
+}: typeof SavedNewChatDraft.Type): NewChatDraft => {
+  const images = attachments.map(restoredImage)
+
+  const chips = imageChips.flatMap(({ start, end, attachmentId }) =>
+    images
+      .filter(({ attachment }) =>
+        mentionsFit(text, [{ start, end, target: { _tag: 'Image', attachmentId } }], [attachment]),
+      )
+      .map(({ _tag, ...image }) => ({ start, end, target: ChipTarget.Image(image) })),
+  )
+
+  return {
+    ...blankNewChatDraft,
+    ...saved,
+    images,
+    message: {
+      text,
+      mentions: Arr.sortWith([...mentions, ...chips], ({ start }) => start, Order.Number),
+    },
+  }
+}
 
 export const loadNewChatDraft = Effect.gen(function* () {
   const store = KeyValueStore.toSchemaStore(yield* KeyValueStore.KeyValueStore, SavedNewChatDraft)
   const saved = yield* Effect.orElseSucceed(store.get(newChatDraftKey), Option.none)
 
-  return Option.isSome(saved) && saved.value.group === undefined
-    ? { ...blankNewChatDraft, ...saved.value }
-    : null
+  return Option.isSome(saved) && saved.value.group === undefined ? restoredChat(saved.value) : null
 })
 
 export const loadGroupDrafts = Effect.gen(function* () {
@@ -128,7 +163,7 @@ export const loadGroupDrafts = Effect.gen(function* () {
       const { project, group } = saved.value
 
       return project && group && key === groupDraftKey(project, group)
-        ? [{ ...blankNewChatDraft, ...saved.value }]
+        ? [restoredChat(saved.value)]
         : []
     }),
   )
@@ -143,13 +178,17 @@ const StoredNewChatDraft = Schema.Struct({
 
 const DraftWriteFailure = Schema.Literals(['Unsaved', 'NewerKept'])
 
+export const OwnsDraft = Context.Reference<(key: string) => boolean>('workspace/OwnsDraft', {
+  defaultValue: () => () => true,
+})
+
 export class SaveNewChatDraft extends Command.Service<SaveNewChatDraft>()(
   'workspace/SaveNewChatDraft',
   {
     args: {
       draft: Schema.NullOr(SavedNewChatDraft),
       key: Schema.String,
-      discard: Schema.optionalKey(Schema.Literal(true)),
+      owned: Schema.optionalKey(Schema.Literal(true)),
     },
     error: DraftWriteFailure,
     mode: 'queue',
@@ -157,34 +196,58 @@ export class SaveNewChatDraft extends Command.Service<SaveNewChatDraft>()(
   },
 ) {
   static readonly layer = this.toLayer(
-    Effect.map(KeyValueStore.KeyValueStore, (store) => {
+    Effect.gen(function* () {
+      const ownsDraft = yield* OwnsDraft
+      const store = yield* KeyValueStore.KeyValueStore
       const drafts = KeyValueStore.toSchemaStore(store, StoredNewChatDraft)
 
-      return ({ draft, key, discard }) =>
-        (draft === null
-          ? drafts.remove(key)
-          : drafts.set(key, { ...draft, version: crypto.randomUUID() })
-        ).pipe(
-          Effect.andThen(
-            discard ? Effect.map(store.keys, (keys) => keys.includes(key)) : Effect.succeed(false),
-          ),
-          Effect.mapError(() => 'Unsaved' as const),
-          Effect.flatMap((kept) => (kept ? Effect.fail('NewerKept' as const) : Effect.void)),
-          withStorageLock(newChatDraftKey),
-        )
+      return ({ draft, key, owned }) =>
+        Effect.suspend(() => {
+          if (owned && !ownsDraft(key)) {
+            return Effect.fail('NewerKept' as const)
+          }
+
+          return Effect.mapError(
+            draft === null
+              ? drafts.remove(key)
+              : drafts.set(key, { ...draft, version: crypto.randomUUID() }),
+            () => 'Unsaved' as const,
+          )
+        }).pipe(withStorageLock(newChatDraftKey))
     }),
   )
 }
 
-const savedChat = (current: NewChatDraft | null) => {
-  const message = current && savedMessage(current.message)
+const storedImages = ({ captain, images }: NewChatDraft) =>
+  captain === null ? [] : images.filter(DraftImage.is('Uploaded'))
 
-  return current && message && (message.text.trim() !== '' || hasGroupChoices(current))
+const imageChips = (message: MessageDraft, images: ReturnType<typeof storedImages>) =>
+  submittedMentions({ message, images }).flatMap(({ start, end, target }) =>
+    target._tag === 'Image' ? [{ start, end, attachmentId: target.attachmentId }] : [],
+  )
+
+const savedChat = (current: NewChatDraft | null) => {
+  if (current === null) {
+    return null
+  }
+
+  const images = storedImages(current)
+
+  const message = withoutChips(
+    current.message,
+    (target) => isImage(target) && !images.some(({ key }) => key === target.key),
+  )
+
+  return images.length > 0 || message.text.trim() !== '' || hasGroupChoices(current)
     ? {
         ...Struct.pick(current, Struct.keys(newChatTarget)),
-        message,
+        message: withPlainImages(message),
         settings: current.settings,
         ...(current.submitted?.text === current.message.text && { submitted: current.submitted }),
+        ...(images.length > 0 && {
+          images: images.map(({ attachment }) => attachment),
+          imageChips: imageChips(message, images),
+        }),
       }
     : null
 }
@@ -201,8 +264,11 @@ export const saveNewChatDraft = (current: NewChatDraft | null, clearedGroup?: st
   })
 }
 
+export const saveCaptainDraft = (draft: NewChatDraft) =>
+  SaveNewChatDraft.make({ draft: savedChat(draft), key: newChatDraftKey, owned: true })
+
 export const discardGroupDraft = (group: string) =>
-  SaveNewChatDraft.make({ draft: null, key: groupDraftPrefix + group, discard: true })
+  SaveNewChatDraft.make({ draft: null, key: groupDraftPrefix + group, owned: true })
 
 export const sameSavedDraft = Schema.toEquivalence(SavedDraft)
 

@@ -1,6 +1,7 @@
 import { AsyncResult } from 'effect/reactivity'
 import type { View } from 'effect/ui'
 
+import { failedCaptains } from './app-failed-captains.ts'
 import { groupDraftRecovery } from './app-group-draft-recovery.ts'
 import type { H, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
@@ -12,12 +13,19 @@ import { leavingThreads } from './workspace/leaving-threads.ts'
 import { mentionRows } from './workspace/mention-rows.ts'
 import { groupDraftKey, startedDraft } from './workspace/new-chat-draft.ts'
 
-const normalDraft = ({ chatProject, newChatDraft, newChatSave }: AppModel) => {
-  const restore = newChatDraft && (chatProject === null || chatProject === newChatDraft.project)
+const startsUnsaved = ({ creating, appointments }: AppModel) =>
+  creating !== null && appointments[creating]?.save === 'Failed'
+
+const normalDraft = (model: AppModel) => {
+  const { chatProject, newChatDraft, newChatSave } = model
+  const hidden = chatProject !== null && newChatDraft?.project !== chatProject
+  const draft = hidden ? null : newChatDraft
 
   return {
-    draft: restore ? newChatDraft : null,
-    saveFailed: newChatSave === 'Failed' && (newChatDraft === null || !!restore),
+    draft,
+    error: draft?.failure ?? null,
+    saveFailed:
+      startsUnsaved(model) || (newChatSave === 'Failed' && (newChatDraft === null || !hidden)),
   }
 }
 
@@ -52,7 +60,10 @@ export const newChat = (
 
   return NewChat(h, {
     key: `new-chat-${chatStart}`,
-    slots: { header, recovery: groupDraftRecovery(h, model, workspace) },
+    slots: {
+      header,
+      recovery: [failedCaptains(h, model, workspace), groupDraftRecovery(h, model, workspace)],
+    },
     props: {
       project,
       models,

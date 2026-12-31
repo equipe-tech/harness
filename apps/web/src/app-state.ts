@@ -40,6 +40,7 @@ import { inboxFields, inboxMessages, initialInbox } from './workspace/inbox.ts'
 import { InlineRename } from './workspace/inline-rename.ts'
 import { LifecycleBatch, lifecycleMessages } from './workspace/lifecycle-actions.ts'
 import {
+  Appointment,
   DraftSave,
   GroupDraft,
   NewChatDraft,
@@ -171,7 +172,6 @@ export const AppMessage = UiSchema.TaggedEnum({
     id: ThreadId,
     pending: PendingMessage,
     submitted: Schema.optionalKey(Schema.Struct({ key: Schema.String, revision: Schema.Natural })),
-    stored: Schema.optionalKey(Schema.Literal(true)),
   },
   RetriedStartup: { id: ThreadId, inputId: InputId, revision: Schema.Natural },
   FailedStartupRetry: {
@@ -311,6 +311,7 @@ export const AppModel = Schema.Struct({
   newChatDraft: Schema.NullOr(NewChatDraft),
   newChatRevision: Schema.Natural,
   newChatSave: DraftSave,
+  appointments: Schema.Record(Schema.String, Appointment),
   groupDrafts: Schema.Record(Schema.String, GroupDraft),
   projectMenu: Schema.Boolean,
   projectSource: Schema.NullOr(ProjectSource),
@@ -434,6 +435,7 @@ export const initialModel = (
   groupDrafts: restoredGroupDrafts(groupDrafts),
   newChatRevision: 0,
   newChatSave: 'Saved',
+  appointments: {},
   projectMenu: false,
   projectSource: null,
   projectOptions: null,

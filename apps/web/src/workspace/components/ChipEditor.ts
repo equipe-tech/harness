@@ -6,7 +6,7 @@ import { Html } from 'effect/ui/html'
 import { iconElement, providerIconElement } from '#components/Icon'
 
 import type { DraftImage, FileRejection } from '../attachment-draft.ts'
-import { FileRejections } from '../attachment-draft.ts'
+import { FileRejections, hasPreview } from '../attachment-draft.ts'
 import type { ChipNodes } from '../chip-field-surface.ts'
 import { attachChipField } from '../chip-field.ts'
 import { listenForFocus } from '../composer-field.ts'
@@ -55,7 +55,10 @@ const chipFace = (
   label: string,
 ) =>
   ChipTarget.match(target, {
-    Image: ({ file }) => ({ mark: imagePreview(document, file), name: label }),
+    Image: ({ file }) => ({
+      mark: hasPreview(file) ? imagePreview(document, file) : iconElement(document, 'image'),
+      name: label,
+    }),
     File: ({ path }) => ({ mark: iconElement(document, 'fileCode'), name: fileName(path) }),
     Worker: ({ provider }) => ({
       mark: providerIconElement(document, provider),

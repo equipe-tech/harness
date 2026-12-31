@@ -45,17 +45,28 @@ export const SubmittedChat = Schema.Struct({
 
 export type SubmittedChat = typeof SubmittedChat.Type
 
-export const NewChatDraft = Schema.Struct({
+const editedFields = {
   ...newChatTarget,
   message: MessageDraft,
   images: attachmentDraftFields.images,
   submitted: Schema.NullOr(SubmittedChat),
   settings: Schema.NullOr(ModelSettings),
+}
+
+export const NewChatDraft = Schema.Struct({
+  ...editedFields,
+  failure: Schema.optionalKey(WorkspaceError.fields.reason),
 })
 
 export type NewChatDraft = typeof NewChatDraft.Type
 
 export const DraftSave = Schema.Literals(['Saved', 'Dirty', 'Saving', 'Failed'])
+
+export const Appointment = Schema.Struct({
+  draft: NewChatDraft,
+  revision: Schema.Natural,
+  save: DraftSave,
+})
 
 export const GroupDraft = Schema.Struct({
   draft: Schema.NullOr(NewChatDraft),
@@ -157,7 +168,7 @@ export const branchChatDraft = (
   }
 }
 
-const draftKeys = Struct.keys(NewChatDraft.fields)
+const draftKeys = Struct.keys(editedFields)
 
 const hasContent = (model: NewChatDraft) => model.message.text !== '' || model.images.length > 0
 
@@ -177,6 +188,8 @@ const hasDraft = (model: NewChatDraft) =>
 
 export const holdsOnlyTarget = (draft: NewChatDraft | null) =>
   draft !== null && hasTarget(draft) && !hasContent(draft)
+
+export const editorIsFree = (draft: NewChatDraft | null) => draft === null || holdsOnlyTarget(draft)
 
 type Composer = NewChatDraft & { readonly sending: boolean }
 

@@ -148,6 +148,37 @@ test('reports a discard that keeps a newer group draft from another tab, even wh
   expect(result).toEqual([['NewerKept', 'NewerKept'], ['Newer'], 'Discarded', []])
 })
 
+test('submitting a captain replaces its own draft but keeps a newer one from another tab', async () => {
+  const result = await sessionTab(`
+    const { openTab } = await import('/access.js')
+    const other = openTab()
+    await access.save('Older')
+    const first = await access.appoint('Older')
+    const own = await other.load()
+    await other.save('Newer')
+    const refused = [await access.appoint('Older'), await access.appoint('Older')]
+    return [first, own.submitted.inputId, refused, (await openTab().load()).message.text]
+  `)
+
+  expect(result).toEqual(['Saved', 'appointed', ['NewerKept', 'NewerKept'], 'Newer'])
+})
+
+test('a captain draft that no longer fits in storage keeps the text saved before it', async () => {
+  const result = await sessionTab(`
+    const { openTab } = await import('/access.js')
+    await access.save('Older')
+    const { prototype } = tab.contentWindow.Storage
+    const { setItem } = prototype
+    prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError') }
+    const failed = await access.appoint('Newer')
+    const kept = (await openTab().load())?.message.text
+    prototype.setItem = setItem
+    return [failed, kept, await access.appoint('Newer'), (await openTab().load())?.message.text]
+  `)
+
+  expect(result).toEqual(['Unsaved', 'Older', 'Saved', 'Newer'])
+})
+
 test('rejects a pending save before the other tab receives the session removal', async () => {
   const result = await sessionTab(`
     access.storage.setItem(draft, 'first prompt')

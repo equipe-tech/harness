@@ -30,9 +30,7 @@ export const renewedChip = (target: ChipTarget, acceptsImages: boolean) => {
     return target
   }
 
-  return acceptsImages
-    ? ChipTarget.Image({ key: ImageKey.make(crypto.randomUUID()), file: target.file })
-    : undefined
+  return acceptsImages ? { ...target, key: ImageKey.make(crypto.randomUUID()) } : undefined
 }
 
 const imageTargets = (message: MessageDraft) =>
@@ -90,6 +88,34 @@ export const insertedImages = (
   return { edited, rejected }
 }
 
+export const uploadedChipImage = <D extends ChipDraft>(
+  draft: D,
+  key: ImageKey,
+  attachment: InputAttachment,
+): D => {
+  const uploaded = uploadedImage(draft, key, attachment)
+
+  const kept = uploaded.images.find(
+    (image) => image._tag === 'Uploaded' && image.attachment.id === attachment.id,
+  )
+
+  if (
+    kept === undefined ||
+    kept.key === key ||
+    !uploaded.message.mentions.some((chip) => isImage(chip.target) && chip.target.key === key)
+  ) {
+    return uploaded
+  }
+
+  const target = ChipTarget.Image({ key: kept.key, file: kept.file, attachment })
+
+  const mentions = uploaded.message.mentions.map((chip) =>
+    isImage(chip.target) && chip.target.key === key ? { ...chip, target } : chip,
+  )
+
+  return { ...uploaded, message: { ...uploaded.message, mentions } }
+}
+
 export const editedChips = <D extends ChipDraft>(
   draft: D,
   message: MessageDraft,
@@ -113,7 +139,7 @@ export const editedChips = <D extends ChipDraft>(
 
   const arrived: ReadonlyArray<PickedImage> = imageTargets(message)
     .filter(({ key }) => !present.has(key))
-    .map(({ key, file }) => ({ key, file }))
+    .map(({ _tag, ...image }) => image)
 
   const { draft: added, uploads } = addedImages(trimmed, arrived, refused)
   const { insert } = editBetween(draft.message, message)
@@ -123,37 +149,21 @@ export const editedChips = <D extends ChipDraft>(
   const onlyRejected =
     attempted && uploads.length === 0 && withoutChips(insert, () => true).text.trim() === ''
 
-  return onlyRejected
-    ? { draft: { ...draft, uploadErrors: added.uploadErrors }, uploads, attempted }
-    : { draft: noticed(withChipsOfImages(added)), uploads, attempted }
-}
-
-export const uploadedChipImage = <D extends ChipDraft>(
-  draft: D,
-  key: ImageKey,
-  attachment: InputAttachment,
-): D => {
-  const uploaded = uploadedImage(draft, key, attachment)
-
-  const kept = uploaded.images.find(
-    (image) => image._tag === 'Uploaded' && image.attachment.id === attachment.id,
-  )
-
-  if (
-    kept === undefined ||
-    kept.key === key ||
-    !uploaded.message.mentions.some((chip) => isImage(chip.target) && chip.target.key === key)
-  ) {
-    return uploaded
+  if (onlyRejected) {
+    return { draft: { ...draft, uploadErrors: added.uploadErrors }, uploads, attempted }
   }
 
-  const target = ChipTarget.Image({ key: kept.key, file: kept.file })
-
-  const mentions = uploaded.message.mentions.map((chip) =>
-    isImage(chip.target) && chip.target.key === key ? { ...chip, target } : chip,
+  const settled = uploads.reduce(
+    (current, { key, attachment }) =>
+      attachment === undefined ? current : uploadedChipImage(current, key, attachment),
+    withChipsOfImages(added),
   )
 
-  return { ...uploaded, message: { ...uploaded.message, mentions } }
+  return {
+    draft: noticed(settled),
+    uploads: uploads.filter(({ attachment }) => attachment === undefined),
+    attempted,
+  }
 }
 
 export const submittedMentions = (draft: Pick<ChipDraft, 'message' | 'images'>) => {

@@ -11,6 +11,7 @@ import { blankEditor, threadDetail, threadScene, threadSummary } from './app-sce
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { otherThread, parentId, parentThread } from './side-chats.test-utils.ts'
+import { AppointCaptain } from './workspace/captain-commands.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { sidebarDrag } from './workspace/components/SidebarDrag.ts'
 import { ArchiveThread } from './workspace/components/ThreadArchive.ts'
@@ -244,23 +245,143 @@ const composing = () => {
   }
 }
 
-test('keeps a submitted captain draft stored until the server accepts it', () => {
-  const { story, request } = composing()
+const saves = {
+  stored: (story: ReturnType<typeof composing>['story']) =>
+    story.resolve(SaveNewChatDraft, Component.noop),
+  refused: (story: ReturnType<typeof composing>['story']) =>
+    story.fail(SaveNewChatDraft, 'Unsaved'),
+  'kept for a newer draft': (story: ReturnType<typeof composing>['story']) =>
+    story.fail(SaveNewChatDraft, 'NewerKept'),
+}
+
+test.each(Object.entries(saves))(
+  'appoints a captain only after the save of its draft is %s, then clears the draft',
+  (_outcome, settle) => {
+    const { story, request } = composing()
+
+    story.expectExact(SaveNewChatDraft)
+
+    expect(story.model.creating).toBe(request.inputId)
+
+    expect(story.pending.map(({ command }) => command.args)).toMatchObject([
+      { owned: true, draft: { captain: {}, message: { text: 'Plan' }, submitted: request } },
+    ])
+
+    settle(story).expectExact(AppointCaptain)
+
+    const { checkout: _checkout, ...appointment } = request
+
+    expect(story.pending.map(({ command }) => command.args)).toEqual([appointment])
+
+    story.resolve(AppointCaptain, captain.id).resolve(RememberThread, undefined)
+
+    expect(story.model).toMatchObject({ selected: captain.id, composing: false })
+    expect(story.pending.map(({ command }) => command.args)).toMatchObject([{ draft: null }])
+  },
+)
+
+const rejected = (reason: WorkspaceError['reason']) => {
+  const { story } = composing()
+
+  return story
+    .resolve(SaveNewChatDraft, Component.noop)
+    .fail(AppointCaptain, new WorkspaceError({ reason }))
+}
+
+test('a lost reply returns the draft with its request and stores it without taking over a newer one', () => {
+  const story = rejected('Unavailable')
+
+  expect(story.model).toMatchObject({
+    creating: null,
+    appointments: {},
+    newChatDraft: {
+      message: { text: 'Plan' },
+      submitted: { inputId: 'first' },
+      failure: 'Unavailable',
+    },
+  })
 
   expect(story.pending.map(({ command }) => command.args)).toMatchObject([
-    { draft: { captain: {}, message: { text: 'Plan' }, submitted: request } },
+    { owned: true, draft: { submitted: { inputId: 'first' } } },
   ])
+
+  story.fail(SaveNewChatDraft, 'NewerKept').expectNone()
+
+  expect(story.model.newChatSave).toBe('Failed')
+  expect(story.subscriptions).not.toContain('draft-save')
+})
+
+test('a refused appointment returns the draft without its request', () => {
+  expect(rejected('InvalidSettings').model.newChatDraft).toMatchObject({
+    message: { text: 'Plan' },
+    submitted: null,
+  })
+})
+
+test('a lost reply leaves the draft and the saves of a chat that the user started meanwhile alone', () => {
+  const { story } = composing()
+  const next = { ...blankNewChatDraft, message: { text: 'Next', mentions: [] } }
 
   story
     .resolve(SaveNewChatDraft, Component.noop)
-    .send(
-      AppMessage.CreatedThread({
-        id: captain.id,
-        pending: { inputId: request.inputId, text: 'Plan' },
-        stored: true,
-      }),
-    )
-    .resolve(RememberThread, undefined)
+    .keepPending(AppointCaptain)
+    .send(AppMessage.StartedChat({}))
+    .send(AppMessage.ChangedNewChatDraft({ draft: next }))
+    .fail(AppointCaptain, new WorkspaceError({ reason: 'Unavailable' }))
+    .expectNone()
+    .send(AppMessage.ReopenedCaptain({ inputId: 'first' }))
+    .expectNone()
 
-  expect(story.pending.map(({ command }) => command.args)).toMatchObject([{ draft: null }])
+  expect(story.model.newChatDraft).toEqual(next)
+  expect(story.model.appointments).toHaveProperty('first')
+})
+
+test('a failure stays with its request when the draft moves to a captain of another project', () => {
+  const story = rejected('Unavailable')
+    .resolve(SaveNewChatDraft, Component.noop)
+    .send(AppMessage.OpenedCaptainChat({ project: '/other' }))
+
+  expect(story.model.newChatDraft).toMatchObject({ project: '/other', message: { text: 'Plan' } })
+  expect(story.model.newChatDraft).not.toHaveProperty('failure')
+})
+
+test('a late failure leaves the open chat of another project mounted and keeps the draft aside', () => {
+  const { story } = composing()
+
+  story
+    .resolve(SaveNewChatDraft, Component.noop)
+    .keepPending(AppointCaptain)
+    .send(AppMessage.StartedChat({ project: '/other' }))
+
+  const { chatStart } = story.model
+
+  story.fail(AppointCaptain, new WorkspaceError({ reason: 'Unavailable' })).expectNone()
+
+  expect(story.model).toMatchObject({
+    chatStart,
+    newChatDraft: null,
+    appointments: { first: { draft: { failure: 'Unavailable', message: { text: 'Plan' } } } },
+  })
+
+  story.send(AppMessage.DismissedCaptain({ inputId: 'first' })).expectNone()
+
+  expect(story.model.appointments).toEqual({})
+})
+
+test('desktop close waits for the save of a starting captain and reports its failure', () => {
+  const flush = AppMessage.RequestedDraftFlush()
+
+  composing()
+    .story.keepPending(SaveNewChatDraft)
+    .send(flush)
+    .resolve(SaveNewChatDraft, Component.noop)
+    .emitted({ _tag: 'FlushedDrafts', saved: true })
+    .keepPending(AppointCaptain)
+
+  composing()
+    .story.keepPending(SaveNewChatDraft)
+    .send(flush)
+    .fail(SaveNewChatDraft, 'Unsaved')
+    .emitted({ _tag: 'FlushedDrafts', saved: false })
+    .keepPending(AppointCaptain)
 })

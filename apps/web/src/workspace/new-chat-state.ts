@@ -187,6 +187,8 @@ const chatFailure = (model: NewChatModel, checkout: NewChatLoaded['checkout']) =
   return failure === undefined ? undefined : failureCopy[failure]
 }
 
+export const draftNotSaved = 'Draft not saved. Reloading may lose your latest changes.'
+
 export const composerNotice = (
   model: NewChatModel,
   saveFailed: boolean | undefined,
@@ -201,9 +203,7 @@ export const composerNotice = (
     model.message,
   )
 
-  return saveFailed
-    ? [notice, 'Draft not saved. Reloading may lose your latest changes.'].filter(Boolean).join(' ')
-    : notice
+  return saveFailed ? [notice, draftNotSaved].filter(Boolean).join(' ') : notice
 }
 
 export const isPath = (text: string) => text.startsWith('~') || text.startsWith('/')

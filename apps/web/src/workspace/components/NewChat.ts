@@ -24,13 +24,11 @@ import {
   removedImage,
 } from '../attachment-draft.ts'
 import {
-  appointCaptain,
   captainMarker,
   captainReplacement,
   chatTarget,
   endedRefusal,
   preparedChat,
-  withoutRefused,
 } from '../captain-chat.ts'
 import { closedTrigger, nextTrigger } from '../composer-trigger.ts'
 import { editedChips, uploadedChipImage, withChipsOfImages } from '../image-chips.ts'
@@ -69,6 +67,7 @@ import {
   chosenProject,
   closedMenu,
   composerNotice,
+  draftNotSaved,
   initialNewChat,
   listsMentions,
   modelSettings,
@@ -169,7 +168,7 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
     uploadErrors: [],
   })
 
-  if (input.group !== undefined) {
+  if (input.group !== undefined || $.model.captain !== null) {
     return pending.emit(NewChatEvents.Submitted({ inputId, request: input, starting }))
   }
 
@@ -178,13 +177,9 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
     onFailure: ({ reason }: WorkspaceError) => NewChatMessage.FailedCreate({ inputId, reason }),
   }
 
-  return $.model.captain === null
-    ? pending
-        .emit(NewChatEvents.Submitted({ inputId, starting }))
-        .run(CreateThread.make(input).pipe(Command.match(settled)))
-    : pending
-        .emit(NewChatEvents.Submitted({ inputId, request: input, starting }))
-        .run(appointCaptain(input).pipe(Command.match(settled)))
+  return pending
+    .emit(NewChatEvents.Submitted({ inputId, starting }))
+    .run(CreateThread.make(input).pipe(Command.match(settled)))
 })
 
 const inputId = () => InputId.make(crypto.randomUUID())
@@ -313,7 +308,6 @@ const updateChat = NewChatDef.update({
       ? $.evolve({
           branchName: null,
           existingBranch: null,
-          captain: null,
           message: emptyMessage,
           trigger: closedTrigger,
           submitted: null,
@@ -323,13 +317,12 @@ const updateChat = NewChatDef.update({
           NewChatEvents.Created({
             id,
             pending: submittedMessage($.model.submitted, $.model.images),
-            ...($.model.captain !== null && { stored: true }),
           }),
         )
       : $.model,
   FailedCreate: ($, { inputId, reason }) =>
     $.model.submitted?.inputId === inputId
-      ? $.evolve({ sending: false, error: reason, ...withoutRefused($.model, reason) }).emit(
+      ? $.evolve({ sending: false, error: reason }).emit(
           NewChatEvents.FailedSubmission({ inputId }),
         )
       : $.model,
@@ -411,12 +404,13 @@ export const NewChatNoDeps = NewChatDef.make({
     const { newChat } = h.queries
 
     if (model.sending && model.starting !== null) {
-      const { starting, images } = model
+      const { starting, images, captain } = model
+      const notice = captain !== null && h.props.saveFailed ? draftNotSaved : undefined
       const { text } = submittedMessage(starting.request, images)
 
       return h.div
         .class('new-chat-sheet')
-        .children(h.slots.header, startingChatView(h, text, starting))
+        .children(h.slots.header, startingChatView(h, text, starting, notice))
     }
 
     if (!AsyncResult.isSuccess(newChat)) {

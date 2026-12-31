@@ -30,6 +30,10 @@ export class UploadImage extends Command.Service<UploadImage>()('workspace/Uploa
       })
 
       return Effect.fnUntraced(function* ({ file }) {
+        if (file.size === 0) {
+          return yield* new WorkspaceError({ reason: 'InvalidAttachmentType' })
+        }
+
         const existing = uploads.get(file)
 
         if (existing !== undefined) {

@@ -11,7 +11,7 @@ const pairing = Schema.fromJsonString(
 export const storeAccess = (session: string, workspace: string) =>
   localStorage.setItem(sessionKey, Schema.encodeSync(pairing)({ session, workspace }))
 
-const guardedStorage = (active: () => boolean, prefix: string): Storage => {
+const guardedStorage = (active: () => boolean, prefix: string) => {
   const scoped = (key: string) => (isSavedDraftKey(key) ? prefix + key : key)
   const ownedDrafts = new Map<string, string | null>()
 
@@ -23,7 +23,7 @@ const guardedStorage = (active: () => boolean, prefix: string): Storage => {
     return localStorage
   }
 
-  return {
+  const guarded: Storage = {
     get length() {
       return localStorage.length
     },
@@ -63,6 +63,14 @@ const guardedStorage = (active: () => boolean, prefix: string): Storage => {
       ownedDrafts.delete(key)
     },
   }
+
+  const ownsDraft = (key: string) => {
+    const value = localStorage.getItem(scoped(key))
+
+    return value === null || value === ownedDrafts.get(key)
+  }
+
+  return { storage: guarded, ownsDraft }
 }
 
 export const openAccess = () => {
@@ -115,6 +123,6 @@ export const openAccess = () => {
     signal: lifetime.signal,
     token: () => token,
     lock,
-    storage: guardedStorage(() => !lifetime.signal.aborted && current(), prefix),
+    ...guardedStorage(() => !lifetime.signal.aborted && current(), prefix),
   }
 }

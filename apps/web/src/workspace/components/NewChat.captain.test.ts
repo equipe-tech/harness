@@ -9,8 +9,8 @@ import { Story } from 'effect/ui/testing'
 import { ReturnFocus } from '#components/ReturnFocus'
 
 import { threadSummary } from '../../app-scene.test-utils.ts'
-import { AppointCaptain } from '../captain-commands.ts'
-import { blankNewChatDraft } from '../new-chat-draft.ts'
+import { appointCaptain, refusedDraft } from '../captain-chat.ts'
+import { blankNewChatDraft, newChatDraft } from '../new-chat-draft.ts'
 import type { NewChatDraft } from '../new-chat-draft.ts'
 import { NewChatMessage } from '../new-chat-state.ts'
 import { ChipEditor } from './ChipEditor.ts'
@@ -59,18 +59,32 @@ const acknowledge = (story: ReturnType<typeof started>) => {
   return story
 }
 
-const sent = (story: ReturnType<typeof started>, newInputId: string) => {
-  submit(story, newInputId).expectExact(AppointCaptain)
+const submission = (story: ReturnType<typeof started>) =>
+  story.current.emitted.flatMap((event) =>
+    event._tag === 'Submitted' && event.request ? [event.request] : [],
+  )
 
-  const args = story.pending.at(-1)?.command.args
+const sent = (story: ReturnType<typeof started>, newInputId: string) => {
+  submit(story, newInputId).expectNone()
+
+  const args = submission(story).map((request) => appointCaptain(request).args)
 
   acknowledge(story)
 
-  return args
+  expect(args).toHaveLength(1)
+
+  return args[0]
 }
 
-const refused = (story: ReturnType<typeof started>, reason: WorkspaceError['reason']) =>
-  acknowledge(story.fail(AppointCaptain, new WorkspaceError({ reason })))
+const refused = (
+  story: ReturnType<typeof started>,
+  reason: WorkspaceError['reason'],
+  ...threads: ReadonlyArray<ThreadSummary>
+) => {
+  const returned = newChatDraft(story.model, '/fixture') ?? blankNewChatDraft
+
+  return started(refusedDraft(returned, reason), ...threads)
+}
 
 const notified = (story: ReturnType<typeof started>, newInputId: string) => {
   acknowledge(submit(story, newInputId)).expectNone()
@@ -102,26 +116,22 @@ test('appoints a captain in the project folder without a checkout and names the 
 test('a retry after a lost reply repeats the request even when the new captain already runs', () => {
   const story = appointing()
   const first = sent(story, 'first')
-
-  refused(story, 'Unavailable')
-    .loaded('workspace', workspaceWith(captain))
-    .loaded('captainWork', [run])
+  const retried = refused(story, 'Unavailable', captain).loaded('captainWork', [run])
 
   expect(first).not.toHaveProperty('replaces')
 
-  expect(sent(story, 'second')).toEqual(first)
+  expect(sent(retried, 'second')).toEqual(first)
 })
 
 test('a retry after a lost reply ignores a default that changed meanwhile', () => {
   const story = appointing()
   const first = sent(story, 'first')
 
-  refused(story, 'Unavailable')
+  const retried = refused(story, 'Unavailable', captain)
     .loaded('newChat', { ...fixtureChoices, thinking: 'high', speed: 'fast' })
-    .loaded('workspace', workspaceWith(captain))
     .loaded('captainWork', [])
 
-  expect(sent(story, 'second')).toEqual(first)
+  expect(sent(retried, 'second')).toEqual(first)
 })
 
 test('an edit after a lost reply never replaces the captain that the first request created', () => {
@@ -129,13 +139,11 @@ test('an edit after a lost reply never replaces the captain that the first reque
 
   sent(story, 'first')
 
-  refused(story, 'Unavailable')
-    .loaded('workspace', workspaceWith(captain))
-    .loaded('captainWork', [])
+  const retried = refused(story, 'Unavailable', captain).loaded('captainWork', [])
 
-  notified(edited(story, 'Hello again'), 'second')
+  notified(edited(retried, 'Hello again'), 'second')
 
-  expect(sent(story, 'third')).toMatchObject({
+  expect(sent(retried, 'third')).toMatchObject({
     inputId: 'third',
     text: 'Hello again',
     replaces: 'captain',
@@ -165,18 +173,11 @@ test('picking another project binds the captain that it shows', () => {
   expect(story.model.captain).toEqual({ replaces: theirs.id })
 })
 
-test('the submitted request and its receipt reach the app, which stores the draft between them', () => {
-  const story = submit(appointing(), 'first').expectExact(AppointCaptain)
+test('a submitted captain shows as starting and hands its request to the app', () => {
+  const story = submit(appointing(), 'first').expectNone()
 
-  expect(story.current.emitted).toMatchObject([
-    { _tag: 'Submitted', request: { inputId: 'first', text: 'Hello' } },
-  ])
-
-  acknowledge(story).resolve(AppointCaptain, captain.id)
-
-  expect(story.current.emitted).toContainEqual(
-    expect.objectContaining({ _tag: 'Created', id: captain.id, stored: true }),
-  )
+  expect(story.model).toMatchObject({ sending: true, starting: { request: { text: 'Hello' } } })
+  expect(submission(story)).toMatchObject([{ inputId: 'first', text: 'Hello' }])
 
   acknowledge(story)
 })
@@ -186,9 +187,12 @@ test('a refused request is built again with the current defaults', () => {
 
   sent(story, 'first')
 
-  refused(story, 'InvalidSettings').loaded('newChat', { ...fixtureChoices, thinking: 'high' })
+  const retried = refused(story, 'InvalidSettings').loaded('newChat', {
+    ...fixtureChoices,
+    thinking: 'high',
+  })
 
-  expect(sent(story, 'second')).toMatchObject({ inputId: 'second', thinking: 'high' })
+  expect(sent(retried, 'second')).toMatchObject({ inputId: 'second', thinking: 'high' })
 })
 
 test('captain mode wins over a group in the same draft', () => {
@@ -212,13 +216,11 @@ test('a changed captain keeps the draft and the next send names the current one'
 
   sent(story, 'first')
 
-  refused(story, 'CaptainChanged')
-    .loaded('workspace', workspaceWith(other))
-    .loaded('captainWork', [])
+  const retried = refused(story, 'CaptainChanged', other).loaded('captainWork', [])
 
-  expect(notified(story, 'second').model).toMatchObject({ message: { text: 'Hello' } })
+  expect(notified(retried, 'second').model).toMatchObject({ message: { text: 'Hello' } })
 
-  expect(sent(story, 'third')).toMatchObject({ text: 'Hello', replaces: 'other' })
+  expect(sent(retried, 'third')).toMatchObject({ text: 'Hello', replaces: 'other' })
 })
 
 test('open work of the current captain holds the send and keeps the draft', () => {

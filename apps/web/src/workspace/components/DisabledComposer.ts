@@ -20,14 +20,14 @@ const factsModel = <M>(h: Html.H<M>, { provider, model, thinking, speed }: ChatF
     ? undefined
     : modelLabel(h, { provider, model, thinking, speed })
 
-export const disabledComposer = <M>(h: Html.H<M>, facts: ChatFacts) =>
+export const disabledComposer = <M>(h: Html.H<M>, facts: ChatFacts, notice?: string) =>
   composerFrame(h, {
     above: h.div.class('composer-pills'),
     label: 'Reply',
     drawer: undefined,
     live: false,
     disabled: true,
-    notice: undefined,
+    notice,
     submit: undefined,
     raised: [
       composerRow(
@@ -52,7 +52,8 @@ export const startingChatView = <M>(
   h: Html.H<M>,
   text: string,
   { request, ...facts }: StartingChat,
+  notice?: string,
 ) => [
   startingConversation(h, text, threadSetup(h, request.checkout, undefined)),
-  disabledComposer(h, { ...request, ...facts }),
+  disabledComposer(h, { ...request, ...facts }, notice),
 ]

@@ -9,7 +9,7 @@ import { ReturnFocus } from '#components/ReturnFocus'
 
 import { AppointCaptain } from './captain-commands.ts'
 import { CaptainWorkEvents, CaptainWorkList } from './components/CaptainWorkList.ts'
-import type { SubmittedChat } from './new-chat-draft.ts'
+import type { NewChatDraft, SubmittedChat } from './new-chat-draft.ts'
 import { confirmedThreads, groupTarget, NewChatMessage, retriedCreate } from './new-chat-state.ts'
 import type { NewChatLoaded, NewChatModel } from './new-chat-state.ts'
 import { hasOpenWork, knownWork, projectCaptains } from './project-captain.ts'
@@ -110,8 +110,14 @@ const unanswered = new Set<WorkspaceError['reason']>([
   'ServerOutdated',
 ])
 
-export const withoutRefused = ({ captain }: NewChatModel, reason: WorkspaceError['reason']) =>
-  captain !== null && !unanswered.has(reason) ? { submitted: null } : {}
+export const refusedDraft = (
+  draft: NewChatDraft,
+  reason: WorkspaceError['reason'],
+): NewChatDraft => ({
+  ...draft,
+  failure: reason,
+  ...(!unanswered.has(reason) && { submitted: null }),
+})
 
 export const appointCaptain = (submission: SubmittedChat) =>
   AppointCaptain.make(Struct.omit(submission, ['checkout', 'group', 'background']))

@@ -20,6 +20,7 @@ export type ImageKey = typeof ImageKey.Type
 export const PickedImage = Schema.Struct({
   key: ImageKey,
   file: Schema.instanceOf(File),
+  attachment: Schema.optionalKey(InputAttachment),
 })
 
 export type PickedImage = typeof PickedImage.Type
@@ -32,6 +33,15 @@ export const DraftImage = UiSchema.TaggedEnum({
 })
 
 export type DraftImage = typeof DraftImage.Type
+
+export const restoredImage = (attachment: InputAttachment) =>
+  DraftImage.Uploaded({
+    key: ImageKey.make(attachment.id),
+    file: new File([], attachment.name, { type: attachment.mediaType }),
+    attachment,
+  })
+
+export const hasPreview = (file: File) => file.size > 0
 
 const noRoom = Schema.Literals(['ImageNameTooLong', 'TextTooLong'])
 const FileRejection = Schema.Union([AttachmentRejection, noRoom])
