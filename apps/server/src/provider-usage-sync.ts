@@ -148,6 +148,7 @@ const accountChecks = Effect.fnUntraced(function* (ledger: QuotaLedger['Service'
 
         return {
           read,
+          limitedAt: (now: number) => (latest?.retryAt ?? 0) > now,
           revoke: () => {
             revoked = true
           },
@@ -169,11 +170,15 @@ export const makeUsageSync = Effect.fnUntraced(function* (
 
   const checks = yield* accountChecks(ledger)
 
-  const invalidate = Effect.fnUntraced(function* ({ provider, account }: AccountTarget) {
+  const invalidate = Effect.fnUntraced(function* (
+    { provider, account }: AccountTarget,
+    keepRetryDeadline: boolean = false,
+  ) {
     const key = new Account({ provider, account })
     const entry = yield* Cache.getOption(checks, key)
+    const now = yield* Clock.currentTimeMillis
 
-    if (Option.isSome(entry)) {
+    if (Option.isSome(entry) && !(keepRetryDeadline && entry.value.limitedAt(now))) {
       entry.value.revoke()
 
       yield* Cache.invalidate(checks, key)

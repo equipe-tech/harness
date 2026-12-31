@@ -276,21 +276,21 @@ export class GitHubRepositories extends Context.Service<
 
               const staging = yield* stageFolder(fs, target)
 
-              const event = yield* runClone(request, token, staging, queue).pipe(
-                Effect.flatMap((message): Effect.Effect<CloneProgress, WorkspaceError> =>
-                  Option.match(message, {
-                    onNone: () =>
-                      Effect.map(publish(staging, target), (project) =>
-                        CloneProgress.cases.Added.make({ project }),
-                      ),
-                    onSome: (failure) =>
-                      Effect.map(discardStaging(fs, staging, target), (left) =>
-                        CloneProgress.cases.Failed.make({ message: failure, left }),
-                      ),
-                  }),
-                ),
-                Effect.onExit((exit) =>
-                  exit._tag === 'Failure' ? discardStaging(fs, staging, target) : Effect.void,
+              const event = yield* Effect.uninterruptibleMask((restore) =>
+                restore(runClone(request, token, staging, queue)).pipe(
+                  Effect.flatMap((message): Effect.Effect<CloneProgress, WorkspaceError> =>
+                    Option.match(message, {
+                      onNone: () =>
+                        Effect.map(publish(staging, target), (project) =>
+                          CloneProgress.cases.Added.make({ project }),
+                        ),
+                      onSome: (failure) =>
+                        Effect.map(discardStaging(fs, staging, target), (left) =>
+                          CloneProgress.cases.Failed.make({ message: failure, left }),
+                        ),
+                    }),
+                  ),
+                  Effect.onError(() => discardStaging(fs, staging, target)),
                 ),
               )
 

@@ -344,6 +344,34 @@ test.each([
     }),
 )
 
+test('clears the saved default when a repeated sign-out confirms that no copy remains', () =>
+  withRoot(async (root) => {
+    const id = stubId('gone@example.com')
+    const unchecked = '000000000000001-unchecked'
+
+    await mkdir(join(root, unchecked))
+
+    await managedCopy(root, '000000000000002-verified', 'gone@example.com')
+
+    await writeFile(join(root, '.default'), id)
+
+    const reasons = await withControl(root, {}, (control) =>
+      Effect.gen(function* () {
+        const partial = yield* Effect.flip(control.signOut(id))
+
+        yield* Effect.promise(() => writeFile(join(root, unchecked, 'stub-email'), ''))
+
+        const repeated = yield* Effect.flip(control.signOut(id))
+
+        return [partial.reason, repeated.reason]
+      }),
+    )
+
+    expect(reasons).toEqual(['AccountCheckFailed', 'SignedOut'])
+
+    expect(await readdir(root)).toEqual([unchecked])
+  }))
+
 test('stops the Claude login and removes its directory when sign-in is interrupted after the prompt', () =>
   withRoot(async (root) => {
     const pidFile = join(root, '..', `${root.split('/').at(-1)}-login.pid`)

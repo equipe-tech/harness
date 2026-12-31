@@ -41,9 +41,11 @@ beforeAll(async () => {
       '/pair': new Response('<p id="pairing" hidden></p>', {
         headers: { 'Content-Type': 'text/html' },
       }),
-      '/session': new Response('broken', {
-        headers: { 'Content-Encoding': 'gzip', [workspaceScopeHeader]: 'workspace-a' },
-      }),
+      '/session': async (request) =>
+        new Response('broken', {
+          status: (await request.text()) === 'used' ? 401 : 200,
+          headers: { 'Content-Encoding': 'gzip', [workspaceScopeHeader]: 'workspace-a' },
+        }),
       '/main.js': new Response(bundle, { headers: { 'Content-Type': 'text/javascript' } }),
       '/access.js': new Response(access, { headers: { 'Content-Type': 'text/javascript' } }),
     },
@@ -354,18 +356,21 @@ test('direct pairing isolates pending drafts even when two databases share threa
   expect(result).toEqual(['Private', true, [], [], ['Other']])
 })
 
-test('says that Harness is unreachable when the pairing response breaks after its headers', async () => {
+test.each([
+  ['fresh', 'Could not reach Harness.'],
+  ['used', 'This link expired or was already used. Run harness open in a terminal for a new link.'],
+])('explains a pairing response with a broken body for a %s code', async (code, message) => {
   const page = await openPage()
 
-  await page.navigate(new URL('/pair#token=code', server.url).href)
+  await page.navigate(server.url.href)
+
+  await page.navigate(new URL(`/pair#token=${code}`, server.url).href)
 
   await page.evaluate("import('/main.js').then(() => null)")
 
   expect(await waitFor(page, "!document.querySelector('#pairing').hidden")).toBe(true)
 
-  expect(await page.evaluate("document.querySelector('#pairing').textContent")).toBe(
-    'Could not reach Harness.',
-  )
+  expect(await page.evaluate("document.querySelector('#pairing').textContent")).toBe(message)
 })
 
 test('an explicit Off restores wallpaper transitions when the OS reduces motion', async () => {

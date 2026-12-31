@@ -43,7 +43,7 @@ const restoreSetting = (project: string, { key, written, previous }: UpstreamSet
       return
     }
 
-    yield* git(project, ['config', '--unset-all', key])
+    yield* git(project, ['config', '--fixed-value', '--unset-all', key, written])
 
     yield* Effect.forEach(previous, (value) => git(project, ['config', '--add', key, value]), {
       discard: true,

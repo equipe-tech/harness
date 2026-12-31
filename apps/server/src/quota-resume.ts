@@ -1,4 +1,5 @@
 import { selectModelSettings } from '@harness/agent-loop/model-provider'
+import { cancelledRun } from '@harness/agent-loop/run-cancellation'
 import { submittedInput } from '@harness/agent-loop/thread-projections'
 import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { AccountTarget, ProviderUsage } from '@harness/contracts/provider-account'
@@ -240,6 +241,22 @@ const setup = Effect.fnUntraced(function* (
       return pause?.runId === job.runId && pause.stopSequence === job.stopSequence
     })
 
+  const unschedule = Effect.fnUntraced(function* ({ id, runId, stopSequence }: Target) {
+    const job = yield* store.find(id)
+
+    if (job?.runId === runId && job.stopSequence === stopSequence) {
+      yield* store.remove(job)
+
+      yield* FiberMap.remove(timers, job.token)
+    }
+  })
+
+  const ensureCancelled = ({ id, runId }: Target) =>
+    savedEvents(database, id).pipe(
+      Effect.mapError(unavailable),
+      Effect.filterOrFail((events) => Option.isSome(cancelledRun(events, runId)), stale),
+    )
+
   const switchModel = Effect.fnUntraced(function* (request: ContinueWithModel) {
     const { id, runId, stopSequence, inputId, model, thinking, speed } = request
     const events = yield* savedEvents(database, id).pipe(Effect.mapError(unavailable))
@@ -278,15 +295,10 @@ const setup = Effect.fnUntraced(function* (
 
     yield* execution.cancel(id, runId)
 
-    const job = yield* store.find(id)
+    yield* unschedule(request)
 
-    yield* store.discard(id)
-
-    if (job) {
-      yield* FiberMap.remove(timers, job.token)
-    }
-
-    yield* execution.updateSettings({ id, model, thinking, speed, account: null }).pipe(
+    yield* ensureCancelled(request).pipe(
+      Effect.andThen(execution.updateSettings({ id, model, thinking, speed, account: null })),
       Effect.retry({ ...released, while: ({ reason }) => reason === 'Busy' }),
       Effect.catchTag('ThreadSettingsError', () => Effect.fail(invalidSettings())),
     )

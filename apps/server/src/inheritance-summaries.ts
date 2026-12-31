@@ -1,5 +1,5 @@
-import { codeModeCatalog } from '@harness/agent-loop/code-mode-tools'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { catalogFileOperations } from '@harness/agent-loop/tool-registry'
 import type { ThreadId } from '@harness/contracts/ids'
 import { parentThreads, summarizeInheritance } from '@harness/thread-runtime/thread-runtime'
 import type { SavedThread, workToolServices } from '@harness/thread-runtime/thread-runtime'
@@ -21,7 +21,8 @@ export const makeInheritanceSummaries = Effect.fnUntraced(function* (
     Effect.gen(function* () {
       const store = yield* ThreadStore
       const registry = yield* makeWorkTools()
-      const { fileOperations } = codeModeCatalog(registry.definitions).workTools(registry)
+      const names = new Set(registry.definitions.map(({ name }) => name))
+      const fileOperations = catalogFileOperations(names)(registry)
 
       return yield* summarizeInheritance(store, parents, fileOperations, id, thread)
     }).pipe(

@@ -42,6 +42,7 @@ const heldCode = (text: string) => {
     .replaceAll(codeTag, (_, _tag: string, code: string) =>
       code.trim() === '' ? code : hold(`\`${code}\``),
     )
+    .replaceAll(/\\[\\<]/gu, hold)
 
   const restore = (value: string) =>
     value.replaceAll(codeToken, (_, index: string) => held[Number(index)] ?? '')

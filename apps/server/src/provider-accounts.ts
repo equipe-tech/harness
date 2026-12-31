@@ -2,7 +2,7 @@ import type { ProviderAccountControl, ProviderError } from '@harness/agent-loop/
 import { AccountSignIn } from '@harness/contracts/provider-account'
 import type { AccountTarget } from '@harness/contracts/provider-account'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Context, Effect, Layer, Queue, Stream } from 'effect'
+import { Context, Effect, Exit, Layer, Queue, Stream } from 'effect'
 
 type Provider = AccountTarget['provider']
 
@@ -30,7 +30,8 @@ export class ProviderAccounts extends Context.Service<
 
   static readonly fromControls = (
     controls: ReadonlyArray<ProviderAccountControl>,
-    invalidate: (target: AccountTarget) => Effect.Effect<void> = () => Effect.void,
+    invalidate: (target: AccountTarget, keepRetryDeadline?: boolean) => Effect.Effect<void> = () =>
+      Effect.void,
   ) => {
     const control = (provider: Provider): Effect.Effect<ProviderAccountControl, WorkspaceError> => {
       const found = controls.find((entry) => entry.provider === provider)
@@ -68,7 +69,7 @@ export class ProviderAccounts extends Context.Service<
       signOut: ({ provider, account }) =>
         control(provider).pipe(
           Effect.flatMap(({ signOut }) => signOut(account).pipe(Effect.mapError(changeFailed))),
-          Effect.ensuring(invalidate({ provider, account })),
+          Effect.onExit((exit) => invalidate({ provider, account }, Exit.isFailure(exit))),
         ),
     })
   }

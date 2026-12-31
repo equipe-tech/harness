@@ -329,6 +329,13 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
       )
       .pipe(Effect.ensuring(invalidate))
 
+  const clearDefault = (id: string) =>
+    Effect.gen(function* () {
+      if ((yield* savedDefault) === id) {
+        yield* fs.remove(defaultAccountFile(root), { force: true })
+      }
+    })
+
   const signOut = (id: string) =>
     changes
       .withPermit(
@@ -337,6 +344,8 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
           const copies = scan.accounts.filter((account) => account.id === id)
 
           if (copies.length === 0 && !scan.incomplete) {
+            yield* clearDefault(id)
+
             return yield* new ProviderError({
               reason: 'SignedOut',
               message: 'This Claude account is gone.',
@@ -364,9 +373,7 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
             )
           }
 
-          if ((yield* savedDefault) === id) {
-            yield* fs.remove(defaultAccountFile(root), { force: true })
-          }
+          yield* clearDefault(id)
         }),
       )
       .pipe(Effect.ensuring(invalidate))

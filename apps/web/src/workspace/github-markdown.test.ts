@@ -88,6 +88,17 @@ test('shows the cells around details in an HTML table as text and keeps a nested
   ])
 })
 
+test.each([
+  [String.raw`Use \<td> and \<b> here`, String.raw`Use \<td> and \<b> here`],
+  [String.raw`Use \\<b>bold</b> here`, String.raw`Use \\**bold** here`],
+  [
+    String.raw`<table><tr><td>\<td></td></tr></table>`,
+    ['|  |', '| --- |', String.raw`| \<td> |`].join('\n'),
+  ],
+])('keeps a tag as text only when its bracket is escaped: %#', (source, text) => {
+  expect(githubMarkdown(source)).toEqual([markdown(text)])
+})
+
 test('keeps the size of an uneven HTML table in proportion to its source', () => {
   const source =
     '<table><tr>' + '<td>wide'.repeat(1000) + '</tr>' + '<tr><td>tail'.repeat(1000) + '</table>'

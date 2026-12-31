@@ -22,13 +22,15 @@ export const pairBrowser = (status: HTMLElement) => {
   history.replaceState(null, '', location.pathname)
 
   fetch('/session', { method: 'POST', body: token, redirect: 'error' })
-    .then(async (response) => ({ response, session: await response.text() }))
-    .then(
-      ({ response, session }) => {
-        const workspace = response.headers.get(workspaceScopeHeader)
+    .then(async (response) => {
+      const workspace = response.headers.get(workspaceScopeHeader)
 
-        if (response.ok && workspace) {
-          storeAccess(session, workspace)
+      return response.ok && workspace ? { session: await response.text(), workspace } : undefined
+    })
+    .then(
+      (access) => {
+        if (access) {
+          storeAccess(access.session, access.workspace)
 
           location.replace('/')
         } else {
