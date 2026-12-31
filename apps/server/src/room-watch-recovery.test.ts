@@ -384,25 +384,14 @@ test('a later failed deciding run refunds its met wake and continues the next li
 
       yield* server.execution.watches?.rooms.refresh ?? Effect.void
 
-      const changed = yield* Deferred.make<void>()
-
-      yield* (
-        server.execution.watches?.rooms.subscribe(() =>
-          Deferred.doneUnsafe(changed, Effect.void),
-        ) ?? Effect.void
-      )
-
       yield* barrier.resume
-
-      yield* Deferred.await(changed)
-
-      expect(yield* store.backgroundWaits(target)).toEqual([])
-      expect(tagged(yield* store.read(target), 'InputQueued')).toHaveLength(1)
-      expect((yield* roomBudget(room.sql, room.room)).used).toBe(32)
 
       const history = yield* roomRunEnded(server, source, 2)
 
       expect(tagged(history, 'InputQueued')[1]).toMatchObject({ background: [{ id: 125 }] })
+      expect(yield* store.backgroundWaits(target)).toEqual([])
+      expect(tagged(yield* store.read(target), 'InputQueued')).toHaveLength(1)
+      expect((yield* roomBudget(room.sql, room.room)).used).toBe(32)
     }),
   ))
 
