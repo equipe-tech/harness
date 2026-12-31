@@ -139,6 +139,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0133](0133-continue-interrupted-runs-when-the-server-starts.md) | Continue interrupted runs when the server starts | Accepted |
 | [0134](0134-keep-the-display-on-while-agents-work.md) | Keep the display on while agents work | Accepted |
 | [0137](0137-share-a-room-between-the-threads-of-a-group.md) | Share a room between the threads of a group | Proposed |
+| [0138](0138-give-each-project-a-captain.md) | Give each project a captain that plans and delegates | Proposed |
 
 ## When to write an ADR
 
