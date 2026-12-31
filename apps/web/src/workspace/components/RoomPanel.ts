@@ -13,6 +13,7 @@ import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
 import { reopenedMessage } from '../room-draft.ts'
 import { roomChangeFailureText } from '../room-failure.ts'
+import { isArchived } from '../thread-summary.ts'
 import { composerFocus } from '../worker-panel.ts'
 import { isReconnecting } from '../workspace-connection.ts'
 import { CopyButton } from './CopyButton.ts'
@@ -83,7 +84,14 @@ const offRoom = (h: H, view: RoomView, name: string) => {
   )
 }
 
-const missingGroup = (h: H, { state, key }: RoomView) => {
+const missingGroup = (h: H, { state, key, workspace, target }: RoomView) => {
+  const archived = workspace.threads.some(
+    (thread) =>
+      thread.project === target.project &&
+      thread.group?.id === target.group &&
+      isArchived(thread, state.archives[thread.id]),
+  )
+
   const draft = state.rooms.drafts[key]
 
   const text = draft?.outgoing
@@ -93,7 +101,11 @@ const missingGroup = (h: H, { state, key }: RoomView) => {
   return h.div
     .class('room-message')
     .children(
-      h.p.children(roomChangeFailureText('NotMember')),
+      h.p.children(
+        archived
+          ? 'Unarchive a thread in this group to open the room.'
+          : roomChangeFailureText('NotMember'),
+      ),
       text && CopyButton(h, { key, props: { text, caption: 'Copy your draft' } }),
     )
 }

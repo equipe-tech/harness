@@ -6,7 +6,7 @@ import { Schema } from 'effect'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Menu, MenuEvents } from 'effect/ui/kit'
-import { Scene, Story } from 'effect/ui/testing'
+import { Locator, Scene, Story } from 'effect/ui/testing'
 
 import { commandEntries } from './app-palette-commands.ts'
 import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test-utils.ts'
@@ -80,6 +80,15 @@ test('room controls follow workspace support and the room of the selected member
     .loaded('workspace', old)
     .expect(button('Room'))
     .toBeAbsent()
+})
+
+test('archiving the last member gives the reader a way back to the log', () => {
+  HtmlScene.start(AppNoDeps, { selected: apiMember.id })
+    .given((model) => ({ ...model, workerPanel: openedRoom(model.workerPanel, releaseRoom) }), {
+      workspace: { preview: false, threads: [{ ...apiMember, archivedAt: 1 }], rooms: [] },
+    })
+    .expect(Locator.className('room-message'))
+    .toHaveText('Unarchive a thread in this group to open the room.')
 })
 
 test('a lost group offers the outgoing post before the next text in a single copy', () => {

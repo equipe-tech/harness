@@ -10,11 +10,10 @@ import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { roomPause } from './workspace/room-budget.ts'
 import { provesMissing } from './workspace/room-draft.ts'
-import { activeRoomResends, roomLogSource } from './workspace/room-log-rows.ts'
+import { activeRoomResends, roomLogSource, savedRoomPost } from './workspace/room-log-rows.ts'
 import { roomMemberRows, roomMembers } from './workspace/room-members.ts'
 import { onScreenRoom, openRoomQuestion, roomKey } from './workspace/room-panel.ts'
 import type { RoomPanel } from './workspace/room-panel.ts'
-import { roomPostIndex } from './workspace/room-post-index.ts'
 import type { WatchedRoom } from './workspace/services/RoomWatch.ts'
 
 export const lostThreadAnswer = (model: AppModel, { thread }: RoomQueries) => {
@@ -156,15 +155,19 @@ const turnedOn = (rooms: RoomPanel, key: string, page: WatchedRoom) => {
   )
 }
 
+const caughtReceipts = (rooms: RoomPanel, key: string, room: RoomId, total: number) =>
+  rooms.accepted[key]?.some((saved) => saved.room !== room || saved.sequence <= total) === true
+
 const postSubscriptions = (rooms: RoomPanel, key: string, page: WatchedRoom): Facts => {
   if (page._tag === 'Off') {
     return [caughtUp(key, null)]
   }
 
-  const { room, posts, total, firstPage } = page
+  const { room, total, firstPage } = page
   const outgoing = rooms.drafts[key]?.outgoing
-  const post = outgoing?.request.post
-  const echoed = post !== undefined && roomPostIndex(posts).get(post) !== undefined
+  const post = outgoing?.request.room === room ? outgoing.request.post : undefined
+
+  const echoed = post !== undefined && savedRoomPost(rooms, { key, post }, page) !== undefined
 
   return [
     olderSubscription(rooms, key, page),
@@ -184,8 +187,7 @@ const postSubscriptions = (rooms: RoomPanel, key: string, page: WatchedRoom): Fa
           ? Stream.make(AppMessage.MissedRoomPost({ key, post: outgoing.request.post }))
           : Stream.empty,
       ),
-    rooms.accepted[key]?.some((saved) => saved.room !== room || saved.sequence <= total) === true &&
-      caughtUp(key, total, room),
+    caughtReceipts(rooms, key, room, total) && caughtUp(key, total, room),
   ]
 }
 

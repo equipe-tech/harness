@@ -256,7 +256,7 @@ test('after reload, each room keeps its own chips, and an echo clears only the o
 
   first.subscription(
     first.subscriptions.find((name) => name.startsWith('draft-save')) ?? '',
-    AppMessage.ElapsedDraftSaveDelay(),
+    AppMessage.ElapsedRoomSaveDelay(),
   )
 
   const other = {

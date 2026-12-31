@@ -1,5 +1,6 @@
 import { releaseThreadWaits } from '@harness/agent-loop/background-waits'
 import { eventWriter } from '@harness/agent-loop/event-writer'
+import { preserveRoomReceipts } from '@harness/agent-loop/room-deliveries'
 import type { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import type { RoomLog } from '@harness/contracts/coordination'
 import { ThreadId } from '@harness/contracts/ids'
@@ -155,6 +156,8 @@ export const storedThreadDeletions = (
             yield* replaceInherited(id, summaries)
 
             if (current.some((member) => member.sequence > 0)) {
+              yield* preserveRoomReceipts(sql, removed)
+
               yield* sql`DELETE FROM thread_events WHERE thread_id IN ${sql.in(removed)}`
             }
 

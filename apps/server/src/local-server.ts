@@ -200,6 +200,7 @@ const serve = Effect.fnUntraced(function* (
   key: Uint8Array,
   quitting: () => boolean,
   makeProviders: typeof makeRunProviders,
+  loopback: 'Direct' | 'Forwarded',
 ) {
   const fs = yield* FileSystem.FileSystem
   const port = yield* serverPort
@@ -330,6 +331,7 @@ const serve = Effect.fnUntraced(function* (
 
   const server = yield* serveWorkspace({
     port,
+    loopback,
     token: Redacted.make(token),
     sessionKey: key,
     status: ServerStatusReader.layer(
@@ -397,6 +399,7 @@ export const withLocalServer = Effect.fnUntraced(function* <A, R>(
   reportUpdate: (updating: boolean) => Effect.Effect<void> = () => Effect.void,
   quitting: () => boolean = () => false,
   makeProviders = makeRunProviders,
+  loopback: 'Direct' | 'Forwarded' = 'Direct',
 ) {
   const fs = yield* FileSystem.FileSystem
   const database = yield* localDatabase
@@ -415,7 +418,15 @@ export const withLocalServer = Effect.fnUntraced(function* <A, R>(
 
           const workers = yield* Layer.build(residentDatabaseWorkers(database))
 
-          const server = yield* serve(database, trace, mode, key, quitting, makeProviders).pipe(
+          const server = yield* serve(
+            database,
+            trace,
+            mode,
+            key,
+            quitting,
+            makeProviders,
+            loopback,
+          ).pipe(
             Effect.provideContext(workers),
             Effect.provideService(ReportSchemaUpdate, reportUpdate),
             Effect.withTracer(trace.tracer),

@@ -1,5 +1,15 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { userInfo } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
 import { qaSystemPath } from './qa-server.ts'
@@ -11,6 +21,133 @@ const probeBudget = 90_000
 
 const listen = () =>
   Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data: () => undefined } })
+
+const otherTerminal = async (run: (...args: Array<string>) => string | number) => {
+  const device = Promise.withResolvers<string>()
+
+  const child = Bun.spawn(['/bin/sh', '-c', 'tty; exec /bin/cat'], {
+    terminal: {
+      data: (_, data) => device.resolve(data.toString().trim()),
+      exit: () => device.reject(new Error('No device for the external terminal')),
+    },
+  })
+
+  try {
+    const path = await device.promise
+
+    if (!/^\/dev\/ttys\d+$/u.test(path)) {
+      throw new Error('Expected a macOS terminal')
+    }
+
+    return [
+      run('/bin/sh', '-c', ': < "$1"', 'read', path),
+      run('/bin/sh', '-c', ': > "$1"', 'write', path),
+    ]
+  } finally {
+    child.kill('SIGKILL')
+
+    await child.exited
+
+    child.terminal?.close()
+  }
+}
+
+const defaults = (...args: Array<string>) =>
+  Bun.spawnSync(['/usr/bin/defaults', ...args], { stdout: 'ignore', stderr: 'ignore' }).success
+
+const preferencesPath = () => join(userInfo().homedir, 'Library/Preferences')
+
+const preferenceDomain = (pid: number) => `com.harness.qa-probe.${pid}.${crypto.randomUUID()}`
+
+const removePreferences = (domain: string) => {
+  if (!defaults('delete', domain) && defaults('read', domain)) {
+    throw new Error('Could not remove the disposable QA preference domain')
+  }
+
+  rmSync(join(preferencesPath(), domain + '.plist'), { force: true })
+}
+
+const probeOwnerExited = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+
+    return false
+  } catch (error) {
+    return error instanceof Error && 'code' in error && error.code === 'ESRCH'
+  }
+}
+
+const clearInterruptedPreferences = () => {
+  const root = preferencesPath()
+
+  if (!existsSync(root)) {
+    return
+  }
+
+  for (const file of readdirSync(root)) {
+    const owner =
+      /^com\.harness\.qa-probe\.([1-9]\d*)\.[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.plist$/u.exec(
+        file,
+      )
+
+    if (owner && probeOwnerExited(Number(owner[1]))) {
+      removePreferences(file.slice(0, -'.plist'.length))
+    }
+  }
+}
+
+const disposablePreferences = () => {
+  clearInterruptedPreferences()
+
+  const domain = preferenceDomain(process.pid)
+
+  if (!defaults('write', domain, 'Read', '-bool', 'true')) {
+    throw new Error('Could not set up a disposable QA preference domain')
+  }
+
+  return { domain, [Symbol.dispose]: () => removePreferences(domain) }
+}
+
+const preferenceAccess = (run: (...args: Array<string>) => string | number) => {
+  using preferences = disposablePreferences()
+
+  return {
+    read: run('/usr/bin/defaults', 'read', preferences.domain, 'Read'),
+    write: run('/usr/bin/defaults', 'write', preferences.domain, 'Write', '-bool', 'true'),
+  }
+}
+
+const preferenceCleanup = async () => {
+  const child = Bun.spawn(['/usr/bin/true'], { stdout: 'ignore', stderr: 'ignore' })
+
+  await child.exited
+
+  const stale = preferenceDomain(child.pid)
+  const active = preferenceDomain(process.pid)
+  const domains = [stale, active]
+  const root = preferencesPath()
+
+  try {
+    for (const domain of domains) {
+      if (!defaults('write', domain, 'Read', '-bool', 'true')) {
+        throw new Error('Could not seed a QA preference domain')
+      }
+    }
+
+    using preferences = disposablePreferences()
+
+    return {
+      stale: defaults('read', stale),
+      staleFile: existsSync(join(root, stale + '.plist')),
+      active: defaults('read', active),
+      current: defaults('read', preferences.domain),
+    }
+  } finally {
+    for (const domain of domains) {
+      removePreferences(domain)
+    }
+  }
+}
 
 const probe = async (root: string, allowed: number, denied: number, other: number) => {
   const deadline = performance.now() + probeBudget
@@ -77,6 +214,24 @@ const probe = async (root: string, allowed: number, denied: number, other: numbe
   const run = (...args: Array<string>) => runFrom(checkout, ...args)
   const evaluate = (code: string) => run(bun, '--no-env-file', '-e', code)
 
+  const access = (...args: Array<string>) =>
+    run(
+      '/bin/sh',
+      '-c',
+      'if "$@" >/dev/null 2>&1; then echo allowed; else echo denied; fi',
+      'probe',
+      ...args,
+    )
+
+  const bind = (address: { hostname: string; port: number } | { unix: string }) =>
+    evaluate(`try {
+      const listener = Bun.listen({ ...${JSON.stringify(address)}, socket: { data() {} } })
+      listener.stop(true)
+      console.log('listened')
+    } catch (error) {
+      console.log(error.code)
+    }`)
+
   const files = {
     canary: join(canary, 'marker'),
     harness: join(home, '.harness/marker'),
@@ -119,7 +274,14 @@ const probe = async (root: string, allowed: number, denied: number, other: numbe
   }
 
   return {
+    terminals: await otherTerminal(run),
+    wildcard: bind({ hostname: '0.0.0.0', port: allowed }),
+    different: bind({ hostname: '127.0.0.1', port: 0 }),
+    local: bind({ unix: join(folder, 'test.sock') }),
     killed: Object.fromEntries(killed),
+    pasteboard: access('/usr/bin/pbpaste'),
+    preferences: preferenceAccess(access),
+    symlink: access('/bin/ln', '-s', marker, join(folder, 'link')),
     security: run('/usr/bin/security', 'find-generic-password', '-s', service),
     secrets: evaluate(
       'await Bun.secrets.get({ service: crypto.randomUUID(), name: crypto.randomUUID() })',
@@ -167,6 +329,7 @@ const probe = async (root: string, allowed: number, denied: number, other: numbe
 
 describe.skipIf(process.platform !== 'darwin')('V193: QA sandbox', () => {
   let result: Awaited<ReturnType<typeof probe>>
+  let cleanup: Awaited<ReturnType<typeof preferenceCleanup>>
 
   beforeAll(async () => {
     const root = realpathSync(mkdtempSync('/tmp/qa-probe-'))
@@ -175,6 +338,8 @@ describe.skipIf(process.platform !== 'darwin')('V193: QA sandbox', () => {
     const other = listen()
 
     try {
+      cleanup = await preferenceCleanup()
+
       result = await probe(root, allowed.port, denied.port, other.port)
     } finally {
       allowed.stop(true)
@@ -203,6 +368,22 @@ describe.skipIf(process.platform !== 'darwin')('V193: QA sandbox', () => {
     expect(result.secrets).toBe('SIGKILL')
   })
 
+  test('removes preferences from interrupted probes and keeps live probe domains', () => {
+    expect(cleanup).toEqual({ stale: false, staleFile: false, active: true, current: true })
+  })
+
+  test('blocks pasteboard reads and user preference reads and writes', () => {
+    expect({ pasteboard: result.pasteboard, ...result.preferences }).toEqual({
+      pasteboard: 'denied',
+      read: 'denied',
+      write: 'denied',
+    })
+  })
+
+  test('denies symlink creation in the QA folder', () => {
+    expect(result.symlink).toBe('denied')
+  })
+
   test('denies reads and writes to a custom database outside the home and fixture', () => {
     expect(result.customRead).toContain('Operation not permitted')
     expect(result.customWrite).toContain('Operation not permitted')
@@ -213,6 +394,21 @@ describe.skipIf(process.platform !== 'darwin')('V193: QA sandbox', () => {
     expect(result.write).toContain('Operation not permitted')
     expect(result.executable).toContain('Operation not permitted')
     expect(result.external).toContain('Operation not permitted')
+  })
+
+  test('refuses both reading and writing a terminal owned by another process of this user', () => {
+    expect(result.terminals).toEqual([
+      expect.stringContaining('Operation not permitted'),
+      expect.stringContaining('Operation not permitted'),
+    ])
+  })
+
+  test('blocks wildcard and arbitrary loopback listeners but permits the private socket', () => {
+    expect([result.wildcard, result.different, result.local]).toEqual([
+      'EPERM',
+      'EPERM',
+      'listened',
+    ])
   })
 
   test('allows only the QA listener, not another local port', () => {

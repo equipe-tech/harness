@@ -37,7 +37,8 @@ const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 const names = new Intl.ListFormat('en', { type: 'conjunction' })
 const small = buttonClass({ variant: 'secondary', size: 'xs' })
 
-const title = (threads: Threads, id: ThreadId) => titles(threads).get(id) ?? deleted
+export const roomThreadTitle = (threads: Threads, id: ThreadId) =>
+  titles(threads).get(id) ?? deleted
 
 const link = <M>(h: Html.H<M>, threads: Threads, picked: Pick<M>, id: ThreadId, chip = false) => {
   const name = titles(threads).get(id)
@@ -139,10 +140,10 @@ export const roomPostBody = <M>(h: Html.H<M>, key: string, text: string, marked?
 }
 
 const recipients = (mentions: ReadonlyArray<ThreadId>, threads: Threads) =>
-  mentions.length ? ` to ${names.format(mentions.map((id) => title(threads, id)))}` : ''
+  mentions.length ? ` to ${names.format(mentions.map((id) => roomThreadTitle(threads, id)))}` : ''
 
 export const roomPostLabel = ({ author, mentions, at }: RoomPost, threads: Threads) => {
-  const name = author._tag === 'User' ? 'You' : title(threads, author.thread)
+  const name = author._tag === 'User' ? 'You' : roomThreadTitle(threads, author.thread)
 
   return `${name}${recipients(mentions, threads)}, ${clockTime(at)}`
 }
@@ -229,21 +230,21 @@ const delivered = <M>(
   const byState = Map.groupBy(deliveries, ({ state }) => state)
 
   const listed = (state: RoomDelivery['state']) =>
-    names.format(byState.get(state)?.map(({ thread }) => title(threads, thread)) ?? [])
+    names.format(byState.get(state)?.map(({ thread }) => roomThreadTitle(threads, thread)) ?? [])
 
   return h.div.class('room-sent').children(
     deliveries.length === 0 && 'No message sent. Members read it when they next work.',
     byState.has('Sending') && h.span.children(`Waiting to reach ${listed('Sending')}…`),
     byState.has('Sent') && h.span.children(`Sent to ${listed('Sent')}.`),
     deliveries.map((delivery) => {
-      const line = problem(delivery, title(threads, delivery.thread))
+      const line = problem(delivery, roomThreadTitle(threads, delivery.thread))
 
       return line && h.span.key(delivery.thread).children(line)
     }),
     error &&
       h.span
         .attr('role', 'alert')
-        .children(roomResendFailureText(error, (id) => title(threads, id))),
+        .children(roomResendFailureText(error, (id) => roomThreadTitle(threads, id))),
     !byState.has('Sending') &&
       deliveries.some((delivery) => retryable(delivery, members)) &&
       h.button
@@ -320,7 +321,7 @@ export const outgoingRoomPost = <M>(
         : [
             h.span
               .attr('role', 'alert')
-              .children(roomPostFailureText(reason, (id) => title(threads, id))),
+              .children(roomPostFailureText(reason, (id) => roomThreadTitle(threads, id))),
             h.div.class('room-post-actions').children(
               reason?.reason !== 'Changed' &&
                 h.button

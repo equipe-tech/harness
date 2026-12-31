@@ -97,7 +97,9 @@ say Done.
 Put one tool name and its JSON arguments on each line. Omit `say` to see the results instead.
 Run notes appear in the reply. The sandbox allows file reads only from the temporary
 workspace, the checkout, Bun and required system paths. It restricts writes to that workspace and
-terminal devices. It blocks real accounts and outbound connections except to the QA port and
+the terminals the sandbox allocates. The launcher listens on 127.0.0.1 and forwards the QA port to
+the server's private Unix socket. Sandboxed processes can listen only on private Unix sockets.
+The sandbox blocks real accounts and outbound connections except to the QA port and
 its private sockets. It also refuses `ps`, so
 Settings shows no child processes, and closing a terminal stops its shell without listing its session.
 

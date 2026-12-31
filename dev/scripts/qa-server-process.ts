@@ -133,9 +133,11 @@ const main = Effect.gen(function* () {
   }
 
   yield* withLocalServer(
-    (url, link) =>
+    (url, link, socket) =>
       Effect.gen(function* () {
-        console.log(JSON.stringify({ url: url.href, link: Redacted.value(link), environment }))
+        console.log(
+          JSON.stringify({ url: url.href, link: Redacted.value(link), environment, socket }),
+        )
 
         yield* Effect.never
       }),
@@ -143,6 +145,7 @@ const main = Effect.gen(function* () {
     undefined,
     undefined,
     makeQaProviders,
+    'Forwarded',
   )
 })
 

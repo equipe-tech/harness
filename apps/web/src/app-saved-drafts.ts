@@ -26,7 +26,7 @@ import { deletedThread } from './workspace/components/ThreadDeletion.ts'
 import { draftSubmission, unchangedDraft } from './workspace/draft-submission.ts'
 import { confirmedAgentDelivery } from './workspace/pull-request-state.ts'
 import { blankRoomDraft } from './workspace/room-draft.ts'
-import type { RoomDraft } from './workspace/room-panel.ts'
+import type { RoomDraft, RoomPanel } from './workspace/room-panel.ts'
 import { idleStop, stopBlocksRun } from './workspace/run-stop-state.ts'
 import { draftSaveDelay, SaveDraft, sameSavedDraft, savedDraft } from './workspace/saved-drafts.ts'
 import { savedRoomDraft, SaveRoomDraft } from './workspace/saved-room-drafts.ts'
@@ -71,29 +71,25 @@ export const changedDraft = (before: AppModel, id: ThreadId) =>
       : $.evolve({ unsavedDrafts: (unsaved) => withUnsaved(unsaved, id) })
   })
 
-const dirtyDrafts = ({ unsavedDrafts, newChatSave, groupDrafts, rooms }: AppModel) =>
-  rooms.unsaved.length > 0 ||
+const dirtyDrafts = ({ unsavedDrafts, newChatSave, groupDrafts }: AppModel) =>
   newChatSave === 'Dirty' ||
   unsavedDrafts.length > 0 ||
   Record.some(groupDrafts, (entry) => entry.save === 'Dirty')
 
-const saveDelay = () =>
-  Stream.fromEffect(Effect.as(Effect.sleep(draftSaveDelay), AppMessage.ElapsedDraftSaveDelay()))
+const saveDelay = (message: typeof AppMessage.Type) =>
+  Stream.fromEffect(Effect.as(Effect.sleep(draftSaveDelay), message))
 
-export const draftSaveSubscription = (model: AppModel) => {
-  const { drafts, unsaved } = model.rooms
+export const draftSaveSubscription = (model: AppModel) =>
+  dirtyDrafts(model) &&
+  Subscription.make('draft-save', saveDelay(AppMessage.ElapsedDraftSaveDelay()))
 
-  return (
-    dirtyDrafts(model) &&
-    (unsaved.length === 0
-      ? Subscription.make('draft-save', saveDelay())
-      : Subscription.make(
-          'draft-save',
-          unsaved.map((key) => Hash.hash(drafts[key]?.message)),
-          saveDelay,
-        ))
+export const roomSaveSubscription = ({ drafts, unsaved }: RoomPanel) =>
+  unsaved.length > 0 &&
+  Subscription.make(
+    'draft-save-room',
+    unsaved.map((key) => Hash.hash(drafts[key]?.message)),
+    () => saveDelay(AppMessage.ElapsedRoomSaveDelay()),
   )
-}
 
 export const submittedDraft = AppDef.update('SubmittedDraft', ($, { id, newInputId }) => {
   const draft = $.model.drafts[id] ?? blankDraft
@@ -278,14 +274,7 @@ const saveDirtyDrafts = AppDef.update(($) =>
         $.evolve({
           savingEditors: (count) => count + $.model.unsavedDrafts.length,
           unsavedDrafts: [],
-          rooms: (rooms) =>
-            rooms.unsaved.length === 0
-              ? rooms
-              : { ...rooms, saving: rooms.saving + rooms.unsaved.length, unsaved: [] },
         }).run(
-          ...$.model.rooms.unsaved.map((key) =>
-            saveRoomEditor(key, $.model.rooms.drafts[key] ?? blankRoomDraft),
-          ),
           ...$.model.unsavedDrafts.map((thread) =>
             saveEditor(thread, $.model.drafts[thread] ?? blankDraft),
           ),
@@ -294,12 +283,24 @@ const saveDirtyDrafts = AppDef.update(($) =>
     : $.model,
 )
 
+const saveDirtyRooms = AppDef.update(($) => {
+  const { rooms } = $.model
+
+  return rooms.unsaved.length === 0
+    ? $.model
+    : $.evolve({
+        rooms: { ...rooms, saving: rooms.saving + rooms.unsaved.length, unsaved: [] },
+      }).run(
+        ...rooms.unsaved.map((key) => saveRoomEditor(key, rooms.drafts[key] ?? blankRoomDraft)),
+      )
+})
+
 const finishDraftFlush = AppDef.update(($) => {
   if (!$.model.flushingDrafts) {
     return $.model
   }
 
-  return $.combine(saveDirtyDrafts, ($) => {
+  return $.combine(saveDirtyDrafts, saveDirtyRooms, ($) => {
     const { savingEditors, failedEditorSaves, newChatSave, groupDrafts, rooms } = $.model
 
     if (
@@ -480,6 +481,7 @@ export const savedDraftUpdates = {
   ),
   ...newChatDraftUpdates,
   ElapsedDraftSaveDelay: saveDirtyDrafts,
+  ElapsedRoomSaveDelay: saveDirtyRooms,
   RequestedDraftFlush: AppDef.update('RequestedDraftFlush', ($) =>
     $.combine(($) => $.evolve({ flushingDrafts: true }), finishDraftFlush),
   ),
