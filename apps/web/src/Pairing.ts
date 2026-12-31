@@ -21,23 +21,25 @@ export const pairBrowser = (status: HTMLElement) => {
 
   history.replaceState(null, '', location.pathname)
 
-  fetch('/session', { method: 'POST', body: token, redirect: 'error' }).then(
-    async (response) => {
-      const workspace = response.headers.get(workspaceScopeHeader)
+  fetch('/session', { method: 'POST', body: token, redirect: 'error' })
+    .then(async (response) => ({ response, session: await response.text() }))
+    .then(
+      ({ response, session }) => {
+        const workspace = response.headers.get(workspaceScopeHeader)
 
-      if (response.ok && workspace) {
-        storeAccess(await response.text(), workspace)
+        if (response.ok && workspace) {
+          storeAccess(session, workspace)
 
-        location.replace('/')
-      } else {
-        explain(
-          status,
-          'This link expired or was already used. Run ',
-          command(),
-          ' in a terminal for a new link.',
-        )
-      }
-    },
-    () => explain(status, 'Could not reach Harness.'),
-  )
+          location.replace('/')
+        } else {
+          explain(
+            status,
+            'This link expired or was already used. Run ',
+            command(),
+            ' in a terminal for a new link.',
+          )
+        }
+      },
+      () => explain(status, 'Could not reach Harness.'),
+    )
 }

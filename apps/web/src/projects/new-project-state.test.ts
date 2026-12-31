@@ -4,7 +4,7 @@ import { GitHubStatus } from '@harness/contracts/github-connection'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 
-import { creationJob, initialNewProject } from './new-project-state.ts'
+import { creationJob, initialNewProject, nameProblem } from './new-project-state.ts'
 import type { NewProjectQueries } from './new-project-state.ts'
 
 const listed = (result: NewProjectQueries['organizations'][number]['result']) => [
@@ -16,6 +16,16 @@ const queries = (organizations: ReadonlyArray<string>): NewProjectQueries => ({
   defaults: AsyncResult.success({ host: 'studio', folder: '~/Workspaces' }),
   organizations: listed(AsyncResult.success(organizations)),
   target: AsyncResult.success({ shown: '~/Workspaces/ledger', exists: false }),
+})
+
+test('names the length limit only for a project name over 100 characters', () => {
+  expect(nameProblem('a'.repeat(100))).toBeUndefined()
+
+  expect(nameProblem('a'.repeat(101))).toBe(
+    'This name is longer than 100 characters. Choose a shorter name.',
+  )
+
+  expect(nameProblem('two words')).toBe('Use letters, numbers, dots, dashes, or underscores.')
 })
 
 test('creates for a chosen owner only while the current account still lists it', () => {

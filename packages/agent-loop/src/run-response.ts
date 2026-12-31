@@ -327,6 +327,7 @@ export const makeResponseRunner = (
         yield* Fiber.joinAll(tools)
 
         return {
+          request,
           response,
           ended,
           decision: Option.isSome(ended)

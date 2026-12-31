@@ -3,10 +3,29 @@ import { Array as Arr } from 'effect'
 import type { CellWorkerVariant } from './agent-loop-runtime.ts'
 import type { ToolVariant } from './agent-loop-tools.ts'
 
+const known = new Set([
+  '--tool',
+  '--cell-worker',
+  '--cold-resume',
+  '--resume',
+  '--threads',
+  '--turns',
+  '--calls-per-run',
+  '--window',
+  '--tabs',
+  '--snapshot-dir',
+  '--checkpoints',
+  '--call-checkpoints',
+])
+
 const flags = new Map<string, string>()
 
 for (const [name, value] of Arr.chunksOf(Bun.argv.slice(2), 2)) {
-  if (!name.startsWith('--') || !value || value.startsWith('--')) {
+  if (!known.has(name)) {
+    throw new Error(`Unknown argument ${name}. Use ${[...known].join(', ')}.`)
+  }
+
+  if (!value || value.startsWith('--')) {
     throw new Error(`Expected an option and a value, got ${name}`)
   }
 

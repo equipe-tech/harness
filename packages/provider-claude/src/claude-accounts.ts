@@ -49,6 +49,9 @@ const checkFailed = (message: string) =>
 
 const verifySignIn = Request.of<VerifySignIn>()
 
+const unverified = (scan: { readonly checkFailed: boolean }, message: string) =>
+  (scan.checkFailed ? checkFailed : unavailable)(message)
+
 const AuthStatus = Schema.Struct({
   loggedIn: Schema.Boolean,
   email: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -304,7 +307,7 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
     changes
       .withPermit(
         Effect.gen(function* () {
-          const { accounts: current } = yield* readAll(command.cwd)
+          const { accounts: current, incomplete } = yield* readAll(command.cwd)
           const existing = current.find(({ id }) => id === added.id)
 
           if (existing !== undefined) {
@@ -313,7 +316,9 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
             return { account: existing, existing: true }
           }
 
-          yield* pinDefault(current)
+          if (!incomplete) {
+            yield* pinDefault(current)
+          }
 
           const directory = join(root, accountDirectoryName(yield* Clock.currentTimeMillis))
 
@@ -328,11 +333,10 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
     changes
       .withPermit(
         Effect.gen(function* () {
-          const copies = (yield* readAll(command.cwd)).accounts.filter(
-            (account) => account.id === id,
-          )
+          const scan = yield* readAll(command.cwd)
+          const copies = scan.accounts.filter((account) => account.id === id)
 
-          if (copies.length === 0) {
+          if (copies.length === 0 && !scan.incomplete) {
             return yield* new ProviderError({
               reason: 'SignedOut',
               message: 'This Claude account is gone.',
@@ -351,6 +355,13 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
               message:
                 'This Claude account stays signed in through the claude CLI. Run `claude auth logout` to remove it.',
             })
+          }
+
+          if (scan.incomplete) {
+            return yield* unverified(
+              scan,
+              'Could not verify that this Claude account is signed out everywhere. Try again.',
+            )
           }
 
           if ((yield* savedDefault) === id) {
@@ -451,9 +462,7 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
         const found = current.accounts.find((account) => account.id === id)
 
         if (!found && current.incomplete) {
-          const failure = current.checkFailed ? checkFailed : unavailable
-
-          return yield* failure('Could not verify the selected Claude account.')
+          return yield* unverified(current, 'Could not verify the selected Claude account.')
         }
 
         return found

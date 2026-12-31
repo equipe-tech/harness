@@ -204,7 +204,7 @@ const answerExcerpts = (
         {
           category: 'Request',
           source: event.sequence,
-          text: clipExcerpt(answer.text, excerptLimit).toWellFormed(),
+          text: clipExcerpt(answer.text, excerptLimit),
         },
       ]
     : []

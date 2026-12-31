@@ -1,7 +1,7 @@
 import { Effect, Schema, TextDiff } from 'effect'
 import { Digest } from 'effect/crypto'
 
-import { ThreadGroup } from './coordination.ts'
+import { GroupLook, ThreadGroup } from './coordination.ts'
 import { ThreadId } from './ids.ts'
 import { ProviderName } from './provider-account.ts'
 import { SideChat } from './side-chat.ts'
@@ -322,6 +322,8 @@ export const applyWorkspaceFrame = (previous: WorkspaceState | undefined, frame:
 const fields = [
   ...Object.keys(ThreadSummary.fields),
   ...Object.keys(ThreadGroup.fields),
+  ...Object.keys(GroupLook.fields),
+  ...Object.keys(SideChat.fields),
   ...Object.keys(ThreadLifecycle.fields),
   ...ThreadAlert.members.flatMap((alert) => Object.keys(alert.fields)),
 ]

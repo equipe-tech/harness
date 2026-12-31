@@ -218,6 +218,24 @@ test('composites a translucent action foreground over the resolved T3 action fil
   expect(imported?.theme.dark.actionForeground).toBe('#8080ff')
 })
 
+test('composites a translucent VS Code button text over the button fill', () => {
+  const imported = parseThemeFile(
+    JSON.stringify({
+      type: 'dark',
+      colors: {
+        'editor.background': '#000000',
+        'button.background': '#0000ff',
+        'button.foreground': '#ffffff80',
+      },
+    }),
+  )
+
+  expect(imported?.theme.dark).toMatchObject({
+    accentForeground: '#8080ff',
+    actionForeground: '#8080ff',
+  })
+})
+
 test('a T3 foreground without a fill blends against the inherited action', () => {
   const imported = parseThemeFile(
     JSON.stringify({

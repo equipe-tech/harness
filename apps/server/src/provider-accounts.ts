@@ -68,7 +68,7 @@ export class ProviderAccounts extends Context.Service<
       signOut: ({ provider, account }) =>
         control(provider).pipe(
           Effect.flatMap(({ signOut }) => signOut(account).pipe(Effect.mapError(changeFailed))),
-          Effect.tap(() => invalidate({ provider, account })),
+          Effect.ensuring(invalidate({ provider, account })),
         ),
     })
   }

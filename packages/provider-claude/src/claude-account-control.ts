@@ -26,16 +26,14 @@ export const makeClaudeAccountControl = (
   root: string,
   accounts: ClaudeAccounts,
 ): ProviderAccountControl => {
-  const listed = (id: string) =>
-    Effect.flatMap(accounts.fresh, (list) => {
-      const account = list.find((entry) => entry.id === id)
-
-      return account === undefined
+  const verified = (id: string) =>
+    Effect.flatMap(accounts.find(id), (account) =>
+      account === undefined
         ? Effect.fail(
             new ProviderError({ reason: 'SignedOut', message: 'This Claude account is gone.' }),
           )
-        : Effect.succeed(account)
-    })
+        : Effect.succeed(account),
+    )
 
   const signIn = (onPrompt: (prompt: AccountSignInPrompt) => Effect.Effect<void>) =>
     Effect.gen(function* () {
@@ -86,7 +84,7 @@ export const makeClaudeAccountControl = (
     )
 
   const setDefault = (id: string) =>
-    listed(id).pipe(
+    verified(id).pipe(
       Effect.andThen(fs.writeFileString(defaultAccountFile(root), id)),
       Effect.andThen(accounts.fresh),
       Effect.asVoid,

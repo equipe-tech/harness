@@ -17,7 +17,7 @@ While a continuation is scheduled, the server holds new user messages behind it.
 1. A client message for a thread with a valid schedule is queued without a run. The pause stays current while only queued or withdrawn inputs follow it. Answers and continuations are never held.
 2. The scheduled continuation starts the bound run. The loop then consumes the held messages in order.
 3. Cancelling the schedule starts a run for any held messages.
-4. `ContinueWithModel` removes the schedule, cancels the paused run, changes the thread model, and queues a continuation that records the model. A repeated input ID returns without a second continuation. The current model is rejected.
+4. `ContinueWithModel` checks the model settings, the checkout and that the thread is idle. A refusal at this point keeps the pause and its schedule. It then cancels the paused run, removes the schedule, changes the thread model, and queues a continuation that records the model. A repeated input ID returns without a second continuation. The current model is rejected.
 5. The timeline lists held messages after the history with `queued`, and `RunContinued` carries the event time and the model of a switch.
 
 ## Alternatives considered

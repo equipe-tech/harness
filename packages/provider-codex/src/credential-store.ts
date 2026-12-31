@@ -25,7 +25,7 @@ interface CredentialStoreService {
     accountId: ChatGptAccountId,
   ) => Effect.Effect<Option.Option<ChatGptCredential>, StoreUnavailable>
   readonly set: (credential: ChatGptCredential) => Effect.Effect<void, StoreUnavailable>
-  readonly delete: (accountId: ChatGptAccountId) => Effect.Effect<void, StoreUnavailable>
+  readonly delete: (accountId: ChatGptAccountId) => Effect.Effect<boolean, StoreUnavailable>
   readonly clear: Effect.Effect<void, StoreUnavailable>
   readonly setDefault: (accountId: ChatGptAccountId) => Effect.Effect<boolean, StoreUnavailable>
 }
@@ -178,7 +178,7 @@ const credentialStore = (vault: SecretVault): CredentialStoreService => {
         const found = list.find(({ account }) => account === accountId)
 
         if (!found) {
-          return
+          return false
         }
 
         yield* vault.delete(found.entry)
@@ -186,6 +186,8 @@ const credentialStore = (vault: SecretVault): CredentialStoreService => {
         if ((yield* vault.get(listEntry)) !== null) {
           yield* writeList(list.filter((entry) => entry !== found))
         }
+
+        return true
       }),
     clear: Effect.gen(function* () {
       for (const { entry } of yield* entries) {

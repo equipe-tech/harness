@@ -3,13 +3,14 @@ import { expect, test } from 'bun:test'
 
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import { InputId, NoticeId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Stream } from 'effect'
+import { Deferred, Effect, Fiber, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import {
   assistantText,
   hold,
   scriptedProvider,
+  stubModel,
   withOtherProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import {
@@ -674,6 +675,139 @@ test('keeps the quota pause scheduled until a model switch succeeds after checko
 
       expect(provider.requests).toHaveLength(1)
     }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test.each([
+  ['an unsupported thinking level', { thinking: 'max' }],
+  ['an unsupported speed', { speed: 'fast' }],
+  ['a retired model', { model: 'retired' }],
+] as const)('resumes on schedule after a model switch is refused for %s', (_case, refused) =>
+  run(
+    Effect.gen(function* () {
+      const { start, seed, detail, events, request, target, provider } = yield* fixture(
+        recover,
+        scriptedProvider(
+          [answer],
+          [...withOtherProvider, { ...stubModel, id: 'retired', retired: true }],
+        ),
+      )
+
+      yield* seed
+
+      const execution = yield* start
+
+      yield* execution.setQuotaResume(request)
+
+      const pause = (yield* detail).quotaResume
+
+      const refusal = yield* Effect.flip(
+        execution.continueWithModel({
+          ...target,
+          inputId: InputId.make('switch'),
+          model: 'stub-claude',
+          thinking: 'low',
+          speed: 'standard',
+          ...refused,
+        }),
+      )
+
+      expect(refusal).toMatchObject({ reason: 'InvalidSettings' })
+      expect(pause?.schedule).toMatchObject({ resetsAt: 2000 })
+      expect((yield* detail).quotaResume).toEqual(pause)
+
+      yield* TestClock.setTime(2500)
+
+      yield* TestClock.withLive(pollUntil(events, (saved) => saved.at(-1)?._tag === 'RunEnded'))
+
+      expect(provider.requests).toHaveLength(1)
+      expect(provider.requestAt(0)).toMatchObject({ runId, model: 'stub' })
+    }).pipe(Effect.provide(TestClock.layer())),
+  ),
+)
+
+test('resumes on schedule after a model switch is refused while the thread is in use', () =>
+  run(
+    Effect.gen(function* () {
+      const { start, authority, seed, detail, events, request, target, provider } = yield* fixture(
+        recover,
+        scriptedProvider([answer], withOtherProvider),
+      )
+
+      yield* seed
+
+      const execution = yield* start
+
+      yield* execution.setQuotaResume(request)
+
+      const pause = (yield* detail).quotaResume
+
+      const refusal = yield* authority.withOwnership(target.id, () =>
+        Effect.flip(
+          execution.continueWithModel({
+            ...target,
+            inputId: InputId.make('switch'),
+            model: 'stub-claude',
+            thinking: 'low',
+            speed: 'standard',
+          }),
+        ),
+      )
+
+      expect(refusal).toMatchObject({ reason: 'Busy' })
+      expect(pause?.schedule).toMatchObject({ resetsAt: 2000 })
+      expect((yield* detail).quotaResume).toEqual(pause)
+
+      yield* TestClock.setTime(2500)
+
+      yield* TestClock.withLive(pollUntil(events, (saved) => saved.at(-1)?._tag === 'RunEnded'))
+
+      expect(provider.requests).toHaveLength(1)
+      expect(provider.requestAt(0)).toMatchObject({ runId, model: 'stub' })
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test('finishes one model switch when its caller leaves and another switch waits', () =>
+  run(
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+
+      const { start, seed, detail, events, target, provider } = yield* fixture(
+        recover,
+        scriptedProvider([answer, answer], withOtherProvider),
+        undefined,
+        undefined,
+        Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      )
+
+      yield* seed
+
+      const execution = yield* start
+
+      const choice = { ...target, model: 'stub-claude', thinking: 'high', speed: 'standard' }
+
+      const first = yield* Effect.forkChild(
+        execution.continueWithModel({ ...choice, inputId: InputId.make('first') }),
+      )
+
+      yield* Deferred.await(entered)
+
+      const second = yield* Effect.forkChild(
+        Effect.flip(execution.continueWithModel({ ...choice, inputId: InputId.make('second') })),
+        { startImmediately: true },
+      )
+
+      yield* Fiber.interrupt(first)
+
+      yield* Deferred.succeed(release, undefined)
+
+      expect(yield* Fiber.join(second)).toMatchObject({ reason: 'InvalidInput' })
+
+      yield* pollUntil(events, (saved) => saved.at(-1)?._tag === 'RunEnded')
+
+      expect(provider.requests).toHaveLength(1)
+      expect(yield* detail).toMatchObject({ model: 'stub-claude', thinking: 'high' })
+    }),
   ))
 
 test('sends held messages when the user cancels the scheduled resume', () =>

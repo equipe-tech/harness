@@ -1,19 +1,27 @@
 import { expect, test } from 'bun:test'
 
 import { InputId } from '@harness/contracts/ids'
-import { Duration, Effect, Stream } from 'effect'
+import { Deferred, Duration, Effect, Fiber, Layer, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
 
 import {
+  answer,
   assistantText,
+  loopLayer,
   overflow,
   responseEnded,
   runWithLoop,
   scriptedProvider,
+  signal,
   stop,
+  stubModel,
+  submitAndRead,
   testTool,
   thread,
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
+import { MemoryReader } from './context-memory.ts'
+import type { VisibleMemory } from './context-memory.ts'
 import { ProviderError } from './model-provider.ts'
 import type { ProviderEvent } from './model-provider.ts'
 import type { ModelMessage } from './thread-projections.ts'
@@ -237,4 +245,69 @@ test('carries interrupt input that arrives during the overflowing request into t
     { _tag: 'UserMessage', attachments: [], mentions: [], text: 'third request' },
     { _tag: 'UserMessage', attachments: [], mentions: [], text: late },
   ])
+})
+
+test('overflow drops notes added during retry backoff even with no further compaction possible', async () => {
+  const prepared = Deferred.makeUnsafe<void>()
+  let visible: VisibleMemory | undefined
+  let waiting = false
+
+  const provider = scriptedProvider(
+    [
+      () => {
+        waiting = true
+
+        return Stream.fail(new ProviderError({ reason: 'StreamFailed', message: 'Retry' }))
+      },
+      overflow,
+      answer('Done.'),
+    ],
+    [{ ...stubModel, contextWindow: 32_000 }],
+  )
+
+  const memory = Layer.succeed(MemoryReader, () =>
+    Effect.suspend(() =>
+      waiting ? Effect.as(signal(prepared), visible) : Effect.succeed(visible),
+    ),
+  )
+
+  const events = await Effect.gen(function* () {
+    const running = yield* submitAndRead('Check the draft.').pipe(Effect.forkChild)
+
+    yield* Deferred.await(prepared)
+
+    visible = {
+      history: 'Private',
+      entries: [
+        {
+          id: 'style',
+          scope: 'project',
+          kind: 'Decision',
+          topic: 'Style',
+          text: 'Match the new style.',
+          source: null,
+          updatedAt: 0,
+          available: true,
+        },
+      ],
+    }
+
+    yield* TestClock.adjust('3 seconds')
+
+    return yield* Fiber.join(running)
+  }).pipe(
+    Effect.provide(TestClock.layer()),
+    Effect.scoped,
+    Effect.provide(loopLayer(provider.layer, []).pipe(Layer.provide(memory))),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+
+  expect(JSON.stringify(provider.requestAt(1).messages)).toContain('Match the new style.')
+
+  expect(provider.requestAt(2).messages).toEqual([
+    { _tag: 'UserMessage', text: 'Check the draft.', attachments: [], mentions: [] },
+  ])
+
+  expect(events.filter((event) => event._tag === 'HistoryCompacted')).toEqual([])
 })

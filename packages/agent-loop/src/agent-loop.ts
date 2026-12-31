@@ -347,7 +347,11 @@ export class AgentLoop extends Context.Service<
                 }
 
                 if (failure) {
-                  return yield* recoverOrFail(phase, failure, produced)
+                  return yield* recoverOrFail(
+                    { ...phase, request: settled.request },
+                    failure,
+                    produced,
+                  )
                 }
 
                 const saved = yield* store.readForRun(threadId)

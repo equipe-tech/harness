@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 
+import { ProviderError } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import type { ProviderProbe } from '@harness/contracts/provider-account'
 import { Clock, Context, Deferred, Effect, Fiber, Layer, Stream } from 'effect'
@@ -204,6 +205,54 @@ test('a complete catalog confirms removal even when another account or provider 
 
       expect(result.reason).toBe('NotFound')
     }),
+  ))
+
+test('checks an account again after its sign-out fails partway', () =>
+  run(
+    Effect.gen(function* () {
+      const { database } = yield* threadProject
+      let signedIn = true
+
+      const { usage, invalidate } = yield* makeUsageSync(database, {
+        usageAccounts,
+        probeUsage: () =>
+          Effect.sync(() =>
+            signedIn
+              ? ready(0, 37)
+              : { health: { status: 'SignedOut' as const, checkedAt: 0 }, windows: [] },
+          ),
+      })
+
+      const controls = ProviderAccounts.fromControls(
+        [
+          {
+            provider: 'Claude',
+            signIn: () => Effect.succeed(account),
+            setDefault: () => Effect.void,
+            signOut: () =>
+              Effect.suspend(() => {
+                signedIn = false
+
+                return Effect.fail(
+                  new ProviderError({ reason: 'AccountCheckFailed', message: 'unverified' }),
+                )
+              }),
+          },
+        ],
+        invalidate,
+      )
+
+      const accounts = yield* Effect.provide(ProviderAccounts, controls)
+
+      expect((yield* usage()).accounts[0]?.health?.status).toBe('Ready')
+
+      const failure = yield* Effect.flip(
+        accounts.signOut({ provider: 'Claude', account: account.id }),
+      )
+
+      expect(failure.reason).toBe('Unavailable')
+      expect((yield* usage()).accounts[0]?.health?.status).toBe('SignedOut')
+    }).pipe(Effect.provide(TestClock.layer())),
   ))
 
 test('reconnecting the same account clears cached health and rejects a prior pending check', () =>

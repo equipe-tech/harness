@@ -10,7 +10,6 @@ import type {
   GitHubRepositoryQuery,
 } from '@harness/contracts/github-repositories'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { ProjectChoice } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import {
   Clock,
@@ -53,10 +52,6 @@ const decodeOrganizations = Schema.decodeUnknownOption(
 )
 
 const isSegment = Schema.is(GitHubSegment)
-
-type CloneOutcome =
-  | { readonly _tag: 'Failed'; readonly message: string }
-  | { readonly _tag: 'Added'; readonly project: ProjectChoice }
 
 const repositoryKey = (owner: string, name: string) => `${owner}/${name}`.toLowerCase()
 
@@ -281,27 +276,23 @@ export class GitHubRepositories extends Context.Service<
 
               const staging = yield* stageFolder(fs, target)
 
-              const outcome = yield* runClone(request, token, staging, queue).pipe(
-                Effect.flatMap((message): Effect.Effect<CloneOutcome, WorkspaceError> =>
-                  Option.isSome(message)
-                    ? Effect.succeed({ _tag: 'Failed', message: message.value })
-                    : Effect.map(publish(staging, target), (project) => ({
-                        _tag: 'Added',
-                        project,
-                      })),
+              const event = yield* runClone(request, token, staging, queue).pipe(
+                Effect.flatMap((message): Effect.Effect<CloneProgress, WorkspaceError> =>
+                  Option.match(message, {
+                    onNone: () =>
+                      Effect.map(publish(staging, target), (project) =>
+                        CloneProgress.cases.Added.make({ project }),
+                      ),
+                    onSome: (failure) =>
+                      Effect.map(discardStaging(fs, staging, target), (left) =>
+                        CloneProgress.cases.Failed.make({ message: failure, left }),
+                      ),
+                  }),
                 ),
                 Effect.onExit((exit) =>
                   exit._tag === 'Failure' ? discardStaging(fs, staging, target) : Effect.void,
                 ),
               )
-
-              const event =
-                outcome._tag === 'Failed'
-                  ? CloneProgress.cases.Failed.make({
-                      message: outcome.message,
-                      left: yield* discardStaging(fs, staging, target),
-                    })
-                  : CloneProgress.cases.Added.make({ project: outcome.project })
 
               yield* Queue.offer(queue, event)
 

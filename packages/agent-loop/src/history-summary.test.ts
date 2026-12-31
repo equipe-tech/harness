@@ -168,6 +168,35 @@ test('clips a long request before its worker note so the note and the closing te
   ])
 })
 
+test('drops a character that either edge of an omission would split', () => {
+  const text = `${'a'.repeat(528)}🦕${'b'.repeat(100)}🦕${'c'.repeat(351)}`
+
+  const history = sequenced([
+    {
+      _tag: 'InputQueued',
+      attachments: [],
+      mentions: [],
+      inputId,
+      text,
+      delivery: 'Interrupt',
+    },
+    { _tag: 'InputAccepted', inputId, runId },
+    {
+      _tag: 'ItemCompleted',
+      runId,
+      responseId: ResponseId.make('response'),
+      item: { _tag: 'AssistantText', text },
+    },
+  ])
+
+  const clipped = `${'a'.repeat(528)}\n[excerpt omitted]\n${'c'.repeat(351)}`
+
+  expect(compileSummary({ ...summarized, events: history, from: 1, until: 4 }).excerpts).toEqual([
+    { category: 'Request', source: 1, text: clipped },
+    { category: 'AssistantText', source: 3, text: clipped },
+  ])
+})
+
 test('keeps an accepted continuation as a run note instead of an empty request', () => {
   const continued = sequenced([
     {

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { Effect, Layer, Stream } from 'effect'
+import { Deferred, Effect, Fiber, FileSystem, Layer, Stream } from 'effect'
 
 import { running } from './child-processes.test-utils.ts'
 import { GitHubRepositories } from './github-repositories.ts'
@@ -461,4 +461,49 @@ test('stops gh and its git child and removes the partial folder when the client 
     left: expect.not.arrayContaining([expect.stringMatching(/ledger/u)]),
     running: false,
   })
+})
+
+test('removes the reserved folder when the client stops during the cleanup of a failed clone', async () => {
+  const left = await withGitHubStub(stub, { fail: '' }, ({ directory, command }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const cleaning = yield* Deferred.make<void>()
+      const stopped = yield* Deferred.make<void>()
+      const target = join(directory, 'ledger')
+
+      const paused = Layer.succeed(FileSystem.FileSystem, {
+        ...fs,
+        remove: (path, options) =>
+          options?.recursive === true
+            ? Deferred.succeed(cleaning, undefined).pipe(
+                Effect.andThen(Deferred.await(stopped)),
+                Effect.andThen(fs.remove(path, options)),
+              )
+            : fs.remove(path, options),
+      })
+
+      const catalog = threadCatalogLayer(join(directory, 'threads.sqlite'))
+      const folders = localProjectFolders([]).pipe(Layer.provide([catalog, BunServices.layer]))
+
+      const repositories = GitHubRepositories.make(command, directory).pipe(
+        Layer.provide([folders, catalog, BunServices.layer, paused]),
+      )
+
+      yield* Effect.gen(function* () {
+        const clone = yield* Effect.forkChild(cloneLedger(target))
+
+        yield* Deferred.await(cleaning)
+
+        const stop = yield* Effect.forkChild(Fiber.interrupt(clone), { startImmediately: true })
+
+        yield* Deferred.succeed(stopped, undefined)
+
+        yield* Fiber.join(stop)
+      }).pipe(Effect.provide(repositories))
+
+      return yield* fs.exists(target)
+    }).pipe(Effect.provide(BunServices.layer), Effect.timeout('30 seconds'), Effect.runPromise),
+  )
+
+  expect(left).toBe(false)
 })
