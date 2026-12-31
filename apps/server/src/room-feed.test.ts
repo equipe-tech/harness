@@ -246,6 +246,43 @@ const pauseDeliveryRead: Statement.Transformer = (statement) =>
     ? Effect.never
     : Effect.succeed(statement)
 
+test('deleting a recipient updates a pending post loaded only through an older page', () =>
+  timed(
+    Effect.gen(function* () {
+      const room = yield* deliveryRoom
+      const { target } = room
+
+      const { rooms, catalog } = yield* liveRooms(room).pipe(
+        Effect.provideService(Statement.CurrentTransformer, pauseDeliveryRead),
+      )
+
+      const post = yield* rooms.post(addressed(room, 'Older'))
+
+      for (let sequence = 2; sequence <= 51; sequence++) {
+        yield* rooms.post(broadcast(room, String(sequence)))
+      }
+
+      const pull = yield* Stream.toPull(rooms.watch(room))
+
+      expect(yield* pull).toMatchObject([{ _tag: 'Opened', total: 51, hasOlder: true }])
+      expect(yield* rooms.read({ ...room, before: 2, limit: 50 })).toMatchObject({ posts: [post] })
+
+      yield* catalog.deletions.remove(target, yield* catalog.deletions.snapshot(target), null)
+
+      yield* rooms.refresh
+
+      yield* room.allow(false)
+
+      yield* nextRead
+
+      expect(yield* pull).toContainEqual({
+        _tag: 'Delivered',
+        post: post.id,
+        deliveries: [{ thread: target, state: 'Left' }],
+      })
+    }),
+  ))
+
 test('deleting the recipient changes the pending delivery even without a worker receipt', () =>
   timed(
     Effect.gen(function* () {
