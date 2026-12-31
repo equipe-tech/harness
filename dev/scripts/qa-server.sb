@@ -1,7 +1,7 @@
 (version 1)
 (allow default)
 (define (home path) (string-append (param "HOME_FOLDER") path))
-(deny file-read* file-write* (subpath (param "HOME_FOLDER")))
+(deny file-read* file-write*)
 (deny file-read* file-write*
   (require-all
     (require-any
@@ -14,7 +14,15 @@
       (subpath (param "CANARY")))
     (require-not (path-ancestors (param "CHECKOUT"))))
   (with send-signal SIGKILL))
-(allow file-read-metadata (path-ancestors (param "CHECKOUT")) (path-ancestors (param "BUN")))
+(allow file-read-metadata (path-ancestors (param "CHECKOUT")) (path-ancestors (param "BUN"))
+  (path-ancestors (param "FOLDER")))
+(allow file-read* file-write* (subpath (param "FOLDER"))
+  (literal "/dev/null") (literal "/dev/tty") (literal "/dev/ptmx") (regex #"^/dev/ttys[0-9]+$"))
+(allow file-read* (literal "/") (subpath "/System/Library") (subpath "/usr/lib") (subpath "/usr/share")
+  (subpath "/bin") (subpath "/sbin") (subpath "/usr/bin") (subpath "/usr/sbin") (subpath "/usr/libexec")
+  (subpath "/Library/Developer/CommandLineTools/usr") (subpath "/Applications/Xcode.app/Contents/Developer/usr")
+  (literal "/dev/random") (literal "/dev/urandom") (literal "/private/etc/localtime")
+  (literal "/etc") (literal "/private/etc/profile") (literal "/private/var/select/sh") (literal "/var"))
 (allow file-read* (subpath (param "CHECKOUT")) (literal (param "BUN")))
 (deny file-write* (subpath (param "CHECKOUT")))
 (deny process-exec*)

@@ -10,14 +10,20 @@ import { guardProcesses } from '../../apps/cli/src/process-guard.fixture.ts'
 const checkout = realpathSync(resolve(import.meta.dirname, '../..'))
 const bun = realpathSync(process.execPath)
 const directory = join(checkout, 'dev/scripts')
-const systemPath = '/usr/bin:/bin:/usr/sbin:/sbin'
+
+export const qaSystemPath = [
+  '/Library/Developer/CommandLineTools/usr/bin',
+  '/Applications/Xcode.app/Contents/Developer/usr/bin',
+  '/usr/bin:/bin:/usr/sbin:/sbin',
+].join(':')
+
 const quote = (path: string) => "'" + path.replaceAll("'", String.raw`'\''`) + "'"
 
 const makeFolder = (root: string) => {
   const folder = join(root, 'server')
   const home = join(folder, 'home')
   const bin = join(folder, 'bin')
-  const path = bin + ':' + systemPath
+  const path = bin + ':' + qaSystemPath
   const database = join(folder, 'threads.sqlite')
   const canary = join(root, 'canary')
   const gh = join(home, '.config/gh')
@@ -73,7 +79,7 @@ type Guard = ReturnType<typeof guardProcesses>
 type Child = ReturnType<Guard['start']>
 
 const accountHome = () => {
-  const result = Bun.spawnSync(['/usr/bin/id', '-P'], { cwd: '/', env: { PATH: systemPath } })
+  const result = Bun.spawnSync(['/usr/bin/id', '-P'], { cwd: '/', env: { PATH: qaSystemPath } })
   const home = result.stdout.toString().split(':')[8]
 
   if (!result.success || !home || !isAbsolute(home)) {
