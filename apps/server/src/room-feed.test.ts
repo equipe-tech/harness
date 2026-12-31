@@ -20,6 +20,38 @@ const broadcast = ({ project, group, room }: RoomSummary & { room: RoomId }, tex
 
 const nextRead = TestClock.adjust('100 millis')
 
+const unavailable: Statement.Transformer = (statement, sql) =>
+  Effect.succeed(
+    statement.compile()[0].includes('SELECT project, group_id')
+      ? sql`SELECT * FROM unavailable_summaries`
+      : statement,
+  )
+
+test('a failed summary refresh retries and publishes the committed change without a new write', () =>
+  timed(
+    Effect.gen(function* () {
+      const room = yield* deliveryRoom
+      const { rooms, execution } = yield* liveRooms(room)
+      const workspace = yield* execution.changes.subscribeWorkspace(() => true)
+      const changed = yield* Effect.forkChild(workspace.take)
+
+      yield* rooms
+        .change({
+          project: room.project,
+          group: room.group,
+          action: { _tag: 'TurnOff', room: room.room, sequence: 0 },
+        })
+        .pipe(Effect.provideService(Statement.CurrentTransformer, unavailable))
+
+      expect(rooms.summaries).toEqual([{ project: room.project, group: room.group }])
+
+      yield* TestClock.adjust('1 second')
+
+      expect(rooms.summaries).toEqual([])
+      expect(changed.pollUnsafe()).toMatchObject({ _tag: 'Success' })
+    }),
+  ))
+
 test('turning on an existing room restores the hidden log when a removed project returns', () =>
   timed(
     Effect.gen(function* () {

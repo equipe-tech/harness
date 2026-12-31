@@ -21,7 +21,7 @@ import type {
 } from '@harness/contracts/room'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, Equal, Layer, Semaphore, Stream } from 'effect'
+import { Context, Effect, Equal, Latch, Layer, Schedule, Semaphore, Stream } from 'effect'
 import type { Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -53,21 +53,43 @@ const makeRooms = Effect.fnUntraced(function* (database: string, authority: Thre
   let summaries = yield* roomSummaries(reader)
   const syncing = yield* Semaphore.make(1)
 
-  const refresh = syncing
-    .withPermit(
-      Effect.gen(function* () {
-        feed.wake()
+  const pending = yield* Latch.make()
 
-        const current = yield* roomSummaries(reader)
+  const reload = Effect.gen(function* () {
+    const current = yield* roomSummaries(reader)
 
-        if (!Equal.equals(summaries, current)) {
-          summaries = current
+    pending.closeUnsafe()
 
-          execution.changes.publishWorkspace()
-        }
-      }),
-    )
-    .pipe(Effect.catch(() => Effect.logWarning('Could not refresh rooms.')))
+    if (!Equal.equals(summaries, current)) {
+      summaries = current
+
+      execution.changes.publishWorkspace()
+    }
+  })
+
+  const retry = syncing.withPermit(Effect.suspend(() => (pending.isOpen() ? reload : Effect.void)))
+
+  yield* pending.await.pipe(
+    Effect.andThen(Effect.sleep('100 millis')),
+    Effect.andThen(
+      retry.pipe(
+        Effect.retry(
+          Schedule.min([Schedule.exponential('200 millis'), Schedule.spaced('30 seconds')]),
+        ),
+      ),
+    ),
+    Effect.forever,
+    Effect.forkScoped,
+  )
+
+  const refresh = syncing.withPermit(
+    Effect.sync(() => feed.wake()).pipe(
+      Effect.andThen(reload),
+      Effect.catch(() =>
+        pending.open.pipe(Effect.andThen(Effect.logWarning('Could not refresh rooms.'))),
+      ),
+    ),
+  )
 
   const change = ({ action, ...target }: ChangeRoom) =>
     (action._tag === 'TurnOn'
