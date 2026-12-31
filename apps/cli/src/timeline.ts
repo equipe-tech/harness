@@ -73,6 +73,8 @@ const eventLine = (now: () => number) =>
       RoomPostsRead: ({ posts }) =>
         posts.map((post) => terminalInline(`Room post ${roomPostLine(post)}`)),
       ThreadRequestProgress: () => undefined,
+      CaptainAppointed: () => undefined,
+
       ThreadNotificationSkipped: () => undefined,
       ThreadRequestClosed: () => undefined,
       ParentObserved: () => undefined,

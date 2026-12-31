@@ -121,6 +121,7 @@ export const sideChatNotice = <M>(
 
 type Header = {
   readonly entry: SideChatEntry
+  readonly fixedAccess: boolean
   readonly archived: boolean
   readonly added: boolean
   readonly runId: RunId | undefined
@@ -204,7 +205,7 @@ const accessControl = <M>(
   disabled: boolean,
   actions: SideChatActions<M>,
 ) => {
-  const { entry, archived } = header
+  const { entry, archived, fixedAccess } = header
   const readOnly = entry.access === 'ReadOnly'
 
   return h.div
@@ -213,7 +214,7 @@ const accessControl = <M>(
       h.span
         .class(badgeClass({ size: 'sm' }))
         .children(readOnly && icon(h, 'lock'), readOnly ? 'Read-only' : 'Can change files'),
-      !archived && !entry.gone && accessButton(h, header, disabled, actions),
+      !archived && !entry.gone && !fixedAccess && accessButton(h, header, disabled, actions),
     )
 }
 

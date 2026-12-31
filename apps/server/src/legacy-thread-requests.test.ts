@@ -191,6 +191,15 @@ const detail = (sequence: number, timeline: ReadonlyArray<TimelineEntry>): Threa
   timeline,
 })
 
+test('the appointment is not timeline text and only an announcing follower receives it', () => {
+  const event = { _tag: 'CaptainAppointed', sequence: 1, recordedAt: 10 } as const
+  const output = { _tag: 'EventAppended', threadId: ThreadId.make('captain'), event } as const
+
+  expect(projectWork([event]).timeline).toEqual([])
+  expect(olderClient(current)?.shows(output)).toBe(false)
+  expect(olderClient({ ...current, 'x-harness-captains': '1' })?.shows(output)).toBe(true)
+})
+
 test('only clients announcing room posts receive their timeline entry and live event', () => {
   const event: ThreadEvent = {
     _tag: 'RoomPostsRead',

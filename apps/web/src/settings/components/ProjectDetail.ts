@@ -1,3 +1,4 @@
+import { ThreadId } from '@harness/contracts/ids'
 import { ProjectSummary } from '@harness/contracts/project-folders'
 import { ProjectChoice, projectNameLimit, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Layer, Schema } from 'effect'
@@ -11,6 +12,7 @@ import { fieldKeys } from '#components/Input'
 import { RemoveProject, RenameProject } from '../../projects/project-commands.ts'
 import { projectFailureText } from '../../projects/project-failure.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
+import { StandingOrdersField } from './StandingOrdersField.ts'
 
 const Reason = WorkspaceError.fields.reason
 
@@ -25,12 +27,18 @@ const ProjectDetailMessage = UiSchema.TaggedEnum({
   ConfirmedRemoval: {},
   FailedRemoval: { reason: Reason },
   Removed: {},
+  RequestedCaptain: {},
+  PickedCaptain: { id: ThreadId },
 })
 
 export const ProjectDetailEvents = UiSchema.TaggedEnum({
   RenamedProject: { project: ProjectChoice },
   RemovedProject: {},
+  RequestedCaptain: {},
+  OpenedThread: { id: ThreadId },
 })
+
+export const CaptainEntry = Schema.NullOr(Schema.Struct({ id: ThreadId, title: Schema.String }))
 
 type Message = typeof ProjectDetailMessage.Type
 
@@ -47,6 +55,7 @@ const ProjectDetailProps = Schema.Struct({
   live: Schema.Boolean,
   refreshing: Schema.Boolean,
   project: ProjectSummary,
+  captain: CaptainEntry,
 })
 
 const nextName = (model: ProjectDetailModel, project: Pick<ProjectSummary, 'name'>) => {
@@ -120,6 +129,43 @@ const folderRow = (h: Html.H<Message>, project: ProjectSummary) =>
     .children(
       h.span.class('settings-row-title').children('Folder'),
       h.span.class('settings-row-detail settings-mono truncate').children(project.shown),
+    )
+
+const captainRow = (h: Html.H<Message>, captain: typeof CaptainEntry.Type, live: boolean) =>
+  h.div.class('settings-row').children(
+    h.div.class('settings-row-text').children(
+      captain === null
+        ? h.span.class('settings-row-title').children('No captain')
+        : h.button
+            .class('captain-link settings-row-title truncate')
+            .attrs({ type: 'button', title: captain.title })
+            .on('click', ProjectDetailMessage.PickedCaptain({ id: captain.id }))
+            .children(captain.title),
+      h.span
+        .class('settings-row-detail')
+        .children('Plans and delegates the work of this project. It does not edit files.'),
+    ),
+    h.button
+      .class(buttonClass({ variant: 'secondary', size: 'xs' }))
+      .attrs({ type: 'button', 'aria-label': captain === null ? 'New captain' : 'Replace captain' })
+      .disabled(!live)
+      .on('click', ProjectDetailMessage.RequestedCaptain())
+      .children(captain === null ? 'New captain' : 'Replace'),
+  )
+
+const captainSection = (h: Html.H<Message>, props: typeof ProjectDetailProps.Type) =>
+  h.section
+    .class('settings-section')
+    .attr('aria-labelledby', 'project-captain')
+    .children(
+      h.h2.class('settings-section-title').attr('id', 'project-captain').children('Captain'),
+      h.div.class('settings-rows').children(
+        captainRow(h, props.captain, props.live),
+        StandingOrdersField(h, {
+          key: props.project.path,
+          props: { project: props.project.path, live: props.live },
+        }),
+      ),
     )
 
 const removeRow = (h: Html.H<Message>, live: boolean) =>
@@ -221,17 +267,21 @@ export const ProjectDetailNoDeps = Html.component({
     },
     FailedRemoval: ($, { reason }) => $.evolve({ removal: { removing: false, error: reason } }),
     Removed: ($) => $.evolve({ removal: null }).emit(ProjectDetailEvents.RemovedProject()),
+    RequestedCaptain: ($) =>
+      $.props.live ? $.emit(ProjectDetailEvents.RequestedCaptain()) : $.model,
+    PickedCaptain: ($, { id }) => $.emit(ProjectDetailEvents.OpenedThread({ id })),
   },
   view: (h, model) => {
     const { project, live } = h.props
     const editable = live && !h.props.refreshing
 
     return h.div
-      .class('settings-section')
+      .class('settings-sections')
       .children(
         h.ul
           .class('settings-rows')
           .children(nameRow(h, model, project, editable), folderRow(h, project)),
+        captainSection(h, h.props),
         h.ul.class('settings-rows').children(removeRow(h, editable && !model.saving)),
         removalDialog(h, model.removal, project, editable),
       )

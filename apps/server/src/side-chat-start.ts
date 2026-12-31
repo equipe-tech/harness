@@ -25,6 +25,7 @@ const refusals: Record<SideChatRefused['reason'], WorkspaceError['reason']> = {
   ParentArchived: 'Archived',
   ParentHasCoordinator: 'WorkerThread',
   IdConflict: 'InvalidInput',
+  CaptainReadOnly: 'ReadOnly',
 }
 
 const firstInput = ({
@@ -51,7 +52,7 @@ export const makeSideChatStart = <E>(options: {
 }) => {
   const { database, authority, providers, catalog, execution, resume } = options
 
-  const readyParent = Effect.fnUntraced(function* (id: ThreadId) {
+  const readyParent = Effect.fnUntraced(function* (id: ThreadId, access: StartSideChat['access']) {
     const parent = yield* catalogThread(catalog, id)
 
     if (parent.coordinator !== null) {
@@ -60,6 +61,10 @@ export const makeSideChatStart = <E>(options: {
 
     if (parent.archivedAt !== null) {
       return yield* new WorkspaceError({ reason: 'Archived' })
+    }
+
+    if (parent.captain !== null && access === 'Edits') {
+      return yield* new WorkspaceError({ reason: 'ReadOnly' })
     }
 
     yield* listedProject(catalog, parent.project ?? parent.cwd)
@@ -114,7 +119,7 @@ export const makeSideChatStart = <E>(options: {
 
   const create = Effect.fnUntraced(function* (request: StartSideChat) {
     const { id, parent, access } = request
-    const thread = yield* readyParent(parent)
+    const thread = yield* readyParent(parent, access)
     const chosen = yield* chosenSettings(request, thread)
     const { events, live } = yield* readParent(parent)
 
@@ -169,7 +174,12 @@ export const makeSideChatStart = <E>(options: {
 
   const start = Effect.fnUntraced(function* (request: StartSideChat) {
     const { id } = request
+
     const saved = yield* catalog.find(id).pipe(Effect.mapError(unavailable))
+
+    if (Option.isSome(saved) && saved.value.sideChat?.captain && request.access === 'Edits') {
+      return yield* new WorkspaceError({ reason: 'ReadOnly' })
+    }
 
     if (Option.isNone(saved)) {
       yield* create(request)

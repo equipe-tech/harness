@@ -106,6 +106,7 @@ export const sideServer = Effect.fnUntraced(function* (
     database,
     models,
     makeRenameBranch(threads, worktrees),
+    service,
   )
 
   const recovery: typeof worktrees.recovery = {

@@ -3,6 +3,7 @@ import { AsyncResult } from 'effect/reactivity'
 
 import { listedThread } from './app-queries.ts'
 import type { AppScope, ThreadResult } from './app-sheet.ts'
+import { hasCaptainRole } from './workspace/project-captain.ts'
 import { pendingSideChat } from './workspace/side-start.ts'
 import type { SideStart } from './workspace/side-start.ts'
 import { isSideChat, keepsRunOpen } from './workspace/thread-summary.ts'
@@ -19,6 +20,13 @@ export const sideParent = ({ model, queries: { workspace } }: ChatScope, id: Thr
 
   return isSideChat(row) ? row.coordinator : undefined
 }
+
+export const besideCaptain = (
+  { workspace, thread }: Pick<ChatScope['queries'], 'workspace' | 'thread'>,
+  parent: ThreadId | undefined,
+) =>
+  hasCaptainRole(listedThread(workspace, parent ?? null)) ||
+  (AsyncResult.isSuccess(thread) && thread.value.id === parent && hasCaptainRole(thread.value))
 
 export const sideRunOpen = (scope: ChatScope, id: ThreadId) => {
   const row = listedThread(scope.queries.workspace, id)

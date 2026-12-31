@@ -28,6 +28,7 @@ type ProjectHeadingActions<M> = {
   readonly changedMenu: (open: boolean, context: boolean) => M
   readonly startedRename: M | false
   readonly openedSettings: M
+  readonly captain?: { readonly label: string; readonly message: M } | false
   readonly editedName: (name: string) => M
   readonly submittedName: M
   readonly cancelledRename: M
@@ -50,6 +51,9 @@ const optionsMenu = <M>(
             message: actions.startedRename,
           },
         ]),
+    ...(actions.captain
+      ? [{ value: 'captain', icon: 'delegate' as const, ...actions.captain }]
+      : []),
     {
       value: 'settings',
       label: 'Project settings',

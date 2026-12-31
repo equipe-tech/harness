@@ -78,7 +78,7 @@ export const savedAuthority = (
 export const startedByUser = (events: ReadonlyArray<ThreadEvent>, runId: RunId) =>
   writtenByUser(runInputs(events, runId)[0])
 
-export const unattendedRequests = (events: ReadonlyArray<ThreadEvent>) => {
+export const unattendedRequests = (events: ReadonlyArray<ThreadEvent>, includeUserRuns = false) => {
   const last = events.findLastIndex(
     (event) =>
       event._tag === 'QuestionAnswered' ||
@@ -87,6 +87,9 @@ export const unattendedRequests = (events: ReadonlyArray<ThreadEvent>) => {
 
   return events
     .slice(last + 1)
-    .filter((event) => event._tag === 'ThreadRequested' && !startedByUser(events, event.runId))
-    .length
+    .filter(
+      (event) =>
+        event._tag === 'ThreadRequested' &&
+        (includeUserRuns || !startedByUser(events, event.runId)),
+    ).length
 }

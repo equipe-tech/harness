@@ -9,6 +9,7 @@ import { Data, Effect, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
+import { ensureCaptainIdle } from './captain-work.ts'
 import type { InheritanceSummary } from './inheritance-summary.ts'
 import { endRooms, groupsOf, lastRoomOf } from './room-logs.ts'
 import { directInheritors, unsummarizedInheritors } from './side-chats.ts'
@@ -129,6 +130,8 @@ export const storedThreadDeletions = (
       sql
         .withTransaction(
           Effect.gen(function* () {
+            yield* ensureCaptainIdle(sql, id)
+
             const current = yield* snapshot(id)
 
             if (!sameMembers(current, confirmed)) {
@@ -192,6 +195,7 @@ export const storedThreadDeletions = (
         )
         .pipe(
           Effect.mapError((cause) =>
+            cause._tag === 'WorkspaceError' ||
             cause._tag === 'ThreadSettingsOpenRun' ||
             cause._tag === 'ThreadInheritorOpenRun' ||
             cause._tag === 'ThreadInheritorChanged' ||

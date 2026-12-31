@@ -1,3 +1,4 @@
+import type { CaptainRole } from '@harness/contracts/captain'
 import { ThreadId } from '@harness/contracts/ids'
 import type { SideChatAccess } from '@harness/contracts/side-chat'
 import { Context, Effect, Layer, Option } from 'effect'
@@ -22,7 +23,11 @@ const coordination = Layer.succeed(ThreadCoordination, {
   execute: () => Effect.succeed('{"status":"sent"}'),
 })
 
-type Place = { readonly inherited?: Inheritance; readonly sideChat?: SideChatAccess }
+type Place = {
+  readonly inherited?: Inheritance
+  readonly sideChat?: SideChatAccess
+  readonly captain?: CaptainRole
+}
 
 type Turn = (
   thread: ThreadId,

@@ -136,6 +136,7 @@ export type CellWorkerShutdown = typeof CellWorkerShutdown.Type
 const noticeFields = { notice: NoticeId, source: ThreadId, text: Schema.NonEmptyString }
 
 export const ThreadEventData = Schema.Union([
+  Schema.TaggedStruct('CaptainAppointed', {}),
   Schema.TaggedStruct('InputQueued', {
     inputId: InputId,
     origin: Schema.optionalKey(ThreadOrigin),
@@ -179,7 +180,10 @@ export const ThreadEventData = Schema.Union([
     targetRun: RunId,
     waitingFor: Schema.optionalKey(Schema.NonEmptyArray(BackgroundCommand.fields.name)),
   }),
-  Schema.TaggedStruct('ThreadNotificationSkipped', { request: InputId }),
+  Schema.TaggedStruct('ThreadNotificationSkipped', {
+    request: InputId,
+    captainDiscarded: Schema.optionalKey(Schema.Literal(true)),
+  }),
   Schema.TaggedStruct('ThreadRequestClosed', {
     request: InputId,
     status: Schema.Literals([

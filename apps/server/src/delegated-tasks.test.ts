@@ -233,6 +233,41 @@ test('starts the worker of a saved pending task when the server starts', async (
   })
 })
 
+test('the task server refuses a saved writing worker of a captain', async () => {
+  const continued = Deferred.makeUnsafe<ModelRequest>()
+  const provider = scriptedProvider([capture(continued)])
+
+  const result = await run(
+    Effect.gen(function* () {
+      const { database, id } = yield* project
+
+      using db = new Database(database)
+
+      db.run("UPDATE threads SET captain = 'Appointed' WHERE id = ?", [id])
+
+      yield* save(database, id, parked)
+
+      yield* serve(database, provider)
+
+      return {
+        id,
+        last: yield* Deferred.await(continued),
+        worker: db.query('SELECT id FROM threads WHERE id = ?').get(worker),
+      }
+    }),
+  )
+
+  expect(result.last.threadId).toBe(result.id)
+
+  expect(result.last.messages.at(-1)).toMatchObject({
+    _tag: 'ToolResult',
+    toolCallId,
+    outcome: { _tag: 'Failed', message: 'A captain can only delegate to read-only workers.' },
+  })
+
+  expect(result.worker).toBeNull()
+})
+
 const taskInput = InputId.make('task:summarize')
 
 const usage = { input: 30, output: 18, cacheRead: 0, cacheWrite: 0 }

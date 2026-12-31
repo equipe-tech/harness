@@ -5,6 +5,7 @@ import { AgentLoop, CommandSessionRecovery } from '@harness/agent-loop/agent-loo
 import { ModelSettings } from '@harness/agent-loop/model-provider'
 import { ParentThreads } from '@harness/agent-loop/parent-threads'
 import type { Inheritance } from '@harness/agent-loop/parent-threads'
+import { StandingOrders } from '@harness/agent-loop/standing-orders'
 import {
   serverDatabase,
   threadDatabaseReader,
@@ -15,6 +16,7 @@ import { lifecycleEvent, ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import { workerPrompt } from '@harness/agent-loop/worker-role'
+import type { CaptainRole } from '@harness/contracts/captain'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import type { RunId } from '@harness/contracts/ids'
 import type { SideChatAccess } from '@harness/contracts/side-chat'
@@ -25,6 +27,9 @@ import { CommandSessions } from '@harness/tools/command-sessions'
 import { Context, Effect, FileSystem, Layer, Option, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
+import { storedCaptainAppointment } from './captain-appointment.ts'
+import { storedStandingOrders, threadStandingOrders } from './captain-orders.ts'
+import { storedCaptainWork } from './captain-work.ts'
 import { parentThreads } from './parent-threads.ts'
 import { makeResidentThreads } from './resident-threads.ts'
 import { observeRun } from './run-observation.ts'
@@ -74,6 +79,9 @@ export class ThreadCatalog extends Context.Service<
   ThreadCatalog,
   {
     readonly create: ReturnType<typeof storedThreadPlacement>
+    readonly captain: ReturnType<typeof storedCaptainAppointment>
+    readonly captainWork: ReturnType<typeof storedCaptainWork>
+    readonly standingOrders: ReturnType<typeof storedStandingOrders>
     readonly prepareWorker: (
       id: ThreadId,
       coordinator: ThreadId,
@@ -226,7 +234,15 @@ const makeThreadCatalog = Effect.fnUntraced(function* (filename: string, residen
   const sideChats = storedSideChats(sql)
   const deletions = storedThreadDeletions(sql, output.purge)
 
+  const captain = storedCaptainAppointment(sql, filename, savedProjects.includes)
+
   return ThreadCatalog.of({
+    captain: {
+      ...captain,
+      appoint: (request) => change(captain.appoint(request), request.replaces),
+    },
+    captainWork: storedCaptainWork(sql, filename),
+    standingOrders: storedStandingOrders(sql, savedProjects.includes),
     starts: storedThreadStarts(sql, savedProjects.includes, filename),
     storage: {
       ...storage,
@@ -362,23 +378,32 @@ export type { RuntimeLoop } from './runtime-tools.ts'
 export const runtimeConfiguration = (
   thread: Omit<
     typeof ModelSettings.Service,
-    'preferredAccount' | 'readOnlyTools' | 'inherited' | 'sideChat'
+    'preferredAccount' | 'readOnlyTools' | 'inherited' | 'sideChat' | 'captain'
   > & {
     readonly account?: string | null | undefined
     readonly readOnly?: boolean | undefined
     readonly inherited?: Inheritance | null | undefined
-    readonly sideChat?: { readonly access: SideChatAccess } | null | undefined
+    readonly captain?: CaptainRole | null | undefined
+    readonly sideChat?:
+      | { readonly access: SideChatAccess; readonly captain?: CaptainRole | null | undefined }
+      | null
+      | undefined
   },
-): typeof ModelSettings.Service => ({
-  model: thread.model,
-  thinking: thread.thinking,
-  speed: thread.speed,
-  systemPrompt: thread.systemPrompt,
-  ...(typeof thread.account === 'string' && { preferredAccount: thread.account }),
-  ...(thread.readOnly && { readOnlyTools: true }),
-  ...(thread.inherited && { inherited: thread.inherited }),
-  ...(thread.sideChat && { sideChat: thread.sideChat.access }),
-})
+): typeof ModelSettings.Service => {
+  const captain = thread.captain ?? thread.sideChat?.captain
+
+  return {
+    model: thread.model,
+    thinking: thread.thinking,
+    speed: thread.speed,
+    systemPrompt: thread.systemPrompt,
+    ...(typeof thread.account === 'string' && { preferredAccount: thread.account }),
+    ...(thread.readOnly && { readOnlyTools: true }),
+    ...(thread.inherited && { inherited: thread.inherited }),
+    ...(thread.sideChat && { sideChat: thread.sideChat.access }),
+    ...(captain && { captain }),
+  }
+}
 
 export const makeThreadRuntime = Effect.fnUntraced(function* (
   filename: string,
@@ -389,6 +414,7 @@ export const makeThreadRuntime = Effect.fnUntraced(function* (
   const quota = yield* Layer.build(quotaStorage(filename))
   const spill = yield* onDemand(ToolOutputSpill, ToolOutputSpill.forDatabase(filename))
   const parents = yield* parentThreads(filename)
+  const orders = yield* Layer.build(threadStandingOrders(filename)).pipe(Effect.orDie)
 
   return Effect.fnUntraced(function* (cwd: string, configuration: typeof ModelSettings.Service) {
     const observed = yield* Layer.build(observeRun).pipe(
@@ -402,6 +428,7 @@ export const makeThreadRuntime = Effect.fnUntraced(function* (
     const services = Context.mergeAll(observed, quota, attachments).pipe(
       Context.add(ToolOutputSpill, yield* spill),
       Context.add(ParentThreads, parents),
+      Context.add(StandingOrders, Context.get(orders, StandingOrders)),
       Context.add(CommandSessionRecovery, (threadId, open) =>
         Effect.provideContext(closeLostCommandSessions(threadId, open), sessions),
       ),
@@ -409,7 +436,11 @@ export const makeThreadRuntime = Effect.fnUntraced(function* (
       Context.add(ToolWorkingDirectory, ToolWorkingDirectory.fixed(cwd)),
     )
 
-    return Context.add(observed, AgentLoop, yield* Effect.provideContext(loop, services))
+    return Context.add(
+      Context.merge(observed, orders),
+      AgentLoop,
+      yield* Effect.provideContext(loop, services),
+    )
   })
 })
 

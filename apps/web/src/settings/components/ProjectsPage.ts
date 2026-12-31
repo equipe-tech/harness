@@ -1,3 +1,4 @@
+import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ProjectDefaults, ProjectSummary } from '@harness/contracts/workspace-rpc'
 import { Layer, Schema } from 'effect'
@@ -15,12 +16,14 @@ import { projectFailureText } from '../../projects/project-failure.ts'
 import { GetProjectDefaults } from '../../queries/GetProjectDefaults.ts'
 import { ListProjects } from '../../queries/ListProjects.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
-import { ProjectDetail } from './ProjectDetail.ts'
+import { CaptainEntry, ProjectDetail } from './ProjectDetail.ts'
 
 const Reason = WorkspaceError.fields.reason
 
 const ProjectsPageEvents = UiSchema.TaggedEnum({
   OpenedProject: { project: Schema.NullOr(Schema.String) },
+  RequestedCaptain: { project: Schema.NonEmptyString },
+  OpenedThread: { id: ThreadId },
 })
 
 const ProjectChange = Schema.Struct({ path: Schema.String, name: Schema.NullOr(Schema.String) })
@@ -34,6 +37,8 @@ const ProjectsPageMessage = UiSchema.TaggedEnum({
   SavedFolder: {},
   FailedSave: { reason: Reason },
   ResetFolder: {},
+  RequestedCaptain: { project: Schema.NonEmptyString },
+  PickedThread: { id: ThreadId },
 })
 
 type Message = typeof ProjectsPageMessage.Type
@@ -215,7 +220,12 @@ const missingProjectText = (projects: ProjectList) => {
   return AsyncResult.isSuccess(projects) ? 'This project is no longer listed.' : null
 }
 
-const detailPage = (h: Html.H<Message>, path: string, projects: ProjectList, live: boolean) => {
+const detailPage = (
+  h: Html.H<Message>,
+  path: string,
+  projects: ProjectList,
+  { live, captain }: { readonly live: boolean; readonly captain: typeof CaptainEntry.Type },
+) => {
   const project = AsyncResult.isSuccess(projects)
     ? projects.value.find((entry) => entry.path === path)
     : undefined
@@ -236,11 +246,13 @@ const detailPage = (h: Html.H<Message>, path: string, projects: ProjectList, liv
       ? h.ul.class('settings-rows').children(statusRow(h, missingProjectText(projects)))
       : ProjectDetail(h, {
           key: project.path,
-          props: { live, project, refreshing: projects.waiting },
+          props: { live, project, captain, refreshing: projects.waiting },
           onEmit: {
             RenamedProject: ({ project: change }) => ProjectsPageMessage.ChangedProject({ change }),
             RemovedProject: () =>
               ProjectsPageMessage.ChangedProject({ change: { path, name: null } }),
+            RequestedCaptain: () => ProjectsPageMessage.RequestedCaptain({ project: project.path }),
+            OpenedThread: ProjectsPageMessage.PickedThread,
           },
         }),
   )
@@ -270,6 +282,7 @@ export const ProjectsPageNoDeps = Html.component({
   props: Schema.Struct({
     live: Schema.Boolean,
     project: Schema.NullOr(Schema.String),
+    captain: CaptainEntry,
   }),
   model: ProjectsPageModel,
   message: ProjectsPageMessage,
@@ -313,13 +326,15 @@ export const ProjectsPageNoDeps = Html.component({
     SavedFolder: ($) => $.evolve({ draft: null, saving: false }),
     FailedSave: ($, { reason }) => $.evolve({ saving: false, error: reason }),
     ResetFolder: ($) => $.evolve({ draft: null, error: null }),
+    RequestedCaptain: ($, { project }) => $.emit(ProjectsPageEvents.RequestedCaptain({ project })),
+    PickedThread: ($, { id }) => $.emit(ProjectsPageEvents.OpenedThread({ id })),
   },
   view: (h, model) => {
     const { defaults } = h.queries
     const projects = currentProjects(h.queries.projects, model.pending, h.props.project)
 
     if (h.props.project !== null) {
-      return detailPage(h, h.props.project, projects, h.props.live)
+      return detailPage(h, h.props.project, projects, h.props)
     }
 
     return h.div

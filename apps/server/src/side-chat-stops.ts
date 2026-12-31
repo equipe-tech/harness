@@ -3,6 +3,7 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Option } from 'effect'
 
+import { ensureCaptainIdle } from './captain-access.ts'
 import type { ThreadExecution } from './thread-execution.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
@@ -25,6 +26,8 @@ export const stopSideChats = Effect.fnUntraced(function* (
   const chats = yield* catalog.sideChats.list(parent).pipe(Effect.mapError(unavailable))
 
   if (chats.length > 0) {
+    yield* ensureCaptainIdle(catalog, parent)
+
     yield* ensureNoOpenRun(catalog, parent)
   }
 

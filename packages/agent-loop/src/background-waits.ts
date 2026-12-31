@@ -6,6 +6,7 @@ import { Effect, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
 import type { SqlClient, Statement } from 'effect/sql'
 
+import { eventWriter } from './event-writer.ts'
 import { wakeDecision } from './outcome-wakes.ts'
 import {
   derivedNamesSql,
@@ -257,13 +258,35 @@ export const savedWatches = (sql: SqlClient.SqlClient) => {
         WHERE thread_id = ${thread} AND id = ${id} AND ${pending}
         RETURNING id
       `.pipe(Effect.map((rows) => rows.length > 0)),
-    cancel: (thread: ThreadId, id: number, startedAt?: number) =>
-      sql<{ readonly room: RoomId | null }>`
-        DELETE FROM background_waits WHERE thread_id = ${thread} AND id = ${id}
-          AND (${pending} OR (input_id IS NULL AND json_extract(watch, '$.target.kind') = 'room'))
-          AND ${startedAt === undefined ? sql`1` : sql`json_extract(watch, '$.startedAt') = ${startedAt}`}
-        RETURNING json_extract(watch, '$.target.room') AS room
-      `.pipe(Effect.map(([row]) => row)),
+    cancel: (thread: ThreadId, id: number, startedAt?: number, discardEnded = false) =>
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const [removed] = yield* sql<{
+            readonly room: RoomId | null
+            readonly inputId: InputId | null
+          }>`
+          DELETE FROM background_waits WHERE thread_id = ${thread} AND id = ${id}
+            AND ${
+              discardEnded
+                ? sql`watch IS NOT NULL`
+                : sql`(
+              ${pending} OR (input_id IS NULL AND json_extract(watch, '$.target.kind') = 'room')
+            )`
+            }
+            AND ${startedAt === undefined ? sql`1` : sql`json_extract(watch, '$.startedAt') = ${startedAt}`}
+          RETURNING json_extract(watch, '$.target.room') AS room, input_id AS inputId
+        `
+
+          if (removed && removed.inputId !== null) {
+            yield* sql`UPDATE background_waits SET input_id = NULL WHERE thread_id = ${thread}
+            AND input_id = ${removed.inputId}`
+
+            yield* eventWriter(sql)(thread, { _tag: 'InputWithdrawn', inputId: removed.inputId })
+          }
+
+          return removed
+        }),
+      ),
   }
 }
 

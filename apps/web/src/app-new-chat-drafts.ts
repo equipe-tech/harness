@@ -2,6 +2,7 @@ import { Record } from 'effect'
 import { Command } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
+import type { AppUpdate } from './app-definition.ts'
 import { missingGroup } from './app-group-draft-recovery.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
@@ -115,35 +116,53 @@ const submittedGroupChat = AppDef.update('SubmittedChat', ($, { inputId, request
   )
 })
 
+const submittedPlainChat = AppDef.update('SubmittedChat', ($, { inputId, request, starting }) => {
+  const { newChatDraft, newChatRevision } = $.model
+  const revision = newChatRevision + 1
+  const kept = request && newChatDraft ? { ...newChatDraft, submitted: request } : null
+
+  return $.evolve({
+    composing: true,
+    inboxOpen: false,
+    creating: inputId,
+    starting: starting ?? null,
+    newChatDraft: null,
+    newChatRevision: revision,
+    newChatSave: newChatDraft ? 'Saving' : 'Saved',
+  }).run(
+    ...(starting ? [GlideComposer.make({ input: inputId })] : []),
+    ...(newChatDraft ? [writeNewChat(kept, revision)] : []),
+  )
+})
+
 const submittedChat = AppDef.update('SubmittedChat', ($, event) => {
-  const { inputId, request, start, starting } = event
-  const { chatStart, chatGroup, newChatDraft, newChatRevision } = $.model
+  const { request, start } = event
+  const { chatStart, chatGroup } = $.model
 
   if (staleStart(start, chatStart)) {
     return $.model
   }
 
-  if (chatGroup === null && request === undefined) {
-    const revision = newChatRevision + 1
-
-    return $.evolve({
-      composing: true,
-      inboxOpen: false,
-      creating: inputId,
-      starting: starting ?? null,
-      newChatDraft: null,
-      newChatRevision: revision,
-      newChatSave: newChatDraft ? 'Saving' : 'Saved',
-    }).run(
-      ...(starting ? [GlideComposer.make({ input: inputId })] : []),
-      ...(newChatDraft ? [writeNewChat(null, revision)] : []),
-    )
-  }
-
-  return submittedGroupChat($, event)
+  return chatGroup === null && request?.group === undefined
+    ? submittedPlainChat($, event)
+    : submittedGroupChat($, event)
 })
 
-export const acceptedGroupChat = AppDef.update('CreatedThread', ($, { submitted }) => {
+const acceptedCaptain = ($: AppUpdate) => {
+  const revision = $.model.newChatRevision + 1
+
+  return $.model.newChatDraft === null
+    ? $.evolve({ newChatRevision: revision, newChatSave: 'Saving' }).run(
+        writeNewChat(null, revision),
+      )
+    : $.model
+}
+
+export const acceptedChat = AppDef.update('CreatedThread', ($, { submitted, stored }) => {
+  if (stored) {
+    return acceptedCaptain($)
+  }
+
   const { groupDrafts } = $.model
   const entry = submitted && groupDrafts[submitted.key]
 

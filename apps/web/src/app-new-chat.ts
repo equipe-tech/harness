@@ -68,6 +68,7 @@ export const newChat = (
         AppMessage.SubmittedChat({ ...submitted, start: chatStart }),
       FailedSubmission: AppMessage.FailedChatSubmission,
       Created: AppMessage.CreatedThread,
+      OpenedThread: AppMessage.PickedThread,
     },
     fallback: () =>
       h.div

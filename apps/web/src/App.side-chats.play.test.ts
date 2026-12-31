@@ -715,3 +715,27 @@ test('names the side chat in its alert, opens it beside the parent, and stays si
       yield* play.expect(sideField).toBeAbsent()
     }),
   ))
+
+const accessChoice = (parent: ThreadDetail) =>
+  Effect.gen(function* () {
+    const { play } = yield* opened([parent, listed({ status: 'Idle' })])
+
+    yield* play.click(openedPanel)
+
+    yield* play.click(sideTab)
+
+    yield* play.click(namedButton(/Why half to even/u))
+
+    yield* play.expect(namedButton('Delete side chat')).toExist()
+
+    return play.expect(namedButton('Allow changes'))
+  })
+
+test('a side chat of a captain offers no access change while an ordinary one does', () =>
+  run(
+    Effect.gen(function* () {
+      yield* (yield* accessChoice(parentThread)).toExist()
+
+      yield* (yield* accessChoice({ ...parentThread, captain: 'Appointed' })).toBeAbsent()
+    }),
+  ))

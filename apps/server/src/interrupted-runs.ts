@@ -5,9 +5,14 @@ import {
   threadDatabaseReader,
   threadDatabaseWriter,
 } from '@harness/agent-loop/thread-database'
+import { isQueuedInput } from '@harness/agent-loop/thread-projections'
 import { projectThreadStatus } from '@harness/agent-loop/thread-status'
-import { readOpenTaskRuns, ThreadStore } from '@harness/agent-loop/thread-store'
-import { ThreadId } from '@harness/contracts/ids'
+import {
+  readInputReceiptEvents,
+  readOpenTaskRuns,
+  ThreadStore,
+} from '@harness/agent-loop/thread-store'
+import { InputId, ThreadId } from '@harness/contracts/ids'
 import type { RunId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Clock, Context, Duration, Effect, Layer, Schema } from 'effect'
@@ -43,6 +48,42 @@ const readRecent = Effect.fnUntraced(function* (since: number) {
   })
 
   return (yield* recent(since)).map(({ id }) => id)
+})
+
+const appointed = (database: string) =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    SqlSchema.findAll({
+      Request: Schema.Void,
+      Result: Schema.Struct({ id: ThreadId, inputId: InputId }),
+      execute: () => sql`
+        SELECT t.id, t.origin_input AS inputId FROM threads t
+        JOIN projects p ON p.path = COALESCE(t.project, t.cwd)
+        WHERE t.captain = 'Appointed' AND t.archived_at IS NULL AND t.read_only = 0
+          AND p.removed_at IS NULL AND t.origin_input IS NOT NULL
+      `,
+    })(undefined),
+  ).pipe(Effect.provide(threadDatabaseReader(database)))
+
+const resumeAppointments = Effect.fnUntraced(function* (
+  database: string,
+  { agentBusy, continueRun }: Pick<ThreadExecution['Service'], 'agentBusy' | 'continueRun'>,
+) {
+  yield* Effect.forEach(
+    yield* appointed(database),
+    ({ id, inputId }) =>
+      Effect.gen(function* () {
+        const events = yield* readInputReceiptEvents(database, id, inputId)
+
+        if (!agentBusy(id) && isQueuedInput(events, inputId)) {
+          yield* continueRun(id)
+        }
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning('Could not continue a captain appointment.', { id, error }),
+        ),
+      ),
+    { discard: true },
+  )
 })
 
 const latestInput = (events: ReadonlyArray<ThreadEvent>) =>
@@ -195,5 +236,15 @@ export const makeInterruptedRuns = Effect.fnUntraced(function* (
       ),
     )
 
-  return { held, resume }
+  const start = (execution: Parameters<typeof resume>[0]) =>
+    Effect.andThen(
+      resumeAppointments(database, execution).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning('Could not read the captain appointments.', { error }),
+        ),
+      ),
+      resume(execution),
+    )
+
+  return { held, resume: start }
 })

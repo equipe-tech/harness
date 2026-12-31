@@ -1,6 +1,7 @@
 import { test } from 'bun:test'
 
 import { Effect, Layer } from 'effect'
+import { KeyValueStore } from 'effect/persistence'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { TestHost } from 'effect/ui/testing'
@@ -31,6 +32,7 @@ test('shows the canonical default folder after saving instead of restoring the o
   await Effect.gen(function* () {
     const play = yield* HtmlPlay.make(ProjectsPage.pipe(Component.provide(client)), {
       live: true,
+      captain: null,
       project: null,
     })
 
@@ -43,5 +45,9 @@ test('shows the canonical default folder after saving instead of restoring the o
     yield* play.keydown(input, 'Enter')
 
     yield* play.expect(input).toHaveValue('~/projects')
-  }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([KeyValueStore.layerMemory, TestHost.layer()]),
+    Effect.runPromise,
+  )
 })

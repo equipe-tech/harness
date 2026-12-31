@@ -25,7 +25,13 @@ export const baseBranch = (checkout: ProjectCheckout, model: Pick<NewChatModel, 
 
 type CheckoutTarget = Pick<
   NewChatModel,
-  'base' | 'newWorktree' | 'fromRemote' | 'prefersRemote' | 'worktree' | 'existingBranch'
+  | 'captain'
+  | 'base'
+  | 'newWorktree'
+  | 'fromRemote'
+  | 'prefersRemote'
+  | 'worktree'
+  | 'existingBranch'
 >
 
 export const editScope = (project: string | undefined, model: CheckoutTarget) =>
@@ -37,6 +43,7 @@ export const editScope = (project: string | undefined, model: CheckoutTarget) =>
     model.fromRemote,
     model.prefersRemote,
     model.existingBranch,
+    model.captain !== null,
   ])
 
 export const hasRemoteBase = ({ remoteBases }: ProjectCheckout, base: string | null) =>
@@ -48,24 +55,7 @@ const newWorktree = (checkout: ProjectCheckout, model: CheckoutTarget, base: str
   return { _tag: 'NewWorktree', base, ...(fromRemote && { fromRemote }) }
 }
 
-export const checkoutChoice = (
-  checkout: ProjectCheckout | undefined,
-  model: CheckoutTarget,
-): Checkout | undefined => {
-  if (checkout === undefined) {
-    return undefined
-  }
-
-  if (model.existingBranch !== null) {
-    return { _tag: 'BranchWorktree', ...model.existingBranch }
-  }
-
-  if (model.worktree !== null) {
-    return checkout.worktrees.some(({ path }) => path === model.worktree)
-      ? { _tag: 'Worktree', path: model.worktree }
-      : undefined
-  }
-
+const baseCheckout = (checkout: ProjectCheckout, model: CheckoutTarget): Checkout | undefined => {
   const base = baseBranch(checkout, model)
 
   if (base === null) {
@@ -79,6 +69,31 @@ export const checkoutChoice = (
   return model.base === null || base === checkout.current
     ? { _tag: 'Current' }
     : { _tag: 'Branch', branch: base }
+}
+
+export const checkoutChoice = (
+  checkout: ProjectCheckout | undefined,
+  model: CheckoutTarget,
+): Checkout | undefined => {
+  if (checkout === undefined) {
+    return undefined
+  }
+
+  if (model.captain !== null) {
+    return { _tag: 'Current' }
+  }
+
+  if (model.existingBranch !== null) {
+    return { _tag: 'BranchWorktree', ...model.existingBranch }
+  }
+
+  if (model.worktree !== null) {
+    return checkout.worktrees.some(({ path }) => path === model.worktree)
+      ? { _tag: 'Worktree', path: model.worktree }
+      : undefined
+  }
+
+  return baseCheckout(checkout, model)
 }
 
 export const requestedCheckout = (checkout: ProjectCheckout | undefined, model: NewChatModel) => {

@@ -2,7 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 
-import { chatThread, sideRunOpen } from './app-chat-thread.ts'
+import { besideCaptain, chatThread, sideRunOpen } from './app-chat-thread.ts'
 import type { MentionSources } from './app-commands.ts'
 import { deletionTitle, listedThread } from './app-queries.ts'
 import { chatDrop, chatView, imageControls, openThread } from './app-sheet.ts'
@@ -80,6 +80,7 @@ const shownChat = (
       h,
       {
         entry,
+        fixedAccess: besideCaptain(queries, parent),
         archived,
         added: isAdded(model, parent, id),
         runId: detail?.runId,

@@ -115,7 +115,7 @@ test('upgrading a room log preserves unread posts and a ready check watch', () =
       yield* sql`INSERT INTO room_wakes (thread_id, id, room, author, sequence, woken_at)
         VALUES (${target}, 18, ${room}, ${source}, 1, 0), (${target}, 16, ${room}, ${source}, 1, 0)`
 
-      expect(yield* watches.cancel(target, 18)).toEqual({ room })
+      expect(yield* watches.cancel(target, 18)).toEqual({ room, inputId: null })
       expect(yield* reopened.backgroundWaits(target)).toEqual([check])
       expect(yield* sql`SELECT id FROM room_wakes`.values).toEqual([[16]])
     }),

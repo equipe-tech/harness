@@ -1,3 +1,4 @@
+import { ThreadId } from '@harness/contracts/ids'
 import { Checkout, CreateThread, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Equal, Schema, Struct } from 'effect'
 
@@ -19,9 +20,14 @@ const ExistingBranch = Schema.NullOr(Schema.Struct({ branch, repository })).pipe
   Schema.withDecodingDefaultKey(Effect.succeed(null)),
 )
 
+const CaptainBinding = Schema.Struct({ replaces: Schema.optionalKey(ThreadId) })
+
+export type CaptainBinding = typeof CaptainBinding.Type
+
 export const newChatTarget = {
   project: Schema.NullOr(Schema.String),
   group: Schema.optionalKey(Schema.NonEmptyString),
+  captain: Schema.NullOr(CaptainBinding).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   base: Schema.NullOr(Schema.String),
   newWorktree: Schema.Boolean,
   fromRemote: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
@@ -32,11 +38,18 @@ export const newChatTarget = {
   existingBranch: ExistingBranch,
 }
 
+export const SubmittedChat = Schema.Struct({
+  ...CreateThread.fields,
+  replaces: Schema.optionalKey(ThreadId),
+})
+
+export type SubmittedChat = typeof SubmittedChat.Type
+
 export const NewChatDraft = Schema.Struct({
   ...newChatTarget,
   message: MessageDraft,
   images: attachmentDraftFields.images,
-  submitted: Schema.NullOr(CreateThread),
+  submitted: Schema.NullOr(SubmittedChat),
   settings: Schema.NullOr(ModelSettings),
 })
 
@@ -76,6 +89,7 @@ export const blankNewChatDraft: NewChatDraft = {
   submitted: null,
   settings: null,
   project: null,
+  captain: null,
   base: null,
   newWorktree: true,
   fromRemote: false,
@@ -95,6 +109,34 @@ export const startedDraft = ({ newWorktree, fromRemote }: CheckoutDefaults): New
 export const movedMessage = (message: MessageDraft, otherProject: boolean) =>
   otherProject ? withoutProjectChips(message) : withoutFileChips(message)
 
+const unpickedCheckout = { base: null, branchName: null, worktree: null, existingBranch: null }
+
+export const captainMode = (draft: NewChatDraft, captain: CaptainBinding | null) => ({
+  ...unpickedCheckout,
+  captain,
+  ...((draft.captain === null) !== (captain === null) && {
+    submitted: null,
+    message: withoutFileChips(draft.message),
+  }),
+})
+
+export const captainChatDraft = (
+  draft: NewChatDraft | null,
+  project: string,
+  captain: CaptainBinding,
+  defaults: CheckoutDefaults,
+): NewChatDraft => {
+  const kept = Struct.omit(draft ?? startedDraft(defaults), ['group'])
+  const moved = kept.project !== project
+
+  return {
+    ...kept,
+    project,
+    ...captainMode(kept, captain),
+    ...(moved && { message: movedMessage(kept.message, true) }),
+  }
+}
+
 type BranchTarget = NonNullable<(typeof ExistingBranch)['Type']> & { readonly project: string }
 
 export const branchChatDraft = (
@@ -102,17 +144,15 @@ export const branchChatDraft = (
   { project, ...existingBranch }: BranchTarget,
   defaults: CheckoutDefaults,
 ): NewChatDraft => {
-  const kept = draft ?? startedDraft(defaults)
+  const current = draft ?? startedDraft(defaults)
+  const kept = { ...current, ...captainMode(current, null) }
   const moved = kept.project !== project
-  const switched = moved || !Equal.equals(kept.existingBranch, existingBranch)
+  const switched = moved || !Equal.equals(current.existingBranch, existingBranch)
 
   return {
     ...kept,
     ...(switched && { message: movedMessage(kept.message, moved) }),
     project,
-    base: null,
-    branchName: null,
-    worktree: null,
     existingBranch,
   }
 }
@@ -129,11 +169,14 @@ export const hasGroupChoices = (model: NewChatDraft) =>
     model.worktree !== null ||
     (model.checkoutPicked ?? (model.fromRemote || !model.newWorktree)))
 
-const hasDraft = (model: NewChatDraft) =>
-  hasContent(model) || model.existingBranch !== null || hasGroupChoices(model)
+const hasTarget = ({ existingBranch, captain }: NewChatDraft) =>
+  existingBranch !== null || captain !== null
 
-export const holdsOnlyBranch = (draft: NewChatDraft | null) =>
-  draft !== null && draft.existingBranch !== null && !hasContent(draft)
+const hasDraft = (model: NewChatDraft) =>
+  hasContent(model) || hasTarget(model) || hasGroupChoices(model)
+
+export const holdsOnlyTarget = (draft: NewChatDraft | null) =>
+  draft !== null && hasTarget(draft) && !hasContent(draft)
 
 type Composer = NewChatDraft & { readonly sending: boolean }
 

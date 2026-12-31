@@ -1,3 +1,4 @@
+import { CaptainRole } from '@harness/contracts/captain'
 import { ThreadId } from '@harness/contracts/ids'
 import { SideChatAccess } from '@harness/contracts/side-chat'
 import type { ThreadSettings } from '@harness/contracts/thread-settings'
@@ -9,7 +10,12 @@ import { onFindError, onUpdateError, ThreadCatalogError } from './thread-catalog
 import { topPosition } from './thread-positions.ts'
 
 export class SideChatRefused extends Data.TaggedError('SideChatRefused')<{
-  readonly reason: 'ParentMissing' | 'ParentArchived' | 'ParentHasCoordinator' | 'IdConflict'
+  readonly reason:
+    | 'ParentMissing'
+    | 'ParentArchived'
+    | 'ParentHasCoordinator'
+    | 'IdConflict'
+    | 'CaptainReadOnly'
 }> {}
 
 type NewSideChat = {
@@ -40,6 +46,7 @@ export const migrateSideChats = (sql: SqlClient.SqlClient, named: (column: strin
   })
 
 const Relation = Schema.Struct({
+  captain: Schema.NullOr(CaptainRole),
   coordinator: Schema.NullOr(ThreadId),
   inheritedFrom: Schema.NullOr(ThreadId),
   archivedAt: Schema.NullOr(Schema.Natural),
@@ -107,15 +114,16 @@ export const storedSideChats = (sql: SqlClient.SqlClient) => {
     Request: ThreadId,
     Result: Relation,
     execute: (id) =>
-      sql`SELECT coordinator, inherited_from AS inheritedFrom, archived_at AS archivedAt FROM threads WHERE id = ${id}`,
+      sql`SELECT captain, coordinator, inherited_from AS inheritedFrom, archived_at AS archivedAt FROM threads WHERE id = ${id}`,
   })
 
   const listed = SqlSchema.findAll({
     Request: ThreadId,
     Result: Listed,
     execute: (parent) => sql`
-      SELECT id, side_access AS access, side_finished_at AS finishedAt FROM threads
-      WHERE coordinator = ${parent} AND side_access IS NOT NULL ORDER BY id
+      SELECT t.id, CASE WHEN p.captain IS NOT NULL THEN 'ReadOnly' ELSE t.side_access END AS access,
+        t.side_finished_at AS finishedAt FROM threads t JOIN threads p ON p.id = t.coordinator
+      WHERE t.coordinator = ${parent} AND t.side_access IS NOT NULL ORDER BY t.id
     `,
   })
 
@@ -170,6 +178,10 @@ export const storedSideChats = (sql: SqlClient.SqlClient) => {
         return yield* new SideChatRefused({ reason: 'ParentArchived' })
       }
 
+      if (parent.value.captain !== null && request.access === 'Edits') {
+        return yield* new SideChatRefused({ reason: 'CaptainReadOnly' })
+      }
+
       return changed(yield* insert(request))
         ? { created: true }
         : yield* new SideChatRefused({ reason: 'IdConflict' })
@@ -197,7 +209,9 @@ export const storedSideChats = (sql: SqlClient.SqlClient) => {
     setAccess: (id: ThreadId, access: SideChatAccess) =>
       sql`
         UPDATE threads SET side_access = ${access}
-        WHERE id = ${id} AND side_access IS NOT NULL RETURNING id
+        WHERE id = ${id} AND side_access IS NOT NULL AND (${access} = 'ReadOnly' OR NOT EXISTS (
+          SELECT 1 FROM threads p WHERE p.id = threads.coordinator AND p.captain IS NOT NULL
+        )) RETURNING id
       `.pipe(Effect.map(changed), Effect.mapError(onUpdateError)),
     openAsThread: (id: ThreadId) =>
       sql`

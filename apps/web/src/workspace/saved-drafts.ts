@@ -61,6 +61,8 @@ const savedDraftPrefix = 'harness/drafts/'
 
 export const roomDraftPrefix = 'harness/room-drafts/'
 
+export const standingOrdersDraftPrefix = 'harness/standing-orders/'
+
 export const newChatDraftKey = 'harness/new-chat-draft'
 
 const groupDraftPrefix = `${newChatDraftKey}/`
@@ -74,7 +76,8 @@ export const isSavedDraftKey = (key: string) =>
   isNewChatDraftKey(key) ||
   key === legacyDraftsKey ||
   key.startsWith(savedDraftPrefix) ||
-  key.startsWith(roomDraftPrefix)
+  key.startsWith(roomDraftPrefix) ||
+  key.startsWith(standingOrdersDraftPrefix)
 
 export const savedDraftLimit = 50
 

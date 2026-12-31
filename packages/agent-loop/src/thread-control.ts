@@ -18,6 +18,13 @@ type Ended = { readonly _tag: 'Ended'; readonly run: Run }
 
 type RunPhase = Idle | Streaming | Settling | Ended
 
+export type ThreadInputGate = {
+  readonly withInputGate: <A, E>(
+    id: ThreadId,
+    operation: Effect.Effect<A, E>,
+  ) => Effect.Effect<A, E>
+}
+
 export type ThreadControl = {
   readonly gate: Semaphore.Semaphore
   readonly runner: Semaphore.Semaphore

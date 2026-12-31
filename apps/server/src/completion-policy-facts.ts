@@ -37,6 +37,7 @@ export const candidates = (sql: SqlClient.SqlClient, id?: ThreadId) =>
     FROM threads t JOIN thread_workspace_state w ON t.id = w.thread_id
     LEFT JOIN projects p ON p.path = COALESCE(t.project, t.cwd)
     WHERE t.archived_at IS NULL AND t.coordinator IS NULL AND t.read_only = 0 AND t.pinned_at IS NULL
+      AND t.captain IS NOT 'Appointed'
       AND p.removed_at IS NULL AND w.last_terminal = 1 AND w.settled_kind <> 'Idle'
       AND t.read_sequence >= COALESCE(w.completed_sequence, 1)
       AND NOT EXISTS (SELECT 1 FROM thread_starts WHERE id = t.id)

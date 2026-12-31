@@ -53,7 +53,11 @@ export const inheritedProjection = (capability: Option.Option<ModelCapability>) 
 })
 
 export const makeRequestInheritance = (
-  { inherited: link, sideChat }: Pick<ModelSettings['Service'], 'inherited' | 'sideChat'>,
+  {
+    inherited: link,
+    sideChat,
+    captain,
+  }: Pick<ModelSettings['Service'], 'inherited' | 'sideChat' | 'captain'>,
   capability: Option.Option<ModelCapability>,
   parents: ParentThreads['Service'] | undefined,
   { project, ratios } = inheritedProjection(capability),
@@ -63,7 +67,7 @@ export const makeRequestInheritance = (
   }
 
   const model = requestModel(capability)
-  const note = sideChat ? sideChatNote(link, sideChat) : openedThreadNote(link)
+  const note = sideChat ? sideChatNote(link, sideChat, captain) : openedThreadNote(link)
 
   const view = (
     history: InheritedHistory | undefined,

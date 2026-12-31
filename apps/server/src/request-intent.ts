@@ -12,6 +12,7 @@ import { Effect, Option, Schema, Struct } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { refusedStart } from './agent-start.ts'
+import { git } from './git-checkout.ts'
 import { jsonDigest } from './json-digest.ts'
 import type { ThreadCreation } from './thread-creation.ts'
 import type { ThreadLookup } from './thread-lookup.ts'
@@ -46,6 +47,27 @@ const invalid = () =>
       'Invalid thread request. Supply a task, a valid checkout and a base branch only for a new worktree.',
   })
 
+const checkCaptainCheckout = Effect.fnUntraced(function* (
+  thread: SavedThread,
+  project: string,
+  checkout: (typeof StartThread.Type)['checkout'],
+) {
+  if (thread.captain !== 'Appointed' || checkout === 'new') {
+    return
+  }
+
+  const gitProject = yield* git(project, ['rev-parse', '--is-inside-work-tree']).pipe(
+    Effect.map((inside) => inside === 'true'),
+    Effect.orElseSucceed(() => false),
+  )
+
+  if (gitProject) {
+    return yield* refusedStart(
+      'A captain must use checkout: "new" to start a thread in a Git project.',
+    )
+  }
+})
+
 const create = Effect.fnUntraced(function* (
   stored: ThreadLookup,
   policy: Policy,
@@ -71,6 +93,9 @@ const create = Effect.fnUntraced(function* (
   }
 
   const thread = found.value
+
+  yield* checkCaptainCheckout(thread, project, input.checkout)
+
   const { group } = input
 
   if (group !== undefined) {
@@ -163,3 +188,8 @@ export const requestSources = (sql: SqlClient.SqlClient) =>
   FROM thread_events AS e INDEXED BY thread_events_requests JOIN threads t ON e.thread_id=t.id
   WHERE ${requestedEvent(sql)}
 `
+
+export const captainDiscarded = (event: ThreadEvent, request: InputId) =>
+  event._tag === 'ThreadNotificationSkipped' &&
+  event.request === request &&
+  event.captainDiscarded === true

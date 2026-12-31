@@ -51,6 +51,12 @@ const decodeLifecycle = Schema.decodeUnknownEffect(
 const agentAction = (change: LifecycleRequest['change']) =>
   change._tag === 'Complete' || (change._tag === 'Reopen' && change.snooze === undefined)
 
+export class CaptainCompletionDenied extends WorkspaceError {
+  constructor() {
+    super({ reason: 'Unauthorized' })
+  }
+}
+
 const authorize = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   request: LifecycleRequest,
@@ -61,7 +67,16 @@ const authorize = Effect.fnUntraced(function* (
       return yield* new WorkspaceError({ reason: 'Unauthorized' })
     }
 
-    return yield* authorizeOrganization(sql, source, request.id)
+    yield* authorizeOrganization(sql, source, request.id)
+
+    if (request.change._tag === 'Complete') {
+      const [captain] =
+        yield* sql`SELECT 1 FROM threads WHERE id = ${request.id} AND captain = 'Appointed'`
+
+      if (captain) {
+        return yield* new CaptainCompletionDenied()
+      }
+    }
   }
 })
 

@@ -1,6 +1,6 @@
 import { homedir } from 'node:os'
 
-import { ModelProvider } from '@harness/agent-loop/model-provider'
+import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { Mention } from '@harness/contracts/mention'
@@ -9,18 +9,17 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { CreateThread } from '@harness/contracts/workspace-rpc'
 import { makeProjectPrompt, personalInstructions } from '@harness/thread-runtime/project-prompt'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import {
-  resolveModelSettings,
-  resolveStoredModelSettings,
-  resolveThreadAccount,
-} from '@harness/thread-runtime/thread-settings'
 import { Context, Effect, Exit, Fiber, FileSystem, Layer, Option } from 'effect'
 
 import { agentBaseFetch } from './agent-base.ts'
 import { agentCatalog } from './agent-catalog.ts'
 import { agentStartCheck, refusedStart } from './agent-start.ts'
 import { branchPolicy } from './branch-policy.ts'
+import { saveCaptainPlacement } from './captain-creation.ts'
+import { captainActions, readOnlyCaptain } from './captain-handlers.ts'
+import type { CaptainActions } from './captain-handlers.ts'
 import type { PublishFetch } from './checkout-fetch.ts'
+import { creationSettings } from './creation-settings.ts'
 import { fetchBranchAhead, placeOnBranch } from './existing-branch.ts'
 import {
   cleanCheckout,
@@ -45,6 +44,7 @@ import { WorktreeReclaim, worktreeRoot } from './worktree-reclaim.ts'
 export class ThreadCreation extends Context.Service<
   ThreadCreation,
   {
+    readonly captain: CaptainActions
     readonly create: (request: CreateThread) => Effect.Effect<ThreadId, WorkspaceError>
     readonly checkAgent: (request: CreateThread) => Effect.Effect<CreateThread, ToolFailure>
     readonly fetchAgentBase: (
@@ -63,6 +63,7 @@ export class ThreadCreation extends Context.Service<
   }
 >()('@harness/server/ThreadCreation') {
   static readonly readOnly = Layer.succeed(ThreadCreation, {
+    captain: readOnlyCaptain,
     create: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     checkAgent: () => Effect.fail(refusedStart('This workspace is read-only.')),
     fetchAgentBase: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
@@ -111,6 +112,7 @@ export const threadCreationLayer = <E>(
   worktrees: (project: string) => string = worktreeRoot,
   home = homedir(),
   suggest?: NameSuggestion,
+  cancelCaptainRequest?: Parameters<typeof captainActions>[3],
 ) =>
   Layer.effect(
     ThreadCreation,
@@ -231,6 +233,7 @@ export const threadCreationLayer = <E>(
           readonly allocation: string
           readonly base: AgentBase | undefined
         },
+        captain?: { readonly replaces: ThreadId | undefined },
       ) =>
         Effect.gen(function* () {
           yield* listedProject(catalog, request.project)
@@ -239,37 +242,11 @@ export const threadCreationLayer = <E>(
             yield* checkGroup(request)
           }
 
-          const { models, ...chosen } = yield* Effect.gen(function* () {
-            const resolveSettings = recovering ? resolveStoredModelSettings : resolveModelSettings
-
-            const selection = yield* resolveSettings(request).pipe(
-              Effect.mapError(rejected('InvalidSettings')),
-            )
-
-            const { models } = yield* ModelProvider
-
-            yield* execution.validateSubmission(
-              {
-                text: request.text,
-                attachmentIds: request.attachmentIds ?? [],
-                mentions: request.mentions ?? [],
-              },
-              models.some((model) => model.id === selection.model && model.imageInput),
-            )
-
-            const account = yield* resolveThreadAccount(
-              selection.model,
-              request.account ?? null,
-            ).pipe(Effect.mapError(rejected('InvalidAccount')))
-
-            return { ...selection, models, ...(account !== null && { account }) }
-          }).pipe(
-            Effect.provide(providers(request.project)),
-            Effect.mapError((error) =>
-              error instanceof WorkspaceError
-                ? error
-                : new WorkspaceError({ reason: 'InvalidSettings' }),
-            ),
+          const { models, attachments, ...chosen } = yield* creationSettings(
+            request,
+            providers,
+            execution,
+            recovering,
           )
 
           const unreadable = Effect.tapError((error: unknown) =>
@@ -297,6 +274,41 @@ export const threadCreationLayer = <E>(
           const fetched = yield* fetchBranchAhead(project, choice)
 
           yield* enter(startId, 'Checkout')
+
+          const savePlacement = Effect.fnUntraced(function* (
+            cwd: string,
+            systemPrompt: string,
+            mentions: ReadonlyArray<Mention>,
+            automaticBranch: Effect.Success<ReturnType<typeof allocateWorktree>>['automaticBranch'],
+          ) {
+            const placement = { cwd, systemPrompt, ...chosen }
+
+            return yield* captain
+              ? saveCaptainPlacement(catalog, execution.checkout, {
+                  ...placement,
+                  account: chosen.account ?? null,
+                  replaces: captain.replaces,
+                  first: {
+                    _tag: 'InputQueued',
+                    inputId: request.inputId,
+                    text: request.text,
+                    delivery: 'Interrupt',
+                    attachments,
+                    mentions,
+                  },
+                })
+              : catalog
+                  .create({
+                    ...placement,
+                    startId,
+                    agent,
+                    automaticBranch,
+                    origin: request.inputId,
+                    group: request.group,
+                    project: cwd === request.project ? undefined : request.project,
+                  })
+                  .pipe(Effect.mapError(placementError))
+          })
 
           const placed = Effect.gen(function* () {
             const personal = yield* personalInstructions(home).pipe(
@@ -342,19 +354,7 @@ export const threadCreationLayer = <E>(
 
             const systemPrompt = [instructions, policy, skills, agents].filter(Boolean).join('\n\n')
 
-            const id = yield* catalog
-              .create({
-                startId,
-                agent,
-                cwd,
-                systemPrompt,
-                automaticBranch,
-                ...chosen,
-                origin: request.inputId,
-                group: request.group,
-                project: cwd === request.project ? undefined : request.project,
-              })
-              .pipe(Effect.mapError(placementError))
+            const id = yield* savePlacement(cwd, systemPrompt, mentions, automaticBranch)
 
             if (agent || !nameBranch || !automaticBranch || !request.text.trim()) {
               return { id, mentions, cwd }
@@ -390,7 +390,7 @@ export const threadCreationLayer = <E>(
                     )
                   : Effect.void,
               ),
-              Effect.tap(({ cwd }) => execution.checkout.use(cwd)),
+              Effect.tap(({ cwd }) => (captain ? Effect.void : execution.checkout.use(cwd))),
             ),
           )
         }).pipe(Effect.provideService(FileSystem.FileSystem, fs))
@@ -481,6 +481,13 @@ export const threadCreationLayer = <E>(
 
       return {
         ...startup,
+        captain: captainActions(
+          catalog,
+          execution,
+          (request, replaces) =>
+            make(request, undefined, false, undefined, { replaces }).pipe(Effect.scoped),
+          cancelCaptainRequest,
+        ),
         checkAgent: agentStartCheck(providers),
         fetchAgentBase: agentBaseFetch(catalog),
       }

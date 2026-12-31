@@ -12,6 +12,7 @@ import { appHead, changedAttention } from './app-attention.ts'
 import { commandUpdates, DeleteBackgroundCommand } from './app-background.ts'
 import { openedBranchChat } from './app-branch-chat.ts'
 import { bulkThreadUpdates } from './app-bulk-threads.ts'
+import { blockingWork, captainArchiveDialog, captainUpdates } from './app-captain.ts'
 import {
   changedModelMenu,
   closedDrawer,
@@ -31,7 +32,7 @@ import { inboxUpdates } from './app-inbox.ts'
 import { shellLayoutUpdates } from './app-layout.ts'
 import { ChangeThreadLifecycle, lifecycleUpdates } from './app-lifecycle.ts'
 import { content, navigation } from './app-navigation.ts'
-import { acceptedGroupChat } from './app-new-chat-drafts.ts'
+import { acceptedChat } from './app-new-chat-drafts.ts'
 import { notificationUpdates } from './app-notifications.ts'
 import { appPalette, paletteUpdates } from './app-palette.ts'
 import {
@@ -81,6 +82,7 @@ import { threadOrganizationUpdates } from './app-thread-organization.ts'
 import { threadPlacementUpdates } from './app-thread-placement.ts'
 import { threadPreviewCard } from './app-thread-preview.ts'
 import { RenameProject } from './projects/project-commands.ts'
+import { GetCaptainWork } from './queries/GetCaptainWork.ts'
 import { GetCheckoutFiles } from './queries/GetCheckoutFiles.ts'
 import { GetDiffFiles } from './queries/GetDiffFiles.ts'
 import { GetInboxPreviews } from './queries/GetInboxPreviews.ts'
@@ -95,6 +97,7 @@ import { WatchRoom } from './queries/WatchRoom.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import { addedImages, failedImage, removedImage } from './workspace/attachment-draft.ts'
+import { AppointCaptain } from './workspace/captain-commands.ts'
 import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
 import { CancelThreadRun, SendThreadInput } from './workspace/components/Composer.ts'
 import { FollowedPullRequests } from './workspace/components/FollowedPullRequests.ts'
@@ -162,6 +165,7 @@ export const AppNoDeps = AppDef.make({
         ($) => $.run(dropsDelayedAction),
       ),
     OpenedBranchChat: openedBranchChat,
+    ...captainUpdates,
     ChangedProjectMenu: changedProjectMenu,
     PickedProjectSource: pickedProjectSource,
     ClosedProjectSource: closedProjectSource,
@@ -181,7 +185,7 @@ export const AppNoDeps = AppDef.make({
       $.model.creating === inputId ? $.evolve({ creating: null }) : $.model,
     CreatedThread: ($, event) =>
       $.combine(
-        ($) => acceptedGroupChat($, event),
+        ($) => acceptedChat($, event),
         ($) => {
           const { id, pending } = event
 
@@ -350,6 +354,7 @@ export const AppNoDeps = AppDef.make({
     const state = { ...model, selected: selectedId(workspace, model, h.props.selected) ?? null }
     const deletion = shownThreadPrompt(model.deletions)
     const titled = titledWorkspace(workspace, state)
+    const work = blockingWork(h, model, h.queries)
 
     const sources = { files: h.queries.files, skills: h.queries.skills }
 
@@ -399,10 +404,14 @@ export const AppNoDeps = AppDef.make({
         threadPreviewCard(h, { workspace, thread }, state),
         content(h, { workspace: titled, thread, ...sources }, state, maximized),
         dock,
-        deletionDialog(h, deletion, deletionTitle(titled, deletion), {
-          closed: AppMessage.ClosedDeletion(),
-          confirmed: AppMessage.ConfirmedDelete(),
-        }),
+        deletionDialog(
+          h,
+          deletion,
+          deletionTitle(titled, deletion),
+          { closed: AppMessage.ClosedDeletion(), confirmed: AppMessage.ConfirmedDelete() },
+          model.captainArchive === null ? work : undefined,
+        ),
+        captainArchiveDialog(h, model, titled, work),
         sideChatDeletionDialog(h, workspace, model),
         pullRequestMergeDialog(h, state, workspace),
         groupDialog(h, model),
@@ -452,6 +461,8 @@ export const App = AppNoDeps.pipe(
       SearchFiles.layer,
       ListSkills.layer,
       CreateThread.layer,
+      AppointCaptain.layer,
+      GetCaptainWork.layer,
       SendThreadInput.layer,
       CancelThreadRun.layer,
       UploadImage.layer,

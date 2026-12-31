@@ -111,6 +111,14 @@ export class ThreadExecution extends Context.Service<
       readonly continueWithModel: (
         request: ContinueWithModel,
       ) => Effect.Effect<void, WorkspaceError>
+      readonly withdrawCaptainInput: (
+        id: ThreadId,
+        inputId: InputId,
+      ) => Effect.Effect<void, WorkspaceError>
+      readonly withInputGate: <A, E>(
+        id: ThreadId,
+        operation: Effect.Effect<A, E>,
+      ) => Effect.Effect<A, E | WorkspaceError>
       readonly cancelInput: (id: ThreadId, inputId: InputId) => Effect.Effect<void, WorkspaceError>
       readonly follow: (request: FollowThread) => Stream.Stream<ThreadOutput, WorkspaceError>
       readonly updateSettings: (
@@ -324,7 +332,7 @@ export const threadExecutionLayer = <E>(
 
       const submit = makeSubmission(database, stored, attempts, schedule)
 
-      const { cancelRun, cancelInput, withdrawInput, cancelAgent, queueNotice } =
+      const { cancelRun, cancelInput, withdrawInput, cancelAgent, queueNotice, withInputGate } =
         makeThreadCancellation({
           database,
           read: catalog.read,
@@ -465,6 +473,8 @@ export const threadExecutionLayer = <E>(
         }),
         setQuotaResume: quotaResumes.set,
         continueWithModel: quotaResumes.continueWith,
+        withdrawCaptainInput: (id, inputId) => cancel(withdraw(id, inputId)),
+        withInputGate: (id, operation) => cancel(withInputGate(id, operation)),
         cancelInput: (id, inputId) => cancel(tasks.cancelInput(id, inputId)),
         follow,
         updateSettings,

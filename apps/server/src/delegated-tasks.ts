@@ -18,6 +18,7 @@ import { isWorker, readOpenWorkers, ThreadCatalog } from '@harness/thread-runtim
 import { Clock, Effect, Option, Queue, RcMap, Semaphore } from 'effect'
 import type { Layer } from 'effect'
 
+import { captainRefusesWorker, refuseCaptainWorker } from './captain-worker.ts'
 import { RunHolds } from './interrupted-runs.ts'
 import { makeCanResume, parkedResumption } from './parked-resumption.ts'
 import type { ParkedResumption } from './parked-resumption.ts'
@@ -178,7 +179,9 @@ export const makeDelegatedTasks = <E>(
             : waiting
         }
 
-        return yield* start(coordinator, task, call)
+        return (yield* captainRefusesWorker(stored, coordinator, task))
+          ? yield* refuseCaptainWorker(store, coordinator, task, call)
+          : yield* start(coordinator, task, call)
       }).pipe(
         Effect.catch((error) =>
           Effect.as(

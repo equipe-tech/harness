@@ -4,7 +4,6 @@ import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { PullRequestBadge } from '@harness/contracts/pull-request'
 import {
   ArchiveReceipt,
-  CreateThread,
   ProjectChoice,
   ThreadDeletion,
   ThreadLocation,
@@ -26,6 +25,7 @@ import { UsageView } from './settings/usage-totals.ts'
 import { CommandRemoval, CommandSnapshot, CommandTarget } from './workspace/background-commands.ts'
 import type { CommandList } from './workspace/background-commands.ts'
 import { BulkRun, bulkThreadMessages } from './workspace/bulk-threads.ts'
+import { captainMessages } from './workspace/captain-messages.ts'
 import { CommandPalette, paletteMessages } from './workspace/command-palette.ts'
 import {
   ArchiveChange,
@@ -43,6 +43,7 @@ import {
   DraftSave,
   GroupDraft,
   NewChatDraft,
+  SubmittedChat,
   restoredGroupDrafts,
 } from './workspace/new-chat-draft.ts'
 import { pullRequestMessages } from './workspace/pull-request-messages.ts'
@@ -88,6 +89,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ...terminalMessages,
   ...sideChatMessages,
   ...roomMessages,
+  ...captainMessages,
   PickedThread: { id: ThreadId, from: Schema.optionalKey(ThreadId) },
   HoveredThread: { id: Schema.NullOr(ThreadId) },
   LeftThreadRow: { id: ThreadId },
@@ -141,7 +143,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   SubmittedChat: {
     inputId: InputId,
     start: Schema.optionalKey(Schema.Natural),
-    request: Schema.optionalKey(CreateThread),
+    request: Schema.optionalKey(SubmittedChat),
     starting: Schema.optionalKey(StartingChat),
   },
   RejectedGroupChat: {
@@ -169,6 +171,7 @@ export const AppMessage = UiSchema.TaggedEnum({
     id: ThreadId,
     pending: PendingMessage,
     submitted: Schema.optionalKey(Schema.Struct({ key: Schema.String, revision: Schema.Natural })),
+    stored: Schema.optionalKey(Schema.Literal(true)),
   },
   RetriedStartup: { id: ThreadId, inputId: InputId, revision: Schema.Natural },
   FailedStartupRetry: {
@@ -335,6 +338,7 @@ export const AppModel = Schema.Struct({
   archiveSequence: Schema.Natural,
   lastArchiveSuccess: Schema.Natural,
   archiveNotice: Schema.NullOr(ArchiveNotice),
+  captainArchive: Schema.NullOr(ThreadId),
   threadOptions: Schema.Boolean,
   deletions: Schema.Array(DeletionPrompt),
   commandList: Schema.NullOr(CommandSnapshot),
@@ -456,6 +460,7 @@ export const initialModel = (
   archiveSequence: 0,
   lastArchiveSuccess: 0,
   archiveNotice: null,
+  captainArchive: null,
   threadOptions: false,
   deletions: [],
   commandList: null,

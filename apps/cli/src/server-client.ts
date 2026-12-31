@@ -1,6 +1,7 @@
 import { BunSocket } from '@effect/platform-bun'
 import { sideChatsHeader } from '@harness/contracts/side-chat'
 import {
+  captainsHeader,
   roomPostsHeader,
   threadNoticesHeader,
   threadRequestsHeader,
@@ -61,6 +62,7 @@ const connect = Effect.gen(function* () {
     [threadNoticesHeader]: '1',
     [sideChatsHeader]: '1',
     [roomPostsHeader]: '1',
+    [captainsHeader]: '1',
   }
 
   const readThread = (request: Parameters<typeof client.GetThread>[0]) =>
@@ -122,6 +124,9 @@ const reasons: Record<WorkspaceError['reason'], string> = {
   InheritorOpenRun: 'A thread opened from one of its side chats is still working.',
   DeletionChanged: 'The thread changed after the deletion was confirmed.',
   ServerOutdated: 'The Harness server is older than this client. Update it and retry.',
+  CaptainChanged: 'The captain of the project changed. Check it in Harness and retry.',
+  CaptainHasWork: 'The captain has open work. Cancel or discard it in Harness first.',
+  StandingOrdersChanged: 'The standing orders changed. Read them again and retry.',
 }
 
 export const workspaceErrorMessage = ({ reason }: Pick<WorkspaceError, 'reason'>) => reasons[reason]

@@ -27,6 +27,7 @@ const thread: SavedThread = {
   account: null,
   archivedAt: null,
   readOnly: false,
+  captain: null,
   sideChat: null,
   inherited: null,
   systemPrompt: '',

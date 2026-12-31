@@ -8,6 +8,7 @@ import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import type { InheritanceSummary, ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer, Schema } from 'effect'
 
+import { ensureCaptainIdle } from './captain-access.ts'
 import { jsonDigest } from './json-digest.ts'
 import { catalogThread } from './project-folders.ts'
 import { TraceRetention } from './server-trace.ts'
@@ -130,6 +131,8 @@ export const threadDeletionLayer = (authority: ThreadAuthority) =>
           return []
         }
 
+        yield* ensureCaptainIdle(catalog, id)
+
         yield* ensureNoOpenRun(catalog, id)
 
         yield* ensureInheritorsIdle(id)
@@ -142,6 +145,8 @@ export const threadDeletionLayer = (authority: ThreadAuthority) =>
 
         if (readers.length > 0) {
           yield* confirmedImpact(id, confirmed)
+
+          yield* ensureCaptainIdle(catalog, id)
 
           yield* ensureNoOpenRun(catalog, id)
 

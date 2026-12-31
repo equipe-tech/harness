@@ -353,6 +353,22 @@ _Avoid_: Memory, retrieval
 An agent that delegates tasks to workers, answers their questions, and continues its run with their replies.
 _Avoid_: Orchestrator, parent, lead
 
+**Captain**:
+The one coordinator that the user appoints to plan, delegate and follow the work of a project. It does not edit files or run commands. A project has at most one.
+_Avoid_: Lead, manager, orchestrator, room captain
+
+**Captain appointment**:
+The right of one thread to act as the captain of its project now. It ends when the user replaces, archives or deletes the captain, and restoring the thread does not bring it back.
+_Avoid_: Captain role, which stays with the thread for its whole life
+
+**Former captain**:
+A thread whose captain appointment ended. It keeps the limits of a captain and can no longer start threads or send thread requests.
+_Avoid_: Retired captain
+
+**Standing orders**:
+One text per project that the user saves for the captain and the threads that it starts. It has the rank of project instructions and authorizes no merge, deploy or publication.
+_Avoid_: Project instructions, which are the `AGENTS.md` files. Saved memory
+
 **Thread request**:
 Work one coordinator asks another coordinator in the same project to do. The request identifies one input and at most one outcome. It stays open while a background wait of its work will continue the recipient. The sender ends its turn, and the outcome wakes it unless the request turned `notify` off. The request does not transfer control of either thread.
 

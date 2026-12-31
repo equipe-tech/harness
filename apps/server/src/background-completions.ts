@@ -19,12 +19,13 @@ import type { ThreadLookup } from './thread-lookup.ts'
 
 type Commands = CommandSessions['Service']['background']
 
-class RoomWatchChanged extends Data.TaggedError('RoomWatchChanged') {}
+class WaitsChanged extends Data.TaggedError('WaitsChanged') {}
 
 const appendBatch = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   id: ThreadId,
   batch: ReadonlyArray<ThreadEventData>,
+  waits?: ReadonlyArray<number>,
 ) {
   if (batch.length === 0) {
     return
@@ -32,10 +33,12 @@ const appendBatch = Effect.fnUntraced(function* (
 
   const receipt = batch.find((event) => event._tag === 'InputQueued')
   const roomWatch = receipt?.background?.find((report) => report.watch?.room)?.id
-  const guard = roomWatch === undefined ? undefined : { threadId: id, roomWatch }
+
+  const guard =
+    roomWatch !== undefined ? { threadId: id, roomWatch } : waits && { threadId: id, waits }
 
   if (!(yield* store.appendBatch(id, batch, undefined, guard)).length) {
-    return yield* new RoomWatchChanged()
+    return yield* new WaitsChanged()
   }
 })
 
@@ -107,7 +110,7 @@ export const makeBackgroundCompletions = (
 
     const saveBatch = Effect.fnUntraced(function* (
       id: ThreadId,
-      thread: Pick<SavedThread, 'coordinator' | 'sideChat'>,
+      thread: Pick<SavedThread, 'coordinator' | 'sideChat' | 'captain'>,
     ) {
       const store = yield* ThreadStore
       const sql = yield* SqlClient.SqlClient
@@ -137,8 +140,11 @@ export const makeBackgroundCompletions = (
 
       yield* release(sql, id, waits, released)
 
-      yield* appendBatch(store, id, batch).pipe(
-        Effect.tapErrorTag('RoomWatchChanged', () =>
+      const retained =
+        thread.captain && waits.filter(({ id }) => !released.includes(id)).map(({ id }) => id)
+
+      yield* appendBatch(store, id, batch, retained || undefined).pipe(
+        Effect.tapErrorTag('WaitsChanged', () =>
           Effect.sync(() => {
             delivery.changes.publish(id, 'Durable')
 
@@ -165,7 +171,7 @@ export const makeBackgroundCompletions = (
 
       if (Option.isSome(thread) && thread.value.archivedAt === null) {
         return yield* saveBatch(id, thread.value).pipe(
-          Effect.retry({ times: 1, while: (error) => error._tag === 'RoomWatchChanged' }),
+          Effect.retry({ times: 1, while: (error) => error._tag === 'WaitsChanged' }),
         )
       }
 

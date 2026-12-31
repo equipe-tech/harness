@@ -2,11 +2,12 @@ import type { ThreadSettings } from '@harness/contracts/thread-settings'
 import type { WorkerRole } from '@harness/contracts/worker-role'
 import { Effect, Option } from 'effect'
 
+import { captainIsolationRefusal, captainWorkerRefusal } from './captain-role.ts'
+import type { DelegateRequest } from './delegate-tool.ts'
 import { ModelProvider, ModelSettings, selectModelSettings } from './model-provider.ts'
 import type { ModelCapability, ModelRequest } from './model-provider.ts'
 import type { TaskCheckouts } from './task-checkouts.ts'
 import { selectionRefusal, TaskDelegation } from './task-delegation.ts'
-import type { DelegateRequest } from './task-delegation.ts'
 import { ToolFailure, ToolWorkingDirectory } from './tool-registry.ts'
 import { AgentDefinitions, resolveWorkerRole } from './worker-role.ts'
 
@@ -77,7 +78,7 @@ const checkIsolation = (checkouts: TaskCheckouts | undefined, role: WorkerRole |
 
 export const workerDelegation = Effect.gen(function* () {
   const delegation = Option.getOrUndefined(yield* Effect.serviceOption(TaskDelegation))
-  const { readOnlyTools } = yield* ModelSettings
+  const { readOnlyTools, captain } = yield* ModelSettings
 
   if (delegation === undefined || readOnlyTools) {
     return undefined
@@ -87,6 +88,8 @@ export const workerDelegation = Effect.gen(function* () {
   const directories = yield* ToolWorkingDirectory
   const { models } = yield* ModelProvider
 
+  const workerRefusal = (role: WorkerRole | undefined) => captainWorkerRefusal(captain, role)
+
   const plan = Effect.fnUntraced(function* (request: ModelRequest, call: DelegateRequest) {
     const { task, name } = call
 
@@ -95,6 +98,13 @@ export const workerDelegation = Effect.gen(function* () {
       definitions,
       directories.forThread(request.threadId),
     )
+
+    const refused =
+      workerRefusal(chosen.role) ?? captainIsolationRefusal(captain, call.isolate === true)
+
+    if (refused !== undefined) {
+      return yield* new ToolFailure({ message: refused })
+    }
 
     if (call.isolate) {
       yield* checkIsolation(delegation.checkouts, chosen.role)
@@ -112,7 +122,7 @@ export const workerDelegation = Effect.gen(function* () {
     return { task, settings, ...(chosen.role && { role: chosen.role }) }
   })
 
-  return { taskLimit: delegation.taskLimit, checkouts: delegation.checkouts, plan }
+  return { taskLimit: delegation.taskLimit, checkouts: delegation.checkouts, plan, workerRefusal }
 })
 
 export type WorkerDelegation = NonNullable<Effect.Success<typeof workerDelegation>>

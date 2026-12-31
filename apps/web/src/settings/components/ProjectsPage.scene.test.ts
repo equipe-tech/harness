@@ -12,19 +12,19 @@ const atlas = { name: 'Atlas', path: '/work/atlas', shown: '~/work/atlas' }
 test('a removed project stays absent during refresh and when reopening stale settings', () => {
   const settings = HtmlLocator.role('button', { name: 'Ledger settings' })
 
-  HtmlScene.start(ProjectsPageNoDeps, { live: true, project: ledger.path })
+  HtmlScene.start(ProjectsPageNoDeps, { live: true, captain: null, project: ledger.path })
     .loaded('projects', [ledger, atlas])
     .loaded('projects', [ledger, atlas], { waiting: true })
     .childEmit(ProjectDetail, ledger.path, ProjectDetailEvents.RemovedProject())
     .emitted({ _tag: 'OpenedProject', project: null })
-    .props({ live: true, project: null })
+    .props({ live: true, captain: null, project: null })
     .loaded('defaults', { folder: '/work', host: 'desktop' })
     .expect(settings)
     .toBeAbsent()
     .expect(HtmlLocator.role('button', { name: 'Atlas settings' }))
     .toExist()
 
-  HtmlScene.start(ProjectsPageNoDeps, { live: true, project: null })
+  HtmlScene.start(ProjectsPageNoDeps, { live: true, captain: null, project: null })
     .loaded('defaults', { folder: '/work', host: 'desktop' })
     .loaded('projects', [ledger, atlas], { waiting: true })
     .expect(settings)
@@ -35,7 +35,7 @@ test('a removed project stays absent during refresh and when reopening stale set
 })
 
 test('keeps a confirmed rename through refresh without renaming a different selection', () => {
-  HtmlScene.start(ProjectsPageNoDeps, { live: true, project: ledger.path })
+  HtmlScene.start(ProjectsPageNoDeps, { live: true, captain: null, project: ledger.path })
     .loaded('projects', [ledger, atlas])
     .loaded('projects', [ledger, atlas], { waiting: true })
     .childEmit(
@@ -45,10 +45,10 @@ test('keeps a confirmed rename through refresh without renaming a different sele
     )
     .expect(HtmlLocator.role('heading', { name: 'Reports' }))
     .toExist()
-    .props({ live: true, project: atlas.path })
+    .props({ live: true, captain: null, project: atlas.path })
     .expect(HtmlLocator.role('heading', { name: 'Atlas' }))
     .toExist()
-    .props({ live: true, project: null })
+    .props({ live: true, captain: null, project: null })
     .loaded('defaults', { folder: '/work', host: 'desktop' })
     .expect(HtmlLocator.role('button', { name: 'Reports settings' }))
     .toExist()
@@ -64,7 +64,7 @@ test.each([
 ])('shows the whole first character of %s in its avatar', (name, shown) => {
   const row = HtmlLocator.role('button', { name: `${name} settings` })
 
-  HtmlScene.start(ProjectsPageNoDeps, { live: true, project: null })
+  HtmlScene.start(ProjectsPageNoDeps, { live: true, captain: null, project: null })
     .loaded('defaults', { folder: '/work', host: 'desktop' })
     .loaded('projects', [{ ...ledger, name }])
     .expect(Locator.inside(row, Locator.className('avatar')))

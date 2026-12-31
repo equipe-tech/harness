@@ -10,7 +10,7 @@ import {
   roomWatchClaimSql,
   roomWatchRefundSql,
 } from './background-waits.ts'
-import { coordinationAccessSql, coordinationBindings } from './coordination-append.ts'
+import { coordinationCondition } from './coordination-append.ts'
 import { serializeSqlError } from './database-protocol.ts'
 import type {
   AppendGuard,
@@ -224,7 +224,9 @@ const roomWatchChanged = (db: Database, thread: ThreadId, id: number) => {
 
 const superseded = (db: Database, guard: AppendGuard) => {
   if ('coordination' in guard) {
-    return !db.query(coordinationAccessSql).get(...coordinationBindings(guard))
+    const { query, parameters } = coordinationCondition(guard)
+
+    return !db.query(query).get(...parameters)
   }
 
   if ('room' in guard) {

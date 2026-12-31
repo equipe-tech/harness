@@ -60,6 +60,7 @@ const sidebarActions = (preview: boolean) => ({
     !preview &&
     ((project: string, name: string) => AppMessage.StartedProjectRename({ project, name })),
   openedProjectSettings: (project: string) => AppMessage.OpenedProjectSettings({ project }),
+  startedCaptain: !preview && ((project: string) => AppMessage.OpenedCaptainChat({ project })),
   editedProjectName: (name: string) => AppMessage.EditedProjectName({ name }),
   submittedProjectName: AppMessage.SubmittedProjectName(),
   cancelledProjectRename: AppMessage.CancelledProjectRename(),

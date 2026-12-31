@@ -261,7 +261,7 @@ const serve = Effect.fnUntraced(function* (
 
   const worktrees = Context.get(reclaim, WorktreeReclaim)
   const renameBranch = makeRenameBranch(threads, worktrees)
-  const tools = yield* runtimeToolDefinitions(database, models, renameBranch)
+  const tools = yield* runtimeToolDefinitions(database, models, renameBranch, requests.service)
 
   yield* Effect.forkScoped(
     worktrees.reclaimIdle.pipe(
@@ -315,9 +315,13 @@ const serve = Effect.fnUntraced(function* (
     Layer.provide([BunServices.layer, Layer.succeed(RunHolds, { held: interrupted.held })]),
   )
 
-  const creation = threadCreationLayer(providers, undefined, homedir(), suggest).pipe(
-    Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
-  )
+  const creation = threadCreationLayer(
+    providers,
+    undefined,
+    homedir(),
+    suggest,
+    requests.cancelCaptainRequest,
+  ).pipe(Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]))
 
   const organization = threadOrganizationLayer(database).pipe(
     Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),

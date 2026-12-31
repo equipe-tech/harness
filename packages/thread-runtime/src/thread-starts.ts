@@ -58,7 +58,7 @@ export const storedThreadStarts = (
       WITH agent AS (SELECT id FROM agent_thread_starts WHERE origin_input = ${origin})
       SELECT 'Conflict' AS _tag, id FROM agent
       UNION ALL SELECT CASE
-        WHEN origin_group IS NOT ${group ?? null}
+        WHEN captain IS NOT NULL OR origin_group IS NOT ${group ?? null}
           OR (origin_group IS NOT NULL AND COALESCE(project, cwd) <> ${project})
         THEN 'Conflict' ELSE 'Saved' END, id FROM threads
       WHERE origin_input = ${origin} AND NOT EXISTS (SELECT 1 FROM agent)

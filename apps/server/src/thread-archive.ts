@@ -11,6 +11,7 @@ import type {
 import { Clock, Context, Duration, Effect, FileSystem, Layer, Option } from 'effect'
 import type { Fiber } from 'effect'
 
+import { ensureCaptainIdle } from './captain-access.ts'
 import { catalogThread } from './project-folders.ts'
 import { stopSideChats } from './side-chat-stops.ts'
 import { ThreadExecution } from './thread-execution.ts'
@@ -47,7 +48,7 @@ type CatalogWriteError = {
     | 'ThreadDeletionChanged'
 }
 
-type CatalogWrite<A> = Effect.Effect<A, CatalogWriteError | ThreadLockError>
+type CatalogWrite<A> = Effect.Effect<A, CatalogWriteError | ThreadLockError | WorkspaceError>
 
 export const withWorkerLocks = <A, E, R>(
   authority: ThreadAuthority,
@@ -73,7 +74,12 @@ export const lockedCatalogWrite = <A>(
       .pipe(
         Effect.catchTag('ThreadLockError', ({ reason }) =>
           reason === 'Busy'
-            ? catalog.ensureSettingsEditable(id).pipe(Effect.andThen(Effect.fail(failure('Busy'))))
+            ? catalog.captainWork
+                .ensureIdle(id)
+                .pipe(
+                  Effect.andThen(catalog.ensureSettingsEditable(id)),
+                  Effect.andThen(Effect.fail(failure('Busy'))),
+                )
             : Effect.fail(unavailable()),
         ),
         Effect.catchTags({
@@ -180,8 +186,12 @@ export const threadArchiveLayer = (
         catalog.archives
           .ensureCondition(id, condition)
           .pipe(
-            Effect.mapError(({ _tag }) =>
-              _tag === 'ThreadDeletionChanged' ? failure('DeletionChanged') : unavailable(),
+            Effect.mapError((error) =>
+              error instanceof WorkspaceError
+                ? error
+                : error._tag === 'ThreadDeletionChanged'
+                  ? failure('DeletionChanged')
+                  : unavailable(),
             ),
           )
 
@@ -190,6 +200,8 @@ export const threadArchiveLayer = (
         condition: ArchiveCondition = {},
       ) {
         yield* ensureCondition(id, condition)
+
+        yield* ensureCaptainIdle(catalog, id)
 
         const stopped = yield* stopSideChats(catalog, execution, id)
 

@@ -51,6 +51,7 @@ import {
 import { RevealSetting } from './settings/reveal-setting.ts'
 import type { SettingsArea } from './settings/settings-area.ts'
 import { accessChanges } from './settings/system-notifications.ts'
+import { projectCaptains } from './workspace/project-captain.ts'
 import { leftThread } from './workspace/pull-request-state.ts'
 import { shownRail } from './workspace/sidebar-rail.ts'
 import { hasParent, isArchived } from './workspace/thread-summary.ts'
@@ -254,6 +255,15 @@ const memoryPage = (h: H, workspace: WorkspaceResult) => {
   })
 }
 
+const settingsCaptain = (workspace: WorkspaceResult, project: string | null) => {
+  const captain =
+    AsyncResult.isSuccess(workspace) && project !== null
+      ? projectCaptains(workspace.value.threads).get(project)
+      : undefined
+
+  return captain === undefined ? null : { id: captain.id, title: captain.title }
+}
+
 const workspacePage = (
   h: H,
   area: 'Projects' | 'Threads' | 'Worktrees' | 'Usage' | 'Server' | 'Updates',
@@ -267,8 +277,13 @@ const workspacePage = (
         props: {
           live: currentWorkspace(workspace) !== undefined,
           project: state.settingsProject,
+          captain: settingsCaptain(workspace, state.settingsProject),
         },
-        onEmit: { OpenedProject: ({ project }) => AppMessage.PickedSettingsProject({ project }) },
+        onEmit: {
+          OpenedProject: ({ project }) => AppMessage.PickedSettingsProject({ project }),
+          RequestedCaptain: AppMessage.OpenedCaptainChat,
+          OpenedThread: AppMessage.PickedThread,
+        },
       })
     case 'Worktrees':
       return WorktreesPage(h, {

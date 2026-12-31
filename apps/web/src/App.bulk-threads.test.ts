@@ -220,6 +220,22 @@ test('archives eligible rows at once, advances once and lists the running thread
   expect(story.model.bulkRuns).toEqual([])
 })
 
+test('reports a captain with open work among the failures without opening its dialog', () => {
+  const story = start()
+  const captain = issued(ArchiveThread.make({ id: second.id }))
+
+  story
+    .send(request(story, 'Archive'))
+    .resolve(RememberThread, undefined)
+    .fail(captain, new WorkspaceError({ reason: 'CaptainHasWork' }))
+    .keepPending(ArchiveThread)
+    .keepPending('thread')
+    .keepPending('recentThread')
+
+  expect(story.model.captainArchive).toBeNull()
+  expect(story.model.bulkRuns[0]?.items[0]).toMatchObject({ error: 'CaptainHasWork' })
+})
+
 const archiving = () => {
   const story = start()
 

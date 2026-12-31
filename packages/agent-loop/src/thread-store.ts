@@ -16,7 +16,7 @@ import {
 import type { SavedWait } from './background-waits.ts'
 import { storedCells } from './cell-persistence.ts'
 import type { CellPersistence } from './cell-persistence.ts'
-import { coordinationAccessSql, coordinationBindings } from './coordination-append.ts'
+import { coordinationCondition } from './coordination-append.ts'
 import type { AppendGuard } from './database-protocol.ts'
 import { openEventDatabase } from './event-schema.ts'
 import { eventWriter } from './event-writer.ts'
@@ -337,9 +337,9 @@ const makeStore = (
 
   const superseded = (guard: AppendGuard) => {
     if ('coordination' in guard) {
-      return sql
-        .unsafe(coordinationAccessSql, coordinationBindings(guard))
-        .pipe(Effect.map((rows) => rows.length === 0))
+      const { query, parameters } = coordinationCondition(guard)
+
+      return sql.unsafe(query, parameters).pipe(Effect.map((rows) => rows.length === 0))
     }
 
     if ('room' in guard) {

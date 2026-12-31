@@ -243,7 +243,7 @@ const retryQueuedDraft = AppDef.update('RetryQueuedDraft', ($, { id, inputId }) 
     ? retryOutbox($, draft, input)
     : $.evolve({
         drafts: (drafts) => ({ ...drafts, [id]: retryState(draft, 'Retrying') }),
-      }).run(sendInput(input, draft.side))
+      }).run(sendInput($, input, draft.side))
 })
 
 const settledCancellation = AppDef.update('SettledEditorSave', ($, { id, cancellation, saved }) => {

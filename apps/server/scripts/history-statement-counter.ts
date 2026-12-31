@@ -12,7 +12,10 @@ export const makeHistoryStatementCounter = () => {
   }
 
   const countAdmission = (query: string) => {
-    if (query.includes('SELECT * FROM threads WHERE id = ?')) {
+    if (
+      query.includes('SELECT * FROM threads WHERE id = ?') ||
+      query.includes('SELECT t.*, parent.captain AS parentCaptain FROM threads t')
+    ) {
       admission.catalog++
     } else if (query.includes('AS confirmed') && query.includes('thread_history_revisions')) {
       admission.receipt_resident_probes++

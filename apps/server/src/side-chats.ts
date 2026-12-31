@@ -125,6 +125,14 @@ export const sideChatsLayer = <E>(
           return yield* new WorkspaceError({ reason: 'Archived' })
         }
 
+        if (
+          requested._tag === 'SetAccess' &&
+          requested.access === 'Edits' &&
+          thread.sideChat?.captain
+        ) {
+          return yield* new WorkspaceError({ reason: 'ReadOnly' })
+        }
+
         if (requested._tag === 'SetAccess' && thread.sideChat?.access === requested.access) {
           return
         }

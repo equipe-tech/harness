@@ -1,6 +1,7 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { ThreadDeletion, WorkspaceError, WorktreeOutcome } from '@harness/contracts/workspace-rpc'
 import { Command } from 'effect/ui'
+import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { confirmButton, confirmDialog } from '#components/ConfirmDialog'
@@ -147,11 +148,37 @@ const worktreeDetails = <M>(h: Html.H<M>, impact: ThreadDeletion | null) => {
   }
 }
 
-export const deletionDialog = <M>(
+type BlockingWork<M, R> = {
+  readonly open: boolean
+  readonly claimed: boolean
+  readonly list: View.Content<M, R>
+}
+
+const deletionDetails = <M, R>(
+  h: Html.H<M>,
+  impact: ThreadDeletion | null,
+  work: BlockingWork<M, R> | undefined,
+) => {
+  const details = worktreeDetails(h, impact)
+
+  return work ? [...(details ?? []), work.list] : details
+}
+
+const deletionFailure = (
+  error: ThreadPrompt['error'] | undefined,
+  work: { readonly claimed: boolean } | undefined,
+) => {
+  const settled = error === 'CaptainHasWork' && work?.claimed !== true
+
+  return error && !settled ? threadChangeFailureText(error, 'delete') : undefined
+}
+
+export const deletionDialog = <M, R = never>(
   h: Html.H<M>,
   prompt: ThreadPrompt | null,
   title: string | undefined,
   actions: DeletionActions<M>,
+  work?: BlockingWork<M, R>,
 ) => {
   const frame = { key: 'thread-deletion', open: prompt !== null, closed: actions.closed }
 
@@ -167,17 +194,17 @@ export const deletionDialog = <M>(
 
   const impact = prompt?.impact ?? null
 
-  return confirmDialog(h, {
+  return confirmDialog<M, R>(h, {
     ...frame,
     title: 'Delete this thread?',
     description: consequence(title, impact),
-    details: worktreeDetails(h, impact),
-    error: prompt?.error && threadChangeFailureText(prompt.error, 'delete'),
+    details: deletionDetails(h, impact, work),
+    error: deletionFailure(prompt?.error, work),
     action: confirmButton(h, {
       label: 'Delete thread',
       confirmed: actions.confirmed,
       destructive: true,
-      disabled: impact === null,
+      disabled: impact === null || work?.open === true,
     }),
   })
 }

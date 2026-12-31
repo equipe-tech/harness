@@ -4,6 +4,7 @@ import type { ResponseDecision, ThreadEvent } from '@harness/contracts/thread-ev
 import { Context, Deferred, Effect, Layer, Option, RcMap } from 'effect'
 
 import { AttachmentStore } from './attachment-store.ts'
+import { systemPromptReader } from './captain-role.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
 import type { LoopCatalog } from './code-mode-tools.ts'
 import { instructionLoader } from './directory-instructions.ts'
@@ -34,7 +35,7 @@ import {
   signalNotice,
   takesInput,
 } from './thread-control.ts'
-import type { ThreadControl } from './thread-control.ts'
+import type { ThreadControl, ThreadInputGate } from './thread-control.ts'
 import { commitThreadInput, continuationInput, makeSubmit } from './thread-input.ts'
 import type { CoordinationGuard, InputRejection } from './thread-input.ts'
 import { commitNotice } from './thread-notices.ts'
@@ -62,7 +63,7 @@ export { CommandSessionRecovery } from './run-recovery.ts'
 
 export class AgentLoop extends Context.Service<
   AgentLoop,
-  {
+  ThreadInputGate & {
     readonly submit: ReturnType<typeof makeSubmit>
     readonly signalRead: (threadId: ThreadId) => Effect.Effect<void>
     readonly steer: (
@@ -142,6 +143,7 @@ export class AgentLoop extends Context.Service<
       const prepareRequest = makeModelRequest(
         store,
         settings,
+        yield* systemPromptReader(settings),
         model,
         tools,
         attachments?.read,
@@ -470,6 +472,7 @@ export class AgentLoop extends Context.Service<
           ),
         withdrawInput: (threadId, inputId) =>
           guarded(threadId, () => withdrawInput(store, threadId, inputId)),
+        withInputGate: (threadId, operation) => guarded(threadId, () => operation),
         queueNotice: (threadId, notice, guard) =>
           Effect.scoped(
             Effect.flatMap(RcMap.get(threads, threadId), (control) =>

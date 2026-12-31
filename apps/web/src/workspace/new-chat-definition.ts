@@ -1,5 +1,5 @@
 import { InputId, ThreadId } from '@harness/contracts/ids'
-import { CreateThread, ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { UiSchema } from 'effect/ui'
@@ -7,7 +7,7 @@ import { Html } from 'effect/ui/html'
 
 import { CheckoutDefaults } from '../settings/checkout-defaults.ts'
 import { ModelPreferences } from '../settings/model-preferences.ts'
-import { NewChatDraft } from './new-chat-draft.ts'
+import { NewChatDraft, SubmittedChat } from './new-chat-draft.ts'
 import { newChatQueries } from './new-chat-queries.ts'
 import { chosenProject, NewChatMessage, NewChatModel } from './new-chat-state.ts'
 import { StartingChat } from './starting-chat.ts'
@@ -16,12 +16,17 @@ import { PendingMessage } from './thread-draft.ts'
 export const NewChatEvents = UiSchema.TaggedEnum({
   Submitted: {
     inputId: InputId,
-    request: Schema.optionalKey(CreateThread),
+    request: Schema.optionalKey(SubmittedChat),
     starting: StartingChat,
   },
   FailedSubmission: { inputId: InputId },
   ChangedDraft: { draft: Schema.NullOr(NewChatDraft) },
-  Created: { id: ThreadId, pending: PendingMessage },
+  OpenedThread: { id: ThreadId },
+  Created: {
+    id: ThreadId,
+    pending: PendingMessage,
+    stored: Schema.optionalKey(Schema.Literal(true)),
+  },
 })
 
 export const NewChatDef = Html.component({
