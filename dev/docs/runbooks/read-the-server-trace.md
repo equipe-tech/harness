@@ -137,7 +137,13 @@ Compare `tasksAhead` (task requests posted before the lookup), `waitMs` (from st
 
 ### Measure slow workspace consumers
 
-Use a disposable base checkout with its own installed dependencies. From the head root, copy only the probe with `cp apps/server/scripts/benchmark-workspace-pressure.ts "$BASE/apps/server/scripts/benchmark-workspace-pressure.ts"`, where `BASE` is the absolute path to that checkout. Run `bun apps/server/scripts/benchmark-workspace-pressure.ts` from each checkout's root against its own code and dependencies. The probe opens ten loopback WebSockets using the browser watch service and a disposable three-thread server. After the initial lists, one client consumes every rename and nine stop pulling. The probe makes 24 sequential renames, waiting for the active client to observe each title before starting the next. It then resumes the nine consumers together. Each value in `deliveries` counts the updates that client had to consume to match the active client's final workspace. A reconnect or failure to converge fails the probe. This measures buffered work, not heap size, browser paint or network latency.
+Use a disposable base checkout with its own installed dependencies. Set `BASE` to its absolute path. From the head root, copy the probe and its shared client together:
+
+```sh
+cp apps/server/scripts/benchmark-workspace-pressure.ts apps/server/scripts/benchmark-workspace-client.ts "$BASE/apps/server/scripts/"
+```
+
+Run `bun apps/server/scripts/benchmark-workspace-pressure.ts` from each checkout's root against its own code and dependencies. The probe opens ten loopback WebSockets using the browser watch service and a disposable three-thread server. After the initial lists, one client consumes every rename and nine stop pulling. The probe makes 24 sequential renames, waiting for the active client to observe each title before starting the next. It then resumes the nine consumers together. Each value in `deliveries` counts the updates that client had to consume to match the active client's final workspace. A reconnect or failure to converge fails the probe. This measures buffered work, not heap size, browser paint or network latency.
 
 ### Measure thread history reads
 

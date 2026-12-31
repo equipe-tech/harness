@@ -229,6 +229,11 @@ test('runs a cell and commits the answer after the submitting client closes and 
     content: 'Script completed.\nAvailable offline.',
   })
 
+  const answers = result.saved.flatMap((event) =>
+    event._tag === 'ItemCompleted' && event.item._tag === 'AssistantText' ? [event.item.text] : [],
+  )
+
+  expect(answers).toEqual(['Read it.'])
   expect(result.saved.at(-1)?._tag).toBe('RunEnded')
   expect(result.receipt).toBe(inputId)
   expect(result.detail.status).toBe('Done')
