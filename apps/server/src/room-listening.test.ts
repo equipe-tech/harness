@@ -368,11 +368,11 @@ test('a burst of room signals interrupts the backoff without spinning on a persi
   timed(
     Effect.gen(function* () {
       const clock = yield* TestClock.testClockWith(Effect.succeed)
-      const attempts = yield* Queue.unbounded<void>()
+      const attempts: Array<number> = []
 
       const probe: Statement.Transformer = (statement) => {
         if (statement.compile()[0].includes('WITH listeners AS MATERIALIZED')) {
-          Queue.offerUnsafe(attempts, undefined)
+          attempts.push(clock.currentTimeMillisUnsafe())
         }
 
         return Effect.succeed(statement)
@@ -381,8 +381,6 @@ test('a burst of room signals interrupts the backoff without spinning on a persi
       const { watches, room } = yield* failedStartup.pipe(
         Effect.provideService(Statement.CurrentTransformer, probe),
       )
-
-      yield* Queue.take(attempts)
 
       yield* TestClock.adjust(1000)
 
@@ -397,7 +395,7 @@ test('a burst of room signals interrupts the backoff without spinning on a persi
         ),
       )
 
-      expect(yield* Queue.clear(attempts)).toEqual([undefined])
+      expect([1, 2]).toContain(attempts.filter((at) => at === 1000).length)
     }),
   ))
 

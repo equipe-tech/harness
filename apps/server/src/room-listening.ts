@@ -199,14 +199,14 @@ export const makeRoomListening = Effect.fnUntraced(function* (
         continue
       }
 
+      if (result._tag === 'Defect') {
+        yield* refreshFailed(result.defect)
+      }
+
       if (!signal.isOpen()) {
         checking.delete(room)
 
         return result._tag === 'Defect' ? yield* Effect.die(result.defect) : undefined
-      }
-
-      if (result._tag === 'Defect') {
-        yield* refreshFailed(result.defect)
       }
     }
   })
