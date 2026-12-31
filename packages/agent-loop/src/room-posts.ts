@@ -63,10 +63,14 @@ type UnreadRow = Omit<ReadPost, 'mentioned'> & {
 
 export const unreadRoomPosts = (sql: Sql, thread: ThreadId) =>
   sql<UnreadRow>`
+    WITH newest AS (
+      SELECT room, sequence, mentioned FROM room_unread
+      WHERE thread_id = ${thread} ORDER BY room DESC, sequence DESC LIMIT ${roomLimits.postsPerRead}
+    )
     SELECT u.room, u.sequence, u.mentioned, p.author, p.text, p.posted_at AS postedAt,
-      COUNT(*) OVER () AS unread
-    FROM room_unread u JOIN room_posts p ON p.room = u.room AND p.sequence = u.sequence
-    WHERE u.thread_id = ${thread} ORDER BY u.sequence DESC LIMIT ${roomLimits.postsPerRead}
+      (SELECT COUNT(*) FROM room_unread WHERE thread_id = ${thread}) AS unread
+    FROM newest u JOIN room_posts p USING (room, sequence)
+    ORDER BY u.sequence DESC
   `.pipe(
     Effect.map((rows): UnreadRoomPosts | undefined => {
       const posts = rows
