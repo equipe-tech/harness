@@ -97,11 +97,21 @@
   height: 100%;
   border: 0;
 }
-.message-file-image {
+.message-file-audio {
+  width: min(100% - 2 * var(--space-4), 480px);
   margin: auto;
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
+}
+.message-file-play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  width: var(--space-12);
+  height: var(--space-12);
+  margin: auto;
+  border-radius: var(--rounded-full);
+  background: oklch(0 0 0 / 0.6);
+  color: oklch(1 0 0);
 }
 .message-file-text {
   flex: 1;

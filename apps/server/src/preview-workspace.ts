@@ -278,9 +278,17 @@ export const previewWorkspace = Layer.succeed(WorkspaceReader, {
         return [{ ...key, text: detail(row).pendingQuestion?.questions[0]?.question ?? null }]
       }),
     ),
-  GetThreadAttachment: ({ id, attachmentId }) => {
+  GetThreadAttachment: ({ id, attachmentId, sequence }) => {
     const attachment = previewEvents(id)
-      .flatMap((event) => (event._tag === 'InputQueued' ? event.attachments : []))
+      .flatMap((event) => {
+        if (sequence === undefined) {
+          return event._tag === 'InputQueued' ? event.attachments : []
+        }
+
+        return event.sequence === sequence && event._tag === 'ToolCallFinished'
+          ? (event.cellDelivery?.images ?? [])
+          : []
+      })
       .find((entry) => entry.id === attachmentId)
 
     return attachment === undefined

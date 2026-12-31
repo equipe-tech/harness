@@ -1,8 +1,8 @@
 import { readSavedAttachment } from '@harness/agent-loop/attachment-store'
 import { receiptEvent } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
-import { AttachmentId } from '@harness/contracts/input-attachment'
-import { StoredThreadEventData } from '@harness/contracts/thread-event'
+import { AttachmentId, InputAttachment } from '@harness/contracts/input-attachment'
+import { StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Option, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
@@ -11,6 +11,10 @@ import { SqlSchema } from 'effect/sql'
 import { attachmentRejection } from './thread-attachments.ts'
 
 const SentAttachment = Schema.Struct({ id: ThreadId, attachmentId: AttachmentId })
+
+const DeliveredImages = Schema.Struct({ id: ThreadId, sequence: ThreadSequence })
+
+type AttachmentRequest = typeof SentAttachment.Type & { readonly sequence?: number }
 
 export const readSentAttachment = (
   sql: SqlClient.SqlClient,
@@ -38,18 +42,37 @@ export const readSentAttachment = (
     `,
   })
 
-  return (request: typeof SentAttachment.Type) =>
+  const delivered = SqlSchema.findOneOption({
+    Request: DeliveredImages,
+    Result: Schema.Struct({ images: Schema.fromJsonString(Schema.Array(InputAttachment)) }),
+    execute: ({ id, sequence }) => sql`
+      SELECT json_extract(${payload}, '$.cellDelivery.images') AS images
+      FROM thread_events
+      WHERE thread_id = ${id} AND sequence = ${sequence}
+        AND json_extract(${payload}, '$._tag') = 'ToolCallFinished'
+        AND json_type(${payload}, '$.cellDelivery.images') = 'array'
+    `,
+  })
+
+  const candidates = ({ sequence, ...request }: AttachmentRequest) =>
+    sequence === undefined
+      ? Effect.map(reference(request), (found) => {
+          const event = Option.getOrUndefined(found)?.event
+
+          return event?._tag === 'InputQueued' ? event.attachments : []
+        })
+      : Effect.map(
+          delivered({ id: request.id, sequence }),
+          (found) => Option.getOrUndefined(found)?.images ?? [],
+        )
+
+  return (request: AttachmentRequest) =>
     Effect.gen(function* () {
-      const found = yield* reference(request).pipe(
+      const attachments = yield* candidates(request).pipe(
         Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })),
       )
 
-      const event = Option.getOrUndefined(found)?.event
-
-      const sent =
-        event?._tag === 'InputQueued'
-          ? event.attachments.find(({ id }) => id === request.attachmentId)
-          : undefined
+      const sent = attachments.find(({ id }) => id === request.attachmentId)
 
       if (sent === undefined) {
         return yield* new WorkspaceError({ reason: 'NotFound' })

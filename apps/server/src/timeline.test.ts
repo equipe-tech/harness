@@ -13,6 +13,7 @@ import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-eve
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import type { Schema } from 'effect'
 
+import { imageAttachment } from '../../../packages/agent-loop/src/attachment.fixture.ts'
 import { projectWork } from './timeline.ts'
 
 const runId = RunId.make('timeline-run')
@@ -93,8 +94,8 @@ const started = (id: string): ThreadEventData => ({
   toolCallId: ToolCallId.make(id),
 })
 
-const finished = (id: string, outcome: ToolOutcome): ThreadEventData => ({
-  _tag: 'ToolCallFinished',
+const finished = (id: string, outcome: ToolOutcome) => ({
+  _tag: 'ToolCallFinished' as const,
   runId,
   toolCallId: ToolCallId.make(id),
   outcome,
@@ -703,4 +704,21 @@ test('keeps the previews of the chosen options on their question after a skip', 
   )
 
   expect(timeline.at(-1)).toMatchObject({ _tag: 'Answer', previews: [[], ['blue preview']] })
+})
+
+test('shows the images of a cell on the work that delivered them', () => {
+  const { timeline } = projectWork(
+    history([
+      ...openedCell,
+      {
+        ...finished('script', completed),
+        cellDelivery: { cellId, status: 'Collected', images: [imageAttachment] },
+      },
+    ]),
+  )
+
+  expect(timeline.at(-1)).toMatchObject({
+    _tag: 'Work',
+    images: [{ name: 'calibration.png', sequence: 6 }],
+  })
 })

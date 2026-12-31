@@ -135,3 +135,93 @@ test('shows the sent image inside its chip and keeps the name when the image can
     yield* unread.expect(name).toHaveCount(1)
   }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
 })
+
+test('shows the last four images an agent viewed and reads each from its tool result', async () => {
+  const fetched: Array<number> = []
+
+  const images = SentImagesNoDeps.pipe(
+    Component.provide(
+      GetThreadAttachment.toLayer(
+        Effect.succeed((args) =>
+          Effect.sync(() => {
+            fetched.push(args.sequence ?? 0)
+
+            return new Blob([args.attachmentId], { type: 'image/png' })
+          }),
+        ),
+      ),
+    ),
+  )
+
+  const attachments = ['a', 'b', 'c', 'd', 'e', 'f'].map((letter, index) => ({
+    ...imageAttachment,
+    id: AttachmentId.make(letter.repeat(64)),
+    name: `${letter}.png`,
+    sequence: index + 10,
+  }))
+
+  const thumbnails = HtmlLocator.role('button', { name: /^Enlarge/u })
+  const more = HtmlLocator.role('button', { name: 'Show 2 more images' })
+
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(images, { thread, attachments, compact: true })
+
+    yield* play.expect(thumbnails).toHaveCount(4)
+
+    yield* play.expect(enlarge('b.png')).toHaveCount(0)
+
+    expect(fetched.toSorted((left, right) => left - right)).toEqual([12, 13, 14, 15])
+
+    yield* play.click(more)
+
+    yield* play.expect(thumbnails).toHaveCount(6)
+
+    yield* play.expect(more).toHaveCount(0)
+  }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
+
+  expect(fetched.toSorted((left, right) => left - right)).toEqual([10, 11, 12, 13, 14, 15])
+})
+
+test('keeps the opened image when newer ones arrive and reads a repeated image by its result', async () => {
+  const images = SentImagesNoDeps.pipe(
+    Component.provide(
+      GetThreadAttachment.toLayer(
+        Effect.succeed((args) =>
+          args.sequence === 14
+            ? Effect.fail(new WorkspaceError({ reason: 'NotFound' }))
+            : Effect.succeed(new Blob([args.attachmentId], { type: 'image/png' })),
+        ),
+      ),
+    ),
+  )
+
+  const attachments = ['a', 'b', 'c', 'd', 'a'].map((letter, index) => ({
+    ...imageAttachment,
+    id: AttachmentId.make(letter.repeat(64)),
+    name: `${letter}${index}.png`,
+    sequence: index + 10,
+  }))
+
+  const dialog = HtmlLocator.role('dialog', { name: 'a0.png' })
+  const props = { thread, attachments: attachments.slice(0, 4), compact: true }
+
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(images, props)
+
+    yield* play.fire(thumbnail('a0.png'), 'load')
+
+    yield* play.click(enlarge('a0.png'))
+
+    yield* play.expect(dialog).toHaveCount(1)
+
+    yield* Effect.sync(() => play.root.setProps({ ...props, attachments }))
+
+    yield* TestHost.settle
+
+    yield* play.expect(enlarge('a0.png')).toHaveCount(0)
+
+    yield* play.expect(dialog).toHaveCount(1)
+
+    yield* play.expect(enlarge('a4.png')).toHaveCount(0)
+  }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
+})

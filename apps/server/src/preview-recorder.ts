@@ -182,6 +182,17 @@ export const record = (name: string, startedAt: number) => {
 
       return recorder
     },
+    show: (images: ReadonlyArray<InputAttachment>) => {
+      add({
+        _tag: 'ToolCallFinished',
+        runId,
+        toolCallId: lastCall(),
+        outcome: completed,
+        cellDelivery: { cellId, status: 'Collected', images },
+      })
+
+      return recorder
+    },
     finish: (outcome: ToolOutcome = completed) => {
       endResponse()
 

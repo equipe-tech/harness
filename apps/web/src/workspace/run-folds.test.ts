@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail, TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
 
+import { imageAttachment } from '../../../../packages/agent-loop/src/attachment.fixture.ts'
 import { conversationPages } from './conversation-pages.ts'
 import { withoutCutRun } from './run-folds.ts'
 
@@ -535,4 +536,22 @@ test('keeps a reply open while its replacement is past the reading limit, also a
       4,
     ])
   }
+})
+
+test('keeps work that only delivered an image and lets the keyboard reach its thumbnail', () => {
+  const images = [{ ...imageAttachment, sequence: 3 }]
+  const single = work(3)
+
+  const pages = conversationPages(
+    live([user(1), said(2), { ...single, steps: [], images }, said(4)]),
+    'Full',
+  )
+
+  expect(rows(pages)).toEqual([1, 2, 3, 4])
+
+  const completed = { ...single, open: false, images }
+
+  expect(conversationPages(live([completed]), 'Full').history.candidates).toEqual(
+    conversationPages(live([said(3)]), 'Full').history.candidates,
+  )
 })

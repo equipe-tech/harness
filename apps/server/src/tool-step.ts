@@ -93,6 +93,12 @@ export const toolTargets = new Map<string, ToolTarget>([
 export const describeToolCall = (name: string, args: Schema.Json): ToolDescription =>
   toolTargets.get(name)?.describe(args) ?? { kind: 'Other', target: '' }
 
+export const deliveredImages = ({
+  sequence,
+  cellDelivery,
+}: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>) =>
+  cellDelivery?.images?.map((image) => ({ ...image, sequence })) ?? []
+
 const commands = new Set<ToolStep['kind']>(['Command', 'CommandSession'])
 
 export const cellStatuses: Record<

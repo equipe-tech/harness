@@ -1,13 +1,14 @@
 import { expect, test } from 'bun:test'
 
 import { serveBrowserFixture, waitFor } from '../../browser.test-utils.ts'
+import { pinch } from '../../pinch.test-utils.ts'
 
 const openPage = serveBrowserFixture(import.meta.resolve('./MessageFileLink.window.fixture.ts'), {
-  stylesheets: ['tokens', 'styles', 'message-file'],
+  stylesheets: ['tokens', 'styles', 'message-file', 'zoom-viewer'],
 })
 
 const policy =
-  "default-src 'none'; script-src 'self'; style-src 'self'; frame-src blob:; img-src blob:; connect-src blob:"
+  "default-src 'none'; script-src 'self'; style-src 'self'; frame-src blob:; img-src blob:; media-src blob:; connect-src blob:"
 
 const mount = async () => {
   const page = await openPage({
@@ -102,4 +103,50 @@ test('loads raster images inline and in the dialog and releases the PDF URL on c
   expect(await waitFor(page, "!document.querySelector('iframe')")).toBe(true)
 
   expect(await page.evaluate('fetch(window.previewUrl).then(() => true, () => false)')).toBe(false)
+})
+
+test('plays a video inline and in the dialog and plays audio in the dialog', async () => {
+  const page = await mount()
+
+  const loaded = (selector: string) =>
+    waitFor(page, `document.querySelector('${selector}')?.readyState > 0`)
+
+  expect(await loaded('button video[aria-label="Recording"]')).toBe(true)
+
+  expect(await page.evaluate("document.querySelector('button video').controls")).toBe(false)
+
+  await page.click('button[title="clip.webm"]')
+
+  expect(await loaded('[role=dialog] video[controls]')).toBe(true)
+
+  await page.click('[aria-label="Close preview"]')
+
+  expect(await waitFor(page, "!document.querySelector('[role=dialog]')")).toBe(true)
+
+  await page.click('button[title="tone.wav"]')
+
+  expect(await loaded('[role=dialog] audio[controls]')).toBe(true)
+})
+
+test('opens an inline video with a pinch and enlarges it with another', async () => {
+  const page = await mount()
+
+  const video = "document.querySelector('[role=dialog] video')"
+
+  expect(await waitFor(page, "document.querySelector('button video')?.readyState > 0")).toBe(true)
+
+  const { x, y } = await page.evaluate<{ x: number; y: number }>(`(() => {
+    const { left, top, width, height } = document.querySelector('button video').getBoundingClientRect()
+    return { x: left + width / 2, y: top + height / 2 }
+  })()`)
+
+  await pinch(page, x, y, -10)
+
+  expect(await waitFor(page, `${video}?.offsetWidth === 64`)).toBe(true)
+
+  expect(await waitFor(page, 'document.getAnimations().length === 0')).toBe(true)
+
+  await pinch(page, 180, 320, -50)
+
+  expect(await waitFor(page, `${video}.offsetWidth === 106`)).toBe(true)
 })

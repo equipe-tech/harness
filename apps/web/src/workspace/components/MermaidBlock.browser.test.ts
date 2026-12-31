@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test'
 
 import { serveBrowserFixture, waitFor } from '../../browser.test-utils.ts'
+import { pinch } from '../../pinch.test-utils.ts'
 
 const openPage = serveBrowserFixture(import.meta.resolve('./MermaidBlock.browser.fixture.ts'), {
-  stylesheets: ['tokens', 'styles', 'mermaid'],
+  stylesheets: ['tokens', 'styles', 'mermaid', 'zoom-viewer'],
 })
 
 const policy =
@@ -134,6 +135,24 @@ test('expands an inert flowchart, fits it after zoom and returns focus on Escape
 
   expect(await page.evaluate("document.body.getAttribute('data-violation')")).toBeNull()
 
+  const inlineWidth = () =>
+    page.evaluate<number>("document.querySelector('.inline-stage img').offsetWidth")
+
+  const fitted = await inlineWidth()
+
+  await pinch(page, 180, 100, -40)
+
+  expect(
+    await waitFor(
+      page,
+      `Math.abs(document.querySelector('.inline-stage img').offsetWidth - ${fitted * 1.49}) < 2`,
+    ),
+  ).toBe(true)
+
+  await page.click('.zoom-pad [aria-label="Reset zoom"]')
+
+  expect(await inlineWidth()).toBe(fitted)
+
   await page.click('[aria-label="Expand diagram"]')
 
   const viewer = `document.querySelector('[role=dialog] img')`
@@ -146,13 +165,25 @@ test('expands an inert flowchart, fits it after zoom and returns focus on Escape
 
   const fit = await width()
 
-  await page.click('[aria-label="Zoom in"]')
+  await page.click('[role=dialog] [aria-label="Zoom in"]')
 
   expect(await width()).toBeGreaterThan(fit)
 
-  await page.click('[aria-label="Reset zoom"]')
+  await page.click('[role=dialog] [aria-label="Reset zoom"]')
 
   expect(await width()).toBe(fit)
+
+  await pinch(page, 180, 320, -40)
+
+  expect(
+    await waitFor(page, "document.querySelector('.zoom-controls').textContent.includes('149%')"),
+  ).toBe(true)
+
+  await page.click('[role=dialog] [aria-label="Zoom in"]')
+
+  expect(await waitFor(page, `Math.abs(${viewer}.width - ${fit * 1.5}) <= 1`)).toBe(true)
+
+  await page.click('[role=dialog] [aria-label="Reset zoom"]')
 
   await page.click('[aria-label="Full screen"]')
 

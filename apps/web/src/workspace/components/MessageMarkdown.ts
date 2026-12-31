@@ -109,6 +109,8 @@ const linkView = <M>(
   }
 }
 
+const inlineMedia = /\.(?:a?png|jpe?g|gif|webp|avif|bmp|ico|mp4|webm|mov|m4v)$/iu
+
 type Parsed = ReturnType<typeof assistantMarkdown>
 
 const imageView = <M>(
@@ -144,7 +146,7 @@ const imageView = <M>(
           props: {
             thread,
             ...target,
-            image: inline && /\.(?:a?png|jpe?g|gif|webp|avif|bmp|ico)$/iu.test(target.path),
+            image: inline && inlineMedia.test(target.path),
             deferred: files === 'Deferred',
             alt: label,
             title: Option.getOrUndefined(title),

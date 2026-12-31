@@ -63,6 +63,11 @@ export const InputAttachment = Schema.Struct({
 
 export type InputAttachment = typeof InputAttachment.Type
 
+export const DeliveredAttachment = Schema.Struct({
+  ...InputAttachment.fields,
+  sequence: Schema.optionalKey(Schema.Natural),
+})
+
 export const InputAttachments = Schema.Array(InputAttachment).pipe(
   Schema.withDecodingDefaultKey(Effect.succeed([])),
 )
