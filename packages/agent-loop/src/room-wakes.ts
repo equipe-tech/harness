@@ -73,15 +73,24 @@ type Candidate = {
   readonly sequence: number
 }
 
-const candidates = (sql: Sql, room: RoomId, now: number) => sql<Candidate>`
-  WITH listeners AS MATERIALIZED (${listening(sql, room, now)}), matches AS (
+const hasFreePost = (sql: Sql, room: RoomId) => sql`EXISTS (
+  SELECT 1 FROM room_posts p INDEXED BY room_posts_user
+  CROSS JOIN room_unread u ON u.thread_id = w.thread_id AND u.room = p.room AND u.sequence = p.sequence
+  WHERE p.room = ${room} AND p.author IS NULL AND ${sql.literal(matches)}
+)`
+
+const candidates = (sql: Sql, room: RoomId, now: number, paused: boolean) => sql<Candidate>`
+  WITH listeners AS MATERIALIZED (
+    SELECT w.* FROM (${listening(sql, room, now)}) w
+    ${paused ? sql`WHERE ${hasFreePost(sql, room)}` : sql``}
+  ), matches AS (
     SELECT w.thread_id AS thread, w.id, json_extract(w.watch, '$.startedAt') AS started,
       COUNT(*) AS posts, MAX(p.author IS NULL) AS free,
       MAX(CASE WHEN b.sequence IS NULL THEN u.sequence END) AS newest
     FROM listeners w
-    JOIN room_members m ON m.thread_id = w.thread_id AND m.room = ${room}
-    JOIN rooms r ON r.id = m.room
-    JOIN room_unread u ON u.thread_id = m.thread_id AND u.room = m.room
+    CROSS JOIN room_members m ON m.thread_id = w.thread_id AND m.room = ${room}
+    CROSS JOIN rooms r ON r.id = m.room
+    CROSS JOIN room_unread u ON u.thread_id = m.thread_id AND u.room = m.room
     JOIN room_posts p ON p.room = u.room AND p.sequence = u.sequence
     LEFT JOIN room_blocked b ON b.thread_id = u.thread_id AND b.room = u.room AND b.sequence = u.sequence
     WHERE ${sql.literal(matches)}
@@ -103,7 +112,12 @@ export const meetRoomWatches = Effect.fnUntraced(function* (sql: Sql, room: Room
   const met: Array<ThreadId> = []
   let { used } = budget
 
-  for (const { thread, id, posts, author, sequence } of yield* candidates(sql, room, now)) {
+  for (const { thread, id, posts, author, sequence } of yield* candidates(
+    sql,
+    room,
+    now,
+    roomPaused(budget, now),
+  )) {
     if (author !== null && roomPaused({ ...budget, used }, now)) {
       continue
     }

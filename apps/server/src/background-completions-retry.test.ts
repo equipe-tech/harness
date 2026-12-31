@@ -1,9 +1,12 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
+import { savedWatches } from '@harness/agent-loop/background-waits'
+import { savePost } from '@harness/agent-loop/room-posts'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { RunId, ToolCallId } from '@harness/contracts/ids'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
+import { RoomPostId } from '@harness/contracts/room'
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { CommandSessions } from '@harness/tools/command-sessions'
 import { Array as Arr, Context, Deferred, Effect, Layer, Queue } from 'effect'
@@ -11,6 +14,7 @@ import { TestClock } from 'effect/testing'
 
 import { scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { makeBackgroundCompletions } from './background-completions.ts'
+import { deliveryRoom } from './room-delivery.fixture.ts'
 import { createThread, pollUntil, reply, run, serve, threadProject } from './scenario.test-utils.ts'
 import { storedThread } from './thread-attempt.ts'
 import { makeThreadChanges } from './thread-changes.ts'
@@ -326,4 +330,70 @@ test('a saved wait is delivered after a run that started during its recovery', (
         background: [{ id: 900_001 }],
       })
     }).pipe(Effect.provide(CommandSessions.layerWithEnvironment({ SHELL: '/unsupported' }))),
+  ))
+
+test('refunding a stale room wake publishes the thread without queueing another input', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, room, target, source, sql, store, allow } = yield* deliveryRoom
+      const runId = RunId.make('listen')
+      const settled = yield* Deferred.make<unknown>()
+      const authority = yield* makeThreadAuthority
+      const sessions = yield* CommandSessions
+      const changes = makeThreadChanges()
+      const publications: Array<ThreadId> = []
+
+      yield* savedWatches(sql).save({
+        threadId: target,
+        id: 35,
+        runId,
+        name: 'Room: Build',
+        watch: { startedAt: 0, deadline: 10_000, target: { kind: 'room', room, until: 'post' } },
+      })
+
+      yield* store.append(target, { _tag: 'RunEnded', runId })
+
+      expect(
+        (yield* savePost(sql, {
+          threadId: source,
+          runId,
+          post: RoomPostId.make('wake'),
+          text: 'Ready',
+        })).met,
+      ).toEqual([target])
+
+      yield* allow(false)
+
+      yield* makeBackgroundCompletions(database, sessions.background, {
+        stored: (thread) => storedThread(database, thread),
+        authority: {
+          ...authority,
+          withOwnership: (thread, use) =>
+            authority
+              .withOwnership(thread, use)
+              .pipe(Effect.tap((value) => Deferred.succeed(settled, value))),
+        },
+        owned: () => false,
+        withdraw: () => Effect.void,
+        submit: () => Effect.die('A refunded wake must not start a run'),
+        changes: {
+          ...changes,
+          publish: (id, change) => {
+            changes.publish(id, change)
+
+            if (change === 'Durable') {
+              publications.push(id)
+            }
+          },
+        },
+      })
+
+      expect(yield* Deferred.await(settled)).toBeUndefined()
+
+      expect((yield* store.backgroundWaits(target))[0]?.watch).not.toHaveProperty('outcome')
+      expect(publications).toEqual([target])
+    }).pipe(
+      Effect.provide(CommandSessions.layerWithEnvironment({ SHELL: '/unsupported' })),
+      Effect.provide(TestClock.layer()),
+    ),
   ))

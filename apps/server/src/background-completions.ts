@@ -49,6 +49,14 @@ type Delivery = {
   readonly changes: ThreadChanges
 }
 
+const refreshRooms = ({ roomReleased }: Delivery, waits: ReadonlyArray<SavedWait>) => {
+  for (const { watch } of waits) {
+    if (watch?.target.kind === 'room') {
+      roomReleased?.(watch.target.room)
+    }
+  }
+}
+
 export const makeBackgroundCompletions = (
   database: string,
   commands: Commands,
@@ -91,11 +99,10 @@ export const makeBackgroundCompletions = (
     ) {
       yield* savedWaits(sql).release(thread, released)
 
-      for (const { watch, id } of waits) {
-        if (watch?.target.kind === 'room' && released.includes(id)) {
-          delivery.roomReleased?.(watch.target.room)
-        }
-      }
+      refreshRooms(
+        delivery,
+        waits.filter(({ id }) => released.includes(id)),
+      )
     }, Effect.uninterruptible)
 
     const saveBatch = Effect.fnUntraced(function* (
@@ -130,7 +137,15 @@ export const makeBackgroundCompletions = (
 
       yield* release(sql, id, waits, released)
 
-      yield* appendBatch(store, id, batch)
+      yield* appendBatch(store, id, batch).pipe(
+        Effect.tapErrorTag('RoomWatchChanged', () =>
+          Effect.sync(() => {
+            delivery.changes.publish(id, 'Durable')
+
+            refreshRooms(delivery, waits)
+          }),
+        ),
+      )
 
       if (batch.length > 0 || released.length > 0) {
         delivery.changes.publish(id, 'Durable')
@@ -150,7 +165,7 @@ export const makeBackgroundCompletions = (
 
       if (Option.isSome(thread) && thread.value.archivedAt === null) {
         return yield* saveBatch(id, thread.value).pipe(
-          Effect.retry({ while: (error) => error._tag === 'RoomWatchChanged' }),
+          Effect.retry({ times: 1, while: (error) => error._tag === 'RoomWatchChanged' }),
         )
       }
 

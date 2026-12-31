@@ -446,3 +446,51 @@ test('collaboration and removed projects hold posts back and leaving cancels eve
       )
     }),
   ))
+
+test('a removed project refunds a met wake atomically without blocking timeout follow-ups', () =>
+  roomScenario((sql, store, { room }) =>
+    Effect.gen(function* () {
+      yield* listen(sql, b, room)
+
+      yield* end(store, b)
+
+      expect((yield* savePost(sql, agent('first', [b]))).met).toEqual([b])
+      expect((yield* roomBudget(sql, room)).used).toBe(1)
+
+      yield* sql`INSERT INTO projects(path, removed_at) VALUES ('/project', 1)`
+
+      const guard = { threadId: b, roomWatch: 7 }
+
+      const follow = {
+        ...user,
+        continuation: true,
+        background: [{ id: 7, status: 'completed' }],
+      } as const
+
+      expect(yield* store.appendBatch(b, [follow], undefined, guard)).toEqual([])
+      expect((yield* store.read(b)).map(({ _tag }) => _tag)).toEqual(['RunEnded'])
+      expect((yield* roomBudget(sql, room)).used).toBe(0)
+
+      expect(yield* store.backgroundWaits(b)).toMatchObject([
+        { inputId: null, watch: { deadline: 604_800_000 } },
+      ])
+
+      expect((yield* store.backgroundWaits(b))[0]?.watch).not.toHaveProperty('outcome')
+
+      yield* savedWatches(sql).settle(b, 7, {
+        result: 'timedOut',
+        output: '',
+        finishedAt: 604_800_000,
+        room: { posts: 0 },
+      })
+
+      expect(
+        yield* store.appendBatch(
+          b,
+          [{ ...follow, background: [{ id: 7, status: 'error' }] }],
+          undefined,
+          guard,
+        ),
+      ).toMatchObject([{ _tag: 'InputQueued', inputId: user.inputId }])
+    }),
+  ))

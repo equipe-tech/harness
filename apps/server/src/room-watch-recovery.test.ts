@@ -446,3 +446,54 @@ test('writing to another member releases mentions that the agent saved during a 
       expect((yield* roomBudget(sql, room.room)).used).toBe(1)
     }),
   ))
+
+test('disabling collaboration after reading waits refunds the wake but completes the check', () =>
+  timed(
+    Effect.gen(function* () {
+      const room = yield* paired
+      const { target, store, sql } = room
+      const barrier = yield* holdDecision
+      const server = yield* liveRooms(room).pipe(barrier.hold)
+
+      yield* barrier.reading
+
+      yield* room.allow(false).pipe(Effect.ensuring(barrier.resume))
+
+      const history = yield* roomRunEnded(server, target, 2)
+
+      expect(tagged(history, 'InputQueued')[1]).toMatchObject({
+        background: [{ id: 124, exitCode: 0 }],
+      })
+
+      expect(tagged(history, 'CommandSessionClosed').map(({ sessionId }) => sessionId)).toEqual([
+        124,
+      ])
+
+      expect(yield* store.backgroundWaits(target)).toEqual([
+        {
+          id: 123,
+          runId: RunId.make('before-restart'),
+          inputId: null,
+          name: 'Room: Build',
+          ready: true,
+          watch: {
+            target: { kind: 'room', room: room.room, until: 'post' },
+            startedAt: 0,
+            deadline: 600_000,
+          },
+        },
+      ])
+
+      expect((yield* roomBudget(sql, room.room)).used).toBe(0)
+
+      yield* room.allow(true)
+
+      yield* server.rooms.refresh
+
+      const after = yield* roomRunEnded(server, target, 3)
+
+      expect(tagged(after, 'InputQueued')[2]).toMatchObject({
+        background: [{ id: 123, watch: { result: 'met', room: { posts: 1 } } }],
+      })
+    }),
+  ))

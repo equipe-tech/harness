@@ -4,7 +4,12 @@ import { ThreadId } from '@harness/contracts/ids'
 import { StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import { Predicate, Schema } from 'effect'
 
-import { changedWaitsSql, roomWatchClaimSql } from './background-waits.ts'
+import {
+  changedWaitsSql,
+  roomWakeRefundSql,
+  roomWatchClaimSql,
+  roomWatchRefundSql,
+} from './background-waits.ts'
 import { coordinationAccessSql, coordinationBindings } from './coordination-append.ts'
 import { serializeSqlError } from './database-protocol.ts'
 import type {
@@ -205,6 +210,18 @@ const insertBatch = (
   return { _tag: 'Committed', receipts, ...settleRows(write, cell, canonical, payloads, receipts) }
 }
 
+const roomWatchChanged = (db: Database, thread: ThreadId, id: number) => {
+  if (db.query(roomWatchClaimSql).get(thread, id)) {
+    return false
+  }
+
+  if (db.query(roomWatchRefundSql).get(thread, id)) {
+    db.query(roomWakeRefundSql).run(thread, id)
+  }
+
+  return true
+}
+
 const superseded = (db: Database, guard: AppendGuard) => {
   if ('coordination' in guard) {
     return !db.query(coordinationAccessSql).get(...coordinationBindings(guard))
@@ -217,7 +234,7 @@ const superseded = (db: Database, guard: AppendGuard) => {
   }
 
   if ('roomWatch' in guard) {
-    return !db.query(roomWatchClaimSql).get(guard.threadId, guard.roomWatch)
+    return roomWatchChanged(db, guard.threadId, guard.roomWatch)
   }
 
   return 'waits' in guard

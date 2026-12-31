@@ -54,6 +54,7 @@ const ActiveEventRow = Schema.Struct({
   lifecycle: ThreadRow.fields.lifecycle,
   position: ThreadRow.fields.position,
   waits: ThreadRow.fields.waits,
+  heldRoomWait: ThreadRow.fields.heldRoomWait,
   ...activityFields,
 })
 
@@ -133,7 +134,7 @@ const threadQueries = (
     : sql`'[]'`
 
   const activity = sql`${lastTime} AS lastActivityAt, ${lastSequence} AS lifecycleSequence,
-    ${runEvents} AS runEvents`
+    ${runEvents} AS runEvents, ${columns.heldRoomWait} AS heldRoomWait`
 
   const starts = SqlSchema.findAll({
     Request: Schema.UndefinedOr(Schema.Array(ThreadId)),

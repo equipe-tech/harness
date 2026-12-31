@@ -6,7 +6,13 @@ import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contract
 import { Array as Arr, Context, Effect, Function, Layer, Predicate, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
-import { changedWaitsSql, roomWatchClaimSql, savedWaits } from './background-waits.ts'
+import {
+  changedWaitsSql,
+  roomWakeRefundSql,
+  roomWatchClaimSql,
+  roomWatchRefundSql,
+  savedWaits,
+} from './background-waits.ts'
 import type { SavedWait } from './background-waits.ts'
 import { storedCells } from './cell-persistence.ts'
 import type { CellPersistence } from './cell-persistence.ts'
@@ -315,6 +321,20 @@ const makeStore = (
   const read = (threadId: ThreadId) =>
     (database ? database.history.read(threadId) : saved(threadId)).pipe(Effect.mapError(readError))
 
+  const roomWatchChanged = Effect.fnUntraced(function* (thread: ThreadId, id: number) {
+    const key = [thread, id]
+
+    if ((yield* sql.unsafe(roomWatchClaimSql, key)).length > 0) {
+      return false
+    }
+
+    if ((yield* sql.unsafe(roomWatchRefundSql, key)).length > 0) {
+      yield* sql.unsafe(roomWakeRefundSql, key)
+    }
+
+    return true
+  })
+
   const superseded = (guard: AppendGuard) => {
     if ('coordination' in guard) {
       return sql
@@ -333,9 +353,7 @@ const makeStore = (
     }
 
     if ('roomWatch' in guard) {
-      return sql
-        .unsafe(roomWatchClaimSql, [guard.threadId, guard.roomWatch])
-        .pipe(Effect.map((rows) => rows.length === 0))
+      return roomWatchChanged(guard.threadId, guard.roomWatch)
     }
 
     if ('waits' in guard) {

@@ -146,6 +146,7 @@ FROM threads JOIN rooms ON rooms.group_id = json_extract(threads.thread_group, '
 WHERE json_valid(threads.thread_group)
   AND rooms.project = COALESCE(threads.project, threads.cwd)
   AND threads.coordinator IS NULL AND threads.archived_at IS NULL`,
+  `CREATE INDEX IF NOT EXISTS room_posts_user ON room_posts (room, sequence) WHERE author IS NULL`,
   `CREATE INDEX IF NOT EXISTS room_posts_run ON room_posts (author, run_id) WHERE run_id IS NOT NULL`,
   `CREATE INDEX IF NOT EXISTS room_unread_room ON room_unread (room)`,
   `CREATE INDEX IF NOT EXISTS room_deliveries_input ON room_deliveries (thread_id, input_id)`,

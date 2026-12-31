@@ -114,3 +114,49 @@ test('a deadline beaten by a post leaves no stale timer entry when another run t
       expect(yield* watches.service.output(target, id)).toMatchObject({ state: 'timedOut' })
     }),
   ))
+
+test('a watch refunded halfway through expires at its original deadline', () =>
+  timed(
+    Effect.gen(function* () {
+      const { watches, target, id, settled, sql, store, source, room } = yield* listening(10)
+      const runId = RunId.make('post')
+
+      yield* TestClock.adjust(5000)
+
+      const { met } = yield* savePost(sql, {
+        threadId: source,
+        runId,
+        post: RoomPostId.make('halfway'),
+        text: 'Ready',
+      })
+
+      expect(met).toEqual([target])
+
+      yield* watches.rooms.refresh
+
+      expect(watches.list(target)).toEqual([])
+
+      yield* store.append(target, {
+        _tag: 'RoomPostsRead',
+        room,
+        runId,
+        through: 1,
+        older: 0,
+        posts: [{ author: source, sequence: 1, postedAt: 5000, text: 'Ready' }],
+      })
+
+      yield* watches.rooms.refresh
+
+      yield* TestClock.adjust(4999)
+
+      expect(yield* Deferred.isDone(settled)).toBe(false)
+
+      yield* TestClock.adjust(1)
+
+      expect(yield* Deferred.await(settled)).toBe(target)
+
+      expect(yield* store.backgroundWaits(target)).toMatchObject([
+        { id, watch: { deadline: 10_000, outcome: { result: 'timedOut', finishedAt: 10_000 } } },
+      ])
+    }),
+  ))

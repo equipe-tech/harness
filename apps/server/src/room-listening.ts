@@ -5,12 +5,12 @@ import { recheckRoom } from '@harness/agent-loop/room-wakes'
 import { writtenByUser } from '@harness/agent-loop/run-authority'
 import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
-import type { RunId, ThreadId } from '@harness/contracts/ids'
+import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { roomWaitName } from '@harness/contracts/room'
 import type { RoomId } from '@harness/contracts/room'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { StartWatch } from '@harness/tools/watch-tool'
-import { Effect, FiberSet, Schedule, Semaphore } from 'effect'
+import { Effect, FiberSet, Latch, Schedule, Semaphore } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import type { WatchHost } from './thread-watches.ts'
@@ -74,7 +74,7 @@ const refused = (error: Effect.Error<ReturnType<typeof register>>) => {
   })
 }
 
-type Listener = (room?: RoomId) => void
+type Listener = (room: RoomId) => void
 
 type Watches = {
   readonly active: ReadonlyMap<number, PendingWatch>
@@ -85,11 +85,13 @@ type Watches = {
 const roomOf = ({ watch: { target } }: PendingWatch) =>
   target.kind === 'room' ? target.room : undefined
 
+const retryDelay = '30 seconds'
+
+const refreshFailed = (error: unknown) =>
+  Effect.logWarning('Could not refresh room watches.', { error })
+
 const retry = <E>(effect: Effect.Effect<void, E>) =>
-  effect.pipe(
-    Effect.tapError((error) => Effect.logWarning('Could not refresh room watches.', { error })),
-    Effect.retry(Schedule.spaced('30 seconds')),
-  )
+  effect.pipe(Effect.tapError(refreshFailed), Effect.retry(Schedule.spaced(retryDelay)))
 
 export const makeRoomListening = Effect.fnUntraced(function* (
   database: string,
@@ -100,7 +102,7 @@ export const makeRoomListening = Effect.fnUntraced(function* (
   const fork = yield* FiberSet.makeRuntime()
   const listeners = new Set<Listener>()
 
-  const changed = (room?: RoomId) => {
+  const changed = (room: RoomId) => {
     for (const listener of listeners) {
       listener(room)
     }
@@ -120,24 +122,27 @@ export const makeRoomListening = Effect.fnUntraced(function* (
       Effect.provide(threadDatabaseReader(database)),
     )
 
-  const synchronize = Effect.fnUntraced(function* (room?: RoomId) {
-    const rows = yield* pending(room)
-    const ids = new Set(rows.map(({ id }) => id))
+  const synchronize = (room?: RoomId) =>
+    lock.withPermit(
+      Effect.gen(function* () {
+        const rows = yield* pending(room)
+        const ids = new Set(rows.map(({ id }) => id))
 
-    for (const watch of active.values()) {
-      const target = roomOf(watch)
+        for (const watch of active.values()) {
+          const target = roomOf(watch)
 
-      if (target && (!room || target === room) && !ids.has(watch.id)) {
-        yield* discard(watch.threadId, watch.id)
-      }
-    }
+          if (target && (!room || target === room) && !ids.has(watch.id)) {
+            yield* discard(watch.threadId, watch.id)
+          }
+        }
 
-    yield* follow(rows.filter(({ id, name }) => active.get(id)?.name !== name))
-  })
+        yield* follow(rows.filter(({ id, name }) => active.get(id)?.name !== name))
 
-  const recover = (room: RoomId, met: ReadonlyArray<ThreadId>) => {
-    changed(room)
+        return rows
+      }),
+    )
 
+  const recover = (met: ReadonlyArray<ThreadId>) => {
     for (const thread of met) {
       host.changed(thread)
 
@@ -145,54 +150,150 @@ export const makeRoomListening = Effect.fnUntraced(function* (
     }
   }
 
-  const check = Effect.fnUntraced(function* (room?: RoomId) {
-    const rooms = room ? [room] : new Set((yield* pending()).map(roomOf))
+  const check = Effect.fnUntraced(function* (room: RoomId) {
+    const rows = yield* synchronize(room)
 
-    for (const id of rooms) {
-      if (id) {
-        const result = yield* Effect.flatMap(SqlClient.SqlClient, (sql) =>
-          recheckRoom(sql, id),
-        ).pipe(Effect.provide(threadDatabaseWriter(database)))
+    if (rows.length > 0) {
+      const { met } = yield* Effect.flatMap(SqlClient.SqlClient, (sql) =>
+        recheckRoom(sql, room),
+      ).pipe(Effect.provide(threadDatabaseWriter(database)))
 
-        recover(id, result.met)
+      recover(met)
+
+      if (met.length > 0) {
+        yield* synchronize(room)
+
+        return true
       }
     }
 
-    yield* synchronize(room)
+    return false
   })
 
-  const refresh = (room?: RoomId) => lock.withPermit(check(room))
+  const checking = new Map<RoomId, Latch.Latch>()
+
+  const attempt = (room: RoomId) =>
+    Effect.result(check(room)).pipe(
+      Effect.catchDefect((defect) => Effect.succeed({ _tag: 'Defect', defect } as const)),
+    )
+
+  const drain = Effect.fnUntraced(function* (room: RoomId, signal: Latch.Latch, notify: boolean) {
+    let announce = notify
+
+    while (true) {
+      signal.closeUnsafe()
+
+      const result = yield* attempt(room)
+
+      if (announce || (result._tag === 'Success' && result.success)) {
+        changed(room)
+      }
+
+      announce = false
+
+      if (result._tag === 'Failure') {
+        yield* refreshFailed(result.failure)
+
+        yield* signal.await.pipe(Effect.timeoutOption(retryDelay))
+
+        continue
+      }
+
+      if (!signal.isOpen()) {
+        checking.delete(room)
+
+        return result._tag === 'Defect' ? yield* Effect.die(result.defect) : undefined
+      }
+
+      if (result._tag === 'Defect') {
+        yield* refreshFailed(result.defect)
+      }
+    }
+  })
+
+  const queueCheck = (room: RoomId, notify = true): void => {
+    const existing = checking.get(room)
+
+    if (existing) {
+      existing.openUnsafe()
+
+      if (notify) {
+        changed(room)
+      }
+
+      return
+    }
+
+    const signal = Latch.makeUnsafe()
+
+    checking.set(room, signal)
+
+    fork(
+      drain(room, signal, notify).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (checking.get(room) === signal) {
+              checking.delete(room)
+            }
+          }),
+        ),
+      ),
+    )
+  }
+
+  const refresh = Effect.gen(function* () {
+    const rooms = new Set((yield* synchronize()).map(roomOf))
+
+    for (const room of rooms) {
+      if (room) {
+        queueCheck(room, false)
+      }
+    }
+  })
 
   const saved = (room: RoomId, met: ReadonlyArray<ThreadId>) => {
     if (met.length > 0) {
-      recover(room, met)
+      recover(met)
 
-      fork(retry(lock.withPermit(synchronize(room))))
+      changed(room)
+
+      fork(retry(Effect.asVoid(synchronize(room))))
     }
   }
 
-  const reset = (thread: ThreadId) =>
+  const reset = (thread: ThreadId, input?: InputId) =>
     Effect.flatMap(
       SqlClient.SqlClient,
       (sql) =>
-        sql<{ readonly room: RoomId }>`SELECT room FROM room_members WHERE thread_id = ${thread}`,
+        sql<{ readonly room: RoomId }>`
+          SELECT room FROM room_members WHERE thread_id = ${thread}
+          AND ${
+            input === undefined
+              ? sql`1`
+              : sql`NOT EXISTS (
+            SELECT 1 FROM room_deliveries WHERE thread_id = ${thread} AND input_id = ${input}
+          )`
+          }
+        `,
     ).pipe(
       Effect.provide(threadDatabaseReader(database)),
-      Effect.flatMap(([member]) => (member ? refresh(member.room) : Effect.void)),
+      Effect.tap(([member]) =>
+        Effect.sync(() => {
+          if (member) {
+            queueCheck(member.room)
+          }
+        }),
+      ),
+      Effect.asVoid,
     )
 
   const observe = (thread: ThreadId, event: ThreadEvent) => {
     if (event._tag === 'RoomPostsRead') {
-      fork(retry(refresh(event.room)))
-    } else if (
-      event._tag === 'QuestionAnswered' ||
-      (event._tag === 'InputQueued' && writtenByUser(event))
-    ) {
-      changed()
-
-      if (Array.from(active.values()).some(roomOf)) {
-        fork(retry(reset(thread)))
-      }
+      queueCheck(event.room)
+    } else if (event._tag === 'QuestionAnswered') {
+      fork(retry(reset(thread)))
+    } else if (event._tag === 'InputQueued' && writtenByUser(event)) {
+      fork(retry(reset(thread, event.inputId)))
     }
   }
 
@@ -200,8 +301,8 @@ export const makeRoomListening = Effect.fnUntraced(function* (
     start,
     saved,
     observe,
-    refresh: refresh(),
-    released: (room?: RoomId) => fork(retry(refresh(room))),
+    refresh,
+    released: (room?: RoomId) => (room === undefined ? fork(retry(refresh)) : queueCheck(room)),
     subscribe: (listener: Listener) =>
       Effect.acquireRelease(
         Effect.sync(() => listeners.add(listener)),
