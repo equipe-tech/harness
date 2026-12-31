@@ -1,4 +1,5 @@
 import { lstatSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import { createConnection, createServer } from 'node:net'
 import { isAbsolute, join, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 import { parseArgs } from 'node:util'
@@ -89,12 +90,67 @@ const accountHome = () => {
   return realpathSync(home)
 }
 
-const availablePort = () => {
-  const listener = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data: () => undefined } })
+const privateSocket = (path: string) => {
+  try {
+    return realpathSync(path) === path && lstatSync(path).isSocket()
+  } catch {
+    return false
+  }
+}
 
-  listener.stop(true)
+const qaListener = async () => {
+  let target: string | undefined
 
-  return listener.port
+  const listener = createServer((client) => {
+    if (!target || !privateSocket(target)) {
+      client.destroy()
+
+      return
+    }
+
+    const path = target
+    const server = createConnection(path)
+
+    client.once('error', () => client.destroy())
+
+    client.once('close', () => server.destroy())
+
+    server.once('error', () => server.destroy())
+
+    server.once('close', () => client.destroy())
+
+    server.once('connect', () => {
+      if (target !== path || !privateSocket(path)) {
+        server.destroy()
+
+        return
+      }
+
+      client.pipe(server).pipe(client)
+    })
+  })
+
+  await new Promise<void>((resolve, reject) => {
+    listener.once('error', reject)
+
+    listener.listen(0, '127.0.0.1', resolve)
+  })
+
+  const address = listener.address()
+
+  if (!address || typeof address === 'string') {
+    listener.close()
+
+    throw new Error('No QA loopback address.')
+  }
+
+  return {
+    port: address.port,
+    forward: (path: string | undefined) => {
+      target = path
+    },
+    close: () => listener.close(),
+  }
 }
 
 const sandboxCommand = ({ folder, database, canary }: Workspace, env: NodeJS.ProcessEnv) => {
@@ -151,6 +207,7 @@ const decodeReady = Schema.decodeUnknownSync(
     Schema.Struct({
       url: Schema.NonEmptyString,
       link: Schema.NonEmptyString,
+      socket: Schema.NonEmptyString,
       environment: Schema.Array(Schema.String),
     }),
   ),
@@ -215,12 +272,20 @@ const launch = async (
 
         if (
           url.origin !== 'http://127.0.0.1:' + port ||
-          new URL(ready.link).origin !== url.origin
+          new URL(ready.link).origin !== url.origin ||
+          !ready.socket.startsWith(workspace.env.TMPDIR + sep) ||
+          !privateSocket(ready.socket)
         ) {
           throw new Error('Unexpected QA server address.')
         }
 
-        return { child, url, link: ready.link, environment: ready.environment }
+        return {
+          child,
+          url,
+          link: ready.link,
+          environment: ready.environment,
+          socket: ready.socket,
+        }
       }
     }
 
@@ -256,12 +321,18 @@ export const startQaServer = async ({
 
   const root = realpathSync(mkdtempSync('/tmp/harness-qa-'))
   const guard = guardProcesses(root)
+  let listener: Awaited<ReturnType<typeof qaListener>> | undefined
 
   try {
     const workspace = makeFolder(root)
-    const port = availablePort()
 
-    let current = await launch(workspace, guard, port, members, posts)
+    const proxy = await qaListener()
+
+    listener = proxy
+
+    let current = await launch(workspace, guard, proxy.port, members, posts)
+
+    proxy.forward(current.socket)
 
     return {
       folder: workspace.folder,
@@ -282,11 +353,17 @@ export const startQaServer = async ({
         return current.child.exited
       },
       restart: async () => {
+        proxy.forward(undefined)
+
         await stop(current.child)
 
-        current = await launch(workspace, guard, port, 0, 0)
+        current = await launch(workspace, guard, proxy.port, 0, 0)
+
+        proxy.forward(current.socket)
       },
       close: async () => {
+        proxy.close()
+
         try {
           await stop(current.child)
         } finally {
@@ -295,6 +372,8 @@ export const startQaServer = async ({
       },
     }
   } catch (error) {
+    listener?.close()
+
     await guard.close()
 
     throw error

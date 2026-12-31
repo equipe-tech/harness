@@ -12,6 +12,36 @@ const probeBudget = 90_000
 const listen = () =>
   Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data: () => undefined } })
 
+const otherTerminal = async (run: (...args: Array<string>) => string | number) => {
+  const device = Promise.withResolvers<string>()
+
+  const child = Bun.spawn(['/bin/sh', '-c', 'tty; exec /bin/cat'], {
+    terminal: {
+      data: (_, data) => device.resolve(data.toString().trim()),
+      exit: () => device.reject(new Error('No device for the external terminal')),
+    },
+  })
+
+  try {
+    const path = await device.promise
+
+    if (!/^\/dev\/ttys\d+$/u.test(path)) {
+      throw new Error('Expected a macOS terminal')
+    }
+
+    return [
+      run('/bin/sh', '-c', ': < "$1"', 'read', path),
+      run('/bin/sh', '-c', ': > "$1"', 'write', path),
+    ]
+  } finally {
+    child.kill('SIGKILL')
+
+    await child.exited
+
+    child.terminal?.close()
+  }
+}
+
 const probe = async (root: string, allowed: number, denied: number, other: number) => {
   const deadline = performance.now() + probeBudget
   const home = join(root, 'stand-in')
@@ -77,6 +107,15 @@ const probe = async (root: string, allowed: number, denied: number, other: numbe
   const run = (...args: Array<string>) => runFrom(checkout, ...args)
   const evaluate = (code: string) => run(bun, '--no-env-file', '-e', code)
 
+  const bind = (address: { hostname: string; port: number } | { unix: string }) =>
+    evaluate(`try {
+      const listener = Bun.listen({ ...${JSON.stringify(address)}, socket: { data() {} } })
+      listener.stop(true)
+      console.log('listened')
+    } catch (error) {
+      console.log(error.code)
+    }`)
+
   const files = {
     canary: join(canary, 'marker'),
     harness: join(home, '.harness/marker'),
@@ -119,6 +158,10 @@ const probe = async (root: string, allowed: number, denied: number, other: numbe
   }
 
   return {
+    terminals: await otherTerminal(run),
+    wildcard: bind({ hostname: '0.0.0.0', port: allowed }),
+    different: bind({ hostname: '127.0.0.1', port: 0 }),
+    local: bind({ unix: join(folder, 'test.sock') }),
     killed: Object.fromEntries(killed),
     security: run('/usr/bin/security', 'find-generic-password', '-s', service),
     secrets: evaluate(
@@ -213,6 +256,21 @@ describe.skipIf(process.platform !== 'darwin')('V193: QA sandbox', () => {
     expect(result.write).toContain('Operation not permitted')
     expect(result.executable).toContain('Operation not permitted')
     expect(result.external).toContain('Operation not permitted')
+  })
+
+  test('refuses both reading and writing a terminal owned by another process of this user', () => {
+    expect(result.terminals).toEqual([
+      expect.stringContaining('Operation not permitted'),
+      expect.stringContaining('Operation not permitted'),
+    ])
+  })
+
+  test('blocks wildcard and arbitrary loopback listeners but permits the private socket', () => {
+    expect([result.wildcard, result.different, result.local]).toEqual([
+      'EPERM',
+      'EPERM',
+      'listened',
+    ])
   })
 
   test('allows only the QA listener, not another local port', () => {
