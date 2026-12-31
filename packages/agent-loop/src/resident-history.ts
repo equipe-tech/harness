@@ -20,6 +20,7 @@ const unrelated = new Set<typeof WriterOperation.Service>([
   'Checkpoint',
   'QuotaRead',
   'Observation',
+  'Room',
 ])
 
 const materializeCommitted = (

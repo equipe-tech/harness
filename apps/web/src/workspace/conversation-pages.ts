@@ -46,6 +46,7 @@ const mayHaveControls = (entry: ConversationEntry) =>
   entry._tag === 'Message' ||
   entry._tag === 'ThreadRequest' ||
   entry._tag === 'ThreadNotice' ||
+  entry._tag === 'RoomPosts' ||
   entry._tag === 'RunFold' ||
   (entry._tag === 'Answer' && entry.previews !== undefined) ||
   (entry._tag === 'Work' && standaloneTool(entry) === undefined)

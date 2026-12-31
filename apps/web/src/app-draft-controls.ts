@@ -5,7 +5,7 @@ import { threadCommandContext, threadDrawer } from './app-commands.ts'
 import type { Mentionable } from './app-commands.ts'
 import { escapeMessage } from './app-escape.ts'
 import type { WorkspaceResult } from './app-sheet.ts'
-import { AppMessage, stopBlocksRun } from './app-state.ts'
+import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { enterDraft, submitDraft } from './app-stop-retry.ts'
 import type { FileRejection } from './workspace/attachment-draft.ts'
@@ -20,13 +20,14 @@ import { steppedPrompt } from './workspace/prompt-history.ts'
 import type { HistoryStep } from './workspace/prompt-history.ts'
 import { runContinuation } from './workspace/run-continuation.ts'
 import { composerNotice, outboxNotice } from './workspace/run-notice.ts'
+import { stopBlocksRun } from './workspace/run-stop-state.ts'
 import type { PickedSettings } from './workspace/side-chat-messages.ts'
 import { asksBeside } from './workspace/side-command.ts'
 import { unsentSide } from './workspace/side-start.ts'
 import { blankDraft, draftBlocked, queuedRetry } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
-import { isRunning, isSideChat } from './workspace/thread-summary.ts'
-import { composerFocus } from './workspace/worker-panel.ts'
+import { isRunning } from './workspace/thread-summary.ts'
+import { composerFocus, threadComposerOwner } from './workspace/worker-panel.ts'
 
 export type ChatMentions = Mentionable & { readonly connected: boolean }
 
@@ -138,7 +139,7 @@ export const renderDraft = (
     changedSettingsSave: (change: typeof SettingsSave.Type) =>
       AppMessage.ChangedSettingsSave({ id, ...change }),
     images,
-    focus: composerFocus(state.workerPanel, isSideChat(thread)),
+    focus: composerFocus(state.workerPanel, threadComposerOwner(thread)),
     pickedSettings: sideSettings(id, draft, summary),
     ...askControls(thread, draft, context, mentionable.connected && !save.saving),
   }

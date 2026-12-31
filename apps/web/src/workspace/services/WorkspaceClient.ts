@@ -23,7 +23,8 @@ import { RpcClient, RpcSerialization } from 'effect/rpc'
 import { latestFirst } from '../thread-summary.ts'
 import { BackgroundWatch } from './BackgroundWatch.ts'
 import { GitHubStreams } from './GitHubStreams.ts'
-import { PullRequestWatch } from './PullRequestWatch.ts'
+import { pullRequestWatch } from './PullRequestWatch.ts'
+import { roomWatch } from './RoomWatch.ts'
 import { TerminalWatch } from './TerminalWatch.ts'
 import {
   followThreadFrame,
@@ -61,7 +62,7 @@ export class WorkspaceClient extends Context.Service<WorkspaceClient, Client>()(
 
 const watchClient = RpcClient.make(WorkspaceLiveRpc)
 
-type OpenWatch = <A, E extends { readonly _tag: string }>(
+export type OpenWatch = <A, E extends { readonly _tag: string }>(
   request: (
     client: Effect.Success<typeof watchClient>,
     headers: Headers.Input | undefined,
@@ -260,12 +261,13 @@ export const workspaceCall = <Request, A, E extends { readonly _tag: string }, R
 const unknownRequest = (defect: unknown) =>
   typeof defect === 'string' && defect.startsWith('Unknown request tag: ')
 
-export const requireServerSupport = <A, E extends { readonly _tag: string }, R>(
+export const requireServerSupport = <A, E extends { readonly _tag: string }, R, F = never>(
   request: Effect.Effect<A, E, R>,
   outdated: (defect: unknown) => boolean = () => false,
+  preserve?: (error: E) => F | undefined,
 ) =>
   request.pipe(
-    Effect.mapError(workspaceFailure),
+    Effect.mapError((error) => preserve?.(error) ?? workspaceFailure(error)),
     Effect.catchDefect((defect) => {
       const reason = unknownRequest(defect) || outdated(defect) ? 'ServerOutdated' : 'Unavailable'
 
@@ -287,35 +289,6 @@ export class AccountSignInStream extends Context.Service<
   AccountSignInStream,
   (provider: ProviderName) => Stream.Stream<AccountSignIn, WorkspaceError>
 >()('web/AccountSignInStream') {}
-
-const interrupted = Stream.suspend(() => Stream.fail(new WorkspaceError({ reason: 'Unavailable' })))
-
-const followed = <A, B>(
-  watch: Stream.Stream<A, WorkspaceError>,
-  unsupported: Stream.Stream<B>,
-): Stream.Stream<A | B, WorkspaceError> =>
-  watch.pipe(
-    Stream.concat(interrupted),
-    Stream.catchDefect((defect) => (unknownRequest(defect) ? unsupported : interrupted)),
-    Stream.retry(watchRetry),
-  )
-
-const pullRequestWatch = (open: OpenWatch) =>
-  Layer.succeed(PullRequestWatch, {
-    badges: followed(
-      open((client, headers) => client.WatchPullRequestStatuses(undefined, { headers })),
-      Stream.empty,
-    ),
-    followed: followed(
-      open((client, headers) => client.WatchFollowedPullRequests(undefined, { headers })),
-      Stream.succeed([]),
-    ),
-    environment: (id, watchDiff = false) =>
-      followed(
-        open((client, headers) => client.WatchThreadEnvironment({ id, watchDiff }, { headers })),
-        Stream.succeed(null),
-      ),
-  })
 
 export class CloneRepositoryStream extends Context.Service<
   CloneRepositoryStream,
@@ -459,7 +432,8 @@ export const workspaceWatches = (
         open((client, headers) => client.WatchBackgroundLog({ id, commandId }, { headers })),
     }),
     conversationWatches(open),
-    pullRequestWatch(open),
+    pullRequestWatch(open, watchRetry, unknownRequest),
+    roomWatch(open, watchRetry, unknownRequest),
     Layer.succeed(TerminalWatch, {
       list: (id) =>
         open((client, headers) => client.WatchTerminals({ id }, { headers })).pipe(

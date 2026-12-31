@@ -1,13 +1,31 @@
 import { expect, test } from 'bun:test'
 
 import { InputId, ThreadId } from '@harness/contracts/ids'
+import { RoomId } from '@harness/contracts/room'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 
 import { imageAttachment } from '../../../../packages/agent-loop/src/attachment.fixture.ts'
-import { latestTurn, turnPreviews } from './turns.ts'
+import { latestTurn, replySlots, turnPreviews } from './turns.ts'
 
 const message = (sequence: number, role: 'User' | 'Assistant' | 'Agent', text: string) =>
   ({ _tag: 'Message', sequence, role, text, sentAt: null }) as const
+
+test('reading room posts keeps the current turn and the slot of the streaming and saved reply', () => {
+  const timeline: ThreadDetail['timeline'] = [
+    message(2, 'User', 'Check the report.'),
+    {
+      _tag: 'RoomPosts',
+      sequence: 4,
+      room: RoomId.make('billing'),
+      older: 0,
+      posts: [{ sequence: 18, author: null, text: 'Run the audit.', postedAt: 100 }],
+    },
+  ]
+
+  expect(latestTurn(timeline)).toBe(2)
+  expect(replySlots(timeline).next).toBe(2)
+  expect(replySlots([...timeline, message(5, 'Assistant', 'Done.')]).saved.get(5)).toBe(2)
+})
 
 test('previews each turn with its prompt and the last reply of the turn', () => {
   const timeline: ThreadDetail['timeline'] = [

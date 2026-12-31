@@ -1,0 +1,275 @@
+import { ThreadId } from '@harness/contracts/ids'
+import { RoomError, RoomId, RoomPostId } from '@harness/contracts/room'
+import type { RoomPost } from '@harness/contracts/room'
+import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import { Deferred, Effect, Layer, Stream, SubscriptionRef } from 'effect'
+import { KeyValueStore } from 'effect/persistence'
+import { Component } from 'effect/ui'
+import { BrowserHost } from 'effect/ui/html'
+
+import { threadDetail } from './app-scene.test-utils.ts'
+import { AppMessage } from './app-state.ts'
+import { asking, target } from './App.room-questions.fixture.ts'
+import { App } from './App.ts'
+import { openPage, roomId } from './room-posts.fixture.ts'
+import { defaultPreferences } from './settings/preferences.ts'
+import {
+  live,
+  unavailable,
+  workspaceHttp,
+  workspaceProtocol,
+  workspaceRequests,
+} from './workspace-rpc.test-utils.ts'
+import { RememberThread } from './workspace/remember-thread.ts'
+import { RoomWatch } from './workspace/services/RoomWatch.ts'
+import type { WatchedRoom } from './workspace/services/RoomWatch.ts'
+import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
+
+const options = document.body.dataset
+
+const member = threadDetail({
+  id: ThreadId.make('search'),
+  title: 'Search',
+  group: { id: 'group', name: 'Checkout', icon: 'bolt' },
+  project: '/project',
+  projectName: 'Project',
+  status: 'Running',
+  provider: 'Codex',
+  lastActivityAt: null,
+})
+
+const waiting = asking('Fix login', 1)
+
+const other = {
+  ...member,
+  id: ThreadId.make('Billing'),
+  title: 'Billing',
+  group: { id: 'other', name: 'Other' },
+}
+
+const mixed: ReadonlyArray<ThreadDetail['status']> = ['Idle', 'Failed', 'Idle']
+
+const members = Array.from(
+  { length: Number(options['members'] ?? 2) - 2 },
+  (_, index): ThreadDetail => ({
+    ...member,
+    title: `Check ${index}`,
+    id: ThreadId.make(`task-${index}`),
+    ...(options['mixed'] === undefined
+      ? { status: index < 4 ? 'Running' : 'Done' }
+      : { status: mixed[index] ?? 'Done', unseenFailure: false }),
+  }),
+)
+
+const threads = [member, waiting, ...members, other]
+const rooms = [target, { project: target.project, group: 'other' }]
+const total = Number(options['posts'] ?? 50)
+
+const postAt = (index: number): RoomPost => ({
+  id: RoomPostId.make(String(index + 1)),
+  sequence: index + 1,
+  at: Date.UTC(2026, 11, 30, 14, index),
+  author: { _tag: 'Thread', thread: index % 2 ? member.id : waiting.id },
+  mentions: [],
+  text:
+    index % 2
+      ? 'The retry lives in payment-queue.ts, not in the worker. It runs twice when the lease expires.'
+      : 'I will take the lease. Leave the retry to me.',
+})
+
+const posts = Array.from({ length: total }, (_, index) => postAt(index))
+
+const requests = workspaceRequests(
+  'GetNewChat',
+  'GetProviderUsage',
+  'GetThreadAlertPreviews',
+  'GetThreadRules',
+  'ListSkills',
+  'MarkThreadRead',
+  'GetThreadSession',
+  'ChangeRoom',
+  'EditThreadGroup',
+  'PostToRoom',
+  'ReadRoomPosts',
+)
+
+const watches = workspaceWatches(
+  workspaceProtocol(live({ preview: false, threads, rooms }), (id) =>
+    Stream.fromIterable(threads.filter((thread) => thread.id === id)).pipe(
+      Stream.concat(Stream.never),
+    ),
+  ),
+  { token: () => undefined, lock: () => undefined },
+)
+
+const container = document.createElement('div')
+
+container.id = 'app'
+
+document.body.append(container)
+
+Effect.gen(function* () {
+  const page = openPage({ room: roomId, posts, total, hasOlder: false })
+  const room = yield* SubscriptionRef.make<WatchedRoom>(page)
+  const reply = yield* Deferred.make<void>()
+  const older = yield* Deferred.make<void>()
+  let current = page
+  let refusal = options['refusal']
+
+  const confirm = (sequence: number | undefined) =>
+    Effect.gen(function* () {
+      document.dispatchEvent(new CustomEvent('confirmed', { detail: sequence }))
+
+      if (!refusal) {
+        return
+      }
+
+      const failure = refusal
+
+      refusal = undefined
+
+      yield* Deferred.await(reply)
+
+      if (failure === 'Unavailable') {
+        return yield* unavailable()
+      }
+
+      current = openPage({
+        room: roomId,
+        posts: [...posts, postAt(total)],
+        total: total + 1,
+        hasOlder: false,
+      })
+
+      yield* SubscriptionRef.set(room, current)
+
+      return yield* Effect.fail(new RoomError({ reason: 'Changed' }))
+    })
+
+  const http = workspaceHttp(requests).pipe(
+    Layer.provide(
+      requests.toLayer({
+        GetNewChat: unavailable,
+        GetProviderUsage: () => Effect.succeed({ accounts: [] }),
+        GetThreadAlertPreviews: ({ keys }) =>
+          Effect.succeed(keys.map((key) => ({ ...key, text: 'Which engines for Fix login?' }))),
+        GetThreadRules: () =>
+          Effect.succeed({ inactivityDays: null, merged: false, coordination: true }),
+        ListSkills: () => Effect.succeed([]),
+        MarkThreadRead: () => Effect.void,
+        GetThreadSession: () => Effect.succeed(waiting),
+        PostToRoom: unavailable,
+        ReadRoomPosts: ({ before, limit }) => {
+          if (before === undefined) {
+            return Effect.succeed(current)
+          }
+
+          options['before'] = String(before)
+
+          const start = Math.max(0, before - 1 - limit)
+
+          return Effect.as(Deferred.await(older), {
+            room: current.room,
+            total: current.total,
+            hasOlder: start > 0,
+            posts: Array.from({ length: before - 1 - start }, (_, index) => postAt(start + index)),
+          })
+        },
+        EditThreadGroup: ({ project, deletesRooms }) =>
+          confirm(deletesRooms?.[0].sequence).pipe(Effect.as({ project, groups: [] })),
+        ChangeRoom: ({ action }) =>
+          action._tag === 'TurnOn'
+            ? SubscriptionRef.set(room, page)
+            : confirm(action.sequence).pipe(
+                Effect.andThen(SubscriptionRef.set(room, { _tag: 'Off' })),
+              ),
+      }),
+    ),
+  )
+
+  const app = App.pipe(
+    Component.provide(
+      Layer.mergeAll(
+        http,
+        watches,
+        Layer.succeed(RoomWatch, () => SubscriptionRef.changes(room)),
+        RememberThread.toLayer(() => Effect.void),
+        KeyValueStore.layerMemory,
+      ),
+    ),
+  )
+
+  const root = yield* BrowserHost.mountEffect(
+    app,
+    {
+      selected:
+        options['waiting'] !== undefined
+          ? waiting.id
+          : options['outside'] === undefined
+            ? member.id
+            : other.id,
+      initialPreferences: {
+        ...defaultPreferences,
+        theme: options['light'] === undefined ? 'Dark' : 'Light',
+      },
+    },
+    container,
+  )
+
+  document.addEventListener('show-question', () =>
+    root.send(AppMessage.OpenedRoomQuestion({ thread: waiting.id, sequence: 4 })),
+  )
+
+  document.addEventListener('remove-billing', () =>
+    root.send(AppMessage.PickedRowGroup({ id: other.id, action: 'Remove' })),
+  )
+
+  document.addEventListener('refuse', () => Effect.runSync(Deferred.succeed(reply, undefined)))
+
+  document.addEventListener('stop-collaboration', () => {
+    Effect.runSync(SubscriptionRef.set(room, { ...page, settings: { collaboration: false } }))
+  })
+
+  document.addEventListener('change-room', () => {
+    Effect.runSync(
+      SubscriptionRef.update(room, (current): WatchedRoom =>
+        current._tag === 'Off' ? page : { _tag: 'Off' },
+      ),
+    )
+  })
+
+  document.addEventListener('reconnecting', () =>
+    Effect.runSync(SubscriptionRef.set(room, { ...page, reconnecting: true })),
+  )
+
+  const refresh = (first: number, total: number, replace = false) => {
+    const posts = Array.from({ length: total - first + 1 }, (_, index) => {
+      const post = postAt(first - 1 + index)
+
+      return replace
+        ? { ...post, text: 'Fresh ' + post.sequence, id: RoomPostId.make('new-' + post.id) }
+        : post
+    })
+
+    current = openPage({
+      room: replace ? RoomId.make('replacement') : roomId,
+      posts,
+      total,
+      hasOlder: first > 1,
+    })
+
+    Effect.runSync(SubscriptionRef.set(room, { ...current, generation: 1 }))
+  }
+
+  document.addEventListener('drop-prefix', () => refresh(21, 110))
+
+  document.addEventListener('gap', () => refresh(151, 200))
+
+  document.addEventListener('replace', () => refresh(1, 100, true))
+
+  document.addEventListener('load-history', () =>
+    Effect.runSync(Deferred.succeed(older, undefined)),
+  )
+
+  return yield* Effect.never
+}).pipe(Effect.scoped, Effect.runFork)

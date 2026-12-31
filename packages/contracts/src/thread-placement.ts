@@ -3,7 +3,7 @@ import { Rpc } from 'effect/rpc'
 
 import { GroupThreads, ThreadGroup } from './coordination.ts'
 import { ThreadId } from './ids.ts'
-import { WorkspaceError } from './workspace-error.ts'
+import { RoomFailure } from './room.ts'
 
 export const PlacementSide = Schema.Literals(['Above', 'Below'])
 
@@ -11,6 +11,7 @@ export type PlacementSide = typeof PlacementSide.Type
 
 export const PlaceThreads = Schema.Struct({
   project: GroupThreads.fields.project,
+  deletesRooms: GroupThreads.fields.deletesRooms,
   expectedMemberships: Schema.requiredKey(GroupThreads.fields.expectedMemberships),
   group: Schema.optionalKey(Schema.NullOr(ThreadGroup.fields.id)),
   anchor: ThreadId,
@@ -27,5 +28,5 @@ export const ThreadPositions = Schema.Array(
 export const placementRpc = Rpc.make('PlaceThreads', {
   payload: PlaceThreads,
   success: ThreadPositions,
-  error: WorkspaceError,
+  error: RoomFailure,
 })

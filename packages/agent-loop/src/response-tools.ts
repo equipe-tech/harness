@@ -69,9 +69,13 @@ export const responseTools = Effect.fnUntraced(function* (
   const standard = bind(base, work)
 
   const extend = (service: ThreadCoordination['Service'], scope: CoordinationScope) => {
-    const catalog = codeModeCatalog(work.definitions, models, service, scope)
+    const toolsFor = (member: boolean) => {
+      const catalog = codeModeCatalog(work.definitions, models, service, scope, member)
 
-    return bind(catalog, catalog.workTools(registry))
+      return bind(catalog, catalog.workTools(registry))
+    }
+
+    return { Requests: toolsFor(false), Room: toolsFor(true) }
   }
 
   const scoped = coordination && {
@@ -88,12 +92,13 @@ export const responseTools = Effect.fnUntraced(function* (
     const owner: RequestOwner = { threadId, runId, events, ...parent }
     const scope = coordinationScope(owner.events, owner.runId)
 
-    return scoped &&
-      coordination &&
-      scope &&
-      (yield* coordination.allowed(owner.threadId, owner.runId))
-      ? scoped[scope]
-      : standard
+    if (!scoped || !coordination || !scope) {
+      return standard
+    }
+
+    const access = yield* coordination.allowed(owner.threadId, owner.runId)
+
+    return access ? scoped[scope][access] : standard
   })
 
   return {

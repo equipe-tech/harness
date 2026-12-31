@@ -320,6 +320,7 @@ test('reads saved thread history with its unread message and without tool output
 
   expect(result.workspace).toEqual({
     preview: false,
+    rooms: [],
     threads: [
       {
         id,

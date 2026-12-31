@@ -19,6 +19,7 @@ import {
 import { installProjectionRevisions, projectionRevisionsReady } from './projection-revisions.ts'
 import { installRequestWaits, requestWaitsReady } from './request-waits.ts'
 import { installRetainedOutputs, retainedOutputsReady } from './retained-output.ts'
+import { installRooms, roomsReady } from './room-schema.ts'
 import { ReadSavedHistory, reportUpdate } from './schema-update.ts'
 import { installSearchStorage, searchStorageReady } from './search-schema.ts'
 import { serverDatabase, threadDatabaseWriter } from './thread-database.ts'
@@ -80,6 +81,7 @@ const storageChecks = [
   workspaceStateReady,
   backgroundWaitsReady,
   requestWaitsReady,
+  roomsReady,
   cellStorageReady,
   retainedOutputsReady,
   searchStorageReady,
@@ -190,6 +192,8 @@ const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
       yield* installBackgroundWaits(sql)
 
       yield* installRequestWaits(sql)
+
+      yield* installRooms(sql)
 
       yield* installCellStorage(sql)
 

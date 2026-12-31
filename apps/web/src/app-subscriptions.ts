@@ -15,7 +15,12 @@ import { lifecycleNoticeSubscription } from './app-lifecycle.ts'
 import { retiredAlerts, threadStatusSubscription } from './app-notifications.ts'
 import { pullRequestSubscriptions } from './app-pull-request-watch.ts'
 import { selectedId, startingThread, threadListed } from './app-queries.ts'
-import { draftEchoSubscription, draftSaveSubscription } from './app-saved-drafts.ts'
+import { roomSubscriptions } from './app-room-subscriptions.ts'
+import {
+  draftEchoSubscription,
+  draftSaveSubscription,
+  roomSaveSubscription,
+} from './app-saved-drafts.ts'
 import { quotaAlertSubscription, quotaObservationSubscription } from './app-settings.ts'
 import type { AppScope } from './app-sheet.ts'
 import { dockedCoordinator } from './app-shell.ts'
@@ -36,6 +41,7 @@ import { lifecycleHold } from './workspace/lifecycle-actions.ts'
 import { lifecycleLineBatch, lifecycleNotice } from './workspace/lifecycle-outcome.ts'
 import { shownMergePrompt } from './workspace/pull-request-state.ts'
 import { repeatedClicks } from './workspace/repeated-click.ts'
+import { onScreenRoom } from './workspace/room-panel.ts'
 import { overlaidSidebarQuery, showsWorkspaceSidebar } from './workspace/sidebar-rail.ts'
 import { ThreadHistory } from './workspace/thread-history.ts'
 import { overlaidPanelQuery } from './workspace/worker-panel.ts'
@@ -144,13 +150,14 @@ const stepsThreads = ({ model, props, queries }: AppScope) =>
     selected: selectedId(queries.workspace, model, props.selected) ?? null,
   }) === null
 
-const remembersSideChat = ({ model, queries }: Pick<AppScope, 'model' | 'queries'>) => {
+const canSwitchChat = ({ model, queries }: Pick<AppScope, 'model' | 'queries'>) => {
   const { sideChat } = model.workerPanel
 
   return (
-    sideChat !== null &&
-    !coversThread(model) &&
-    sideParent({ model, queries }, sideChat.id) === sideChat.parent
+    onScreenRoom(model) !== null ||
+    (sideChat !== null &&
+      !coversThread(model) &&
+      sideParent({ model, queries }, sideChat.id) === sideChat.parent)
   )
 }
 
@@ -189,12 +196,14 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
   attentionSubscription({ model, props, queries }),
   staleSelectionMenu({ model, props, queries }),
   draftSaveSubscription(model),
+  roomSaveSubscription(model.rooms),
   repeatedClicks,
   draftConnectionSubscription(model, queries),
   draftEchoSubscription(model, queries.thread),
   draftConnectionSubscription(model, { workspace: queries.workspace, thread: queries.sideChat }),
   draftEchoSubscription(model, queries.sideChat),
   ...sideChatSubscriptions({ model, props, queries }),
+  ...roomSubscriptions(model, queries),
   ...archiveSubscriptions(model, queries.workspace),
   lifecycleNoticeSubscription(model),
   ...threadChangeSubscriptions({ model, props, queries }),
@@ -224,7 +233,7 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
     },
     sidebarShortcut(model),
     ...escapeShortcut({ model, props, queries }),
-    ...(remembersSideChat({ model, queries })
+    ...(canSwitchChat({ model, queries })
       ? [{ key: 'F6', whileTyping: true, message: AppMessage.SwitchedChat() }]
       : []),
     ...undoShortcut({ model, props, queries }),

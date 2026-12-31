@@ -3,7 +3,8 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Context, Effect, Option } from 'effect'
 
 import { appendHistory } from './history-lineage.ts'
-import { canReadParkedNotices, taskContinuation } from './task-delegation.ts'
+import { readRoomPosts } from './room-reading.ts'
+import { parkedOnWorkers, taskContinuation } from './task-delegation.ts'
 import { readNotices } from './thread-notices.ts'
 import {
   openCommandSessions,
@@ -78,13 +79,14 @@ export const recoveredRun = Effect.fnUntraced(function* (
 ) {
   const decision = recoverDecision(history, runId, paused)
 
-  if (decision !== undefined || !canReadParkedNotices(history)) {
+  if (decision !== undefined || !parkedOnWorkers(history, runId)) {
     return { history, decision }
   }
 
-  const read = yield* readNotices(store, threadId, runId, history)
+  const notices = yield* readNotices(store, threadId, runId, history)
+  const posts = yield* readRoomPosts(store, threadId, runId)
 
-  return read.length === 0
+  return notices.length === 0 && posts.length === 0
     ? { history, decision }
-    : { history: appendHistory(history, read), decision: 'Continue' as const }
+    : { history: appendHistory(history, [...notices, ...posts]), decision: 'Continue' as const }
 })

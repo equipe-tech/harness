@@ -334,7 +334,7 @@ test('a missing checkout pauses a parked coordinator once and suppresses later a
       const provider = scriptedProvider([])
 
       const { append, events, released, resume, cwd, fs } = yield* deliveryFixture(provider, {
-        allowed: () => Effect.succeed(true),
+        allowed: () => Effect.succeed('Requests'),
         execute: () => Effect.succeed('pending'),
       })
 

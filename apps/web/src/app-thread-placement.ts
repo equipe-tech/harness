@@ -5,6 +5,7 @@ import { Command } from 'effect/ui'
 import { AppDef } from './app-definition.ts'
 import type { AppUpdate } from './app-definition.ts'
 import { selectedId } from './app-queries.ts'
+import { finishedRoomLoss, roomLossUpdates, startedRoomLoss } from './app-room-loss.ts'
 import {
   acceptsDrops,
   groupingLocked,
@@ -13,6 +14,7 @@ import {
 } from './app-sidebar-groups.ts'
 import { AppMessage } from './app-state.ts'
 import { bulkTargets } from './workspace/bulk-threads.ts'
+import type { RoomLoss } from './workspace/room-panel.ts'
 import { currentGroup } from './workspace/sidebar-groups.ts'
 import { projectGroups, sidebarLists, sidebarSelected } from './workspace/sidebar-order.ts'
 import { selectableThread } from './workspace/sidebar-selection.ts'
@@ -55,7 +57,12 @@ const unchanged = ({ threads }: Workspace, request: Request) => {
   )
 }
 
-const submitPlacement = ($: AppUpdate, workspace: Workspace, request: Request) => {
+export const submitPlacement = (
+  $: AppUpdate,
+  workspace: Workspace,
+  request: Request,
+  confirmed?: RoomLoss,
+) => {
   const target = destination(workspace, request)
 
   if (!target || !accepted($, workspace, request)) {
@@ -66,6 +73,13 @@ const submitPlacement = ($: AppUpdate, workspace: Workspace, request: Request) =
     return $.model
   }
 
+  const count = !confirmed && startedRoomLoss($, { _tag: 'Place', request }, workspace)
+
+  if (count) {
+    return count
+  }
+
+  const receipt = confirmed ? { lossSequence: $.model.groupSequence } : {}
   const { anchor, side } = request
   const operation = $.model.threadChangeSequence + 1
 
@@ -90,13 +104,28 @@ const submitPlacement = ($: AppUpdate, workspace: Workspace, request: Request) =
       },
     )
 
-  return $.evolve({ ...changes, groupError: null, threadActionFailure: null }).run(
+  return $.evolve({
+    ...changes,
+    rooms: { ...$.model.rooms, loss: confirmed ?? null },
+    groupError: null,
+    threadActionFailure: null,
+  }).run(
     PlaceThreads.make(request).pipe(
       Command.match({
         onSuccess: (positions) =>
-          AppMessage.SettledThreadPlacement({ operation, positions, error: null }),
-        onFailure: ({ reason }) =>
-          AppMessage.SettledThreadPlacement({ operation, positions: [], error: reason }),
+          AppMessage.SettledThreadPlacement({ ...receipt, operation, positions, error: null }),
+        onFailure: (error) =>
+          AppMessage.SettledThreadPlacement({
+            ...receipt,
+            operation,
+            positions: [],
+            error:
+              error._tag === 'WorkspaceError'
+                ? error.reason
+                : error.reason === 'Changed' && confirmed
+                  ? 'Changed'
+                  : 'InvalidSettings',
+          }),
       }),
     ),
   )
@@ -160,7 +189,6 @@ export const threadPlacementUpdates = {
     }
 
     return $.combine(
-      ($) => $.evolve({ selection: null }),
       ($) =>
         submitPlacement($, workspace, {
           project,
@@ -168,6 +196,7 @@ export const threadPlacementUpdates = {
           ...place,
           ...(group !== undefined && { group }),
         }),
+      ($) => ($.model.rooms.loss ? $.model : $.evolve({ selection: null })),
     )
   }),
   MovedThread: AppDef.update('MovedThread', ($, { id, side }) => {
@@ -195,20 +224,37 @@ export const threadPlacementUpdates = {
   }),
   SettledThreadPlacement: AppDef.update(
     'SettledThreadPlacement',
-    ($, { operation, positions, error }) => {
+    ($, { operation, positions, error, lossSequence }) => {
       const changes = $.model.threadChanges
       const saved = new Map(positions.map(({ thread, position }) => [thread, position]))
 
       const threadChanges = settledPlacement(changes, operation, saved)
 
+      if (error === 'Changed') {
+        return lossSequence === undefined
+          ? $.model
+          : $.combine(
+              ($) => $.evolve({ threadChanges }),
+              ($) =>
+                roomLossUpdates.RefusedRoomLoss(
+                  $,
+                  AppMessage.RefusedRoomLoss({ sequence: lossSequence }),
+                ),
+            )
+      }
+
       const failed = error === null ? undefined : failedThread(changes, operation)
 
-      return $.evolve({
-        threadChanges,
-        ...(failed !== undefined && {
-          threadActionFailure: { id: failed, action: 'Place' as const, reason: error },
-        }),
-      })
+      return $.combine(
+        ($) =>
+          $.evolve({
+            threadChanges,
+            ...(failed !== undefined && {
+              threadActionFailure: { id: failed, action: 'Place', reason: error },
+            }),
+          }),
+        ($) => finishedRoomLoss($, lossSequence, error === null),
+      )
     },
   ),
 }

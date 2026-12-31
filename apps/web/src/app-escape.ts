@@ -9,16 +9,19 @@ import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { commandMessage } from './workspace/composer-commands.ts'
 import { shownPrompt } from './workspace/deletion-prompts.ts'
+import { showsRoomLoss } from './workspace/ended-rooms.ts'
 import { coversThread } from './workspace/inbox.ts'
 import { lifecycleLineBatch } from './workspace/lifecycle-outcome.ts'
 import { listsPullRequests } from './workspace/pull-request-list.ts'
 import { shownMergePrompt } from './workspace/pull-request-state.ts'
+import { onScreenRoom } from './workspace/room-panel.ts'
 import { describedGroup } from './workspace/sidebar-groups.ts'
 import { sidebarPanel } from './workspace/sidebar-panel.ts'
 import { showsSidebarOverlay, showsWorkspaceSidebar } from './workspace/sidebar-rail.ts'
 import { closingTerminal } from './workspace/terminal-panel.ts'
 import { isRunning, isSideChat } from './workspace/thread-summary.ts'
 import {
+  composerOwner,
   coversCoordinator,
   focusedSideChat,
   showsPullRequest,
@@ -51,6 +54,8 @@ const openLayers = (model: AppModel) => [
   model.threadMenu !== null,
   model.modelMenu !== null,
   shownPrompt(model.deletions) !== null,
+  showsRoomLoss(model.rooms.loss),
+  onScreenRoom(model) !== null && (model.rooms.menu !== null || model.rooms.turningOff !== null),
   showsTerminals(model.workerPanel) && closingTerminal(model.terminals) !== undefined,
   shownMergePrompt(model) !== null,
   showsPullRequestMenu(model),
@@ -94,6 +99,10 @@ const dismissibleSidebarPanel = (model: AppModel, workspace: WorkspaceResult | u
 }
 
 const threadEscape = (model: AppModel, thread: ThreadDetail | undefined) => {
+  if (composerOwner(model.workerPanel) === 'Room') {
+    return undefined
+  }
+
   if (model.preferences.escapeStopsRun && thread !== undefined && runsOnScreen(model, thread)) {
     return commandMessage(threadCommands, threadCommandContext(thread, model), 'stop')
   }
@@ -119,6 +128,10 @@ export const escapeMessage = (
 ) => {
   if (openLayers(model).includes(true)) {
     return undefined
+  }
+
+  if (model.rooms.loss !== null) {
+    return AppMessage.ClosedRoomLoss({ sequence: model.groupSequence })
   }
 
   const line = lifecycleLineBatch(model)

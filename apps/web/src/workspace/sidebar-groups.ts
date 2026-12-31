@@ -94,13 +94,15 @@ export const describedGroup = (editor: GroupEditor | null): DescribedGroup | nul
 
 const GroupFailure = Schema.Union([
   WorkspaceError.fields.reason,
-  Schema.Literals(['CopyDenied', 'SelectionChanged']),
+  Schema.Literals(['CopyDenied', 'RoomCheck', 'SelectionChanged']),
 ])
 
 export const groupErrorText = (error: typeof GroupFailure.Type) => {
   switch (error) {
     case 'InvalidSettings':
       return 'Group membership or name changed. Review the threads and try again.'
+    case 'RoomCheck':
+      return 'Could not check the room, so nothing changed. Try again.'
     case 'SelectionChanged':
       return 'Threads changed. Nothing was submitted. Try again.'
     case 'CopyDenied':
@@ -136,7 +138,8 @@ export const sidebarGroupMessages = {
   SettledThreadPlacement: {
     operation: Schema.Natural,
     positions: ThreadPositions,
-    error: Schema.NullOr(WorkspaceError.fields.reason),
+    lossSequence: Schema.optionalKey(Schema.Natural),
+    error: Schema.NullOr(Schema.Union([WorkspaceError.fields.reason, Schema.Literal('Changed')])),
   },
   ChoseDestination: { group: ThreadGroup.fields.id },
   EditedGroupTitle: { name: Schema.String },

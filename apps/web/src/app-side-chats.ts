@@ -1,4 +1,5 @@
 import type { InputId, ThreadId } from '@harness/contracts/ids'
+import { Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
 
 import { sideParent } from './app-chat-thread.ts'
@@ -7,8 +8,9 @@ import { AppDef } from './app-definition.ts'
 import type { AppUpdate } from './app-definition.ts'
 import { activeOutbox, retryOutbox } from './app-draft-outbox.ts'
 import { listedThread, selectedId } from './app-queries.ts'
+import { QuestionForm } from './app-question.ts'
 import { changedDraft, submittedDraft } from './app-saved-drafts.ts'
-import { openThread } from './app-sheet.ts'
+import { openThread, pendingQuestion } from './app-sheet.ts'
 import type { AppScope } from './app-sheet.ts'
 import { requestedSideChat } from './app-side-chat-name.ts'
 import { AppMessage } from './app-state.ts'
@@ -19,12 +21,14 @@ import { closedTrigger } from './workspace/composer-trigger.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
 import { quotedPassage } from './workspace/quoted-passage.ts'
 import { threadMention } from './workspace/reference-text.ts'
+import { onScreenRoom } from './workspace/room-panel.ts'
 import { hostsSideChats } from './workspace/side-chats.ts'
 import { asksBeside, sideQuestion } from './workspace/side-command.ts'
 import { editableSide, newSideStart } from './workspace/side-start.ts'
 import type { SideStart } from './workspace/side-start.ts'
 import { blankDraft, updateDraft } from './workspace/thread-draft.ts'
 import {
+  composerOwner,
   coversCoordinator,
   focusedSideChat,
   openedSideChat,
@@ -137,23 +141,46 @@ const openedChat = AppDef.update('OpenedSideChat', ($, { id }) => {
     : $.evolve({ workerPanel: (panel) => openedSideChat(panel, { id, parent }) })
 })
 
+const focusComposer = (id: ThreadId) =>
+  HtmlCommand.waitForPaint(() => AppMessage.RequestedComposerFocus({ id }))
+
+export const focusThreadInput = ({ queries }: AppScope, id: ThreadId) => {
+  const thread = openThread(queries.thread, id)
+
+  return thread && pendingQuestion(thread)
+    ? HtmlCommand.focus(QuestionForm, () => Component.noop)
+    : focusComposer(id)
+}
+
+const switchToParent = ($: AppUpdate, id: ThreadId) => {
+  const { workerPanel, overlaidPanel } = $.model
+  const open = !coversCoordinator(workerPanel, overlaidPanel)
+  const next = $.evolve({ workerPanel: { ...parentOwned(workerPanel), open } })
+
+  return next.run(workerPanel.view === 'Room' ? focusThreadInput($, id) : focusComposer(id))
+}
+
 const switchedChat = AppDef.update('SwitchedChat', ($) => {
-  const { workerPanel: panel, overlaidPanel } = $.model
+  const { workerPanel: panel } = $.model
   const { sideChat } = panel
+
+  if (onScreenRoom($.model)) {
+    if (composerOwner(panel) !== 'Room') {
+      return $.evolve({ workerPanel: { ...panel, composer: 'Room', claimsFocus: true } })
+    }
+
+    const id = selectedId($.queries.workspace, $.model, $.props.selected)
+
+    return id === undefined ? $.model : switchToParent($, id)
+  }
 
   if (sideChat === null) {
     return $.model
   }
 
-  if (focusedSideChat(panel) === null) {
-    return $.evolve({ workerPanel: openedSideChat(panel, sideChat) })
-  }
-
-  const open = !coversCoordinator(panel, overlaidPanel)
-
-  return $.evolve({ workerPanel: { ...parentOwned(panel), open } }).run(
-    HtmlCommand.waitForPaint(() => AppMessage.RequestedComposerFocus({ id: sideChat.parent })),
-  )
+  return focusedSideChat(panel) === null
+    ? $.evolve({ workerPanel: openedSideChat(panel, sideChat) })
+    : switchToParent($, sideChat.parent)
 })
 
 const focusedChat = AppDef.update('FocusedChat', ($, { composer }) => {

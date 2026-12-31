@@ -6,8 +6,8 @@ import { AsyncResult } from 'effect/reactivity'
 
 import { threadCommandContext, threadDrawer } from './app-commands.ts'
 import { threadDetail } from './app-scene.test-utils.ts'
-import { idleStop } from './app-state.ts'
 import { Trigger } from './workspace/composer-trigger.ts'
+import { idleStop } from './workspace/run-stop-state.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 
 const id = ThreadId.make('thread-commands')

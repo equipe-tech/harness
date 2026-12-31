@@ -5,12 +5,6 @@ import { AsyncResult } from 'effect/reactivity'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { buttonClass } from '#components/Button'
-import { icon } from '#components/Icon'
-import { resizer } from '#components/Resizer'
-import type { ResizerActions } from '#components/Resizer'
-import { styleLength } from '#components/StyleLength'
-
 import type { WorkDisplay } from '../../settings/preferences.ts'
 import { commandGlyph, sameCommand, targetOf } from '../background-commands.ts'
 import type { CommandList, CommandTarget } from '../background-commands.ts'
@@ -18,23 +12,18 @@ import { foldFinished } from '../finished-fold.ts'
 import type { FinishedList } from '../finished-fold.ts'
 import { lastActive } from '../thread-row-detail.ts'
 import { workingElapsed } from '../work-summary.ts'
-import {
-  isActiveWorker,
-  panelWidthLimits,
-  showsPullRequest,
-  showsTerminals,
-  shownWorker,
-} from '../worker-panel.ts'
+import { isActiveWorker, showsPullRequest, showsTerminals, shownWorker } from '../worker-panel.ts'
 import type { DockedPreview, WorkerPanel } from '../worker-panel.ts'
 import { workspaceNotice } from '../workspace-notice.ts'
 import { activityRow, finishedToggle, overviewHeading, trayHeading } from './ActivityRow.ts'
 import { commandDetail, commandOverview } from './BackgroundCommands.ts'
 import { conversation } from './Conversation.ts'
-import { activityTab, closeTab, sideChatsTab } from './PanelTabs.ts'
+import { panelFrame } from './PanelFrame.ts'
+import { activityTab, closeTab, roomTab, sideChatsTab } from './PanelTabs.ts'
 import type { SideChatsView } from './PanelTabs.ts'
 import { previewPanel } from './PreviewPanel.ts'
 import type { ShownPreview } from './PreviewPanel.ts'
-import { backToChat, panelTab, pullRequestBar, pullRequestTabList } from './PullRequestTabs.ts'
+import { backToChat, panelTab, pullRequestTabList } from './PullRequestTabs.ts'
 import type { PullRequestTabs } from './PullRequestTabs.ts'
 import type { TerminalTab } from './Terminals.ts'
 import { activeGroups } from './WorkerBadges.ts'
@@ -152,30 +141,6 @@ export const workerTray = <M>(
     )
 }
 
-export const PanelWidth = styleLength('PanelWidth', '--worker-panel')
-
-const resizerActions = <M>(actions: WorkerActions<M>): ResizerActions<M> => ({
-  started: actions.startedResize,
-  moved: actions.movedResize,
-  cancelled: actions.cancelledResize,
-  nudged: actions.nudgedWidth,
-})
-
-const panelResizer = <M>(h: Html.H<M>, panel: WorkerPanel, actions: WorkerActions<M>) =>
-  resizer(
-    h,
-    {
-      label:
-        panel.view === 'Command' ? 'Resize the commands panel' : 'Resize the environment panel',
-      placement: 'panel-resizer',
-      width: panel.width,
-      ...panelWidthLimits,
-      resizing: panel.resize !== null,
-      grows: 'ArrowLeft',
-    },
-    resizerActions(actions),
-  )
-
 const workerOverview = <M, R>(
   h: Html.H<M>,
   { workers, profiles, panel, now }: PanelView<M, R>,
@@ -223,7 +188,7 @@ const overview = <M, R>(h: Html.H<M>, view: PanelView<M, R>, actions: WorkerActi
     )
 }
 
-type PanelView<M, R> = {
+export type PanelView<M, R> = {
   readonly id: ThreadId
   readonly list: CommandList | null
   readonly workers: ReadonlyArray<ThreadSummary>
@@ -238,6 +203,7 @@ type PanelView<M, R> = {
   readonly pullRequest?: PullRequestTabs<M, R> | undefined
   readonly preview?: ShownPreview | undefined
   readonly terminal?: TerminalTab<M, R> | undefined
+  readonly room?: M | undefined
   readonly sideChats?: SideChatsView<M, R> | undefined
 }
 
@@ -273,51 +239,19 @@ const workerHeader = <M, R>(
     )
 }
 
-const panelActions = <M, R>(
-  h: Html.H<M>,
-  { panel, pullRequest }: PanelView<M, R>,
-  actions: WorkerActions<M>,
-) => {
-  const commands = panel.view === 'Command'
-  const leads = pullRequest !== undefined && showsPullRequest(panel) && panel.maximized
+type Tabs<M, R> = Pick<
+  PanelView<M, R>,
+  'panel' | 'list' | 'workers' | 'pullRequest' | 'terminal' | 'preview' | 'sideChats' | 'room'
+>
 
-  return h.div.class('worker-actions').children(
-    pullRequest && pullRequestBar(h, panel, pullRequest),
-    !leads &&
-      h.button
-        .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-        .attrs({
-          type: 'button',
-          'aria-label': commands ? 'Maximize the commands panel' : 'Maximize the environment panel',
-          'aria-pressed': `${panel.maximized}`,
-        })
-        .on('click', actions.toggledMaximized)
-        .children(icon(h, panel.maximized ? 'collapse' : 'expand')),
-    h.button
-      .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-      .attrs({
-        type: 'button',
-        'aria-label': commands ? 'Close the commands panel' : 'Close the environment panel',
-      })
-      .on('click', actions.closedPanel)
-      .children(icon(h, 'close')),
-  )
-}
-
-const openedTab = <M, R>({
-  panel,
-  pullRequest,
-  terminal,
-  preview,
-  sideChats,
-}: PanelView<M, R>) => ({
+const openedTab = <M, R>({ panel, pullRequest, terminal, preview, sideChats }: Tabs<M, R>) => ({
   sideChats: panel.view === 'SideChat' ? sideChats : undefined,
   pullRequest: showsPullRequest(panel) ? pullRequest : undefined,
   terminal: showsTerminals(panel) ? terminal : undefined,
   preview: panel.view === 'Preview' ? preview : undefined,
 })
 
-const panelSelection = <M, R>(view: PanelView<M, R>) => {
+const panelSelection = <M, R>(view: Tabs<M, R>) => {
   const { panel, list, workers } = view
   const command = list?.commands.find((item) => sameCommand(item, panel.command))
   const selected = panel.view === 'Command' ? command : undefined
@@ -325,7 +259,9 @@ const panelSelection = <M, R>(view: PanelView<M, R>) => {
   const shown = shownWorker(panel) === worker?.id ? worker : undefined
   const tab = openedTab(view)
 
-  const overview = ![selected, shown, ...Object.values(tab)].some((open) => open !== undefined)
+  const overview =
+    panel.view !== 'Room' &&
+    ![selected, shown, ...Object.values(tab)].some((open) => open !== undefined)
 
   return { command, selected, worker, shown, ...tab, overview }
 }
@@ -380,7 +316,8 @@ const panelTabs = <M, R>(
     terminal: terminals,
     preview: docked,
     sideChats: chats,
-  }: PanelView<M, R>,
+    room,
+  }: Tabs<M, R>,
   {
     command,
     selected,
@@ -411,6 +348,7 @@ const panelTabs = <M, R>(
           .class('worker-tab pull-request-tab')
           .children(panelTab(h, terminal !== undefined, terminals.opened).children('Terminal')),
       chats && sideChatsTab(h, chats, sideChats !== undefined),
+      room !== undefined && roomTab(h, room, panel.view === 'Room'),
       docked && previewTab(h, docked, preview !== undefined, actions),
       worker &&
         activityTab(
@@ -434,6 +372,9 @@ const panelTabs = <M, R>(
         ),
     )
 
+export const memberTabs = <M, R>(h: Html.H<M>, view: Tabs<M, R>, actions: WorkerActions<M>) =>
+  panelTabs(h, view, panelSelection(view), actions)
+
 export const workerPanel = <M, R>(
   h: Html.H<M>,
   view: PanelView<M, R>,
@@ -443,24 +384,16 @@ export const workerPanel = <M, R>(
   const selection = panelSelection(view)
   const { selected, shown, pullRequest } = selection
 
-  return h.div
-    .class('worker-dock')
-    .onMount(PanelWidth({ width: panel.width }))
-    .children(
-      !panel.maximized && panelResizer(h, panel, actions),
-      h.aside
-        .class('worker-panel')
-        .attr('aria-label', selected ? 'Background commands' : 'Environment')
-        .children(
-          h.header
-            .class('worker-tabs')
-            .children(
-              pullRequest && panel.maximized && backToChat(h, actions.toggledMaximized),
-              panelTabs(h, view, selection, actions),
-              panelActions(h, view, actions),
-            ),
-          workerHeader(h, view, shown),
-          panelBody(h, view, selection, actions),
-        ),
-    )
+  return panelFrame(
+    h,
+    view,
+    actions,
+    selected ? 'Background commands' : 'Environment',
+    [
+      pullRequest && panel.maximized && backToChat(h, actions.toggledMaximized),
+      panelTabs(h, view, selection, actions),
+    ],
+    panelBody(h, view, selection, actions),
+    { header: workerHeader(h, view, shown) },
+  )
 }

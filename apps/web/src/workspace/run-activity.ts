@@ -48,7 +48,10 @@ export const runActivityMark = (thread: ThreadDetail): WorkMarkName => {
 }
 
 export const retryWait = ({ runningTools = [], streaming, timeline }: ThreadDetail) => {
-  const last = timeline.findLast((entry) => entry._tag !== 'ThreadNotice')
+  const last = timeline.findLast(
+    (entry) => entry._tag !== 'ThreadNotice' && entry._tag !== 'RoomPosts',
+  )
+
   const step = last?._tag === 'Work' ? last.steps.at(-1) : undefined
 
   return step?._tag === 'Retry' && !streaming && runningTools.length === 0 ? step.retryAt : null

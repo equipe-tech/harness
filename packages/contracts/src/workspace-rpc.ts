@@ -48,6 +48,7 @@ import { pullRequestDetailRpcs } from './pull-request-detail.ts'
 import { pullRequestLiveRpcs, pullRequestRpcs } from './pull-request.ts'
 import { Questions } from './question.ts'
 import { ContinueWithModel, QuotaPause, SetQuotaResume } from './quota-resume.ts'
+import { RoomFailure, roomLiveRpcs, roomRpcs } from './room.ts'
 import { ServerStatus } from './server-status.ts'
 import { WorkspaceRecovery } from './server-trace.ts'
 import { sideChatRpcs } from './side-chat.ts'
@@ -138,6 +139,7 @@ const ThreadSessionState = ThreadDetail.mapFields(
     'imageInput',
     'sequence',
     'runId',
+    'alert',
     'pendingQuestion',
   ]),
 )
@@ -152,7 +154,11 @@ export const threadFailureReadHeader = 'x-harness-thread-failure-read'
 
 export const threadPatchHeader = 'x-harness-thread-patch'
 
-export { threadNoticesHeader, threadRequestsHeader } from './thread-requests-header.ts'
+export {
+  roomPostsHeader,
+  threadNoticesHeader,
+  threadRequestsHeader,
+} from './thread-requests-header.ts'
 
 export const threadPartsHeader = 'x-harness-thread-parts'
 
@@ -297,11 +303,12 @@ export const WorkspaceRpc = RpcGroup.make(
   ...memoryRpcs,
   ...workerLimitRpcs,
   ...sideChatRpcs,
+  ...roomRpcs,
   placementRpc,
   Rpc.make('EditThreadGroup', {
     payload: GroupThreads,
     success: ProjectGroups,
-    error: WorkspaceError,
+    error: RoomFailure,
   }).annotate(Rpc.ParseOptions, { onExcessProperty: 'error' }),
   DeleteBackgroundCommand,
   GetThreadAlertPreviews,
@@ -448,6 +455,7 @@ export const WorkspaceRpc = RpcGroup.make(
 
 export const WorkspaceLiveRpc = RpcGroup.make(
   ...pullRequestLiveRpcs,
+  ...roomLiveRpcs,
   ...terminalLiveRpcs,
   WatchBackgroundCommands,
   WatchBackgroundLog,

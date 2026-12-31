@@ -1,14 +1,15 @@
 import { GroupThreads, ProjectGroups } from '@harness/contracts/coordination'
-import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { RoomFailure } from '@harness/contracts/room'
 import { Effect, Layer } from 'effect'
 import { Command } from 'effect/ui'
 
-import { requireServerSupport, WorkspaceClient } from './services/WorkspaceClient.ts'
+import { requireRoomSupport } from './room-commands.ts'
+import { WorkspaceClient } from './services/WorkspaceClient.ts'
 import { ThreadWriteOrder } from './thread-write-order.ts'
 
 export class ChangeThreadGroup extends Command.Service<ChangeThreadGroup>()(
   'workspace/ChangeThreadGroup',
-  { args: { request: GroupThreads }, success: ProjectGroups, error: WorkspaceError },
+  { args: { request: GroupThreads }, success: ProjectGroups, error: RoomFailure },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -17,7 +18,7 @@ export class ChangeThreadGroup extends Command.Service<ChangeThreadGroup>()(
       const inOrder = yield* ThreadWriteOrder
 
       return ({ request }) =>
-        requireServerSupport(client.EditThreadGroup(request)).pipe(inOrder(request.threads ?? []))
+        client.EditThreadGroup(request).pipe(requireRoomSupport, inOrder(request.threads ?? []))
     }),
   ).pipe(Layer.provide(ThreadWriteOrder.layer))
 }

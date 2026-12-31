@@ -1,10 +1,11 @@
 import { ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { RoomSummary } from '@harness/contracts/room'
 import type { ThreadDetail, ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
 import { Function, Record, Schema } from 'effect'
 
 import { CommandTarget } from './background-commands.ts'
 import { FinishedList } from './finished-fold.ts'
-import { isWorker } from './thread-summary.ts'
+import { isSideChat, isWorker } from './thread-summary.ts'
 import { clampWidth, ownsDrag, WidthDrag } from './width-drag.ts'
 
 export const panelWidthLimits = { min: 320, max: 640, step: 16 }
@@ -29,15 +30,18 @@ const PanelView = Schema.Literals([
   'Terminal',
   'Preview',
   'SideChat',
+  'Room',
 ])
 
 const ShownSideChat = Schema.Struct({ id: ThreadId, parent: ThreadId })
 
-const ComposerOwner = Schema.Literals(['Parent', 'Side'])
+const ChatOwner = Schema.Literals(['Parent', 'Side'])
+
+export const ComposerOwner = Schema.Literals([...ChatOwner.literals, 'Room'])
 
 const SidePlace = Schema.Struct({
   id: ThreadId,
-  composer: ComposerOwner,
+  composer: ChatOwner,
   shown: Schema.Boolean,
 })
 
@@ -56,6 +60,7 @@ export const WorkerPanel = Schema.Struct({
   focusedRow: Schema.NullOr(Schema.String),
   resize: Schema.NullOr(WidthDrag),
   sideChat: Schema.NullOr(ShownSideChat),
+  room: Schema.NullOr(RoomSummary),
   composer: ComposerOwner,
   claimsFocus: Schema.Boolean,
   sidePlaces: Schema.Record(Schema.String, SidePlace),
@@ -78,6 +83,7 @@ export const closedWorkerPanel: WorkerPanel = {
   focusedRow: null,
   resize: null,
   sideChat: null,
+  room: null,
   composer: 'Parent',
   claimsFocus: false,
   sidePlaces: {},
@@ -93,8 +99,11 @@ const withoutPlace = ({ sidePlaces, sideChat }: WorkerPanel) => {
   return places
 }
 
-const composerOwner = (panel: WorkerPanel) =>
-  focusedSideChat(panel) === null ? ('Parent' as const) : ('Side' as const)
+const chatOwner = (panel: WorkerPanel): typeof ChatOwner.Type =>
+  focusedSideChat(panel) === null ? 'Parent' : 'Side'
+
+export const composerOwner = (panel: WorkerPanel): typeof ComposerOwner.Type =>
+  panel.composer === 'Room' && shownRoom(panel) !== null ? 'Room' : chatOwner(panel)
 
 const leftPlaces = (panel: WorkerPanel) => {
   const { sideChat, sidePlaces } = panel
@@ -105,7 +114,7 @@ const leftPlaces = (panel: WorkerPanel) => {
         ...sidePlaces,
         [sideChat.parent]: {
           id: sideChat.id,
-          composer: composerOwner(panel),
+          composer: chatOwner(panel),
           shown: shownSideChat(panel) !== null,
         },
       }
@@ -127,18 +136,26 @@ export const dismissedPanel = (panel: WorkerPanel): WorkerPanel => ({
 export const returnedPanel = (
   panel: WorkerPanel,
   parent: ThreadId | null,
-  { overlaid, waiting }: { readonly overlaid: boolean; readonly waiting: boolean },
+  {
+    overlaid,
+    waiting,
+    room,
+  }: {
+    readonly overlaid: boolean
+    readonly waiting: boolean
+    readonly room?: RoomSummary | null
+  },
 ): WorkerPanel => {
   const closed = closedPanel(panel)
   const place = parent === null ? undefined : closed.sidePlaces[parent]
 
-  if (parent === null || place === undefined) {
-    return closed
+  const remembered = parent && place ? { ...closed, sideChat: { id: place.id, parent } } : closed
+
+  if (room && !overlaid) {
+    return { ...remembered, open: true, view: 'Room', room, focusedRow: panel.focusedRow }
   }
 
-  const remembered = { ...closed, sideChat: { id: place.id, parent } }
-
-  return place.shown && !overlaid
+  return place?.shown && !overlaid
     ? {
         ...remembered,
         open: true,
@@ -183,7 +200,9 @@ export const leftSideChat = (panel: WorkerPanel, id: ThreadId): WorkerPanel => {
     (place) => place.id !== id,
   )
 
-  return left ? { ...parentOwned(panel), sideChat: null, sidePlaces } : { ...panel, sidePlaces }
+  return left
+    ? { ...withoutSideOwner(panel), sideChat: null, sidePlaces }
+    : { ...panel, sidePlaces }
 }
 
 export const returnedSideChat = (
@@ -194,21 +213,57 @@ export const returnedSideChat = (
     ? { ...panel, sideChat }
     : panel
 
+const withoutSideOwner = (panel: WorkerPanel) =>
+  panel.composer === 'Room' ? panel : parentOwned(panel)
+
 export const shownSideChat = ({ open, view, sideChat }: WorkerPanel) =>
   open && view === 'SideChat' ? sideChat : null
+
+export const openedRoom = (panel: WorkerPanel, { project, group }: RoomSummary): WorkerPanel => ({
+  ...panel,
+  tray: null,
+  open: true,
+  view: 'Room',
+  room: { project, group },
+  focusedRow: null,
+  maximized: false,
+  composer: 'Room',
+  claimsFocus: false,
+})
+
+export const shownRoom = ({ open, view, room }: WorkerPanel) =>
+  open && view === 'Room' ? room : null
+
+export const leftRoom = (panel: WorkerPanel): WorkerPanel => {
+  if (panel.room === null) {
+    return panel
+  }
+
+  const next = panel.composer === 'Room' ? parentOwned(panel) : panel
+
+  return {
+    ...next,
+    room: null,
+    ...(panel.view === 'Room' && { open: false, view: 'Overview', maximized: false }),
+    ...(panel.coveredView === 'Room' && { coveredView: null }),
+  }
+}
 
 export const leftParent = (panel: WorkerPanel, parent: ThreadId): WorkerPanel => {
   const { [parent]: _left, ...sidePlaces } = panel.sidePlaces
 
   return panel.sideChat?.parent === parent
-    ? { ...parentOwned(panel), sideChat: null, sidePlaces }
+    ? { ...withoutSideOwner(panel), sideChat: null, sidePlaces }
     : { ...panel, sidePlaces }
 }
 
-export const composerFocus = (panel: WorkerPanel, side: boolean) => {
-  const owns = (composerOwner(panel) === 'Side') === side
+export const threadComposerOwner = (thread: ThreadDetail): typeof ComposerOwner.Type =>
+  isSideChat(thread) ? 'Side' : 'Parent'
 
-  return { owns, claims: side && owns && panel.claimsFocus }
+export const composerFocus = (panel: WorkerPanel, owner: typeof ComposerOwner.Type) => {
+  const owns = composerOwner(panel) === owner
+
+  return { owns, claims: owner !== 'Parent' && owns && panel.claimsFocus }
 }
 
 export const focusedSideChat = (panel: WorkerPanel) =>

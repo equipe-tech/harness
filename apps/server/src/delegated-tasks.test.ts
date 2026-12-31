@@ -4,12 +4,19 @@ import { expect, test } from 'bun:test'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
+import { savePost, turnOnRoom } from '@harness/agent-loop/room-posts'
 import type { RunTarget } from '@harness/agent-loop/run-cancellation'
-import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
+import {
+  serverDatabase,
+  threadDatabaseWorkers,
+  threadDatabaseWriter,
+} from '@harness/agent-loop/thread-database'
 import { projectPendingCalls } from '@harness/agent-loop/thread-status'
 import { InputId, NoticeId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { RoomPostId } from '@harness/contracts/room'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { makeCoordination } from '@harness/thread-runtime/coordination'
 import {
   ThreadCatalog,
   threadCatalogLayer,
@@ -28,6 +35,7 @@ import {
   Stream,
 } from 'effect'
 import type { FileSystem, Scope } from 'effect'
+import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
 import {
@@ -37,6 +45,7 @@ import {
   responseEnded,
   scriptedProvider,
   signal,
+  stop,
   toolCall,
   withOtherProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
@@ -540,6 +549,139 @@ test('a parked coordinator with a notice is not resumed until collaboration is o
       yield* TestClock.adjust('1 second')
 
       expect(yield* Queue.take(attempts)).toBe(id)
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+const parkedRoom = Effect.gen(function* () {
+  const fixture = yield* savedTask(accepted)
+  const { database, cwd, id } = fixture
+  const source = yield* createThread(database, cwd)
+
+  const { groups } = yield* makeCoordination(database).group({
+    action: 'create',
+    project: cwd,
+    name: 'Docs',
+    threads: [source, id],
+  })
+
+  const writer = threadDatabaseWriter(database)
+
+  yield* SqlClient.SqlClient.use((sql) =>
+    turnOnRoom(sql, { project: cwd, group: groups[0]?.id ?? 'missing' }),
+  ).pipe(Effect.provide(writer))
+
+  const post = (text: string) =>
+    SqlClient.SqlClient.use((sql) =>
+      savePost(sql, {
+        threadId: source,
+        runId: RunId.make('source'),
+        post: RoomPostId.make(text),
+        text,
+      }),
+    ).pipe(Effect.provide(writer))
+
+  return { ...fixture, post }
+})
+
+const roomNotes = (request: ModelRequest) =>
+  request.messages.flatMap((message) =>
+    message._tag === 'RunNote' && message.text.includes('from thread') ? [message.text] : [],
+  )
+
+test('a parked coordinator reads a signalled post, parks again and finds another on a tick', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, cwd, id, events, post } = yield* parkedRoom
+      const working = yield* Deferred.make<void>()
+      const first = yield* Deferred.make<ModelRequest>()
+      const second = yield* Deferred.make<ModelRequest>()
+      const provider = scriptedProvider([() => hold(working), capture(first), capture(second)])
+      const execution = yield* serve(database, provider, cwd)
+
+      const parkedAgain = TestClock.withLive(
+        pollUntil(
+          Effect.sync(() => execution.agentBusy(id)),
+          (busy) => !busy,
+        ),
+      )
+
+      yield* Deferred.await(working)
+
+      yield* post('First finding')
+
+      yield* execution.signalRead(id)
+
+      expect(roomNotes(yield* Deferred.await(first))).toEqual([
+        expect.stringContaining('First finding'),
+      ])
+
+      yield* parkedAgain
+
+      yield* post('Second finding')
+
+      yield* TestClock.adjust('1 second')
+
+      expect(roomNotes(yield* Deferred.await(second))).toEqual([
+        expect.stringContaining('First finding'),
+        expect.stringContaining('Second finding'),
+      ])
+
+      yield* parkedAgain
+
+      expect(provider.requests.map((request) => request.runId)).toEqual([workerRun, runId, runId])
+      expect(projectPendingCalls(yield* events(id))).toMatchObject([{ worker, toolCallId }])
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test('a parked coordinator stops resuming after a refused room read until collaboration returns', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id, events, post } = yield* parkedRoom
+      const provider = scriptedProvider([stop])
+      const attempts: Array<ThreadId> = []
+      const before = yield* events(id)
+
+      yield* post('Still unread')
+
+      const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
+        ...noCancellation,
+        isRunning: (thread) => thread === worker,
+        submit: () => Effect.die('Unexpected submit'),
+        resume: (thread) =>
+          Effect.gen(function* () {
+            attempts.push(thread)
+
+            if (attempts.length === 1) {
+              yield* setCollaboration(database, false)
+            }
+
+            yield* AgentLoop.use((loop) => loop.run(thread))
+          }).pipe(Effect.provide(loopLayer(provider.layer, [], database)), Effect.orDie),
+      })
+
+      yield* Effect.forkScoped(tasks.watch)
+
+      yield* nextMaintenance
+
+      expect(attempts).toEqual([id])
+
+      const tick = Effect.andThen(TestClock.adjust('1 second'), nextMaintenance)
+
+      yield* Effect.repeat(tick, { times: 9 })
+
+      expect(attempts).toEqual([id])
+      expect(yield* events(id)).toEqual(before)
+      expect(provider.requests).toHaveLength(0)
+
+      yield* setCollaboration(database, true)
+
+      yield* tick
+
+      yield* tick
+
+      expect(attempts).toEqual([id, id])
+      expect(provider.requests).toHaveLength(1)
+      expect(roomNotes(provider.requestAt(0))).toEqual([expect.stringContaining('Still unread')])
     }).pipe(Effect.provide(TestClock.layer())),
   ))
 

@@ -23,6 +23,7 @@ import {
 import { readOnlyDelivery } from './agent-delivery.ts'
 import { makeRequestDelivery, trackRequest } from './request-delivery.ts'
 import type { DeliveryServices } from './request-delivery.ts'
+import { Rooms } from './rooms.ts'
 import {
   createThread,
   pollUntil,
@@ -117,6 +118,7 @@ export const requestServer = Effect.fnUntraced(function* (
   worktrees?: (project: string) => string,
   afterCheck: Effect.Effect<void> = Effect.void,
   suggest: NameSuggestion = () => Effect.succeed(null),
+  liveRooms?: { readonly beforeSignal?: ((id: ThreadId) => Effect.Effect<void>) | undefined },
 ) {
   const authority = yield* makeThreadAuthority
   const manager = yield* makeThreadRequests(database, authority)
@@ -159,8 +161,14 @@ export const requestServer = Effect.fnUntraced(function* (
   )
 
   const service = Context.get(context, ThreadCreation)
+  const runtime = Context.get(context, ThreadExecution)
 
-  yield* manager.connect.pipe(
+  const rooms = yield* manager.connect(liveRooms ? undefined : Rooms.readOnly).pipe(
+    Effect.provideService(ThreadExecution, {
+      ...runtime,
+      signalRead: (id) =>
+        Effect.andThen(liveRooms?.beforeSignal?.(id) ?? Effect.void, runtime.signalRead(id)),
+    }),
     Effect.provideService(ThreadCreation, {
       ...service,
       checkAgent: (request) => Effect.tap(service.checkAgent(request), () => afterCheck),
@@ -170,8 +178,10 @@ export const requestServer = Effect.fnUntraced(function* (
 
   return {
     titled,
+    rooms,
+    authority,
     coordination: manager.service,
-    execution: Context.get(context, ThreadExecution),
+    execution: runtime,
     creation: service,
     catalog: Context.get(context, ThreadCatalog),
     store: Context.get(context, ThreadStore),

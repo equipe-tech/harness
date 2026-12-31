@@ -38,6 +38,7 @@ import { ProjectCreation } from './project-creation.ts'
 import type { ProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { PullRequests } from './pull-requests.ts'
+import { Rooms } from './rooms.ts'
 import { ServerStatusReader } from './server-status.ts'
 import { SideChats } from './side-chats.ts'
 import { ThreadArchive } from './thread-archive.ts'
@@ -249,6 +250,7 @@ type ServeOptions = {
   readonly memory?: Layer.Layer<WorkspaceMemory>
   readonly lifecycle?: Layer.Layer<ThreadLifecycleStore, never, ThreadExecution | PullRequests>
   readonly threadGroups?: Layer.Layer<ThreadGroupStore>
+  readonly rooms?: Layer.Layer<Rooms>
   readonly workerLimit?: Layer.Layer<WorkerLimitStore>
   readonly sources?: Layer.Layer<MentionSources>
   readonly execution?: Layer.Layer<ThreadExecution>
@@ -268,6 +270,7 @@ type ServeOptions = {
   readonly projects?: Layer.Layer<ProjectCreation>
   readonly usageHistory?: Layer.Layer<UsageHistory>
   readonly socket?: string
+  readonly loopback?: 'Direct' | 'Forwarded'
 }
 
 const commandLayers = (options: ServeOptions, live: boolean) => {
@@ -287,6 +290,7 @@ const commandLayers = (options: ServeOptions, live: boolean) => {
     memory: choose(options.memory, WorkspaceMemory.readOnly),
     lifecycle: choose(options.lifecycle, ThreadLifecycleStore.readOnly),
     threadGroups: choose(options.threadGroups, ThreadGroupStore.readOnly),
+    rooms: options.rooms ? (live ? options.rooms : Rooms.preview(options.rooms)) : Rooms.readOnly,
     workerLimit: choose(options.workerLimit, WorkerLimitStore.readOnly),
     accounts: choose(options.accounts, ProviderAccounts.readOnly),
     github: options.github ?? GitHubConnection.readOnly(GitHubStatus.cases.SignedOut.make({})),
@@ -300,30 +304,46 @@ const commandLayers = (options: ServeOptions, live: boolean) => {
   }
 }
 
-export const serveWorkspace = (options: ServeOptions) =>
-  Effect.gen(function* () {
-    const limits = {
-      maxRequestBodySize: Math.ceil((attachmentSizeLimit * 4) / 3) + 64 * 1024,
-      websocket: {
-        maxPayloadLength: 64 * 1024,
-        highWaterMark: 128 * 1024,
-        perMessageDeflate: true,
-        compressionThreshold: 16 * 1024,
-      },
-      gracefulShutdownTimeout: '1 second',
-    } as const
+const workspaceListeners = Effect.fnUntraced(function* ({ port, socket, loopback }: ServeOptions) {
+  const limits = {
+    maxRequestBodySize: Math.ceil((attachmentSizeLimit * 4) / 3) + 64 * 1024,
+    websocket: {
+      maxPayloadLength: 64 * 1024,
+      highWaterMark: 128 * 1024,
+      perMessageDeflate: true,
+      compressionThreshold: 16 * 1024,
+    },
+    gracefulShutdownTimeout: '1 second',
+  } as const
 
-    const server = yield* BunHttpServer.make({
-      hostname: '127.0.0.1',
-      port: options.port,
-      ...limits,
-    })
-
-    if (server.address._tag === 'UnixPathAddress') {
-      return yield* Effect.die('Expected a loopback address')
+  if (loopback === 'Forwarded') {
+    if (!socket || !port) {
+      return yield* Effect.die('Forwarding requires a private socket and a loopback port.')
     }
 
-    const url = new URL(`http://127.0.0.1:${server.address.port}`)
+    return {
+      port,
+      server: yield* BunHttpServer.make({ unix: socket, ...limits }),
+      local: undefined,
+    }
+  }
+
+  const server = yield* BunHttpServer.make({ hostname: '127.0.0.1', port, ...limits })
+
+  if (server.address._tag === 'UnixPathAddress') {
+    return yield* Effect.die('Expected a loopback address')
+  }
+
+  const local =
+    socket === undefined ? undefined : yield* BunHttpServer.make({ unix: socket, ...limits })
+
+  return { port: server.address.port, server, local }
+})
+
+export const serveWorkspace = (options: ServeOptions) =>
+  Effect.gen(function* () {
+    const { server, port, local } = yield* workspaceListeners(options)
+    const url = new URL(`http://127.0.0.1:${port}`)
 
     const expected =
       options.token === undefined ? undefined : `Bearer ${Redacted.value(options.token)}`
@@ -351,7 +371,7 @@ export const serveWorkspace = (options: ServeOptions) =>
     const layers = commandLayers(options, live)
     const { execution, creation, archive, deletion, accounts, github, repositories } = layers
 
-    const runtime = workspaceHandlers(live, server.address.port).pipe(
+    const runtime = workspaceHandlers(live, port).pipe(
       Layer.provide([
         layers.status,
         layers.maintenance,
@@ -363,6 +383,7 @@ export const serveWorkspace = (options: ServeOptions) =>
         layers.naming,
         layers.memory,
         layers.threadGroups,
+        layers.rooms,
         layers.workerLimit,
         accounts,
         github,
@@ -414,9 +435,7 @@ export const serveWorkspace = (options: ServeOptions) =>
 
     yield* untraced(server.serve(app))
 
-    if (options.socket !== undefined) {
-      const local = yield* BunHttpServer.make({ unix: options.socket, ...limits })
-
+    if (local) {
       yield* untraced(local.serve(app))
     }
 

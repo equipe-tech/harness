@@ -19,6 +19,7 @@ import { applyWindow, systemDark, systemMotion } from './settings/window-appeara
 import { RememberThread } from './workspace/remember-thread.ts'
 import { keepRowFocus } from './workspace/row-focus.ts'
 import { loadGroupDrafts, loadNewChatDraft, loadSavedDrafts } from './workspace/saved-drafts.ts'
+import { loadRoomDrafts } from './workspace/saved-room-drafts.ts'
 import { openedSocketLayer } from './workspace/services/opened-socket.ts'
 import { workspaceRecoveryReports } from './workspace/services/workspace-recovery.ts'
 import { workspaceSocketProtocol, workspaceWatches } from './workspace/services/WorkspaceClient.ts'
@@ -106,6 +107,7 @@ if (container) {
   Effect.gen(function* () {
     const initialPreferences = yield* loadPreferences
     const initialDrafts = yield* loadSavedDrafts
+    const initialRoomDrafts = yield* loadRoomDrafts
     const initialNewChatDraft = yield* loadNewChatDraft
     const initialGroupDrafts = yield* loadGroupDrafts
     const initialLayout = yield* loadShellLayout
@@ -129,6 +131,7 @@ if (container) {
         initialFocus: pageInView(),
         initialPreferences,
         initialDrafts,
+        initialRoomDrafts,
         initialNewChatDraft,
         initialGroupDrafts,
         initialLayout,

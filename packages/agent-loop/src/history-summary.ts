@@ -2,25 +2,23 @@ import type { CellId, ResponseId, RunId } from '@harness/contracts/ids'
 import type { SummaryExcerpt, ThreadEvent } from '@harness/contracts/thread-event'
 
 import { callKey } from './cell-collection.ts'
-import {
-  cellImageNames,
-  clipExcerpt,
-  inputExcerpt,
-  requestPreview,
-  outcomeStatus,
-} from './event-text.ts'
+import { cellImageNames, clipExcerpt, requestPreview, outcomeStatus } from './event-text.ts'
 import { displacedRequest, excerptPriority } from './evidence-signals.ts'
 import { frequentRequests } from './frequent-recall.ts'
 import { isResponseEvent } from './history-entries.ts'
 import { definedCall } from './instruction-paths.ts'
 import { noticeExcerpt } from './notice-text.ts'
 import { recallResults } from './recall-records.ts'
+import { roomExcerpt } from './room-text.ts'
 import { retainedSessions, runNote } from './run-notes.ts'
 import {
   baseCost,
   headingCost,
+  inputExcerpt,
+  limits,
   lineCost,
   newestNotices,
+  priorities,
   sectionOf,
   summaryText,
 } from './summary-text.ts'
@@ -38,26 +36,6 @@ export type StoredExcerpts = {
 const excerptLimit = 900
 const noticeLimit = 450
 const noticeShare = 0.5
-
-const limits: Readonly<Record<Section, number>> = {
-  Request: 20,
-  File: 32,
-  Failure: 16,
-  Result: 24,
-  AssistantText: 20,
-  RunNote: 8,
-  Notice: 16,
-}
-
-const priorities: Readonly<Record<Section, number>> = {
-  Request: 90,
-  Failure: 80,
-  File: 75,
-  RunNote: 70,
-  Notice: 70,
-  Result: 65,
-  AssistantText: 55,
-}
 
 type ToolCall = Parameters<FileOperations>[0] & { readonly entry: number }
 
@@ -226,6 +204,8 @@ const eventExcerpt = (event: ThreadEvent, sources: Sources): ReadonlyArray<Summa
       return [
         { category: 'RunNote', notice: true, source, text: noticeExcerpt(event, noticeLimit) },
       ]
+    case 'RoomPostsRead':
+      return [{ category: 'RunNote', room: true, source, text: roomExcerpt(event, excerptLimit) }]
     default: {
       const note = runNote(event, sources.sessions)
 
@@ -378,7 +358,7 @@ const renderSummary = (
           ? Number.POSITIVE_INFINITY
           : preferred.has(excerpt)
             ? Number.MAX_VALUE
-            : priorities[excerpt.category] +
+            : priorities[sectionOf(excerpt)] +
               excerptPriority(excerpt) * 8 +
               (index / excerpts.length) * 20,
     }))

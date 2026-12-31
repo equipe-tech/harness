@@ -1,5 +1,7 @@
 import { Schema } from 'effect'
 
+import { RoomId } from './ids.ts'
+
 export const WorktreeOutcome = Schema.TaggedUnion({
   None: {},
   Removed: { path: Schema.NonEmptyString },
@@ -17,6 +19,9 @@ export const ThreadDeletion = Schema.Struct({
   revision: Schema.NonEmptyString,
   workers: Schema.Natural,
   sideChats: Schema.optionalKey(Schema.Natural),
+  room: Schema.optionalKey(
+    Schema.Struct({ id: RoomId, name: Schema.String, posts: Schema.Natural }),
+  ),
   worktree: Schema.NullOr(
     Schema.Struct({
       path: Schema.NonEmptyString,

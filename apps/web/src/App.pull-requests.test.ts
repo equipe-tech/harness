@@ -24,7 +24,7 @@ import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { SendThreadInput } from './workspace/components/Composer.ts'
-import { PanelWidth } from './workspace/components/Workers.ts'
+import { PanelWidth } from './workspace/components/PanelFrame.ts'
 import { FocusComposer } from './workspace/composer-field.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
 import {

@@ -1,6 +1,7 @@
 import { BunSocket } from '@effect/platform-bun'
 import { sideChatsHeader } from '@harness/contracts/side-chat'
 import {
+  roomPostsHeader,
   threadNoticesHeader,
   threadRequestsHeader,
   WorkspaceError,
@@ -59,6 +60,7 @@ const connect = Effect.gen(function* () {
     [threadRequestsHeader]: '1',
     [threadNoticesHeader]: '1',
     [sideChatsHeader]: '1',
+    [roomPostsHeader]: '1',
   }
 
   const readThread = (request: Parameters<typeof client.GetThread>[0]) =>

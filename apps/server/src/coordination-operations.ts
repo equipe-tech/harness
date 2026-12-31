@@ -1,4 +1,3 @@
-import { readHeldWaits, savedWaits } from '@harness/agent-loop/background-waits'
 import type { SavedWait } from '@harness/agent-loop/background-waits'
 import {
   GroupThreads,
@@ -9,13 +8,8 @@ import {
 import { threadDatabaseReader } from '@harness/agent-loop/thread-database'
 import { followRequest } from '@harness/agent-loop/thread-requests'
 import type { RequestOutcome } from '@harness/agent-loop/thread-requests'
-import { projectThreadStatus } from '@harness/agent-loop/thread-status'
-import {
-  deliverySettlement,
-  lifecycleEvent,
-  receiptEvent,
-  workspaceWaitSequences,
-} from '@harness/agent-loop/thread-store'
+import type { projectThreadStatus } from '@harness/agent-loop/thread-status'
+import { deliverySettlement } from '@harness/agent-loop/thread-store'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { requestFailureText } from '@harness/contracts/request-failure'
@@ -26,6 +20,7 @@ import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Data, Effect, Schema, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { readProgress } from './coordination-progress.ts'
 import { heldWaits, waitNames } from './request-progress.ts'
 import type { ThreadArchive } from './thread-archive.ts'
 import type { ThreadChanges } from './thread-changes.ts'
@@ -95,65 +90,9 @@ const select = Effect.fnUntraced(function* (
   return { selected, missing: Array.from(ids), status: undefined, count: limit }
 })
 
-const decodeEvents = Schema.decodeUnknownEffect(Schema.Array(EventRow))
-
 const decodeSent = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ ...EventRow.fields, creates: Schema.BooleanFromBit })),
 )
-
-const lifecycle = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, target: ThreadId) {
-  const rows = yield* sql`
-    SELECT sequence, recorded_at AS recordedAt, payload AS data
-    FROM thread_events WHERE thread_id = ${target} AND ${lifecycleEvent(sql)}
-    ORDER BY sequence
-  `
-
-  return (yield* decodeEvents(rows)).map(toEvent)
-})
-
-const receiptEvents = (sql: SqlClient.SqlClient, target: ThreadId) => sql`
-  UNION ALL
-  SELECT sequence, recorded_at AS recordedAt, json_patch('{}', json_object(
-    '_tag', 'InputQueued', 'text', '', 'mentions', json('[]'), 'attachments', json('[]'),
-    'inputId', json_extract(payload, '$.inputId'),
-    'delivery', json_extract(payload, '$.delivery'),
-    'origin', json(json_extract(payload, '$.origin')),
-    'background', json(CASE WHEN json_type(payload, '$.background') = 'array' THEN (
-      SELECT json_group_array(json_object(
-        'id', json_extract(value, '$.id'), 'status', json_extract(value, '$.status')
-      )) FROM json_each(payload, '$.background')
-    ) END)
-  )) AS data
-  FROM thread_events INDEXED BY thread_events_input_receipt
-  WHERE thread_id = ${target} AND ${receiptEvent(sql)}
-    AND json_extract(payload, '$._tag') = 'InputQueued'
-    AND (json_type(payload, '$.origin') = 'object' OR json_type(payload, '$.background') = 'array')
-`
-
-const progressEvents = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  target: ThreadId,
-  receipts: boolean,
-) {
-  const tag = sql`json_extract(payload, '$._tag')`
-  const waits = workspaceWaitSequences(sql, sql`${target}`, sql`0`, true)
-
-  const rows = yield* sql`
-    SELECT sequence, recorded_at AS recordedAt, payload AS data
-    FROM thread_events WHERE thread_id = ${target} AND ${lifecycleEvent(sql)}
-    UNION ALL
-    SELECT sequence, recorded_at AS recordedAt, payload AS data
-    FROM thread_events INDEXED BY thread_events_delivery_settled_case
-    WHERE thread_id = ${target} AND ${deliverySettlement(sql)} AND ${tag} = 'InputWithdrawn'
-    ${receipts ? receiptEvents(sql, target) : sql``}
-    UNION ALL
-    SELECT sequence, recorded_at AS recordedAt, payload AS data
-    FROM thread_events WHERE thread_id = ${target} AND sequence IN (${waits})
-    ORDER BY sequence
-  `
-
-  return (yield* decodeEvents(rows)).map(toEvent)
-})
 
 type Sent = {
   readonly creates: boolean
@@ -275,40 +214,6 @@ const unplacedStarts = (
         requests: [{ request, status: item.closed?.status ?? 'queued', ...failureOf(item) }],
       })),
   )
-
-const readProgress = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  { id, readSequence }: Entry,
-  active: Effect.Effect<boolean>,
-  sent: ReadonlyMap<InputId, Sent> | undefined,
-) {
-  const names = yield* readHeldWaits(sql, id)
-
-  if (!sent) {
-    const events = yield* lifecycle(sql, id)
-    const live = projectThreadStatus(events, readSequence, false, names)
-
-    if (live.runId === undefined || live.status === 'Waiting') {
-      return { events, live, waits: [] }
-    }
-  }
-
-  const before = yield* active
-  const open = Array.from(sent?.values() ?? []).some(({ closed }) => !closed)
-
-  const { waits, events } = yield* sql.withTransaction(
-    Effect.all({
-      waits: open ? savedWaits(sql).read(id) : Effect.succeed([]),
-      events: progressEvents(sql, id, open),
-    }),
-  )
-
-  return {
-    events,
-    live: projectThreadStatus(events, readSequence, before || (yield* active), names),
-    waits,
-  }
-})
 
 const inspect = Effect.fnUntraced(function* (
   database: string,
@@ -456,27 +361,39 @@ export const makeCoordinationOperations = (
     return JSON.stringify({ thread, action })
   })
 
-  return Effect.fnUntraced(function* (source: ThreadId, name: string, args: Schema.Json) {
-    switch (name) {
-      case 'threads':
-      case 'thread_status':
-        return yield* inspect(database, authority, coordination, source, name, args).pipe(
-          Effect.retry({ times: 3, while: ({ _tag }) => _tag === 'DirectoryChanged' }),
-        )
-      case 'group_threads': {
-        const affected = yield* coordination.manageGroup(source, yield* groupInput(args))
+  return Effect.fnUntraced(
+    function* (source: ThreadId, name: string, args: Schema.Json) {
+      switch (name) {
+        case 'threads':
+        case 'thread_status':
+          return yield* inspect(database, authority, coordination, source, name, args).pipe(
+            Effect.retry({ times: 3, while: ({ _tag }) => _tag === 'DirectoryChanged' }),
+          )
+        case 'group_threads': {
+          const affected = yield* coordination.manageGroup(source, yield* groupInput(args))
 
-        changes.publishGroups()
+          changes.publishGroups()
 
-        return JSON.stringify({
-          group: affected[0]?.groupId,
-          threads: affected.map(({ id }) => id),
+          return JSON.stringify({
+            group: affected[0]?.groupId,
+            threads: affected.map(({ id }) => id),
+          })
+        }
+        case 'organize_thread':
+          return yield* organize(source, args)
+        default:
+          return yield* unavailable()
+      }
+    },
+    Effect.mapError((error) => {
+      if (error._tag === 'RoomLogKept') {
+        return new ToolFailure({
+          message:
+            'This would delete the log of the room of the group. Only the user can do that. Nothing was changed.',
         })
       }
-      case 'organize_thread':
-        return yield* organize(source, args)
-      default:
-        return yield* unavailable()
-    }
-  }, Effect.mapError(unavailable))
+
+      return error._tag === 'ToolFailure' ? error : unavailable()
+    }),
+  )
 }

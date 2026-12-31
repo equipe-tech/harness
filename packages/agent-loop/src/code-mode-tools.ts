@@ -201,8 +201,9 @@ export const codeModeCatalog = (
   models?: ReadonlyArray<ModelCapability>,
   coordination?: ThreadCoordination['Service'],
   scope: CoordinationScope = 'Full',
+  member?: boolean,
 ) => {
-  const extra = models && coordination ? coordinationTools(coordination, scope) : undefined
+  const extra = models && coordination ? coordinationTools(coordination, scope, member) : undefined
   const nested = ToolRegistry.make(extra?.nested ?? [])
 
   const work = [

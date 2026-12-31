@@ -1,3 +1,4 @@
+import { installRooms, roomsReady } from '@harness/agent-loop/room-schema'
 import { installLifecycleEvents } from '@harness/agent-loop/thread-store'
 import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
@@ -50,7 +51,7 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
         AND (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('side_access', 'side_finished_at', 'inherited_from', 'inherited_through')) = 4
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'threads_inherited_from')
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name IN ('threads_origin_input', 'threads_coordinator', 'threads_project_cwd_archived', 'threads_group', 'threads_position')) = 5
-    `.pipe(Effect.map((rows) => rows.length > 0))
+    `.pipe(Effect.flatMap((rows) => (rows.length > 0 ? roomsReady(sql) : Effect.succeed(false))))
 
     if (!(yield* schemaReady)) {
       yield* sql.withTransaction(
@@ -143,6 +144,8 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
           yield* migrateMemory(sql)
 
           yield* migrateCoordination(sql, named('thread_group'))
+
+          yield* installRooms(sql)
 
           yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS threads_origin_input ON threads (origin_input)`
 

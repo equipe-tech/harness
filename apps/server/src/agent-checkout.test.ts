@@ -123,7 +123,7 @@ test('restores the checkout for a parked wait but not a stale wake', async () =>
       const { append, resume, released } = yield* deliveryFixture(
         provider,
         {
-          allowed: () => Effect.succeed(true),
+          allowed: () => Effect.succeed('Requests'),
           execute: () => Effect.succeed('Ready'),
         },
         checkout,

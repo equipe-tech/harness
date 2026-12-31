@@ -1,0 +1,99 @@
+import type { RoomSummary } from '@harness/contracts/room'
+import type { ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
+import { Function } from 'effect'
+
+import type { AppModel } from '../app-state.ts'
+import type { ArchiveChange } from './components/ThreadArchive.ts'
+import { counted } from './count-label.ts'
+import { hasParent, isArchived, latestFirst } from './thread-summary.ts'
+
+export const isRoomMember = (
+  thread: ThreadSummary,
+  { project, group }: RoomSummary,
+  change?: ArchiveChange,
+) =>
+  thread.project === project &&
+  thread.group?.id === group &&
+  !isArchived(thread, change) &&
+  !hasParent(thread)
+
+const membersByThread = Function.memoize((threads: Workspace['threads']) =>
+  Function.memoize((archives: AppModel['archives']) =>
+    Function.memoize((room: RoomSummary) =>
+      threads.filter((thread) => isRoomMember(thread, room, archives[thread.id])),
+    ),
+  ),
+)
+
+export const roomMembers = (
+  threads: Workspace['threads'],
+  room: RoomSummary,
+  archives: AppModel['archives'],
+): ReadonlyArray<ThreadSummary> => membersByThread(threads)(archives)(room)
+
+const finished = ({ status, alert, lifecycle }: ThreadSummary) =>
+  status === 'Done' ||
+  (status === 'Idle' && alert?.kind === 'Done') ||
+  lifecycle?.state === 'Completed'
+
+const memberStatus = (thread: ThreadSummary) => {
+  const { status, starting, unseenFailure } = thread
+
+  if (status === 'Waiting' || (status === 'Failed' && unseenFailure !== false)) {
+    return 'Needs'
+  }
+
+  if (status === 'Running' || starting) {
+    return 'Running'
+  }
+
+  return finished(thread) ? 'Done' : status
+}
+
+const glance = (needs: number, running: number, done: number, failed: number, idle: number) => {
+  if (done > 0 && needs + running + failed + idle === 0) {
+    return `All ${done} done`
+  }
+
+  return [
+    needs > 0 && counted(needs, 'needs you', 'need you'),
+    running > 0 && `${running} working`,
+    done > 0 && `${done} done`,
+    failed > 0 && `${failed} failed`,
+    idle > 0 && `${idle} idle`,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+export const roomMemberRows = Function.memoize((threads: Workspace['threads']) => {
+  const groups = Map.groupBy(latestFirst(threads), memberStatus)
+  const needs = groups.get('Needs') ?? []
+
+  const waiting = needs.find(
+    ({ status, alert }) => status === 'Waiting' && alert?.kind === 'Waiting',
+  )
+
+  const first =
+    waiting?.alert?.kind === 'Waiting'
+      ? { thread: waiting.id, sequence: waiting.alert.sequence }
+      : undefined
+
+  const rows = (status: Exclude<ThreadSummary['status'], 'Waiting'>) =>
+    (groups.get(status) ?? []).map((thread) => ({ thread, status }))
+
+  const running = rows('Running')
+  const done = rows('Done')
+  const failed = rows('Failed')
+  const idle = rows('Idle')
+
+  return {
+    needs,
+    first,
+    members: [...running, ...done, ...failed, ...idle],
+    glance: glance(needs.length, running.length, done.length, failed.length, idle.length),
+  }
+})
+
+export const membersExpanded = (state: AppModel, count: number) =>
+  state.rooms.unfolded ?? (!state.overlaidPanel && count <= 6)

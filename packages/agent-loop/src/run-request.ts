@@ -19,6 +19,7 @@ import type { RequestInheritance } from './request-inheritance.ts'
 import { requestMemory } from './request-memory.ts'
 import type { RequestStart } from './response-recovery.ts'
 import type { responseTools } from './response-tools.ts'
+import { readRoomPosts } from './room-reading.ts'
 import type { AccountChoice } from './run-account.ts'
 import { appendInput } from './thread-input.ts'
 import { readNotices } from './thread-notices.ts'
@@ -167,9 +168,10 @@ export const makeModelRequest = (
         ...observed,
       ])
 
-      const read = overflow ? [] : yield* readNotices(store, threadId, runId, history)
+      const notices = overflow ? [] : yield* readNotices(store, threadId, runId, history)
+      const posts = overflow ? [] : yield* readRoomPosts(store, threadId, runId)
 
-      return { accepted, events: appendHistory(history, [...accepted, ...read]) }
+      return { accepted, events: appendHistory(history, [...accepted, ...notices, ...posts]) }
     })
 
     const admitted = yield* Effect.when(admit, Effect.succeed(!overflow))

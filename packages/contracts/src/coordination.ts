@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 
-import { ThreadId } from './ids.ts'
+import { RoomId, ThreadId } from './ids.ts'
 import { ThreadTitle } from './thread-organization.ts'
 
 export const ThreadGroupIcon = Schema.Literals([
@@ -43,8 +43,17 @@ export const ProjectGroups = Schema.Struct({
 
 export type ProjectGroups = typeof ProjectGroups.Type
 
+export const RoomLog = Schema.Struct({
+  group: ThreadGroup.fields.id,
+  room: RoomId,
+  sequence: Schema.Natural,
+})
+
+export type RoomLog = typeof RoomLog.Type
+
 export const GroupThreads = Schema.Struct({
   project: Schema.NonEmptyString,
+  deletesRooms: Schema.optionalKey(Schema.NonEmptyArray(RoomLog)),
   action: Schema.Literals(['create', 'add', 'remove', 'rename', 'ungroup']),
   threads: Schema.optionalKey(
     Schema.Array(ThreadId).annotate({

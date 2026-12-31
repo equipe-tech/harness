@@ -13,7 +13,7 @@ import { AppNoDeps } from './App.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import { CancelThreadRun } from './workspace/components/Composer.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
-import { PanelWidth } from './workspace/components/Workers.ts'
+import { PanelWidth } from './workspace/components/PanelFrame.ts'
 
 const id = ThreadId.make('coordinator')
 

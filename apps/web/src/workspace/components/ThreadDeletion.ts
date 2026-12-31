@@ -68,9 +68,19 @@ const consequence = (title: string | undefined, impact: ThreadDeletion | null) =
     ...owned(impact?.sideChats ?? 0, 'side chat', 'side chats'),
   ]
 
-  return members.length === 0
-    ? `${subject} will be deleted for good.`
-    : `${subject} and its ${listed.format(members)} will be deleted for good.`
+  const deleted =
+    members.length === 0
+      ? `${subject} will be deleted for good.`
+      : `${subject} and its ${listed.format(members)} will be deleted for good.`
+
+  if (!impact?.room) {
+    return deleted
+  }
+
+  const { name, posts } = impact.room
+  const count = posts === 1 ? 'only post' : `${posts} posts`
+
+  return `${deleted} The room of “${name}” and its ${count} go too, because no other thread is in the group.`
 }
 
 const uncommitted = ({ changes }: Worktree) => {

@@ -20,7 +20,7 @@ type WaitReply = {
 export class ThreadCoordination extends Context.Service<
   ThreadCoordination,
   {
-    readonly allowed: (thread: ThreadId, run: RunId) => Effect.Effect<boolean>
+    readonly allowed: (thread: ThreadId, run: RunId) => Effect.Effect<false | 'Requests' | 'Room'>
     readonly wait?: (
       source: ThreadId,
       request: string,

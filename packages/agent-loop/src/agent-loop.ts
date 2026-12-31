@@ -64,6 +64,7 @@ export class AgentLoop extends Context.Service<
   AgentLoop,
   {
     readonly submit: ReturnType<typeof makeSubmit>
+    readonly signalRead: (threadId: ThreadId) => Effect.Effect<void>
     readonly steer: (
       threadId: ThreadId,
       submission: LoopInput,
@@ -163,6 +164,7 @@ export class AgentLoop extends Context.Service<
 
       const runThread = (threadId: ThreadId, control: ThreadControl, admission?: RunAdmission) => {
         const { gate } = control
+        const awaitQueuedSignals = gate.withPermit(Effect.void)
         const done = Deferred.makeUnsafe<void>()
         let deferredOutputLimit: ProviderError | undefined
 
@@ -371,6 +373,8 @@ export class AgentLoop extends Context.Service<
           while (phase._tag === 'Streaming') {
             const streaming = phase
 
+            yield* awaitQueuedSignals
+
             const settled = yield* streamResponse(
               streaming,
               Effect.sync(() => {
@@ -437,6 +441,7 @@ export class AgentLoop extends Context.Service<
 
       return AgentLoop.of({
         submit: makeSubmit(commit),
+        signalRead: (threadId) => Effect.asVoid(guarded(threadId, signalNotice)),
         steer: (threadId, submission) =>
           guarded(threadId, (control) =>
             Effect.gen(function* () {

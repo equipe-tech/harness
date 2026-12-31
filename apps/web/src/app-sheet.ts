@@ -31,6 +31,7 @@ import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { JumpToLatest } from './workspace/components/JumpToLatest.ts'
 import { JumpToQuestion } from './workspace/components/JumpToQuestion.ts'
 import { PassageAction } from './workspace/components/PassageAction.ts'
+import { memberRoom } from './workspace/components/RoomOpener.ts'
 import { TurnNavigator } from './workspace/components/TurnNavigator.ts'
 import { unrecordedStopText } from './workspace/run-stop.ts'
 import type { PartialThread } from './workspace/services/thread-frames.ts'
@@ -125,7 +126,7 @@ const questionPill = (
 const isLive = (workspace: WorkspaceResult, thread?: ThreadResult) =>
   AsyncResult.isSuccess(workspace) && !workspace.value.preview && !thread?.waiting
 
-const pendingQuestion = (thread: ThreadDetail) =>
+export const pendingQuestion = (thread: ThreadDetail) =>
   isWorker(thread) ? undefined : thread.pendingQuestion
 
 const editableThread = (workspace: WorkspaceResult, thread: ThreadDetail | undefined) =>
@@ -192,7 +193,7 @@ const threadArea = (
   const question = pendingQuestion(data)
 
   if (question !== undefined) {
-    return questionArea(h, data, question, live, state, slots, next)
+    return questionArea(h, data, summary, question, live, state, slots, next)
   }
 
   if (retained) {
@@ -377,7 +378,7 @@ const threadWallpaper = (state: AppModel) => (usesGlass(state) ? null : state.ba
 const parentSheet = (h: H, { workerPanel, starting, selected }: AppModel) => {
   const main = h.main.class('sheet').attr('data-sent', openedInput(starting, selected))
 
-  return workerPanel.composer === 'Side'
+  return workerPanel.composer !== 'Parent'
     ? main.on('focusin', parentFocused).on('pointerdown', parentFocused)
     : main
 }
@@ -438,6 +439,9 @@ export const sheet = (
         arrived: arrives(state),
         summary,
         detail,
+        room: AsyncResult.isSuccess(workspace)
+          ? memberRoom(workspace.value.rooms, summary, state)
+          : undefined,
         pullRequest: titledPullRequest(state, summary ?? detail),
       },
       current !== undefined,

@@ -8,6 +8,7 @@ import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
 import type { AppModel } from '../../app-state.ts'
 import type { bulkFailurePage } from '../bulk-threads.ts'
+import { showsRoomLoss } from '../ended-rooms.ts'
 import { showsGroupSaving } from '../group-moves.ts'
 import { selectionBusy, selectionMenuKey, selectionPlans } from '../selection-actions.ts'
 import { describedGroup, groupErrorText } from '../sidebar-groups.ts'
@@ -54,6 +55,31 @@ const destinations = (
   )
 }
 
+const ungroup = (h: H, name: string, members: number, disabled: boolean, sequence?: number) => {
+  const empty = sequence !== undefined
+  const cancel = empty ? AppMessage.ClosedRoomLoss({ sequence }) : AppMessage.ClosedGroupEditor()
+  const confirm = empty ? AppMessage.ConfirmedRoomLoss({ sequence }) : AppMessage.SubmittedGroup()
+
+  return h.div
+    .class('group-ungroup')
+    .children(
+      h.p.children(
+        'Ungroup ',
+        h.strong(name),
+        '? All ',
+        String(members),
+        ' members, including archived threads, will keep their conversations.',
+        empty && ' Its empty room is deleted too.',
+      ),
+      h.div
+        .class('panel-actions')
+        .children(
+          panelButton(h, 'Cancel', cancel, { disabled }),
+          panelButton(h, 'Confirm ungroup', confirm, { variant: 'primary', disabled }),
+        ),
+    )
+}
+
 const groupEditor = (h: H, workspace: Workspace, editor: GroupEditor, disabled: boolean) => {
   switch (editor.mode) {
     case 'Move':
@@ -70,22 +96,7 @@ const groupEditor = (h: H, workspace: Workspace, editor: GroupEditor, disabled: 
         destinations(h, workspace, editor.selection, disabled),
       ]
     case 'Ungroup':
-      return h.div.class('group-ungroup').children(
-        h.p.children(
-          'Ungroup ',
-          h.strong(editor.original.name),
-          '? All ',
-          String(editor.threads.length),
-          ' members, including archived threads, will keep their conversations.',
-        ),
-        h.div.class('panel-actions').children(
-          panelButton(h, 'Cancel', AppMessage.ClosedGroupEditor(), { disabled }),
-          panelButton(h, 'Confirm ungroup', AppMessage.SubmittedGroup(), {
-            variant: 'primary',
-            disabled,
-          }),
-        ),
-      )
+      return ungroup(h, editor.original.name, editor.threads.length, disabled)
     default:
       return undefined
   }
@@ -120,6 +131,26 @@ const panelContent = (
   ]
 }
 
+const checkingRoom = (h: H, { rooms: { loss }, groupSequence: sequence }: AppModel) => {
+  if (!loss || loss.sending || showsRoomLoss(loss)) {
+    return undefined
+  }
+
+  const { edit } = loss
+  const [room] = loss.rooms
+
+  if (room?.posts === 0 && edit._tag === 'Group' && edit.request.action === 'ungroup') {
+    return ungroup(h, room.name, edit.request.threads?.length ?? 0, false, sequence)
+  }
+
+  return h.div
+    .class('panel-heading')
+    .children(
+      h.p.attr('role', 'status').children('Checking the room…'),
+      panelButton(h, 'Cancel', AppMessage.ClosedRoomLoss({ sequence })),
+    )
+}
+
 const groupPanel = (
   h: H,
   model: AppModel,
@@ -128,6 +159,12 @@ const groupPanel = (
   failures: FailurePage,
 ) => {
   const { groupEditor: editor, groupError } = model
+
+  const checking = checkingRoom(h, model)
+
+  if (checking) {
+    return h.div.class('sidebar-groups').children(checking)
+  }
 
   if (describedGroup(editor)) {
     return undefined
@@ -155,8 +192,8 @@ export const sidebarGroups = (h: H, model: AppModel, workspace: Workspace) => {
 
   const { selection, groupMenu } = model
   const panel = sidebarPanel(model)
-  const busy = selectionBusy(model)
-  const plans = selectionPlans(workspace, model)
+  const busy = selectionBusy(model) || model.rooms.loss !== null
+  const plans = busy ? null : selectionPlans(workspace, model)
   const unavailable = selection !== null && !busy && plans === null
 
   return {

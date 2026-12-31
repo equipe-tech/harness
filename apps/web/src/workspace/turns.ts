@@ -28,6 +28,7 @@ const besideReplies = new Set<TimelineEntry['_tag']>([
   'BackgroundFinished',
   'ThreadRequest',
   'ThreadNotice',
+  'RoomPosts',
 ])
 
 export const replySlots = Function.memoize((timeline: Timeline) => {

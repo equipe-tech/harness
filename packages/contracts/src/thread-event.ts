@@ -6,6 +6,7 @@ import { CellId, InputId, NoticeId, ResponseId, RunId, ThreadId, ToolCallId } fr
 import { attachmentCountLimit, InputAttachment, InputAttachments } from './input-attachment.ts'
 import { Mentions } from './mention.ts'
 import { legacyQuestion, QuestionReply, Questions } from './question.ts'
+import { RoomId, roomLimits } from './room.ts'
 import { CreateThread } from './thread-input.ts'
 import { ThreadSettings } from './thread-settings.ts'
 import { WatchReport } from './thread-watch.ts'
@@ -73,6 +74,7 @@ export const SummaryExcerpt = Schema.Struct({
   category: Schema.Literals(['Request', 'File', 'Failure', 'Result', 'AssistantText', 'RunNote']),
   origin: Schema.optionalKey(ThreadOrigin),
   notice: Schema.optionalKey(Schema.Literal(true)),
+  room: Schema.optionalKey(Schema.Literal(true)),
   source: ThreadSequence,
   text: Schema.String,
 })
@@ -194,6 +196,21 @@ export const ThreadEventData = Schema.Union([
   }),
   Schema.TaggedStruct('ThreadNoticeQueued', noticeFields),
   Schema.TaggedStruct('ThreadNoticeRead', { runId: RunId, ...noticeFields, sentAt: RecordedAt }),
+  Schema.TaggedStruct('RoomPostsRead', {
+    runId: RunId,
+    room: RoomId,
+    through: Schema.Natural,
+    older: Schema.Natural,
+    posts: Schema.NonEmptyArray(
+      Schema.Struct({
+        sequence: Schema.Natural,
+        author: Schema.NullOr(ThreadId),
+        text: Schema.NonEmptyString,
+        postedAt: Schema.Natural,
+        mentioned: Schema.optionalKey(Schema.Literal(true)),
+      }),
+    ).check(Schema.isMaxLength(roomLimits.postsPerRead)),
+  }),
   Schema.TaggedStruct('ParentObserved', {
     runId: RunId,
     status: Schema.Literals(['Running', 'Waiting', 'Failed', 'Done', 'Idle']),

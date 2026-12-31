@@ -437,3 +437,29 @@ test.each([
 
   expect(result).toEqual({ late: [], current: 1, saved: 1 })
 })
+
+test('the store finds only user stops at or after the delivery time, even without a catalog', () =>
+  Effect.gen(function* () {
+    const store = yield* ThreadStore
+    const a = ThreadId.make('a')
+    const b = ThreadId.make('b')
+    const runId = RunId.make('run')
+
+    expect(yield* store.unreadRoomPosts(b)).toBeUndefined()
+
+    yield* TestClock.setTime(100)
+
+    yield* store.append(b, { _tag: 'RunCancelled', runId })
+
+    yield* TestClock.setTime(200)
+
+    yield* store.append(b, { _tag: 'RunCancelled', runId: RunId.make('next'), source: a })
+
+    expect(yield* store.stoppedSince(b, 100)).toBe(true)
+    expect(yield* store.stoppedSince(b, 101)).toBe(false)
+    expect(yield* store.stoppedSince(a, 100)).toBe(false)
+  }).pipe(
+    Effect.provide([ThreadStore.sqlite(':memory:'), TestClock.layer()]),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  ))

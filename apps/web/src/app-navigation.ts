@@ -1,4 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
+import type { RoomSummary } from '@harness/contracts/room'
 import type { PlacementSide } from '@harness/contracts/thread-placement'
 import type { NewChat, ThreadAlertPreview, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
@@ -31,6 +32,7 @@ import type { SidebarShelf, SidebarView } from './workspace/sidebar-views.ts'
 import type { ThreadAction, ThreadSubmenu } from './workspace/thread-organization.ts'
 
 const sidebarActions = (preview: boolean) => ({
+  openedRoom: (room: RoomSummary) => AppMessage.OpenedRoom({ ...room, from: 'Group' }),
   pickedThread: (id: ThreadId) => AppMessage.PickedThread({ id }),
   hoveredThread: (id: ThreadId | null) => AppMessage.HoveredThread({ id }),
   switchedView: (view: SidebarView) => AppMessage.SwitchedView({ view }),
@@ -161,6 +163,7 @@ export const navigation = (
     shown,
     {
       ...state,
+      roomOrigin: state.rooms.origin?.from === 'Group' ? state.rooms.origin.key : null,
       lifecycleHold: (id) => lifecycleHold(workspace, state, [id]),
       reconnecting: workspace.value.reconnecting === true,
       previews: AsyncResult.getOrElse(previews, () => []),

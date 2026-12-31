@@ -1,6 +1,6 @@
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { SubmitThreadInput, ThreadDetail } from '@harness/contracts/workspace-rpc'
-import { Effect, Record, Stream, Struct } from 'effect'
+import { Array as Arr, Effect, Hash, Record, Stream, Struct } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Subscription } from 'effect/ui'
 
@@ -18,14 +18,18 @@ import {
 import { newChatDraftUpdates, saveChatDrafts, settledNewChatSave } from './app-new-chat-drafts.ts'
 import { composerThread, openThread } from './app-sheet.ts'
 import type { ThreadResult } from './app-sheet.ts'
-import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
+import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { clearedThreadChanges } from './app-thread-changes.ts'
 import { withoutArchiveError, withoutNoticed } from './workspace/components/ThreadArchive.ts'
 import { deletedThread } from './workspace/components/ThreadDeletion.ts'
 import { draftSubmission, unchangedDraft } from './workspace/draft-submission.ts'
 import { confirmedAgentDelivery } from './workspace/pull-request-state.ts'
+import { blankRoomDraft } from './workspace/room-draft.ts'
+import type { RoomDraft, RoomPanel } from './workspace/room-panel.ts'
+import { idleStop, stopBlocksRun } from './workspace/run-stop-state.ts'
 import { draftSaveDelay, SaveDraft, sameSavedDraft, savedDraft } from './workspace/saved-drafts.ts'
+import { savedRoomDraft, SaveRoomDraft } from './workspace/saved-room-drafts.ts'
 import { startedSide } from './workspace/side-start.ts'
 import { blankDraft, echoedInput, pendingMessage, queuedRetry } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
@@ -72,11 +76,19 @@ const dirtyDrafts = ({ unsavedDrafts, newChatSave, groupDrafts }: AppModel) =>
   unsavedDrafts.length > 0 ||
   Record.some(groupDrafts, (entry) => entry.save === 'Dirty')
 
+const saveDelay = (message: typeof AppMessage.Type) =>
+  Stream.fromEffect(Effect.as(Effect.sleep(draftSaveDelay), message))
+
 export const draftSaveSubscription = (model: AppModel) =>
   dirtyDrafts(model) &&
+  Subscription.make('draft-save', saveDelay(AppMessage.ElapsedDraftSaveDelay()))
+
+export const roomSaveSubscription = ({ drafts, unsaved }: RoomPanel) =>
+  unsaved.length > 0 &&
   Subscription.make(
-    'draft-save',
-    Stream.fromEffect(Effect.as(Effect.sleep(draftSaveDelay), AppMessage.ElapsedDraftSaveDelay())),
+    'draft-save-room',
+    unsaved.map((key) => Hash.hash(drafts[key]?.message)),
+    () => saveDelay(AppMessage.ElapsedRoomSaveDelay()),
   )
 
 export const submittedDraft = AppDef.update('SubmittedDraft', ($, { id, newInputId }) => {
@@ -248,6 +260,14 @@ const settledCancellation = AppDef.update('SettledEditorSave', ($, { id, cancell
   return $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: { ...draft, submission } }) })
 })
 
+export const saveRoomEditor = (key: string, draft: RoomDraft) => {
+  const settled = (saved: boolean) => AppMessage.SettledRoomDraftSave({ key, saved })
+
+  return SaveRoomDraft.make(savedRoomDraft(key, draft)).pipe(
+    Command.match({ onSuccess: () => settled(true), onFailure: () => settled(false) }),
+  )
+}
+
 const saveDirtyDrafts = AppDef.update(($) =>
   dirtyDrafts($.model)
     ? $.combine(saveChatDrafts, ($) =>
@@ -263,16 +283,29 @@ const saveDirtyDrafts = AppDef.update(($) =>
     : $.model,
 )
 
+const saveDirtyRooms = AppDef.update(($) => {
+  const { rooms } = $.model
+
+  return rooms.unsaved.length === 0
+    ? $.model
+    : $.evolve({
+        rooms: { ...rooms, saving: rooms.saving + rooms.unsaved.length, unsaved: [] },
+      }).run(
+        ...rooms.unsaved.map((key) => saveRoomEditor(key, rooms.drafts[key] ?? blankRoomDraft)),
+      )
+})
+
 const finishDraftFlush = AppDef.update(($) => {
   if (!$.model.flushingDrafts) {
     return $.model
   }
 
-  return $.combine(saveDirtyDrafts, ($) => {
-    const { savingEditors, failedEditorSaves, newChatSave, groupDrafts } = $.model
+  return $.combine(saveDirtyDrafts, saveDirtyRooms, ($) => {
+    const { savingEditors, failedEditorSaves, newChatSave, groupDrafts, rooms } = $.model
 
     if (
       savingEditors > 0 ||
+      rooms.saving > 0 ||
       newChatSave === 'Saving' ||
       Record.some(groupDrafts, ({ save }) => save === 'Saving' || save === 'Discarding')
     ) {
@@ -281,12 +314,30 @@ const finishDraftFlush = AppDef.update(($) => {
 
     const saved =
       failedEditorSaves.length === 0 &&
+      rooms.failedSaves.length === 0 &&
       newChatSave === 'Saved' &&
       Record.every(groupDrafts, ({ save }) => save === 'Saved')
 
     return $.evolve({ flushingDrafts: false }).emit(AppEvents.FlushedDrafts({ saved }))
   })
 })
+
+export const settledRoomSave = (key: string, saved: boolean) =>
+  AppDef.update(($) =>
+    $.combine(
+      ($) =>
+        $.evolve({
+          rooms: (rooms) => ({
+            ...rooms,
+            saving: rooms.saving - 1,
+            failedSaves: saved
+              ? Arr.difference(rooms.failedSaves, [key])
+              : Arr.union(rooms.failedSaves, [key]),
+          }),
+        }),
+      finishDraftFlush,
+    ),
+  )
 
 const settledEditorSave = (id: ThreadId, saved: boolean) =>
   AppDef.update(($) =>
@@ -430,6 +481,7 @@ export const savedDraftUpdates = {
   ),
   ...newChatDraftUpdates,
   ElapsedDraftSaveDelay: saveDirtyDrafts,
+  ElapsedRoomSaveDelay: saveDirtyRooms,
   RequestedDraftFlush: AppDef.update('RequestedDraftFlush', ($) =>
     $.combine(($) => $.evolve({ flushingDrafts: true }), finishDraftFlush),
   ),

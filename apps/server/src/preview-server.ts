@@ -13,6 +13,8 @@ export const runPreviewServer = Effect.fnUntraced(function* (quiet: boolean) {
     previewWorkspace,
   } = yield* Effect.promise(() => import('./preview-workspace.ts'))
 
+  const { previewRooms } = yield* Effect.promise(() => import('./preview-rooms.ts'))
+
   const { previewPullRequests } = yield* Effect.promise(() => import('./preview-pull-requests.ts'))
 
   const { previewGitHubItems } = yield* Effect.promise(() => import('./preview-github-items.ts'))
@@ -24,6 +26,7 @@ export const runPreviewServer = Effect.fnUntraced(function* (quiet: boolean) {
   const server = yield* serveWorkspace({
     port: yield* serverPort,
     workspace: previewWorkspace,
+    rooms: previewRooms(now),
     folders: previewProjectFolders,
     sources: previewMentionSources,
     github: previewGitHub(now),

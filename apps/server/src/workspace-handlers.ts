@@ -31,6 +31,8 @@ import { ProjectCreation } from './project-creation.ts'
 import { ProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { PullRequests } from './pull-requests.ts'
+import { roomHandlers, roomWatches } from './room-handlers.ts'
+import { Rooms } from './rooms.ts'
 import { ServerStatusReader } from './server-status.ts'
 import { showsSideChats, sideChatHandlers } from './side-chat-handlers.ts'
 import { SideChats } from './side-chats.ts'
@@ -101,6 +103,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const memory = yield* WorkspaceMemory
         const lifecycle = yield* ThreadLifecycleStore
         const threadGroups = yield* ThreadGroupStore
+        const rooms = yield* Rooms
         const workerLimit = yield* WorkerLimitStore
         const maintenance = yield* WorkspaceMaintenance
         const creation = yield* ThreadCreation
@@ -129,11 +132,11 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           }
         }
 
+        const restoreThreadProject = (id: ThreadId) =>
+          folders.restoreThreadProject(id).pipe(Effect.ensuring(rooms.refresh))
+
         const createThread = (request: CreateThread) =>
-          creation.create(request).pipe(
-            Effect.tap((id) => folders.restoreThreadProject(id)),
-            Effect.tap(changed),
-          )
+          creation.create(request).pipe(Effect.tap(restoreThreadProject), Effect.tap(changed))
 
         const published = () => Effect.sync(() => execution.changes.publishWorkspace())
 
@@ -146,29 +149,37 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           GetMemory: ({ project }) => memory.read(project),
           ...terminalHandlers(execution.terminals),
           ...sideChatHandlers(sideChats, creation.ensureReady),
+          ...roomHandlers(rooms),
           ChangeThreadLifecycle: lifecycle.change,
           GetThreadRules: () => lifecycle.get,
-          UpdateThreadRule: ({ change }) => lifecycle.update(change).pipe(Effect.tap(published)),
-          EditThreadGroup: (request) =>
-            threadGroups
-              .group(request)
-              .pipe(Effect.tap(() => Effect.sync(execution.changes.publishGroups))),
-          PlaceThreads: (request) =>
-            threadGroups
-              .place(request)
+          UpdateThreadRule: ({ change }) =>
+            lifecycle
+              .update(change)
               .pipe(
-                Effect.tap(() =>
-                  Effect.sync(() =>
-                    joinsGroup(request)
-                      ? execution.changes.publishGroups()
-                      : execution.changes.publishWorkspace(),
-                  ),
+                Effect.tap(published),
+                Effect.ensuring(change.field === 'coordination' ? rooms.refresh : Effect.void),
+              ),
+          EditThreadGroup: (request) =>
+            threadGroups.group(request).pipe(
+              Effect.tap(() => Effect.sync(execution.changes.publishGroups)),
+              Effect.ensuring(rooms.refresh),
+            ),
+          PlaceThreads: (request) =>
+            threadGroups.place(request).pipe(
+              Effect.tap(() =>
+                Effect.sync(() =>
+                  joinsGroup(request)
+                    ? execution.changes.publishGroups()
+                    : execution.changes.publishWorkspace(),
                 ),
               ),
+              Effect.ensuring(rooms.refresh),
+            ),
           GetWorkerLimit: () => workerLimit.get,
           SetWorkerLimit: ({ limit }) => workerLimit.set(limit),
           GetCheckout: ({ id }) => maintenance.inspect(id),
-          RepairCheckout: maintenance.repair,
+          RepairCheckout: (request) =>
+            maintenance.repair(request).pipe(Effect.ensuring(rooms.refresh)),
           GetStorage: () => maintenance.storage,
           SetStoragePolicy: maintenance.configure,
           CleanStorage: maintenance.clean,
@@ -221,14 +232,16 @@ export const workspaceHandlers = (live: boolean, port: number) =>
                 request.id,
                 execution.submitReply(request, (queued) =>
                   Effect.andThen(
-                    queued ? Effect.void : archive.reopen(request.id),
+                    queued
+                      ? Effect.void
+                      : archive.reopen(request.id).pipe(Effect.ensuring(rooms.refresh)),
                     sideChats.resume(request.id),
                   ),
                 ),
               )
 
               if (started) {
-                yield* folders.restoreThreadProject(request.id)
+                yield* restoreThreadProject(request.id)
 
                 yield* changed(request.id)
               }
@@ -295,14 +308,16 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           InspectProjectTarget: ({ path }) => folders.inspect(path),
           BrowseFolders: ({ path }) => folders.browse(path),
           AddProject: live
-            ? ({ path }) => folders.add(path).pipe(Effect.tap(published))
+            ? ({ path }) =>
+                folders.add(path).pipe(Effect.tap(published), Effect.ensuring(rooms.refresh))
             : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
           ListProjects: () => folders.list,
           RenameProject: live
             ? ({ path, name }) => folders.rename(path, name).pipe(Effect.tap(published))
             : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
           RemoveProject: live
-            ? ({ path }) => folders.remove(path).pipe(Effect.tap(published))
+            ? ({ path }) =>
+                folders.remove(path).pipe(Effect.tap(published), Effect.ensuring(rooms.refresh))
             : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
           GetProjectDefaults: () => folders.defaults,
           GetNamingSettings: () => naming.get,
@@ -325,11 +340,19 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           ListSkills: sources.listSkills,
           CreateThread: createThread,
           CreateThreadInGroup: createThread,
-          ArchiveThread: ({ id }) => archive.archive(id).pipe(Effect.map(archiveReceipt(id))),
+          ArchiveThread: ({ id }) =>
+            archive
+              .archive(id)
+              .pipe(Effect.map(archiveReceipt(id)), Effect.ensuring(rooms.refresh)),
           ArchiveCompletedThread: ({ id, completedRevision }) =>
-            archive.archive(id, { completedRevision }).pipe(Effect.map(archiveReceipt(id))),
+            archive
+              .archive(id, { completedRevision })
+              .pipe(Effect.map(archiveReceipt(id)), Effect.ensuring(rooms.refresh)),
           UnarchiveThread: ({ id }) =>
-            archive.unarchive(id).pipe(Effect.map(() => execution.changes.publishArchive(id))),
+            archive.unarchive(id).pipe(
+              Effect.map(() => execution.changes.publishArchive(id)),
+              Effect.ensuring(rooms.refresh),
+            ),
           RenameThread: ({ id, title }) =>
             creation
               .ensureReady(id)
@@ -340,7 +363,9 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           RevealThreadFolder: ({ id }) => organization.reveal(id),
           GetThreadDeletion: ({ id }) => deletion.impact(id),
           DeleteThread: ({ id, confirmed }) =>
-            deletion.remove(id, confirmed).pipe(Effect.tap(changed(id))),
+            deletion
+              .remove(id, confirmed)
+              .pipe(Effect.tap(changed(id)), Effect.ensuring(rooms.refresh)),
         }
       }),
     ).pipe(Layer.provide(RateLimiter.layerStoreMemory)),
@@ -348,7 +373,8 @@ export const workspaceHandlers = (live: boolean, port: number) =>
       Effect.gen(function* () {
         const reader = yield* WorkspaceReader
         const execution = yield* ThreadExecution
-        const workspace = yield* makeWorkspaceFeed(reader, execution.changes)
+        const rooms = yield* Rooms
+        const workspace = yield* makeWorkspaceFeed(reader, execution.changes, rooms)
         const watches = yield* makeThreadWatchReads(reader)
         const bases = makeTimelineBases()
         const creation = yield* ThreadCreation
@@ -369,6 +395,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           },
           ...(reader.background ?? backgroundWatch(execution.background, execution.watches)),
           ...terminalWatches(execution.terminals),
+          ...roomWatches(rooms),
           WatchPullRequests: () => pullRequests.legacyBadges,
           WatchPullRequestStatuses: () => pullRequests.badges,
           WatchFollowedPullRequests: () => pullRequests.followed,
@@ -401,10 +428,10 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           GrantGitHubAccess: ({ login }) => github.grant(login),
           UpdateGitHubCli: () => Stream.fromEffect(gitHubCli.update),
           CloneRepository: live
-            ? repositories.clone
+            ? (request) => repositories.clone(request).pipe(Stream.ensuring(rooms.refresh))
             : () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
           CreateProject: live
-            ? projects.create
+            ? (request) => projects.create(request).pipe(Stream.ensuring(rooms.refresh))
             : () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
         }
       }),

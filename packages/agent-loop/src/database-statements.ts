@@ -23,7 +23,7 @@ const LookupBatching = Context.Reference<boolean>('harness/LookupBatching', {
 })
 
 export const WriterOperation = Context.Reference<
-  'SQL' | 'Checkpoint' | 'QuotaRead' | 'QuotaUpdate' | 'Observation'
+  'SQL' | 'Checkpoint' | 'QuotaRead' | 'QuotaUpdate' | 'Observation' | 'Room'
 >('@harness/agent-loop/WriterOperation', { defaultValue: () => 'SQL' })
 
 export const batchThreadLookup = Effect.provideService(LookupBatching, true)

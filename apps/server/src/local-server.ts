@@ -56,6 +56,7 @@ import { ProviderAccounts } from './provider-accounts.ts'
 import { makeUsageSync } from './provider-usage-sync.ts'
 import { pullRequestsLayer } from './pull-request-service.ts'
 import { makeRenameBranch } from './rename-branch.ts'
+import { Rooms } from './rooms.ts'
 import { ServerStatusReader } from './server-status.ts'
 import type { LaunchMode } from './server-status.ts'
 import { makeServerTrace, TraceRetention } from './server-trace.ts'
@@ -198,12 +199,14 @@ const serve = Effect.fnUntraced(function* (
   mode: LaunchMode,
   key: Uint8Array,
   quitting: () => boolean,
+  makeProviders: typeof makeRunProviders,
+  loopback: 'Direct' | 'Forwarded',
 ) {
   const fs = yield* FileSystem.FileSystem
   const port = yield* serverPort
   const socket = yield* privateSocket
   const token = `${crypto.randomUUID()}${crypto.randomUUID()}`
-  const { providers, naming: namingProviders } = yield* makeRunProviders(homedir())
+  const { providers, naming: namingProviders } = yield* makeProviders(homedir())
   const provider = Context.get(yield* Layer.build(providers(homedir())), ModelProvider)
   const { models } = provider
   const { usage, invalidate } = yield* makeUsageSync(database, provider)
@@ -324,10 +327,11 @@ const serve = Effect.fnUntraced(function* (
     Layer.mergeAll(creation, archive, organization).pipe(Layer.provideMerge(execution)),
   )
 
-  yield* requests.connect.pipe(Effect.provideContext(runtime))
+  const rooms = yield* requests.connect().pipe(Effect.provideContext(runtime))
 
   const server = yield* serveWorkspace({
     port,
+    loopback,
     token: Redacted.make(token),
     sessionKey: key,
     status: ServerStatusReader.layer(
@@ -341,6 +345,7 @@ const serve = Effect.fnUntraced(function* (
     memory: Layer.succeed(WorkspaceMemory, threads.memory),
     lifecycle: ThreadLifecycleStore.layer(database, authority),
     threadGroups: ThreadGroupStore.sqlite(database),
+    rooms: Layer.succeed(Rooms, rooms),
     workerLimit: WorkerLimitStore.sqlite(database),
     sources: mentionSourcesLayer(homedir()).pipe(
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
@@ -393,6 +398,8 @@ export const withLocalServer = Effect.fnUntraced(function* <A, R>(
   mode: LaunchMode = 'Foreground',
   reportUpdate: (updating: boolean) => Effect.Effect<void> = () => Effect.void,
   quitting: () => boolean = () => false,
+  makeProviders = makeRunProviders,
+  loopback: 'Direct' | 'Forwarded' = 'Direct',
 ) {
   const fs = yield* FileSystem.FileSystem
   const database = yield* localDatabase
@@ -411,7 +418,15 @@ export const withLocalServer = Effect.fnUntraced(function* <A, R>(
 
           const workers = yield* Layer.build(residentDatabaseWorkers(database))
 
-          const server = yield* serve(database, trace, mode, key, quitting).pipe(
+          const server = yield* serve(
+            database,
+            trace,
+            mode,
+            key,
+            quitting,
+            makeProviders,
+            loopback,
+          ).pipe(
             Effect.provideContext(workers),
             Effect.provideService(ReportSchemaUpdate, reportUpdate),
             Effect.withTracer(trace.tracer),

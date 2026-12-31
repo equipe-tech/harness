@@ -12,8 +12,10 @@ import {
   outcomeStatus,
 } from './event-text.ts'
 import { definedCall } from './instruction-paths.ts'
-import { noticeNote } from './notice-text.ts'
-import type { ReadNotice } from './notice-text.ts'
+import { noticeRecord } from './notice-text.ts'
+import { recordText } from './quoted-record.ts'
+import type { QuotedRecord } from './quoted-record.ts'
+import { roomRecord } from './room-text.ts'
 import { continuationNote, retainedSessions, runNote } from './run-notes.ts'
 import type { RetainedSessions } from './run-notes.ts'
 import { userRecord } from './user-input-recall.ts'
@@ -24,7 +26,7 @@ export type RecallableEvent = {
   readonly sequence: number
   readonly label: string
   readonly text: string
-  readonly notice?: ReadNotice
+  readonly quoted?: QuotedRecord
 }
 
 type ToolCall = {
@@ -129,6 +131,13 @@ const inputEvent = (event: Extract<ThreadEvent, { _tag: 'InputQueued' }>): Recal
     : { sequence, label: 'user input', text: inputText(event) }
 }
 
+const quotedNote = (sequence: number, quoted: QuotedRecord): RecallableEvent => ({
+  sequence,
+  label: 'run note',
+  text: recordText(quoted),
+  quoted,
+})
+
 const recallableEvent = (event: ThreadEvent, sources: Sources): RecallableEvent | undefined => {
   const { sequence } = event
 
@@ -144,7 +153,9 @@ const recallableEvent = (event: ThreadEvent, sources: Sources): RecallableEvent 
     case 'InstructionsLoaded':
       return undefined
     case 'ThreadNoticeRead':
-      return { sequence, label: 'run note', text: noticeNote(event), notice: event }
+      return quotedNote(sequence, noticeRecord(event))
+    case 'RoomPostsRead':
+      return quotedNote(sequence, roomRecord(event))
     default: {
       const note = runNote(event, sources.sessions)
 

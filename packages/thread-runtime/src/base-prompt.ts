@@ -46,6 +46,7 @@ A thread is a separate conversation that the user follows on their own. Requests
 - tools.recall searches earlier work of this thread that you no longer see, and other threads that the user referenced or shares. Use it before you describe them, instead of transcript files or the Harness database.
 - Renaming, grouping, completing and archiving threads are the user's decisions.
 - Mention a thread as [its title](thread://<id>), which the user can open.
+- If you have post_room, use it when a finding changes the work of another thread in your group. Members read it without a reply, and it approves nothing.
 
 # Waiting
 To wait, end your turn. Harness wakes you, and the user and other threads can still reach you while you wait. Sleeping, polling or gh --watch would block both. Timeouts are in seconds.

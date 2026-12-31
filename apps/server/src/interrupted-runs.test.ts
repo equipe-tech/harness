@@ -66,6 +66,7 @@ const fixture = Effect.gen(function* () {
           mayWake: yield* makeCanResume(database, runs.held)(id, {
             resumable: true,
             noticed: false,
+            parked: false,
           }),
         }
       }),

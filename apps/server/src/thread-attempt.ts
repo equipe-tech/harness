@@ -44,6 +44,7 @@ export type Attempt =
       readonly priority?: 'Command'
       readonly model?: string | undefined
       readonly steered?: boolean
+      readonly deferred?: Submission['deferred']
       readonly hold?: Effect.Effect<boolean, WorkspaceError> | undefined
       readonly accepted: Deferred.Deferred<InputId, WorkspaceError>
     }
@@ -455,6 +456,7 @@ export const runAttempt =
       const id = yield* submitInput(loop, request, {
         account: yield* workerAccount(stored, thread, account),
         mentions: yield* inputMentions(fs, home, thread, request, current.mentions),
+        deferred: current.deferred,
         model,
       })
 
