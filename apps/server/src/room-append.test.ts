@@ -276,30 +276,62 @@ test('closing and reopening the room after the delivery check discards the old i
     }),
   ))
 
+const reviewInput = Effect.fnUntraced(function* ({
+  room,
+  store,
+  target,
+  save,
+}: Effect.Success<typeof deliveryRoom>) {
+  const { post } = yield* save('Review')
+  const inputId = InputId.make('room:Review')
+  const deferred = { room, requestedAt: 0 }
+
+  return (pending = deferred, id = inputId) =>
+    commitThreadInput(
+      store,
+      target,
+      {
+        inputId: id,
+        text: post.text,
+        mentions: [{ start: 2, end: 9, target: { _tag: 'Thread', thread: target } }],
+        account: undefined,
+        attachmentIds: [],
+        delivery: 'Interrupt',
+        deferred: pending,
+      },
+      false,
+      undefined,
+    )
+})
+
+test('removing a project before the first append refuses the still-pending delivery', () =>
+  timed(
+    Effect.gen(function* () {
+      const room = yield* deliveryRoom
+      const { catalog } = yield* room.server()
+      const submit = yield* reviewInput(room)
+
+      yield* catalog.removeProject(room.project, 1)
+
+      expect(yield* room.state('Review')).toEqual({ thread: room.target, state: 'Sending' })
+
+      expect(yield* Effect.flip(submit())).toMatchObject({
+        _tag: 'DeferredInputRefused',
+        reason: 'DeliveryChanged',
+      })
+
+      expect(yield* room.store.read(room.target)).toEqual([])
+    }),
+  ))
+
 test('only the pending delivery may queue input and its receipt outlives the room', () =>
   timed(
     Effect.gen(function* () {
-      const { room, store, target, save, sql, allow, project, group } = yield* deliveryRoom
-      const { post } = yield* save('Review')
+      const fixture = yield* deliveryRoom
+      const { room, store, target, save, sql, allow, project, group } = fixture
+      const submit = yield* reviewInput(fixture)
       const inputId = InputId.make('room:Review')
       const deferred = { room, requestedAt: 0 }
-
-      const submit = (pending = deferred, id = inputId) =>
-        commitThreadInput(
-          store,
-          target,
-          {
-            inputId: id,
-            text: post.text,
-            mentions: [{ start: 2, end: 9, target: { _tag: 'Thread', thread: target } }],
-            account: undefined,
-            attachmentIds: [],
-            delivery: 'Interrupt',
-            deferred: pending,
-          },
-          false,
-          undefined,
-        )
 
       const refused = { _tag: 'DeferredInputRefused', reason: 'DeliveryChanged' }
 

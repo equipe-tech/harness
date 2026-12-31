@@ -61,6 +61,24 @@ const membership = Effect.fnUntraced(function* (filename: string) {
     .flat()
 })
 
+const repairRead = Effect.fnUntraced(function* (filename: string) {
+  using db = new Database(filename)
+
+  db.exec(`
+    INSERT INTO room_unread VALUES ('paused', 'room', 1, 0), ('paused', 'room', 2, 0);
+    DROP TRIGGER room_unread_read;
+  `)
+
+  yield* Effect.scoped(openEventDatabase(filename))
+
+  db.exec(`
+    INSERT INTO thread_events (thread_id, sequence, payload)
+    VALUES ('paused', 2, '{"_tag":"RoomPostsRead","room":"room","through":1}');
+  `)
+
+  return db.query("SELECT sequence FROM room_unread WHERE thread_id = 'paused'").values().flat()
+})
+
 const scenario = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const directory = yield* fs.makeTempDirectoryScoped()
@@ -71,6 +89,7 @@ const scenario = Effect.gen(function* () {
   return {
     withoutCatalog: yield* Effect.result(reopen(filename)),
     members: yield* membership(join(directory, 'members.sqlite')),
+    unread: yield* repairRead(join(directory, 'members.sqlite')),
   }
 })
 
@@ -87,6 +106,10 @@ beforeAll(async () => {
 
 test('room members include inactive coordinators and placed starts, not children or archived threads', () => {
   expect(observed.members).toEqual(['completed', 'paused', 'placed', 'snoozed'])
+})
+
+test('reopening restores a missing read trigger that clears only the covered posts', () => {
+  expect(observed.unread).toEqual([2])
 })
 
 test('a database without the catalog reopens with no migration', () => {
