@@ -3,6 +3,23 @@ import type { SqlClient } from 'effect/sql'
 
 import { migrateObservations } from './decision-observations.ts'
 
+const addedColumns = {
+  applies_when: 'TEXT',
+  notify_origin: 'INTEGER NOT NULL DEFAULT 0',
+}
+
+const addMissingColumns = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
+  const existing = yield* sql<{
+    readonly name: string
+  }>`SELECT name FROM pragma_table_info('project_decisions')`
+
+  for (const [name, type] of Object.entries(addedColumns)) {
+    if (!existing.some((column) => column.name === name)) {
+      yield* sql`ALTER TABLE project_decisions ADD COLUMN ${sql.literal(`${name} ${type}`)}`
+    }
+  }
+})
+
 export const migrateDecisions = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   yield* sql`CREATE TABLE IF NOT EXISTS decision_projects (
     project TEXT PRIMARY KEY, version TEXT NOT NULL, since INTEGER NOT NULL DEFAULT 0,
@@ -32,6 +49,8 @@ export const migrateDecisions = Effect.fnUntraced(function* (sql: SqlClient.SqlC
     thread_id TEXT, sequence INTEGER, revision INTEGER, created_at INTEGER NOT NULL,
     PRIMARY KEY(project, number)
   ) WITHOUT ROWID`
+
+  yield* addMissingColumns(sql)
 
   yield* sql`CREATE INDEX IF NOT EXISTS decision_sources ON project_decisions(thread_id)
     WHERE thread_id IS NOT NULL`

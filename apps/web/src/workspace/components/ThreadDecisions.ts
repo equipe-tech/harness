@@ -43,6 +43,7 @@ const ThreadDecisionsModel = Schema.Struct({
   pending: Schema.NullOr(DecisionUpdate),
   failure: Schema.NullOr(Failure),
   replaced: Schema.NullOr(Schema.String),
+  acknowledged: Schema.Array(Schema.Natural),
   serial: Schema.Natural,
   refresh: Schema.Natural,
   refreshing: Schema.Boolean,
@@ -75,6 +76,11 @@ const current = (
 const visible = (view: ProjectDecisions | null) =>
   view?.observer.enabled && view.permitted ? view : null
 
+const withoutNotices = (view: ProjectDecisions, acknowledged: ReadonlyArray<number>) =>
+  view.notices
+    ? { ...view, notices: view.notices.filter(({ number }) => !acknowledged.includes(number)) }
+    : view
+
 const confirmedView = (
   previous: ProjectDecisions,
   saved: ProjectDecisions,
@@ -85,9 +91,7 @@ const confirmedView = (
   }
 
   if (change._tag === 'Acknowledge') {
-    const notices = previous.notices?.filter((item) => item.number !== change.number) ?? []
-
-    return { ...previous, notices }
+    return withoutNotices(previous, [change.number])
   }
 
   return saved
@@ -123,6 +127,7 @@ const fresh = {
   pending: null,
   failure: null,
   replaced: null,
+  acknowledged: [],
   refreshing: false,
 }
 
@@ -192,7 +197,11 @@ export const ThreadDecisions = Html.component({
         return $.model
       }
 
-      return $.evolve({ view: snapshot, refreshing: false, replaced: null })
+      return $.evolve({
+        view: withoutNotices(snapshot, $.model.acknowledged),
+        refreshing: false,
+        replaced: null,
+      })
     },
     RequestedChange: ($, { request }) => {
       const view = current($.props, $.model)
@@ -236,6 +245,8 @@ export const ThreadDecisions = Html.component({
         pending: null,
         view: visible(confirmedView(previous, view, request.change)),
         replaced: request.version === view.version ? null : request.version,
+        acknowledged: (numbers) =>
+          request.change._tag === 'Acknowledge' ? [...numbers, request.change.number] : numbers,
       })
     },
     FailedSave: ($, { serial, reason }) => {

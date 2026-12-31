@@ -56,18 +56,11 @@ export const decisionCondition = (item: Item, view?: ProjectDecisions | null) =>
     : null
 }
 
-const sameChoiceAndNotes = (item: Item, old: ProjectDecision | undefined) =>
-  old?.choice === item.choice && old.instead === item.instead && old.why === item.why
-
 export const decisionAlternative = (item: Item, view: ProjectDecisions) => {
   const old = priorDecision(item, view)
 
   if ('operation' in item && item.operation === 'Retire') {
     return old && item.choice !== old.choice ? `D${old.number}: ${old.choice}` : null
-  }
-
-  if (sameChoiceAndNotes(item, old)) {
-    return null
   }
 
   const instead = item.instead ?? old?.choice

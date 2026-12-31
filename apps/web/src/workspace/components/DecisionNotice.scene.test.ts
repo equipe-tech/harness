@@ -47,6 +47,7 @@ const session = {
   pending: null,
   failure: null,
   replaced: null,
+  acknowledged: [],
   serial: 0,
   refresh: 0,
 } satisfies Component.Shared.Value<typeof ThreadDecisions>

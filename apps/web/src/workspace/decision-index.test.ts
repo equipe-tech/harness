@@ -4,7 +4,7 @@ import { ThreadId } from '@harness/contracts/ids'
 import { defaultObserver } from '@harness/contracts/project-decisions'
 import type { ProjectDecision, ProjectDecisions } from '@harness/contracts/project-decisions'
 
-import { decisionStatus } from './decision-index.ts'
+import { decisionAlternative, decisionStatus } from './decision-index.ts'
 
 const thread = ThreadId.make('units')
 
@@ -67,4 +67,14 @@ test('shows a decision as retired when its replacement is forgotten and a later 
   const snapshot = { ...view, version: 'v2', decisions: [last, first] }
 
   expect(decisionStatus(first, snapshot)).toBe('Retired')
+})
+
+test('a replacement of only the condition keeps its explicit alternative and adds no other', () => {
+  const prior = { ...middle, instead: 'feet' }
+  const scoped = { ...prior, number: 3, replaces: 2, retired: false, appliesWhen: 'On drawings' }
+  const snapshot = { ...view, version: 'v3', decisions: [scoped, prior] }
+  const plain = { ...view, version: 'v4', decisions: [{ ...scoped, instead: null }, middle] }
+
+  expect(decisionAlternative(scoped, snapshot)).toBe('instead of feet')
+  expect(decisionAlternative({ ...scoped, instead: null }, plain)).toBeNull()
 })

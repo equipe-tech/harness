@@ -318,6 +318,28 @@ test('does not export a stale, disabled or mismatched server snapshot', () =>
     }).pipe(Effect.provide(TestFiles.layer)),
   ))
 
+test('does not export an older read that arrives after the open Board moved to a newer version', () =>
+  run(
+    Effect.gen(function* () {
+      const { play, reads, publish, respond } = yield* mount
+
+      yield* publish(snapshot)
+
+      yield* play.click(exportButton)
+
+      yield* publish({ ...snapshot, version: 'newer-version' })
+
+      yield* respond(snapshot)
+
+      expect(reads).toEqual([first])
+      expect(yield* downloads).toEqual([])
+
+      yield* play.expect(HtmlLocator.role('alert')).toExist()
+
+      yield* play.expect(exportButton).toBeDisabled(false)
+    }).pipe(Effect.provide(TestFiles.layer)),
+  ))
+
 test('rejects activation while offline, resyncing or saving a decision', () =>
   run(
     Effect.gen(function* () {

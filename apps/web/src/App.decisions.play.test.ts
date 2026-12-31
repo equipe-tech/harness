@@ -440,7 +440,7 @@ test('replaces a numbered decision with its last condition edit and confirms ret
 
       yield* play
         .expect(replacement)
-        .toHaveText(/^Replaces D2Use metresApplies when: Cutting steel$/u)
+        .toHaveText(/^Replaces D2Use metresApplies when: Cutting steelinstead of feet$/u)
 
       yield* play.click(replacement)
 
@@ -470,7 +470,7 @@ test('reviews a replacement with an inherited condition and clears only the cond
         proposal: { ...proposal, operation: 'Replace', target: 2 },
       })
 
-      yield* play.expect(card).toHaveText(/^(?!.*instead of).*Applies when: Cutting stock/su)
+      yield* play.expect(card).toHaveText(/Applies when: Cutting stock.*instead of feet/su)
 
       yield* play.click(button('Edit'))
 
@@ -512,7 +512,7 @@ test('reviews a replacement with an inherited condition and clears only the cond
 
       yield* play
         .expect(Locator.inside(timeline, HtmlLocator.role('button', { name: /Replaces D2/u })))
-        .toHaveText(/Use metresNo condition$/u)
+        .toHaveText(/Use metresNo conditioninstead of feet$/u)
     }),
   ))
 
@@ -637,6 +637,33 @@ test('acknowledging an origin notice preserves a new proposal published before t
       expect(updates).toEqual([
         { project, thread, version: 'v2', change: { _tag: 'Acknowledge', number: 1 } },
       ])
+    }),
+  ))
+
+test('a frame read before an acknowledgment cannot restore its notice after the receipt', () =>
+  run(
+    Effect.gen(function* () {
+      const { play, push, reply } = yield* mount
+      const origin = { ...previous, source }
+      const view = { ...approved, decisions: [standing, origin, { ...origin, number: 3 }] }
+      const later = { number: 3, replacement: null }
+      const notice = { ...view, notices: [{ number: 1, replacement: 2 }, later] }
+
+      yield* push(notice)
+
+      yield* play.click(button('Dismiss notice for D1'))
+
+      yield* reply({ ...view, notices: [later] })
+
+      yield* play.expect(button('Dismiss notice for D3')).toBeEnabled()
+
+      yield* push({ ...notice, proposal })
+
+      yield* play.expect(button('Dismiss notice for D1')).toBeAbsent()
+
+      yield* play.expect(button('Dismiss notice for D3')).toBeEnabled()
+
+      yield* play.expect(approve).toBeEnabled()
     }),
   ))
 

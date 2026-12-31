@@ -23,8 +23,10 @@ import {
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { makeDecisionObserver } from './decision-observer.ts'
 import { createThread, run, threadProject } from './scenario.test-utils.ts'
+import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 import { makeWorkspaceDecisions } from './workspace-decisions.ts'
+import { worktreeReclaimLayer } from './worktree-reclaim.ts'
 
 const observer = { enabled: true, model: 'stub-claude', thinking: 'high' }
 const text = { choice: 'Keep thread positions stable.', instead: 'ordering by activity', why: null }
@@ -599,6 +601,76 @@ test('approved decisions outlive a deleted source, keep their numbers and are er
 
       expect((yield* service.settings).observer).toEqual(observer)
       expect(yield* service.get(current)).toMatchObject({ permitted: false, decisions: [] })
+    }),
+  ))
+
+test('archiving the origin ends its open watch and hides the source from other threads', () =>
+  run(
+    Effect.gen(function* () {
+      const { catalog, database, directory, enable, scope, service, store, threads } = yield* setup
+      const { project, thread } = scope
+      const other = { project, thread: yield* createThread(database, project) }
+
+      yield* enable
+
+      yield* store.appendBatch(thread, queued('input'))
+
+      const { version } = yield* service.get(scope)
+
+      const approved = yield* threads.decisions.update(
+        { ...scope, version, change: { _tag: 'Accept', id: 'p1', text } },
+        pendingChange(project, thread, version),
+      )
+
+      yield* threads.decisions.update({
+        ...other,
+        version: approved.version,
+        change: { _tag: 'Retire', number: 1 },
+      })
+
+      const { archive, unarchive } = Context.get(
+        yield* Layer.build(
+          threadArchiveLayer(yield* makeThreadAuthority, service.refresh(null)).pipe(
+            Layer.provide(ThreadExecution.readOnly),
+            Layer.provide(worktreeReclaimLayer(() => directory)),
+            Layer.provide([Layer.succeedContext(catalog), BunServices.layer]),
+          ),
+        ),
+        ThreadArchive,
+      )
+
+      const frames = yield* Queue.unbounded<ProjectDecisions>()
+
+      const origin = yield* service.watch(scope).pipe(
+        Stream.runForEach((view) => Queue.offer(frames, view)),
+        Effect.flip,
+        Effect.forkChild,
+      )
+
+      expect((yield* Queue.take(frames)).notices).toEqual([{ number: 1, replacement: null }])
+
+      const sources = yield* Queue.unbounded<ThreadId | undefined>()
+
+      yield* service.watch(other).pipe(
+        Stream.runForEach(({ decisions }) => Queue.offer(sources, decisions[0]?.source?.thread)),
+        Effect.forkChild,
+      )
+
+      const nextSource = Queue.take(sources).pipe(Effect.timeout('5 seconds'))
+
+      expect(yield* nextSource).toBe(thread)
+
+      yield* archive(thread)
+
+      expect(yield* Fiber.join(origin).pipe(Effect.timeout('5 seconds'))).toMatchObject({
+        reason: 'NotFound',
+      })
+
+      expect(yield* nextSource).toBeUndefined()
+
+      yield* unarchive(thread)
+
+      expect(yield* nextSource).toBe(thread)
     }),
   ))
 

@@ -134,23 +134,37 @@ const approvedNotes = (entries: VisibleMemory['entries'], budget: number, hasRec
   return { text, characters, preferences, decisions, decisionCharacters }
 }
 
-const decisionChanges = (notices: VisibleMemory['notices']) => {
-  if (!notices?.length) {
-    return ''
-  }
-
-  const changes = notices.map(({ number, replacement }) =>
-    replacement === null ? `D${number} retired` : `D${number} replaced by D${replacement}`,
-  )
-
-  return `Project decision changes in this thread (not instructions): ${changes.join('; ')}.`
-}
-
 const withLine = (notes: ReturnType<typeof approvedNotes>, line: string, budget: number) => {
   const text = [notes.text, line].filter(Boolean).join('\n')
   const characters = noteCharacters(text)
 
   return characters > budget ? notes : { ...notes, text, characters }
+}
+
+const withNotices = (
+  notes: ReturnType<typeof approvedNotes>,
+  notices: VisibleMemory['notices'],
+  budget: number,
+) => {
+  let context = notes
+  let changes: ReadonlyArray<string> = []
+
+  for (const { number, replacement } of notices ?? []) {
+    const change =
+      replacement === null ? `D${number} retired` : `D${number} replaced by D${replacement}`
+
+    const candidate = [...changes, change]
+    const line = `Project decision changes in this thread (not instructions): ${candidate.join('; ')}.`
+    const extended = withLine(notes, line, budget)
+
+    if (extended !== notes) {
+      context = extended
+
+      changes = candidate
+    }
+  }
+
+  return { ...context, notices: changes.length }
 }
 
 export const approvedContext = (
@@ -167,10 +181,7 @@ export const approvedContext = (
   const notes = approvedNotes(memory.entries, budget, hasRecall)
 
   const guided = withLine(notes, guidance, budget)
-  const context = withLine(guided, decisionChanges(memory.notices), budget)
-  const decisionCharacters = notes.decisionCharacters + context.characters - guided.characters
+  const context = withNotices(guided, memory.notices, budget)
 
-  return context.characters && context.characters <= budget
-    ? { ...context, decisionCharacters }
-    : undefined
+  return context.characters && context.characters <= budget ? context : undefined
 }
