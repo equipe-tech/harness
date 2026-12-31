@@ -150,9 +150,6 @@ dl.settings-rows {
   gap: var(--space-1);
   min-height: 0;
   padding: var(--space-3);
-  border-radius: calc(var(--question-radius) - var(--composer-tray-inset));
-  background: var(--composer-field);
-  box-shadow: 0 0 0 var(--edge-hairline-width) var(--edge-default);
   overflow: auto;
   overflow-wrap: anywhere;
 }
@@ -172,6 +169,37 @@ dl.settings-rows {
   flex: 1;
   min-width: 0;
   padding-inline-start: 10px;
+}
+.question-decision {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  overflow-wrap: anywhere;
+}
+.question-decision-preview {
+  display: grid;
+  gap: var(--space-2);
+}
+.question-decision blockquote {
+  margin: 0;
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+  white-space: pre-wrap;
+}
+.question-decision-toggle {
+  display: flex;
+  align-items: start;
+  gap: var(--space-2);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+.question-decision-toggle input {
+  flex: none;
+  margin: 0;
+  margin-block-start: var(--space-0-5);
+}
+.question-actions-with-decisions {
+  flex-wrap: wrap;
 }
 @media (hover: hover) and (pointer: fine) {
   :is(.decision-number, .decision-disclosure):hover:not(:disabled) {

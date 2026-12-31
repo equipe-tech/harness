@@ -641,6 +641,8 @@ When the model calls `ask`, the agent loop records the question form after the r
 
 The next input answers the question. The web sends a typed reply with the input, and the loop rejects a reply that does not fit the pending form. The CLI sends free text. The loop records the answer and the tool result together, and the timeline shows the answer under its questions with the previews of the chosen options. See [ADR-0035](adr/0035-ask-the-user-a-form-of-typed-questions.md). The next model request continues the same run with that tool result. Compaction only runs when the loop prepares a model request, so it never sees a pending question. For Claude, a new CLI process imports the call and its result from thread history. See [ADR-0023](adr/0023-park-runs-for-user-questions.md).
 
+For [Project Decisions](adr/0135-review-project-decisions-in-the-conversation.md), a coordinator can mark individual questions with `decision: true` and optionally `replaces`. The user can review the exact text and replacement and opt in on the form. The Board only edits the answer. For confirmed choices the [runtime](../../packages/thread-runtime/src/decision-answer.ts) rechecks the pending form and commits the versioned catalog changes, answer and tool result in one SQLite transaction. The committed answer supplies the source and wakes the project's live view. The observer skips marked questions, not the rest of the form or turn.
+
 The question of a worker goes to its coordinator instead of the user. See [Delegation](#delegation).
 
 ### A run

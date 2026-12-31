@@ -1,7 +1,7 @@
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 
-import type { WatchedWorkspace } from './services/WorkspaceClient.ts'
+import type { WatchedWorkspace } from './services/thread-frames.ts'
 
 type WorkspaceResult = AsyncResult.AsyncResult<typeof WatchedWorkspace.Type, WorkspaceError>
 

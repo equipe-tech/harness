@@ -1,7 +1,7 @@
 import type { AppModel } from '../app-state.ts'
 import { bulkTargets } from './bulk-threads.ts'
 import { showsLifecycleLine, visibleLifecycleBatch } from './lifecycle-actions.ts'
-import type { WatchedWorkspace } from './services/WorkspaceClient.ts'
+import type { WatchedWorkspace } from './services/thread-frames.ts'
 
 export const selectionMenuKey = 'selection-options'
 

@@ -6,7 +6,7 @@ import type { Html } from 'effect/ui/html'
 import { badgeClass } from '#components/Badge'
 import { buttonClass } from '#components/Button'
 import { namedHint } from '#components/ControlHint'
-import { dialogFrame } from '#components/DialogFrame'
+import { confirmFooter, dialogFrame } from '#components/DialogFrame'
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
@@ -321,7 +321,6 @@ export const sideChatDeletion = <M>(
   actions: SideChatActions<M>,
 ) => {
   const title = entries.find(({ id }) => id === deletion?.id)?.title ?? 'This side chat'
-  const sending = deletion?.sending === true
 
   return dialogFrame(h, {
     key: 'delete-side-chat',
@@ -340,30 +339,16 @@ export const sideChatDeletion = <M>(
               .description(h.p.class('dialog-description'))
               .children(`"${title}" and its messages go away. This can't be undone.`),
           ),
-        h.div.class('dialog-footer').children(
-          h.div
-            .class('dialog-status')
-            .children(
-              deletion?.error &&
-                h.p
-                  .attr('role', 'alert')
-                  .children(
-                    refusals[deletion.error] ?? 'Could not delete this side chat. Try again.',
-                  ),
-            ),
-          h.div.class('dialog-actions').children(
-            dialog
-              .initialFocus(dialog.close(h.button.class(buttonClass({ variant: 'ghost' }))))
-              .disabled(sending)
-              .children('Cancel'),
-            h.button
-              .class(buttonClass({ variant: 'destructive' }))
-              .attrs({ type: 'button', 'aria-busy': `${sending}` })
-              .disabled(sending)
-              .on('click', actions.confirmedDeletion)
-              .children('Delete side chat'),
-          ),
-        ),
+        confirmFooter(h, dialog, {
+          status:
+            deletion?.error &&
+            h.p
+              .attr('role', 'alert')
+              .children(refusals[deletion.error] ?? 'Could not delete this side chat. Try again.'),
+          sending: deletion?.sending === true,
+          label: 'Delete side chat',
+          confirmed: actions.confirmedDeletion,
+        }),
       ),
   })
 }

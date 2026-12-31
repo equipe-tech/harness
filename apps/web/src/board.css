@@ -25,7 +25,7 @@
 }
 .board-header > h2 {
   font-size: var(--type-large-size);
-  font-weight: var(--type-weight-semibold, 600);
+  font-weight: var(--type-weight-semibold);
   line-height: var(--type-large-leading);
   text-wrap: balance;
 }
@@ -74,27 +74,9 @@
 }
 
 .board-graph {
-  --board-gutter: 34px;
+  --board-gutter: calc(var(--board-track) + 20px);
   display: flex;
   flex-direction: column;
-}
-.board-graph[data-tracks='1'] {
-  --board-gutter: 50px;
-}
-.board-graph[data-tracks='2'] {
-  --board-gutter: 64px;
-}
-.board-graph[data-tracks='3'] {
-  --board-gutter: 78px;
-}
-.board-graph[data-tracks='4'] {
-  --board-gutter: 92px;
-}
-.board-graph[data-tracks='5'] {
-  --board-gutter: 106px;
-}
-.board-graph[data-tracks='6'] {
-  --board-gutter: 120px;
 }
 .board-row {
   --board-node-y: 20px;
@@ -136,25 +118,32 @@
 .board-row[data-row='Now'] > .board-curves {
   inset-block-start: var(--board-node-y);
 }
+.board-graph,
 .board-rail,
 .board-node {
   --board-track: 14px;
 }
+.board-graph[data-tracks='1'],
 :is(.board-rail, .board-node)[data-track='1'] {
   --board-track: 30px;
 }
+.board-graph[data-tracks='2'],
 :is(.board-rail, .board-node)[data-track='2'] {
   --board-track: 44px;
 }
+.board-graph[data-tracks='3'],
 :is(.board-rail, .board-node)[data-track='3'] {
   --board-track: 58px;
 }
+.board-graph[data-tracks='4'],
 :is(.board-rail, .board-node)[data-track='4'] {
   --board-track: 72px;
 }
+.board-graph[data-tracks='5'],
 :is(.board-rail, .board-node)[data-track='5'] {
   --board-track: 86px;
 }
+.board-graph[data-tracks='6'],
 :is(.board-rail, .board-node)[data-track='6'] {
   --board-track: 100px;
 }
@@ -244,10 +233,8 @@
 .board-node[data-state='Now'] {
   color: var(--status-progress);
 }
-@media (prefers-reduced-motion: no-preference) {
-  .board-node[data-state='Working'] {
-    animation: board-working 1.4s linear infinite;
-  }
+:where(:root:not([data-reduced-motion])) .board-node[data-state='Working'] {
+  animation: board-working 1.4s linear infinite;
 }
 @keyframes board-working {
   to {
@@ -303,7 +290,6 @@
   flex: 0 1 auto;
   min-width: 0;
   margin-inline-end: auto;
-  text-align: start;
 }
 button.board-title {
   border-radius: var(--rounded-xs);
@@ -373,7 +359,6 @@ button.board-title {
   gap: var(--space-2);
   padding: var(--space-1) var(--space-1-5);
   border-radius: var(--rounded-md);
-  text-align: start;
 }
 .board-option[data-chosen='true'] {
   background: var(--state-selected);

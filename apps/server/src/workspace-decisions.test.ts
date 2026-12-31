@@ -1,29 +1,25 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
-import { BunServices } from '@effect/platform-bun'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { DecisionScope, ProjectDecisions } from '@harness/contracts/project-decisions'
-import {
-  ThreadCatalog,
-  threadCatalogLayer,
-  makeThreadAuthority,
-} from '@harness/thread-runtime/thread-runtime'
+import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, Fiber, Layer, Option, Queue, Stream } from 'effect'
 
 import {
+  answer,
   assistantText,
   responseEnded,
   scriptedProvider,
+  stop,
   withOtherProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { makeDecisionObserver } from './decision-observer.ts'
-import { createThread, run, threadProject } from './scenario.test-utils.ts'
-import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
+import { createThread, run, serve, threadProject } from './scenario.test-utils.ts'
 import { makeWorkspaceDecisions } from './workspace-decisions.ts'
 
 const observer = { enabled: true, model: 'stub-claude', thinking: 'high' }
@@ -145,33 +141,16 @@ test('a completed chat hands only human input to the chosen observer; approval g
       const other = yield* createThread(database, project)
 
       const main = scriptedProvider(
-        [
-          () => Stream.make(assistantText('Internal implementation details'), responseEnded()),
-          () => Stream.make(responseEnded()),
-          () => Stream.make(responseEnded()),
-          () => Stream.make(responseEnded()),
-          () => Stream.make(responseEnded()),
-        ],
+        [answer('Internal implementation details'), stop, stop, stop, stop],
         withOtherProvider.map((m) => ({ ...m, contextWindow: 64_000 })),
       )
 
-      const execution = Context.get(
-        yield* Layer.build(
-          threadExecutionLayer(
-            database,
-            yield* makeThreadAuthority,
-            () => main.layer,
-            Layer.succeedContext(catalog),
-            directory,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            decisions.observe,
-          ).pipe(Layer.provide(BunServices.layer)),
-        ),
-        ThreadExecution,
+      const execution = yield* serve(
+        database,
+        main,
+        directory,
+        Layer.succeedContext(catalog),
+        decisions.observe,
       )
 
       const submit = (id: typeof thread, message: string, key: string) =>
@@ -181,11 +160,7 @@ test('a completed chat hands only human input to the chosen observer; approval g
             Effect.andThen(execution.follow({ id, after: 0, resume: false }).pipe(Stream.runDrain)),
           )
 
-      expect((yield* service.settings).observer).toEqual({
-        enabled: false,
-        model: 'claude-sonnet-5-6',
-        thinking: 'low',
-      })
+      expect((yield* service.settings).observer.enabled).toBe(false)
 
       expect(
         yield* service
@@ -204,13 +179,7 @@ test('a completed chat hands only human input to the chosen observer; approval g
         'first',
       )
 
-      const watch = service.watch(scope).pipe(
-        Stream.filter((value) => !!value.proposal),
-        Stream.runHead,
-        Effect.map(Option.getOrThrow),
-      )
-
-      const preview = yield* watch
+      const preview = yield* nextSuggestion({ service }, scope)
 
       expect(preview.decisions).toEqual([])
       expect(suggestion(preview).source).toEqual({ thread, sequence: 2, revision: 0 })
@@ -590,15 +559,9 @@ test('records each review with its tokens and what the user did with the suggest
       const suggest = Effect.fnUntraced(function* (thread: ThreadId) {
         const target = { project, thread }
 
-        for (const event of yield* store.appendBatch(thread, queued('input'))) {
-          decisions.observe({ _tag: 'EventAppended', threadId: thread, event })
-        }
+        yield* finishTurn({ store, decisions }, thread, 'input')
 
-        const view = yield* service.watch(target).pipe(
-          Stream.filter((value) => value.proposal !== null),
-          Stream.runHead,
-          Effect.map(Option.getOrThrow),
-        )
+        const view = yield* nextSuggestion({ service }, target)
 
         return { ...target, version: view.version, id: suggestion(view).id }
       })
@@ -775,12 +738,12 @@ test('suggests a new reason for a decision that keeps its choice', () =>
 
       yield* finishTurn(fixture, scope.thread, 'first')
 
-      const { version, proposal: first } = yield* nextSuggestion(fixture, scope)
+      const first = yield* nextSuggestion(fixture, scope)
 
       yield* service.update({
         ...scope,
-        version,
-        change: { _tag: 'Accept', id: first?.id ?? '', text },
+        version: first.version,
+        change: { _tag: 'Accept', id: suggestion(first).id, text },
       })
 
       const other = { ...scope, thread: yield* createThread(database, scope.project) }

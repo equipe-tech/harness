@@ -1,10 +1,8 @@
 import { Schema } from 'effect'
 
+import { decisionNumber as number, decisionPhrase as phrase } from './decision-fields.ts'
 import { ThreadId } from './ids.ts'
 import { MemorySource } from './memory.ts'
-
-const number = Schema.Int.check(Schema.isGreaterThan(0))
-const phrase = Schema.NonEmptyString.check(Schema.isTrimmed(), Schema.isMaxLength(320))
 
 export const DecisionText = Schema.Struct({
   choice: phrase,

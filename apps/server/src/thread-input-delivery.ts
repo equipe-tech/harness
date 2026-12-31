@@ -20,7 +20,10 @@ const rejectInput = <A>(submission: Effect.Effect<A, ThreadStoreError | InputRej
   submission.pipe(
     Effect.catchTags({
       InputIdConflict: invalidInput,
-      AnswerRejected: invalidInput,
+      AnswerRejected: ({ reason }) =>
+        reason === 'DecisionConflict'
+          ? Effect.fail(new WorkspaceError({ reason: 'Busy' }))
+          : invalidInput(),
       InvalidMentions: invalidInput,
       ContinuationRejected: invalidInput,
       AttachmentError: (error) => Effect.fail(attachmentRejection(error)),

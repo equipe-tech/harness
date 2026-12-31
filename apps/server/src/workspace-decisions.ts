@@ -8,6 +8,7 @@ import type {
   ObserverSettings,
   ProjectDecisions,
 } from '@harness/contracts/project-decisions'
+import { confirmedDecisions } from '@harness/contracts/question'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { RunObserver } from '@harness/thread-runtime/run-observation'
 import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
@@ -215,6 +216,14 @@ export const makeWorkspaceDecisions = Effect.fnUntraced(function* (
     }
   })
 
+  const discardProposal = (threadId: ThreadId) => {
+    const previous = pending.get(threadId)
+
+    if (previous) {
+      fork(Effect.andThen(forget([[threadId, previous]]), notify(previous.project)))
+    }
+  }
+
   const observe: RunObserver['Service'] = (output) => {
     if (output._tag !== 'EventAppended') {
       return
@@ -222,16 +231,22 @@ export const makeWorkspaceDecisions = Effect.fnUntraced(function* (
 
     const { event, threadId } = output
 
+    if (event._tag === 'QuestionAnswered') {
+      const [saved] = confirmedDecisions(event.reply)
+
+      if (saved) {
+        fork(writing.withPermit(refresh(saved.project)))
+
+        return
+      }
+    }
+
     if (
       event._tag === 'InputQueued' ||
       event._tag === 'InputAccepted' ||
       event._tag === 'QuestionAnswered'
     ) {
-      const previous = pending.get(threadId)
-
-      if (previous) {
-        fork(Effect.andThen(forget([[threadId, previous]]), notify(previous.project)))
-      }
+      discardProposal(threadId)
     }
 
     if (event._tag === 'RunEnded' && !event.failure && !event.waits) {

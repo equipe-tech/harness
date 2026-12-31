@@ -39,7 +39,7 @@ import { chosenModel, ModelSettings, modelSummary, pickedModel } from './model-s
 import type { ChosenModel } from './model-settings.ts'
 import { checkoutChoice, currentCheckout } from './new-chat-checkout.ts'
 import { NewChatDraft, WorktreeName } from './new-chat-draft.ts'
-import type { WatchedWorkspace } from './services/WorkspaceClient.ts'
+import type { WatchedWorkspace } from './services/thread-frames.ts'
 import { currentGroup } from './sidebar-groups.ts'
 import { listsSkills, skillDrawer, slashDrawer } from './skill-mentions.ts'
 import type { SkillList } from './skill-mentions.ts'

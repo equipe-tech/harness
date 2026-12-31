@@ -4,7 +4,7 @@ import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
 import type { AppModel } from '../app-state.ts'
-import type { WatchedWorkspace } from './services/WorkspaceClient.ts'
+import type { WatchedWorkspace } from './services/thread-frames.ts'
 import { attentionQueue, sidebarLists, sidebarSelected } from './sidebar-order.ts'
 import { selectableThread, SidebarSelection } from './sidebar-selection.ts'
 import { isListView } from './sidebar-views.ts'

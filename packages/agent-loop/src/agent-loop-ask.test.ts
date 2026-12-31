@@ -4,11 +4,13 @@ import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { InputId, ToolCallId } from '@harness/contracts/ids'
-import { Effect, FileSystem, Stream } from 'effect'
+import { Effect, FileSystem, Layer, Stream } from 'effect'
 
 import {
+  agentLoopLayer,
   loopLayer,
   responseEnded,
+  runWithDelegation,
   runWithLoop,
   scriptedProvider,
   stop,
@@ -19,6 +21,7 @@ import {
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
 import { cancelSavedRun } from './run-cancellation.ts'
+import { TaskDelegation } from './task-delegation.ts'
 import { projectPendingQuestion } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
 
@@ -122,6 +125,80 @@ const askOnce = () =>
     toolCall('ask', 'ask-place', { questions: [{ question: 'Where?' }] }),
     responseEnded('ToolUse'),
   )
+
+const askDecision = () =>
+  Stream.make(
+    toolCall('ask', 'ask-decision', {
+      questions: [{ question: 'Which format?', decision: true, replaces: 3 }],
+    }),
+    responseEnded('ToolUse'),
+  )
+
+test('parks a coordinator question with a proposed replacement but no confirmation', async () => {
+  const saved = await runWithDelegation(
+    scriptedProvider([askDecision]),
+    TaskDelegation.layer(),
+    submitAndRead('Pick a format.'),
+  )
+
+  expect(projectPendingQuestion(saved)).toMatchObject({
+    toolCallId: 'ask-decision',
+    questions: [
+      { question: 'Which format?', field: 'ShortText', options: [], decision: true, replaces: 3 },
+    ],
+  })
+})
+
+test.each(['worker', 'side chat'] as const)(
+  'refuses a decision marker at execution in a %s and still accepts previews',
+  async (kind) => {
+    const provider = scriptedProvider([
+      () =>
+        Stream.make(
+          toolCall('ask', 'ask-decision', {
+            questions: [{ question: 'Which format?', decision: true }],
+          }),
+          toolCall('ask', 'ask-preview', {
+            questions: [{ question: 'Which panel?', preview: 'A panel' }],
+          }),
+          responseEnded('ToolUse'),
+        ),
+    ])
+
+    const layer =
+      kind === 'worker'
+        ? loopLayer(provider.layer, [])
+        : agentLoopLayer({
+            provider: provider.layer,
+            settings: {
+              model: 'stub',
+              thinking: 'low',
+              speed: 'fast',
+              systemPrompt: 'Fixture prompt',
+              sideChat: 'Edits',
+            },
+          }).pipe(Layer.provide(TaskDelegation.layer()))
+
+    const saved = await submitAndRead('Pick a panel.').pipe(
+      Effect.provide(layer),
+      Effect.timeout('30 seconds'),
+      Effect.runPromise,
+    )
+
+    expect(saved).toContainEqual(
+      expect.objectContaining({
+        _tag: 'ToolCallFinished',
+        toolCallId: 'ask-decision',
+        outcome: expect.objectContaining({ _tag: 'Failed' }),
+      }),
+    )
+
+    expect(projectPendingQuestion(saved)).toMatchObject({
+      toolCallId: 'ask-preview',
+      questions: [{ question: 'Which panel?', preview: 'A panel' }],
+    })
+  },
+)
 
 test('recovers without finishing a pending question and gives it a cancelled result on Stop', async () => {
   const provider = scriptedProvider([askOnce])

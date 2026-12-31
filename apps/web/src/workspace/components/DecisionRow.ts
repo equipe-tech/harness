@@ -21,6 +21,7 @@ import {
   DecisionRowMessage,
 } from './DecisionEditor.ts'
 import type { DecisionHtml as H, DecisionSession as Session } from './DecisionEditor.ts'
+import { date } from './MessageTime.ts'
 import { decisionReference, ThreadDecisions, ThreadDecisionsMessage } from './ThreadDecisions.ts'
 import { threadAnchor, ThreadTargets } from './ThreadLink.ts'
 
@@ -96,16 +97,14 @@ const sourceOf = (h: H, { source }: ProjectDecision, targets: Targets | undefine
     : (target?.title ?? 'Another thread')
 }
 
-const recorded = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-
 const details = (h: H, item: ProjectDecision, targets: Targets | undefined) => [
-  item.why && h.p.class('decision-reason').children(item.why),
+  item.why && h.p.children(item.why),
   h.div
     .class('decision-origin')
     .children(
       sourceOf(h, item, targets),
       item.source && ` · #${item.source.sequence}`,
-      ` · ${recorded.format(item.at)}`,
+      ` · ${date.format(item.at)}`,
     ),
 ]
 
@@ -219,7 +218,7 @@ const DecisionRow = DecisionRowDef.make({
     }
 
     if ('id' in item) {
-      return decisionCard(h, item, session, edit)
+      return decisionCard(h, item, session, session.view, edit)
     }
 
     const canAsk = session.room !== null && decisionReference(item).length <= session.room

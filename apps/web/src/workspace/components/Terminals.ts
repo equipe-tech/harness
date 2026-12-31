@@ -5,7 +5,7 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
-import { dialogFrame } from '#components/DialogFrame'
+import { confirmFooter, dialogFrame } from '#components/DialogFrame'
 import { icon } from '#components/Icon'
 
 import type { TerminalPreferences } from '../../settings/terminal-preferences.ts'
@@ -153,30 +153,20 @@ export const terminalCloseDialog = <M>(
     open: terminal !== undefined,
     closed: actions.dismissed,
     popup: (dialog) =>
-      dialog.popup(h.div.class('dialog')).children(
-        h.div
-          .class('dialog-header')
-          .children(
-            dialog
-              .title(h.h2.class('dialog-title'))
-              .children(`Close ${terminal ? terminalName(terminal) : 'terminal'}?`),
-            dialog
-              .description(h.p.class('dialog-description'))
-              .children('This ends the shell and everything that runs in it.'),
-          ),
-        h.div.class('dialog-footer').children(
-          h.div.class('dialog-status'),
-          h.div.class('dialog-actions').children(
-            dialog
-              .initialFocus(dialog.close(h.button.class(buttonClass({ variant: 'ghost' }))))
-              .children('Cancel'),
-            h.button
-              .class(buttonClass({ variant: 'destructive' }))
-              .attr('type', 'button')
-              .on('click', actions.confirmed)
-              .children('Close terminal'),
-          ),
+      dialog
+        .popup(h.div.class('dialog'))
+        .children(
+          h.div
+            .class('dialog-header')
+            .children(
+              dialog
+                .title(h.h2.class('dialog-title'))
+                .children(`Close ${terminal ? terminalName(terminal) : 'terminal'}?`),
+              dialog
+                .description(h.p.class('dialog-description'))
+                .children('This ends the shell and everything that runs in it.'),
+            ),
+          confirmFooter(h, dialog, { label: 'Close terminal', confirmed: actions.confirmed }),
         ),
-      ),
   })
 }

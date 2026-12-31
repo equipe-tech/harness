@@ -63,8 +63,11 @@ const ask = (action: LifecycleAction, ids: ReadonlyArray<ThreadId> = [first.id])
 const confirm = AppMessage.ConfirmedLifecycle({ request: 1 })
 const undo = AppMessage.RequestedLifecycleUndo({ request: 1 })
 
-const command = (revision: string | null, change: LifecycleRequest['change']) =>
-  issued(ChangeThreadLifecycle.make({ id: first.id, revision, sequence: 7, change }))
+const command = (
+  revision: string | null,
+  change: LifecycleRequest['change'],
+  { id, sequence } = { id: first.id, sequence: 7 },
+) => issued(ChangeThreadLifecycle.make({ id, revision, sequence, change }))
 
 const review = () =>
   start()
@@ -125,15 +128,7 @@ test('refuses missing, pending, disconnected and preview targets without a lifec
 
 test('undo targets only confirmed successes after mixed bulk results, even before the live echo', () => {
   const a = command(null, { _tag: 'Complete' })
-
-  const b = issued(
-    ChangeThreadLifecycle.make({
-      id: second.id,
-      sequence: 9,
-      revision: 'active',
-      change: { _tag: 'Complete' },
-    }),
-  )
+  const b = command('active', { _tag: 'Complete' }, { id: second.id, sequence: 9 })
 
   const story = review()
     .send(confirm)
@@ -468,14 +463,7 @@ test('keeps blocked running rows out of a confirmed bulk completion while they s
     .send(confirm)
     .expectExact(
       command(null, { _tag: 'Complete' }),
-      issued(
-        ChangeThreadLifecycle.make({
-          id: second.id,
-          sequence: 9,
-          revision: 'active',
-          change: { _tag: 'Complete' },
-        }),
-      ),
+      command('active', { _tag: 'Complete' }, { id: second.id, sequence: 9 }),
     )
 
   review()

@@ -25,12 +25,7 @@ const workerProfiles = (history: ReadonlyArray<ThreadEvent>) => {
       continue
     }
 
-    const first = profiles.get(event.worker)
-
-    profiles.set(
-      event.worker,
-      first ? { ...delegatedProfile(event), ...first } : delegatedProfile(event),
-    )
+    profiles.set(event.worker, { ...delegatedProfile(event), ...profiles.get(event.worker) })
   }
 
   return [...profiles.values()]

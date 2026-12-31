@@ -7,7 +7,7 @@ import { AsyncResult } from 'effect/reactivity'
 
 import type { AppModel } from '../app-state.ts'
 import { bulkPending, bulkTargets } from './bulk-threads.ts'
-import type { WatchedWorkspace } from './services/WorkspaceClient.ts'
+import type { WatchedWorkspace } from './services/thread-frames.ts'
 import { selectableThread, SidebarSelection } from './sidebar-selection.ts'
 import { isRunning, keepsRunOpen } from './thread-summary.ts'
 

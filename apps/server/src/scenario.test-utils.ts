@@ -74,14 +74,26 @@ export const serve = (
   database: string,
   provider: ReturnType<typeof scriptedProvider>,
   home?: string,
+  catalog?: Parameters<typeof threadExecutionLayer>[3],
+  observe?: Parameters<typeof threadExecutionLayer>[10],
 ) =>
   Effect.gen(function* () {
     const authority = yield* makeThreadAuthority
 
     const execution = yield* Layer.build(
-      threadExecutionLayer(database, authority, () => provider.layer, undefined, home).pipe(
-        Layer.provide(BunServices.layer),
-      ),
+      threadExecutionLayer(
+        database,
+        authority,
+        () => provider.layer,
+        catalog,
+        home,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        observe,
+      ).pipe(Layer.provide(BunServices.layer)),
     )
 
     return { ...Context.get(execution, ThreadExecution), authority }

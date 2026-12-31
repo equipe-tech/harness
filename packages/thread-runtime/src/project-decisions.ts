@@ -1,3 +1,4 @@
+import type { DecisionAnswer } from '@harness/agent-loop/thread-input'
 import type { ThreadId } from '@harness/contracts/ids'
 import { MemorySource } from '@harness/contracts/memory'
 import {
@@ -133,9 +134,12 @@ const retire = Effect.fnUntraced(function* (
   }
 })
 
+const sameText = (left: DecisionText, right: DecisionText) =>
+  left.choice === right.choice && left.instead === right.instead && left.why === right.why
+
 const record = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
-  state: ProjectDecisions,
+  state: Pick<ProjectDecisions, 'project' | 'decisions'>,
   text: DecisionText,
   replaces: number | null,
   source: DecisionProposal['source'] | null,
@@ -147,10 +151,7 @@ const record = Effect.fnUntraced(function* (
   }
 
   const duplicate = decisions.some(
-    (d) =>
-      !d.retired &&
-      d.choice === text.choice &&
-      (d.number !== replaces || (d.instead === text.instead && d.why === text.why)),
+    (d) => !d.retired && d.choice === text.choice && (d.number !== replaces || sameText(d, text)),
   )
 
   if (duplicate) {
@@ -171,9 +172,6 @@ const record = Effect.fnUntraced(function* (
 
   yield* sql`UPDATE decision_projects SET next_number=next_number+1 WHERE project=${project}`
 })
-
-const sameText = (left: DecisionText, right: DecisionText) =>
-  left.choice === right.choice && left.instead === right.instead && left.why === right.why
 
 const review = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
@@ -222,6 +220,53 @@ const forget = Effect.fnUntraced(function* (
   }
 })
 
+const advanceProject = (sql: SqlClient.SqlClient, project: string) =>
+  sql`INSERT INTO decision_projects(project,version) VALUES (${project},${crypto.randomUUID()})
+    ON CONFLICT(project) DO UPDATE SET version=excluded.version`
+
+const validTargets = (
+  decisions: ReadonlyArray<ProjectDecision>,
+  confirmed: DecisionAnswer['decisions'],
+) => {
+  const standing = new Set(decisions.flatMap((d) => (d.retired ? [] : [d.number])))
+
+  return confirmed.every(({ replaces }) => replaces === null || standing.delete(replaces))
+}
+
+export const recordAnswerDecisions = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  source: MemorySource,
+  confirmed: DecisionAnswer['decisions'],
+) {
+  const { thread } = source
+  const { project, version } = confirmed[0]
+  const settings = yield* readObserver(sql)
+  const policy = yield* readPolicy(sql, thread, settings)
+
+  if (!settings.observer.enabled || !policy?.permitted || policy.project !== project) {
+    return yield* invalid()
+  }
+
+  if (confirmed.some((entry) => entry.project !== project || entry.version !== version)) {
+    return yield* invalid()
+  }
+
+  const decisions = yield* readEntries(sql, project)
+
+  if (version !== policy.version || !validTargets(decisions, confirmed)) {
+    return yield* conflict()
+  }
+
+  yield* advanceProject(sql, project)
+
+  for (const [index, { choice, replaces }] of confirmed.entries()) {
+    const current = index === 0 ? decisions : yield* readEntries(sql, project)
+    const state = { project, decisions: current }
+
+    yield* record(sql, state, { choice, instead: null, why: null }, replaces, source)
+  }
+})
+
 const modify = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   state: ProjectDecisions,
@@ -237,8 +282,7 @@ const modify = Effect.fnUntraced(function* (
     return yield* review(sql, state, change)
   }
 
-  yield* sql`INSERT INTO decision_projects(project,version) VALUES (${project},${crypto.randomUUID()})
-    ON CONFLICT(project) DO UPDATE SET version=excluded.version`
+  yield* advanceProject(sql, project)
 
   switch (change._tag) {
     case 'Accept':

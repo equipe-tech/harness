@@ -51,6 +51,7 @@ const ThreadDecisionsModel = Schema.Struct({
 export const ThreadDecisionsMessage = UiSchema.TaggedEnum({
   ChangedScope: {},
   LostConnection: {},
+  RequestedRefresh: { thread: ThreadId },
   ReceivedDecisions: { view: Snapshot },
   RequestedChange: { request: DecisionUpdate },
   SavedDecision: { serial: Schema.Natural, view: ProjectDecisions },
@@ -134,10 +135,16 @@ export const ThreadDecisions = Html.component({
   shares: {
     schema: Schema.Struct({
       ...ThreadDecisionsModel.fields,
+      live: ThreadDecisionsProps.fields.live,
       room: ThreadDecisionsProps.fields.room,
     }),
-    value: ({ props, model }) => ({ ...model, view: current(props, model), room: props.room }),
-    receives: ['RequestedChange', 'RequestedReference', 'RequestedSource'],
+    value: ({ props, model }) => ({
+      ...model,
+      view: current(props, model),
+      live: props.live,
+      room: props.room,
+    }),
+    receives: ['RequestedRefresh', 'RequestedChange', 'RequestedReference', 'RequestedSource'],
   },
 }).make({
   init: () => ({ ...fresh, serial: 0, refresh: 0 }),
@@ -146,6 +153,10 @@ export const ThreadDecisions = Html.component({
     previous.live && !live ? ThreadDecisionsMessage.LostConnection() : undefined,
   update: {
     LostConnection: ($) => (current($.props, $.model) ? $.evolve({ refreshing: true }) : $.model),
+    RequestedRefresh: ($, { thread }) =>
+      $.props.scope?.thread === thread
+        ? $.evolve({ refreshing: true, replaced: null, refresh: (attempt) => attempt + 1 })
+        : $.model,
     ChangedScope: ($) => (current($.props, $.model) ? $.model : $.evolve(fresh)),
     ReceivedDecisions: ($, { view }) => {
       if (view && !belongsTo($.props.scope, view)) {

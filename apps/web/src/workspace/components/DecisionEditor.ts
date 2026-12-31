@@ -11,7 +11,6 @@ import type { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { inputClass } from '#components/Input'
 
-import { approval } from '../decision-index.ts'
 import type { ThreadDecisions } from './ThreadDecisions.ts'
 
 export const DecisionItem = Schema.Union([DecisionProposal, ProjectDecision])
@@ -102,9 +101,9 @@ export const decisionAction = (
 
 const FocusChoice = Mount.make('FocusDecisionChoice', {}, (input: HTMLTextAreaElement) =>
   Effect.sync(() => {
-    input.focus?.()
+    input.focus()
 
-    input.closest?.('.decision-editor')?.scrollIntoView?.({ block: 'nearest' })
+    input.closest('.decision-editor')?.scrollIntoView({ block: 'nearest' })
 
     return Component.noop
   }),
@@ -171,22 +170,19 @@ export const editKeys =
 export const staleEdit = (h: DecisionHtml) =>
   h.p.attr('role', 'alert').children('Decisions changed. Cancel to review the latest version.')
 
-const editAction = (item: DecisionItem, edit: DecisionEdit) => {
-  const forgetting = 'retired' in item && item.retired
-  const verb = forgetting ? 'Forget' : 'Retire'
-  const label = 'id' in item ? approval(item) : `${edit.retire ? verb : 'Replace'} D${item.number}`
+const editLabel = ({ number, retired }: ProjectDecision, { retire }: DecisionEdit) => {
+  const verb = retired ? 'Forget' : 'Retire'
 
-  return { label, forgetting }
+  return `${retire ? verb : 'Replace'} D${number}`
 }
 
 export const decisionEditor = (
   h: DecisionHtml,
-  item: DecisionItem,
+  item: ProjectDecision,
   edit: DecisionEdit,
   session: DecisionSession,
 ) => {
   const state = editState(item, edit, session)
-  const { label, forgetting } = editAction(item, edit)
 
   return h.div
     .class('decision-editor')
@@ -194,7 +190,7 @@ export const decisionEditor = (
     .children(
       edit.retire
         ? h.p.children(
-            forgetting
+            item.retired
               ? 'Permanently delete this decision from the project?'
               : 'Retire this decision for the whole project?',
           )
@@ -205,7 +201,7 @@ export const decisionEditor = (
         .children(
           decisionAction(
             h,
-            label,
+            editLabel(item, edit),
             DecisionRowMessage.SubmittedChange({ version: edit.version, dismiss: false }),
             state.disabled,
             edit.retire ? 'destructive' : 'primary',

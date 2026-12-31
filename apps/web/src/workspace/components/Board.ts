@@ -74,28 +74,20 @@ const questionLane = ({ question }: Props): BoardLane | undefined =>
     order: -1,
   }
 
-const railView = (h: H, { track, above, below }: Rail, at: number | undefined) => [
-  above &&
-    h.span
-      .key(`above-${track}`)
-      .class('board-rail')
-      .attrs({
-        'data-half': 'above',
-        'data-track': String(track),
-        'data-tone': above,
-        'data-at-node': track === at ? '' : undefined,
-      }),
-  below &&
-    h.span
-      .key(`below-${track}`)
-      .class('board-rail')
-      .attrs({
-        'data-half': 'below',
-        'data-track': String(track),
-        'data-tone': below,
-        'data-at-node': track === at ? '' : undefined,
-      }),
-]
+const railView = (h: H, { track, ...tones }: Rail, at: number | undefined) =>
+  (['above', 'below'] as const).map(
+    (half) =>
+      tones[half] &&
+      h.span
+        .key(`${half}-${track}`)
+        .class('board-rail')
+        .attrs({
+          'data-half': half,
+          'data-track': String(track),
+          'data-tone': tones[half],
+          'data-at-node': track === at ? '' : undefined,
+        }),
+  )
 
 const laneMark = (h: H, state: LaneState) => {
   if (state === 'Done') {

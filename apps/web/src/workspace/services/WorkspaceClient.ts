@@ -27,13 +27,8 @@ import { DecisionWatch } from './DecisionWatch.ts'
 import { GitHubStreams } from './GitHubStreams.ts'
 import { PullRequestWatch } from './PullRequestWatch.ts'
 import { TerminalWatch } from './TerminalWatch.ts'
-import {
-  followThreadFrame,
-  joinThreadParts,
-  WatchedWorkspace,
-  watchedSnapshot,
-} from './thread-frames.ts'
-import type { WatchedThread } from './thread-frames.ts'
+import { followThreadFrame, joinThreadParts, watchedSnapshot } from './thread-frames.ts'
+import type { WatchedThread, WatchedWorkspace } from './thread-frames.ts'
 import { threadWatchHeaders } from './thread-headers.ts'
 import { disconnectCause, workspaceRecovered } from './workspace-recovery.ts'
 import type { WorkspaceOutage } from './workspace-recovery.ts'
@@ -85,8 +80,6 @@ const watchRetry = Schedule.min([
 ]).pipe(
   Schedule.while(({ input }: { readonly input: WorkspaceError }) => input.reason === 'Unavailable'),
 )
-
-export { WatchedWorkspace }
 
 const observeWorkspace = (open: OpenWatch) => {
   const traffic = { fullSnapshots: 0, deltas: 0, receivedRows: 0 }

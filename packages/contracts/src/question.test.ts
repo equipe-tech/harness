@@ -2,8 +2,9 @@ import { expect, test } from 'bun:test'
 
 import { Schema } from 'effect'
 
-import { fitsQuestions, replyText } from './question.ts'
-import type { Question, QuestionReply } from './question.ts'
+import { DecisionText } from './project-decisions.ts'
+import { decisionChoice, fitsQuestions, replyText } from './question.ts'
+import type { Question, QuestionDecision, QuestionReply } from './question.ts'
 import { StoredThreadEventData } from './thread-event.ts'
 
 const payload = Schema.fromJsonString(StoredThreadEventData)
@@ -66,19 +67,23 @@ test('saves a question form in its own shape', () => {
   expect(JSON.parse(saved)).toEqual(event)
 })
 
+const sizes: Question = {
+  question: 'Which sizes?',
+  field: 'MultipleChoice',
+  options: [{ label: 'S' }, { label: 'M' }],
+}
+
+const name: Question = { question: 'Name?', field: 'ShortText', options: [] }
+
 const form: ReadonlyArray<Question> = [
   {
     question: 'Which color?',
     field: 'SingleChoice',
     options: [{ label: 'blue' }, { label: 'green' }],
   },
-  {
-    question: 'Which sizes?',
-    field: 'MultipleChoice',
-    options: [{ label: 'S' }, { label: 'M' }],
-  },
+  sizes,
   { question: 'Ready?', field: 'YesNo', options: [{ label: 'Yes' }, { label: 'No' }] },
-  { question: 'Name?', field: 'ShortText', options: [] },
+  name,
 ]
 
 const answered = (...answers: Extract<QuestionReply, { _tag: 'Answered' }>['answers']) =>
@@ -164,4 +169,109 @@ test('keeps the boundaries of chosen labels that contain a comma', () => {
   expect(replyText(labels, answered({ choices: ['A, B'] }))).not.toBe(
     replyText(labels, answered({ choices: ['A', 'B'] })),
   )
+})
+
+const decisionQuestion: Question = {
+  ...sizes,
+  decision: true,
+  replaces: 2,
+}
+
+const choice = { choices: ['M', 'S'], text: 'XL' }
+
+const saveDecision: QuestionDecision = {
+  project: 'project',
+  version: 'v1',
+  choice: 'Which sizes? M, S, XL',
+  replaces: 2,
+}
+
+test('persists a marked question and confirmed answer without changing the tool result', () => {
+  const reply = answered({ ...choice, saveDecision })
+
+  expect(fitsQuestions([decisionQuestion], reply)).toBe(true)
+  expect(decisionChoice(decisionQuestion, choice)).toBe('Which sizes? M, S, XL')
+
+  expect(replyText([decisionQuestion], reply)).toBe(
+    'Which sizes?\nChosen: "M", "S"\nOwn answer: "XL"',
+  )
+
+  const events = [
+    {
+      _tag: 'QuestionAsked',
+      runId: 'run',
+      toolCallId: 'ask',
+      questions: [decisionQuestion],
+    },
+    {
+      _tag: 'QuestionAnswered',
+      runId: 'run',
+      toolCallId: 'ask',
+      inputId: 'input',
+      text: 'Which sizes?\nChosen: "M", "S"\nOwn answer: "XL"',
+      reply,
+    },
+  ]
+
+  const decode = Schema.decodeUnknownSync(payload)
+  const encode = Schema.encodeUnknownSync(payload)
+
+  for (const event of events) {
+    expect(JSON.parse(encode(decode(JSON.stringify(event))))).toEqual(event)
+  }
+})
+
+test('uses the project decision choice limit without shortening the answer', () => {
+  const question: Question = { ...name, decision: true }
+  const answer = { choices: [], text: 'x'.repeat(314) }
+  const atLimit = `Name? ${'x'.repeat(314)}`
+  const overLimit = `${atLimit}x`
+  const isProjectChoice = Schema.is(DecisionText.fields.choice)
+
+  expect(isProjectChoice(atLimit)).toBe(true)
+  expect(isProjectChoice(overLimit)).toBe(false)
+  expect(decisionChoice(question, answer)).toBe(atLimit)
+  expect(decisionChoice(question, { ...answer, text: `${answer.text}x` })).toBeUndefined()
+  expect(fitsQuestions([question], answered({ ...answer, text: `${answer.text}x` }))).toBe(true)
+})
+
+test.each([
+  ['altered text', decisionQuestion, { ...choice, saveDecision: { ...saveDecision, choice: 'M' } }],
+  [
+    'another replacement target',
+    decisionQuestion,
+    { ...choice, saveDecision: { ...saveDecision, replaces: 3 } },
+  ],
+  [
+    'no target for a replacement',
+    decisionQuestion,
+    { ...choice, saveDecision: { ...saveDecision, replaces: null } },
+  ],
+  [
+    'a replacement target for a new decision',
+    { ...sizes, decision: true },
+    { ...choice, saveDecision },
+  ],
+  ['an ordinary question', sizes, { ...choice, saveDecision: { ...saveDecision, replaces: null } }],
+  [
+    'a skipped question',
+    decisionQuestion,
+    { choices: [], saveDecision: { ...saveDecision, choice: 'Which sizes?' } },
+  ],
+  [
+    'an unknown option',
+    decisionQuestion,
+    { choices: ['XS'], saveDecision: { ...saveDecision, choice: 'Which sizes? XS' } },
+  ],
+] as const)('rejects consent for %s', (_name, question, answer) => {
+  expect(fitsQuestions([question, name], answered(answer, { choices: [], text: 'Ana' }))).toBe(
+    false,
+  )
+})
+
+test('accepts confirmation to add a decision when the replacement is null', () => {
+  const question: Question = { ...sizes, decision: true }
+  const reply = answered({ ...choice, saveDecision: { ...saveDecision, replaces: null } })
+
+  expect(fitsQuestions([question], reply)).toBe(true)
 })

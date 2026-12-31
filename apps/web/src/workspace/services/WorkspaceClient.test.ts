@@ -28,6 +28,7 @@ import {
   workspaceProtocol,
 } from '../../workspace-rpc.test-utils.ts'
 import { applyThreadFrame } from './thread-frames.ts'
+import type { WatchedWorkspace } from './thread-frames.ts'
 import { workspaceRecovered, workspaceRecoveryReports } from './workspace-recovery.ts'
 import {
   ThreadWatch,
@@ -35,7 +36,6 @@ import {
   WorkspaceWatch,
   workspaceWatches,
 } from './WorkspaceClient.ts'
-import type { WatchedWorkspace } from './WorkspaceClient.ts'
 
 const row: ThreadSummary = {
   id: ThreadId.make('frame-thread'),

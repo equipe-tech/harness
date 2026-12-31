@@ -29,13 +29,7 @@ class ConfigureObserver extends Command.Service<ConfigureObserver>()('settings/C
   static readonly layer = this.toLayer(
     Effect.map(
       WorkspaceClient,
-      (client) => (draft) =>
-        requireServerSupport(client.UpdateObserverSettings(draft)).pipe(
-          Effect.filterOrFail(
-            (saved) => sameObserver(saved.observer, draft.observer),
-            () => new WorkspaceError({ reason: 'InvalidSettings' }),
-          ),
-        ),
+      (client) => (draft) => requireServerSupport(client.UpdateObserverSettings(draft)),
     ),
   )
 }
@@ -110,15 +104,8 @@ const observerView = (
 
 type View = NonNullable<ReturnType<typeof observerView>>
 
-const observerChoice = ({ models, observer }: View) => {
-  const saved = { model: observer.model, thinking: observer.thinking, speed: 'standard' }
-
-  return chosenModel(
-    models.filter(({ id }) => id === observer.model),
-    saved,
-    null,
-  )
-}
+const observerChoice = ({ models, observer: { model, thinking } }: View) =>
+  chosenModel(models, { model, thinking, speed: 'standard' }, null)
 
 const observerRow = (h: H, model: Model, view: View) => {
   const { models, choice, observer, supported, editable } = view

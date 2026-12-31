@@ -9,7 +9,8 @@ import { Story } from 'effect/ui/testing'
 
 import { blankDraft } from '../question-draft.ts'
 import { AnswerThreadQuestion } from './AnswerThreadQuestion.ts'
-import { QuestionCardEvents, QuestionCardMessage, QuestionCardNoDeps } from './QuestionCard.ts'
+import { QuestionCardMessage } from './question-card-message.ts'
+import { QuestionCardEvents, QuestionCardNoDeps } from './QuestionCard.ts'
 
 const id = ThreadId.make('thread-question')
 const toolCallId = ToolCallId.make('ask-form')

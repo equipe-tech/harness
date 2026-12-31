@@ -1,6 +1,7 @@
 import { lifecycleEvent, receiptEvent } from '@harness/agent-loop/thread-store'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { DecisionProposal, DecisionScope } from '@harness/contracts/project-decisions'
+import { isAnswered } from '@harness/contracts/question'
 import { ThreadEventData } from '@harness/contracts/thread-event'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect, Option, Schema } from 'effect'
@@ -26,19 +27,26 @@ type End = Extract<ThreadEvent, { _tag: 'RunEnded' }>
 
 const answer = (event: typeof ThreadEventData.cases.QuestionAnswered.Type, prompt: unknown) => {
   const asked = Option.getOrUndefined(question(prompt))
+  const reply = event.reply
 
-  if (!asked || event.reply?._tag !== 'Answered') {
+  if (!asked || reply?._tag !== 'Answered') {
     return undefined
   }
 
-  const questions = asked.questions.map((q) => q.question)
+  const ordinary = asked.questions.flatMap(({ decision, question }, index) => {
+    const response = reply.answers[index]
 
-  const text = event.reply.answers
-    .flatMap((a) => [...a.choices, a.text])
-    .filter(Boolean)
-    .join('\n')
+    return decision !== true && response && isAnswered(response) ? [{ question, response }] : []
+  })
 
-  return { text, questions }
+  return {
+    questions: ordinary.map(({ question }) => question),
+    text: ordinary
+      .flatMap(({ response: { choices, text } }) =>
+        text === undefined ? choices : [...choices, text],
+      )
+      .join('\n'),
+  }
 }
 
 const input = (sequence: number, payload: unknown, prompt: unknown): Message | undefined => {
@@ -82,7 +90,16 @@ const inputs = Effect.fnUntraced(function* (
             AND ${receiptEvent(sql, sql`q.payload`)} AND q.recorded_at >= ${since}
             AND json_extract(q.payload, '$.inputId')=json_extract(e.payload, '$.inputId')
             AND json_extract(q.payload, '$._tag')='InputQueued' ORDER BY q.sequence DESC LIMIT 1
-        ) END AS queued
+        ) END AS queued,
+        CASE WHEN json_extract(e.payload,'$._tag')='QuestionAnswered'
+          AND json_extract(e.payload,'$.reply._tag')='Answered' THEN (
+          SELECT q.payload FROM thread_events q WHERE q.thread_id=${id} AND q.sequence<e.sequence
+            AND ${lifecycleEvent(sql, sql`q.payload`)} AND q.recorded_at >= ${since}
+            AND json_extract(q.payload,'$._tag')='QuestionAsked'
+            AND json_extract(q.payload,'$.runId')=json_extract(e.payload,'$.runId')
+            AND json_extract(q.payload,'$.toolCallId')=json_extract(e.payload,'$.toolCallId')
+            ORDER BY q.sequence DESC LIMIT 1
+        ) END AS prompt
       FROM thread_events e
       WHERE e.thread_id=${id} AND e.sequence < ${end.sequence}
         AND ${lifecycleEvent(sql, sql`e.payload`)}
@@ -91,22 +108,19 @@ const inputs = Effect.fnUntraced(function* (
         AND e.recorded_at >= ${since}
     ), turn AS (
       SELECT * FROM received
-      WHERE tag='QuestionAnswered' OR (queued IS NOT NULL
+      WHERE CASE tag WHEN 'QuestionAnswered' THEN EXISTS (
+        SELECT 1 FROM json_each(prompt,'$.questions') q
+        JOIN json_each(payload,'$.reply.answers') a ON a.key=q.key
+        WHERE json_type(q.value,'$.decision') IS NOT 'true'
+          AND (json_array_length(a.value,'$.choices') > 0 OR json_type(a.value,'$.text')='text')
+      ) ELSE queued IS NOT NULL
         AND json_extract(queued,'$.origin') IS NULL
         AND json_extract(queued,'$.continuation') IS NULL
-        AND json_extract(queued,'$.background') IS NULL)
+        AND json_extract(queued,'$.background') IS NULL END
       ORDER BY sequence DESC LIMIT 4
     )
-    SELECT t.sequence, t.recorded_at AS at, COALESCE(t.queued, t.payload) AS payload,
-      CASE WHEN t.tag='QuestionAnswered' THEN (
-        SELECT q.payload FROM thread_events q WHERE q.thread_id=${id} AND q.sequence<t.sequence
-          AND ${lifecycleEvent(sql, sql`q.payload`)} AND q.recorded_at >= ${since}
-          AND json_extract(q.payload, '$._tag')='QuestionAsked'
-          AND json_extract(q.payload,'$.runId')=json_extract(t.payload,'$.runId')
-          AND json_extract(q.payload,'$.toolCallId')=json_extract(t.payload,'$.toolCallId')
-          ORDER BY q.sequence DESC LIMIT 1
-      ) END AS prompt
-    FROM turn t ORDER BY t.sequence`
+    SELECT sequence, recorded_at AS at, COALESCE(queued, payload) AS payload, prompt
+    FROM turn ORDER BY sequence`
 
   return events.flatMap(({ sequence, at, payload, prompt }) => {
     const message = input(sequence, payload, prompt)

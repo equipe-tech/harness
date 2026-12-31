@@ -66,9 +66,11 @@ const editTotals = (calls: ReadonlyArray<ScriptedCall>) => {
 
 const runner = String.raw`\b(?:bun|npm|pnpm|yarn|deno|cargo|go|make)\s+(?:run\s+)?`
 
+const gitOptions = String.raw`(?:\s+(?:-[Cc]|--(?:git-dir|work-tree|namespace))\s+(?:"[^"]*"|'[^']*'|[^\s"';|&])+|\s+-(?![Cc]\s)[^\s;|&]+)*`
+
 const commandIntents: ReadonlyArray<readonly [RegExp, CommandIntent]> = [
-  [/\bgit\b[^|;&]*\spush\b/u, 'Push'],
-  [/\bgit\b[^|;&]*\scommit\b/u, 'Commit'],
+  [new RegExp(String.raw`\bgit${gitOptions}\s+push\b`, 'u'), 'Push'],
+  [new RegExp(String.raw`\bgit${gitOptions}\s+commit\b`, 'u'), 'Commit'],
   [new RegExp(String.raw`${runner}test\b|\b(?:vitest|jest|pytest)\b`, 'u'), 'Test'],
   [new RegExp(String.raw`${runner}(?:lint|check|verify|typecheck|clippy)\b|\btsc\b`, 'u'), 'Check'],
   [new RegExp(String.raw`${runner}build\b`, 'u'), 'Build'],

@@ -1,4 +1,5 @@
 import type { ThreadId, ToolCallId } from '@harness/contracts/ids'
+import type { ProjectDecisions } from '@harness/contracts/project-decisions'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import type { Scope } from 'effect'
 import type { HttpClient } from 'effect/http'
@@ -47,6 +48,7 @@ export const questionArea = (
   state: AppModel,
   slots: { readonly above: Slot; readonly tray: Slot },
   next: string | undefined,
+  decisions: ProjectDecisions | null,
 ) => {
   const { toolCallId } = question
   const docked = shownPreview(state.workerPanel, question)
@@ -67,6 +69,7 @@ export const questionArea = (
           toolCallId,
           questions: question.questions,
           live,
+          decisions,
           ...chosenAnswer(state, thread.id, toolCallId),
           ...(next !== undefined && { next }),
           ...(isSideChat(thread)

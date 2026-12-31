@@ -6,11 +6,10 @@ import type { ObserverSettings } from '@harness/contracts/project-decisions'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadOptions } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Layer } from 'effect'
-import type { Scope } from 'effect'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
-import { TestHost } from 'effect/ui/testing'
 
+import { run } from '../../app-play.test-utils.ts'
 import { workspaceHttp, workspaceRequests } from '../../workspace-rpc.test-utils.ts'
 import { ExperimentalPage } from './ExperimentalPage.ts'
 
@@ -82,14 +81,6 @@ const open = (
     picker: null,
   })
 }
-
-const run = <A, E>(program: Effect.Effect<A, E, Scope.Scope | TestHost.TestHost>) =>
-  program.pipe(
-    Effect.scoped,
-    Effect.provide(TestHost.layer()),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
 
 const board = HtmlLocator.role('switch', { name: 'Show work on a board' })
 const toggle = HtmlLocator.role('switch', { name: 'Suggest decisions' })

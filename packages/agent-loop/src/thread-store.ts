@@ -31,6 +31,7 @@ import {
   threadDatabaseReader,
 } from './thread-database.ts'
 import { assistantText, lifecycleEvent, receiptEvent } from './thread-event-filters.ts'
+import type { AnswerRejected, DecisionAnswer } from './thread-input.ts'
 import { makeLogSearch } from './thread-log.ts'
 import { isReaderAdmissionFailure, ThreadStoreError } from './thread-store-error.ts'
 import { toolFailureOr } from './tool-registry.ts'
@@ -93,6 +94,10 @@ export class ThreadStore extends Context.Service<
       lastOutput?: RetainedOutput,
       unless?: AppendGuard,
     ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>
+    readonly appendDecisionAnswer?: (
+      threadId: ThreadId,
+      answer: DecisionAnswer,
+    ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError | AnswerRejected>
     readonly acknowledgeWait: (
       threadId: ThreadId,
       id: number,

@@ -6,7 +6,7 @@ import { Command } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
-import { dialogFrame } from '#components/DialogFrame'
+import { confirmFooter, dialogFrame } from '#components/DialogFrame'
 import type { DialogParts } from '#components/DialogFrame'
 import { threadStatus } from '#components/ThreadStatus'
 
@@ -70,21 +70,8 @@ type WorktreeState = NonNullable<ThreadDeletion['worktree']>['state']
 
 type WorktreeLoss = NonNullable<ThreadDeletion['worktree']>['losses'][number]
 
-const workersLost = (count: number) => {
-  if (count === 0) {
-    return []
-  }
-
-  return [count === 1 ? 'worker' : `${count} workers`]
-}
-
-const sideChatsLost = (count: number) => {
-  if (count === 0) {
-    return []
-  }
-
-  return [count === 1 ? 'side chat with its history' : `${count} side chats with their history`]
-}
+const countedLoss = (count: number, one: string, many: string) =>
+  count === 0 ? [] : [count === 1 ? one : `${count} ${many}`]
 
 const listed = new Intl.ListFormat('en', { type: 'conjunction' })
 
@@ -92,8 +79,12 @@ const consequence = (impact: ThreadDeletion | null) => {
   const lost = [
     'messages',
     'runs',
-    ...workersLost(impact?.workers ?? 0),
-    ...sideChatsLost(impact?.sideChats ?? 0),
+    ...countedLoss(impact?.workers ?? 0, 'worker', 'workers'),
+    ...countedLoss(
+      impact?.sideChats ?? 0,
+      'side chat with its history',
+      'side chats with their history',
+    ),
   ]
 
   return `Its ${listed.format(lost)} go with it.`
@@ -211,13 +202,7 @@ const worktreeNotices = <M>(h: Html.H<M>, impact: ThreadDeletion | null) => {
 }
 
 const deletionError = <M>(h: Html.H<M>, error: DeletionPrompt['error'] | undefined) =>
-  h.div
-    .class('dialog-status')
-    .children(
-      error !== null &&
-        error !== undefined &&
-        h.p.attr('role', 'alert').children(threadChangeFailureText(error, 'delete')),
-    )
+  error && h.p.attr('role', 'alert').children(threadChangeFailureText(error, 'delete'))
 
 const keptContent = <M>(h: Html.H<M>, dialog: DialogParts, kept: KeptWorktree) => [
   h.div
@@ -253,7 +238,6 @@ const confirmContent = <M>(
   confirmed: M,
 ) => {
   const impact = prompt?.impact ?? null
-  const sending = prompt?.sending === true
 
   return [
     h.div
@@ -265,21 +249,13 @@ const confirmContent = <M>(
           .children(`${consequence(impact)} This can't be undone.`),
       ),
     h.div.class('dialog-body').children(facts(h, thread, impact), ...worktreeNotices(h, impact)),
-    h.div.class('dialog-footer').children(
-      deletionError(h, prompt?.error),
-      h.div.class('dialog-actions').children(
-        dialog
-          .initialFocus(dialog.close(h.button.class(buttonClass({ variant: 'ghost' }))))
-          .disabled(sending)
-          .children('Cancel'),
-        h.button
-          .class(buttonClass({ variant: 'destructive' }))
-          .attrs({ type: 'button', 'aria-busy': `${sending}` })
-          .disabled(impact === null || sending)
-          .on('click', confirmed)
-          .children('Delete thread'),
-      ),
-    ),
+    confirmFooter(h, dialog, {
+      status: deletionError(h, prompt?.error),
+      sending: prompt?.sending === true,
+      disabled: impact === null,
+      label: 'Delete thread',
+      confirmed,
+    }),
   ]
 }
 
@@ -293,7 +269,7 @@ export const deletionDialog = <M>(
     key: 'thread-deletion',
     role: 'alertdialog',
     open: prompt !== null,
-    closed: prompt?.sending === true ? undefined : actions.closed,
+    closed: actions.closed,
     viewportClass: 'deletion-viewport',
     popup: (dialog) =>
       dialog
