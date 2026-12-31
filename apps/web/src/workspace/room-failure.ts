@@ -11,6 +11,7 @@ type Reason = typeof RoomReason.Type
 export const uncertain = ({ reason }: RoomFailure) => reason === 'Unavailable' || reason === 'Busy'
 
 const unconfirmed = 'Could not confirm the post. Retry checks the same one.'
+const changeFailed = 'Could not change the room. Try again.'
 
 export const collaborationOff =
   '"Let agents work with other threads" is off, so nobody can post here.'
@@ -37,7 +38,10 @@ const post: Partial<Record<Reason, string>> = {
 }
 
 export const roomChangeFailureText = (reason: Reason) =>
-  reason === 'Off' ? undefined : (change[reason] ?? 'Could not change the room. Try again.')
+  reason === 'Off' ? undefined : (change[reason] ?? changeFailed)
+
+export const roomBudgetFailureText = (reason: Reason) =>
+  reason === 'Changed' ? 'This room was replaced. Choose again.' : changeFailed
 
 export const roomPostFailureText = (
   failure: RoomFailure | null,

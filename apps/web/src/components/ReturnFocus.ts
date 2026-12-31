@@ -7,7 +7,9 @@ export const ReturnFocus = Mount.make(
   (element: HTMLElement, { container, target }) =>
     Effect.addFinalizer(() =>
       Effect.sync(() => {
-        if (element.ownerDocument?.activeElement === element) {
+        const active = element.ownerDocument?.activeElement
+
+        if (active && element.contains(active)) {
           element
             .closest(container)
             ?.querySelector<HTMLElement>(target)

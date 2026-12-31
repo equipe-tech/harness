@@ -17,6 +17,8 @@ export const roomLimits = {
 
 export const roomTextLength = (text: string) => quotedText(text).length - 2
 
+export const roomWaitName = (group: string) => `Room: ${group}`
+
 export { RoomId }
 
 export const RoomPostId = Schema.NonEmptyString.check(Schema.isMaxLength(200)).pipe(
@@ -89,6 +91,8 @@ export const RoomFrame = Schema.TaggedUnion({
 
 export type RoomFrame = typeof RoomFrame.Type
 
+export const RoomHours = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 168 }))
+
 export const RoomAction = Schema.TaggedUnion({
   TurnOn: {},
   TurnOff: { room: RoomId, sequence: Schema.Natural },
@@ -98,7 +102,7 @@ export const RoomAction = Schema.TaggedUnion({
       Schema.Struct({ preset: Schema.Literal('interactive') }),
       Schema.Struct({
         preset: Schema.Literal('autonomous'),
-        hours: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 168 })),
+        hours: RoomHours,
       }),
     ]),
   },

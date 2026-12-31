@@ -69,11 +69,11 @@ test('only ready watches match unread posts, once and with the newest eligible a
       const broadcast = yield* savePost(sql, agent('broadcast'))
 
       expect(broadcast.met).toEqual([c])
-      expect(yield* roomListeners(sql, room)).toEqual(new Set([b]))
+      expect(yield* roomListeners(sql, room)).toEqual(new Set())
 
       const post = yield* savePost(sql, agent('first', [b]))
 
-      expect(post.listening.has(b)).toBe(true)
+      expect(post.listening.has(b)).toBe(false)
       expect(post.met).toEqual([])
 
       yield* savePost(sql, { ...agent('second', [b]), threadId: c })
@@ -92,6 +92,92 @@ test('only ready watches match unread posts, once and with the newest eligible a
       ).toEqual([[c, 3]])
 
       expect(yield* roomBudget(sql, room)).toEqual({ preset: 'interactive', limit: 32, used: 2 })
+    }),
+  ))
+
+test.each([
+  {
+    name: 'failed',
+    stop: {
+      _tag: 'RunEnded',
+      failure: { reason: 'ThreadStoreFailed', message: 'failed' },
+    } as const,
+  },
+  { name: 'stopped', stop: { _tag: 'RunCancelled' } as const },
+])('a $name deciding run leaves the last wake for the next listener', ({ stop }) =>
+  roomScenario((sql, store, { room }) =>
+    Effect.gen(function* () {
+      yield* used(sql, room, 31)
+
+      yield* listen(sql, b, room)
+
+      yield* listen(sql, c, room, 'mention', 20)
+
+      yield* end(store, b)
+
+      yield* end(store, c)
+
+      yield* store.append(b, { ...stop, runId: RunId.make('later') })
+
+      const listeners = yield* roomListeners(sql, room)
+      const receipt = yield* savePost(sql, agent('last', [b, c]))
+
+      expect({ listeners, listening: receipt.listening, met: receipt.met }).toEqual({
+        listeners: new Set([c]),
+        listening: new Set([c]),
+        met: [c],
+      })
+    }),
+  ),
+)
+
+test('a delayed delivery of a user post does not reset the budget a second time', () =>
+  roomScenario((sql, store, addressed) =>
+    Effect.gen(function* () {
+      const { room } = addressed
+
+      yield* listen(sql, b, room)
+
+      yield* end(store, b)
+
+      yield* savePostOfUser(sql, addressed, inputId)
+
+      yield* savePost(sql, agent('later', [b]))
+
+      yield* TestClock.adjust('2 minutes')
+
+      yield* store.append(c, { ...user, inputId: inputId(c) })
+
+      expect((yield* roomBudget(sql, room)).used).toBe(1)
+    }),
+  ))
+
+test('Send again resets the count and wakes the member still waiting for a paused post', () =>
+  roomScenario((sql, store, addressed) =>
+    Effect.gen(function* () {
+      const { room } = addressed
+
+      yield* savePostOfUser(sql, addressed, inputId)
+
+      yield* sql`UPDATE room_deliveries SET state = 'Failed' WHERE thread_id = ${b}`
+
+      yield* used(sql, room, 32)
+
+      yield* listen(sql, c, room)
+
+      yield* end(store, c)
+
+      expect((yield* savePost(sql, agent('paused', [c]))).met).toEqual([])
+      expect((yield* savePostOfUser(sql, addressed, inputId)).met).toEqual([])
+      expect((yield* roomBudget(sql, room)).used).toBe(32)
+
+      const sent = yield* savePostOfUser(sql, { ...addressed, resend: true }, inputId)
+
+      expect(sent.met).toEqual([c])
+
+      yield* savePostOfUser(sql, { ...addressed, resend: true }, inputId)
+
+      expect((yield* roomBudget(sql, room)).used).toBe(1)
     }),
   ))
 
@@ -280,7 +366,11 @@ test('the twentieth wake survives user input for the pair limit, and a blocked p
 
       yield* end(store, b)
 
-      expect((yield* savePost(sql, agent('blocked', [b]))).met).toEqual([])
+      const blocked = yield* savePost(sql, agent('blocked', [b]))
+
+      expect(blocked.met).toEqual([])
+      expect(blocked.listening.has(b)).toBe(false)
+      expect((yield* savePost(sql, agent('blocked', [b]))).listening.has(b)).toBe(false)
       expect(yield* store.unreadRoomPosts(b)).toMatchObject({ posts: [{ text: 'blocked' }] })
 
       yield* TestClock.adjust('5 minutes')

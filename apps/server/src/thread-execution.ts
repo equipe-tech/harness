@@ -348,7 +348,7 @@ export const threadExecutionLayer = <E>(
         stored,
         authority,
         owned: agentBusy,
-        roomChanged: environment.watches.rooms.changed,
+        roomReleased: environment.watches.rooms.released,
         submit,
         withdraw: (id, inputId) =>
           withdrawInput(id, inputId).pipe(

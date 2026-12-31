@@ -6,6 +6,7 @@ import { Array as Arr, Effect, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { WriterOperation } from './database-statements.ts'
+import { resetRoomBudget } from './room-wakes.ts'
 
 type Sql = SqlClient.SqlClient
 
@@ -33,12 +34,22 @@ export const insertRoomDeliveries = (
     : Effect.void
 }
 
-export const resendRoomDeliveries = (sql: Sql, room: RoomId, sequence: number, now: number) => sql`
-  UPDATE room_deliveries SET state = 'Sending', requested_at = ${now}, reason = NULL
-  WHERE room = ${room} AND sequence = ${sequence}
-    AND state IN ('Left', 'Question', 'Failed') AND reason IS NOT 'Withdrawn'
-    AND thread_id IN (SELECT thread_id FROM room_members WHERE room = ${room})
-`
+export const resendRoomDeliveries = Effect.fnUntraced(function* (
+  sql: Sql,
+  room: RoomId,
+  sequence: number,
+  now: number,
+) {
+  const sent = yield* sql`
+    UPDATE room_deliveries SET state = 'Sending', requested_at = ${now}, reason = NULL
+    WHERE room = ${room} AND sequence = ${sequence}
+      AND state IN ('Left', 'Question', 'Failed') AND reason IS NOT 'Withdrawn'
+      AND thread_id IN (SELECT thread_id FROM room_members WHERE room = ${room})
+    RETURNING thread_id
+  `
+
+  return sent.length ? (yield* resetRoomBudget(sql, room, now)).met : []
+})
 
 export const pendingRoomDeliveries = (sql: Sql) =>
   sql<{ readonly thread: ThreadId }>`

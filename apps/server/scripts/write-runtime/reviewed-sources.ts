@@ -31,7 +31,7 @@ export const boundaries = {
   'apps/server/scripts/agent-loop-database.ts':
     'df7f3e723352f01ed629c3f89dc560a59ab01a66c1f06534b7ff82ff9fc720f2',
   'packages/agent-loop/src/background-waits.ts':
-    '59e35bbdc2761a90d9315834d3103272efc7be808b0aed1d0adb5026340ed85c',
+    '11ed0416cc922d3c23b8b6156af84eb06a1de7d24de26d458a4c623beb645289',
   'packages/agent-loop/src/request-waits.ts':
     'cc9d73cd3e8bbdd1c4ed7a929949befedfae0b73774c29ed8edd5db82f84928b',
   'packages/agent-loop/src/resident-history.ts':

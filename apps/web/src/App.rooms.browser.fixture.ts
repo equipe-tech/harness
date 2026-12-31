@@ -1,8 +1,8 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { RoomError, RoomId, RoomPostId } from '@harness/contracts/room'
-import type { RoomPost } from '@harness/contracts/room'
+import type { RoomAction, RoomBudget, RoomPost } from '@harness/contracts/room'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import { Deferred, Effect, Layer, Stream, SubscriptionRef } from 'effect'
+import { Clock, Deferred, Duration, Effect, Layer, Stream, SubscriptionRef } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { Component } from 'effect/ui'
 import { BrowserHost } from 'effect/ui/html'
@@ -12,7 +12,8 @@ import { AppMessage } from './app-state.ts'
 import { asking, target } from './App.room-questions.fixture.ts'
 import { App } from './App.ts'
 import { openPage, roomId } from './room-posts.fixture.ts'
-import { defaultPreferences } from './settings/preferences.ts'
+import { applyTheme, defaultPreferences } from './settings/preferences.ts'
+import type { Preferences } from './settings/preferences.ts'
 import {
   live,
   unavailable,
@@ -61,7 +62,12 @@ const members = Array.from(
   }),
 )
 
-const threads = [member, waiting, ...members, other]
+const search: ThreadDetail =
+  options['listening'] === undefined
+    ? member
+    : { ...member, waitingFor: ['Room: Checkout'], lastActivityAt: Date.now() - 180_000 }
+
+const threads = [search, waiting, ...members, other]
 const rooms = [target, { project: target.project, group: 'other' }]
 const total = Number(options['posts'] ?? 50)
 
@@ -109,12 +115,46 @@ container.id = 'app'
 document.body.append(container)
 
 Effect.gen(function* () {
-  const page = openPage({ room: roomId, posts, total, hasOlder: false })
+  const interactive: RoomBudget = { preset: 'interactive', limit: 32, used: 12 }
+
+  const page: Extract<WatchedRoom, { _tag: 'Opened' }> = {
+    ...openPage({ room: roomId, posts, total, hasOlder: false }),
+    settings: { collaboration: true, budget: interactive },
+  }
+
   const room = yield* SubscriptionRef.make<WatchedRoom>(page)
   const reply = yield* Deferred.make<void>()
   const older = yield* Deferred.make<void>()
   let current = page
   let refusal = options['refusal']
+
+  const publishBudget = (budget: RoomBudget) => {
+    current = { ...current, settings: { ...current.settings, budget } }
+
+    return SubscriptionRef.set(room, current)
+  }
+
+  const setBudget = ({ room: id, budget }: Extract<RoomAction, { _tag: 'SetBudget' }>) =>
+    Effect.gen(function* () {
+      const watched = yield* SubscriptionRef.get(room)
+
+      if (watched._tag !== 'Opened' || watched.room !== id) {
+        return yield* new RoomError({ reason: 'Changed' })
+      }
+
+      const now = yield* Clock.currentTimeMillis
+
+      yield* publishBudget(
+        budget.preset === 'interactive'
+          ? { ...interactive, used: 0 }
+          : {
+              preset: 'autonomous',
+              used: 0,
+              limit: 512,
+              deadline: now + Duration.toMillis(Duration.hours(budget.hours)),
+            },
+      )
+    })
 
   const confirm = (sequence: number | undefined) =>
     Effect.gen(function* () {
@@ -181,7 +221,7 @@ Effect.gen(function* () {
           action._tag === 'TurnOn'
             ? SubscriptionRef.set(room, page)
             : action._tag === 'SetBudget'
-              ? unavailable()
+              ? setBudget(action)
               : confirm(action.sequence).pipe(
                   Effect.andThen(SubscriptionRef.set(room, { _tag: 'Off' })),
                 ),
@@ -201,6 +241,13 @@ Effect.gen(function* () {
     ),
   )
 
+  const initialPreferences: Preferences = {
+    ...defaultPreferences,
+    theme: options['light'] === undefined ? 'Dark' : 'Light',
+  }
+
+  applyTheme(document.documentElement, initialPreferences)
+
   const root = yield* BrowserHost.mountEffect(
     app,
     {
@@ -210,10 +257,7 @@ Effect.gen(function* () {
           : options['outside'] === undefined
             ? member.id
             : other.id,
-      initialPreferences: {
-        ...defaultPreferences,
-        theme: options['light'] === undefined ? 'Dark' : 'Light',
-      },
+      initialPreferences,
     },
     container,
   )
@@ -228,6 +272,14 @@ Effect.gen(function* () {
 
   document.addEventListener('refuse', () => Effect.runSync(Deferred.succeed(reply, undefined)))
 
+  document.addEventListener('pause-count', () =>
+    Effect.runSync(publishBudget({ ...interactive, used: 32 })),
+  )
+
+  document.addEventListener('pause-deadline', () =>
+    Effect.runSync(publishBudget({ preset: 'autonomous', used: 6, limit: 512, deadline: 1 })),
+  )
+
   document.addEventListener('stop-collaboration', () => {
     Effect.runSync(SubscriptionRef.set(room, { ...page, settings: { collaboration: false } }))
   })
@@ -241,7 +293,7 @@ Effect.gen(function* () {
   })
 
   document.addEventListener('reconnecting', () =>
-    Effect.runSync(SubscriptionRef.set(room, { ...page, reconnecting: true })),
+    Effect.runSync(SubscriptionRef.set(room, { ...current, reconnecting: true })),
   )
 
   const refresh = (first: number, total: number, replace = false) => {

@@ -2,6 +2,7 @@ import { InputId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import {
   RoomAction,
   RoomFailure,
+  RoomHours,
   RoomId,
   RoomPage,
   RoomPost,
@@ -26,6 +27,7 @@ export const roomMessages = {
   OpenedRoom: { ...RoomSummary.fields, from: RoomOrigin },
   MissedRoomOpener: { id: ThreadId },
   RequestedRoomOn: { key },
+  PickedRoomBudget: { key, hours: Schema.NullOr(RoomHours) },
   RequestedRoomOff: { key },
   ClosedRoomOff: {},
   ConfirmedRoomOff: { key, room: RoomId, sequence: Schema.Natural },

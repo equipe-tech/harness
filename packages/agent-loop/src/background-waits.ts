@@ -235,12 +235,12 @@ export const savedWatches = (sql: SqlClient.SqlClient) => {
         RETURNING id
       `.pipe(Effect.map((rows) => rows.length > 0)),
     cancel: (thread: ThreadId, id: number, startedAt?: number) =>
-      sql`
+      sql<{ readonly room: RoomId | null }>`
         DELETE FROM background_waits WHERE thread_id = ${thread} AND id = ${id}
           AND (${pending} OR (input_id IS NULL AND json_extract(watch, '$.target.kind') = 'room'))
           AND ${startedAt === undefined ? sql`1` : sql`json_extract(watch, '$.startedAt') = ${startedAt}`}
-        RETURNING id
-      `.pipe(Effect.map((rows) => rows.length > 0)),
+        RETURNING json_extract(watch, '$.target.room') AS room
+      `.pipe(Effect.map(([row]) => row)),
   }
 }
 

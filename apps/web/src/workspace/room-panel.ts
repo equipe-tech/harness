@@ -122,7 +122,7 @@ export const RoomPanel = Schema.Struct({
   unfolded: Schema.NullOr(Schema.Boolean),
   finished: Schema.Boolean,
   origin: Schema.NullOr(Schema.Struct({ from: RoomOrigin, key: RoomKey })),
-  menu: Schema.NullOr(Schema.Literal('Room')),
+  menu: Schema.NullOr(Schema.Literals(['Room', 'Paused'])),
 })
 
 export type RoomPanel = typeof RoomPanel.Type

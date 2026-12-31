@@ -7,7 +7,9 @@ import { Html } from 'effect/ui/html'
 
 import type { RoomPart, RoomView } from '../../app-room-view.ts'
 import type { H } from '../../app-sheet.ts'
+import { roomPause } from '../room-budget.ts'
 import { openRoomQuestion, RoomQuestion } from '../room-panel.ts'
+import { roomReconnecting } from './RoomMembers.ts'
 import { roomQuestionOwner } from './RoomQuestions.ts'
 
 const Members = Schema.Array(
@@ -24,6 +26,7 @@ const Props = Schema.Struct({
   form: Schema.NullOr(RoomQuestion),
   local: Schema.NullOr(Schema.Boolean),
   off: Schema.Boolean,
+  paused: Schema.NullOr(Schema.Boolean),
   total: Schema.NullOr(Schema.Natural),
   posts: Schema.declare(Schema.is(Schema.Array(RoomPost)), { toEquivalence: () => Object.is }),
 })
@@ -82,6 +85,26 @@ const newPosts = ({ room, total, posts, members }: Props, previous: Props) => {
   }
 }
 
+const roomSpeech = (props: Props, previous: Props) => {
+  if (props.off || previous.off) {
+    return ''
+  }
+
+  const speech = questions(props, previous)
+  const { room, paused } = props
+
+  if (
+    room !== previous.room ||
+    paused === null ||
+    previous.paused === null ||
+    paused === previous.paused
+  ) {
+    return speech
+  }
+
+  return [speech, paused ? 'The room is paused.' : 'The room continues.'].filter(Boolean).join(' ')
+}
+
 const announce = (speech: string) => ({ speech, revision: (revision: number) => revision + 1 })
 
 const RoomAnnouncements = Html.component({
@@ -98,7 +121,7 @@ const RoomAnnouncements = Html.component({
   }),
   onPropsChange: (props, previous) =>
     Message.ChangedRoom({
-      speech: props.off || previous.off ? '' : questions(props, previous),
+      speech: roomSpeech(props, previous),
       added: newPosts(props, previous),
       closed: props.off && previous.total !== null,
     }),
@@ -178,6 +201,23 @@ const localTurnOff = ({ key, state }: RoomView) => {
 
 const empty = { room: null, total: null, posts: [] }
 
+const announcedPause = ({ state, queries, workspace }: RoomView) => {
+  const { sidebarNow } = state
+
+  if (
+    sidebarNow === null ||
+    workspace.preview ||
+    roomReconnecting(queries) ||
+    !AsyncResult.isSuccess(queries.room)
+  ) {
+    return null
+  }
+
+  const pause = roomPause(queries.room.value, sidebarNow)
+
+  return pause ? pause.paused !== null : null
+}
+
 export const roomAnnouncements = (h: H, view: RoomView): RoomPart => {
   const { key, queries, members } = view
   const room = AsyncResult.isSuccess(queries.room) ? queries.room.value : undefined
@@ -190,6 +230,7 @@ export const roomAnnouncements = (h: H, view: RoomView): RoomPart => {
       form: openForm(view),
       local: localTurnOff(view),
       off: room?._tag === 'Off',
+      paused: announcedPause(view),
       room: page.room,
       total: page.total,
       posts: page.posts,

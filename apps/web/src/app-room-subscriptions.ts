@@ -8,6 +8,7 @@ import type { RoomQueries } from './app-room-queries.ts'
 import { openThread } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import { roomPause } from './workspace/room-budget.ts'
 import { provesMissing } from './workspace/room-draft.ts'
 import { activeRoomResends, roomLogSource } from './workspace/room-log-rows.ts'
 import { roomMemberRows, roomMembers } from './workspace/room-members.ts'
@@ -82,6 +83,11 @@ const caughtUp = (key: string, total: number | null, room: RoomId | null = null)
   Subscription.make('room-caught-up', [key, room, total], () =>
     Stream.make(AppMessage.CaughtUpRoom({ key, room, total })),
   )
+
+const closedPauseMenu = ({ rooms, sidebarNow }: AppModel, { room }: RoomQueries) =>
+  rooms.menu === 'Paused' &&
+  !(AsyncResult.isSuccess(room) && roomPause(room.value, sidebarNow)?.paused) &&
+  Subscription.make('room-resumed', Stream.make(AppMessage.ChangedRoomMenu({ menu: null })))
 
 type Facts = ReadonlyArray<Subscription.Subscription<typeof AppMessage.Type> | false | undefined>
 
@@ -176,6 +182,7 @@ export const roomSubscriptions = (model: AppModel, queries: RoomQueries): Facts 
     activeRoomResends(model, queries) !== rooms.resends &&
       Subscription.make('expired-room-resends', Stream.make(AppMessage.ExpiredRoomResends())),
     lostQuestion(model, queries),
+    closedPauseMenu(model, queries),
     target !== null && firstQuestion(model, queries, target),
     older !== null &&
       older.key !== key &&

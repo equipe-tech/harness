@@ -1,11 +1,12 @@
+import { roomWaitName } from '@harness/contracts/room'
 import type { RoomSummary } from '@harness/contracts/room'
 import type { ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
-import { Function } from 'effect'
+import { Array as Arr, Function } from 'effect'
 
 import type { AppModel } from '../app-state.ts'
 import type { ArchiveChange } from './components/ThreadArchive.ts'
 import { counted } from './count-label.ts'
-import { hasParent, isArchived, latestFirst } from './thread-summary.ts'
+import { hasParent, isArchived, latestFirst, waitText } from './thread-summary.ts'
 
 export const isRoomMember = (
   thread: ThreadSummary,
@@ -36,6 +37,25 @@ const finished = ({ status, alert, lifecycle }: ThreadSummary) =>
   (status === 'Idle' && alert?.kind === 'Done') ||
   lifecycle?.state === 'Completed'
 
+export const listensToRoom = ({ group, status, waitingFor }: ThreadSummary) =>
+  status === 'Running' &&
+  group !== undefined &&
+  waitingFor?.includes(roomWaitName(group.name)) === true
+
+export const roomWaitText = (thread: ThreadSummary) => {
+  const { group, waitingFor } = thread
+
+  if (!group || !waitingFor || !listensToRoom(thread)) {
+    return waitText(thread)
+  }
+
+  const others = waitingFor.filter((name) => name !== roomWaitName(group.name))
+
+  return Arr.isReadonlyArrayNonEmpty(others)
+    ? `Listening · ${waitText({ waitingFor: others })}`
+    : 'Listening'
+}
+
 const memberStatus = (thread: ThreadSummary) => {
   const { status, starting, unseenFailure } = thread
 
@@ -50,14 +70,22 @@ const memberStatus = (thread: ThreadSummary) => {
   return finished(thread) ? 'Done' : status
 }
 
-const glance = (needs: number, running: number, done: number, failed: number, idle: number) => {
-  if (done > 0 && needs + running + failed + idle === 0) {
+const glance = (
+  needs: number,
+  working: number,
+  listening: number,
+  done: number,
+  failed: number,
+  idle: number,
+) => {
+  if (done > 0 && needs + working + listening + failed + idle === 0) {
     return `All ${done} done`
   }
 
   return [
     needs > 0 && counted(needs, 'needs you', 'need you'),
-    running > 0 && `${running} working`,
+    working > 0 && `${working} working`,
+    listening > 0 && `${listening} listening`,
     done > 0 && `${done} done`,
     failed > 0 && `${failed} failed`,
     idle > 0 && `${idle} idle`,
@@ -83,6 +111,11 @@ export const roomMemberRows = Function.memoize((threads: Workspace['threads']) =
     (groups.get(status) ?? []).map((thread) => ({ thread, status }))
 
   const running = rows('Running')
+
+  const listening = running.filter(
+    ({ thread }) => thread.waitingFor?.length === 1 && listensToRoom(thread),
+  ).length
+
   const done = rows('Done')
   const failed = rows('Failed')
   const idle = rows('Idle')
@@ -91,7 +124,14 @@ export const roomMemberRows = Function.memoize((threads: Workspace['threads']) =
     needs,
     first,
     members: [...running, ...done, ...failed, ...idle],
-    glance: glance(needs.length, running.length, done.length, failed.length, idle.length),
+    glance: glance(
+      needs.length,
+      running.length - listening,
+      listening,
+      done.length,
+      failed.length,
+      idle.length,
+    ),
   }
 })
 

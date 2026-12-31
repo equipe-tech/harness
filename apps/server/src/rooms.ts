@@ -63,9 +63,9 @@ const makeRooms = Effect.fnUntraced(function* (database: string, authority: Thre
   const refresh = syncing
     .withPermit(
       Effect.gen(function* () {
-        yield* watches?.refresh ?? Effect.void
-
         feed.wake()
+
+        watches?.released()
 
         const current = yield* roomSummaries(reader)
 

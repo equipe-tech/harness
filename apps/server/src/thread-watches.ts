@@ -4,6 +4,7 @@ import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { ThreadId } from '@harness/contracts/ids'
+import type { RoomId } from '@harness/contracts/room'
 import type {
   CheckTarget,
   PullRequestReading,
@@ -97,6 +98,18 @@ const verified = (host: WatchHost, thread: ThreadId) =>
     ({ reason }) => new ToolFailure({ message: `The saved checkout cannot be used (${reason}).` }),
   )
 
+const roomDeadline = Effect.fnUntraced(function* (deadline: number) {
+  while (true) {
+    const now = yield* Clock.currentTimeMillis
+
+    if (now >= deadline) {
+      return now
+    }
+
+    yield* Effect.sleep(Math.min(deadline - now, 60 * second))
+  }
+})
+
 const full = () =>
   new ToolFailure({ message: `This thread already has ${activeWatchLimit} active watches.` })
 
@@ -149,13 +162,13 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
       { threadId, id }: PendingWatch,
       outcome: WatchOutcome,
     ) {
-      if (!(yield* store((saved) => saved.settle(threadId, id, outcome)))) {
-        return
-      }
+      const settled = yield* store((saved) => saved.settle(threadId, id, outcome))
 
       forget(threadId, id)
 
-      host.settled(threadId)
+      if (settled) {
+        host.settled(threadId)
+      }
     })
 
     const waitForPullRequest = (watch: PendingWatch, target: PullRequestWait, since: number) =>
@@ -183,13 +196,11 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
         }
 
         if (target.kind === 'room') {
-          yield* Effect.sleep(Math.max(0, watch.deadline - (yield* Clock.currentTimeMillis)))
-
           return yield* finish(found.value, {
             result: 'timedOut',
             room: { posts: 0 },
             output: '',
-            finishedAt: yield* Clock.currentTimeMillis,
+            finishedAt: yield* roomDeadline(watch.deadline),
           })
         }
 
@@ -348,20 +359,29 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
 
     const rooms = yield* makeRoomListening(database, host, { active, follow: followAll, discard })
 
-    const cancel = (thread: ThreadId, id: number, startedAt?: number) =>
-      Effect.gen(function* () {
-        const cancelled = yield* store((saved) => saved.cancel(thread, id, startedAt)).pipe(
-          Effect.mapError(() => new ToolFailure({ message: 'Could not cancel the watch.' })),
-        )
+    const cancelledWatch = Effect.fnUntraced(function* (
+      thread: ThreadId,
+      id: number,
+      room?: RoomId,
+    ) {
+      yield* discard(thread, id)
 
-        if (cancelled) {
-          yield* discard(thread, id)
+      if (room) {
+        rooms.released(room)
+      }
+    })
 
-          rooms.changed()
-        }
+    const cancel = Effect.fnUntraced(function* (thread: ThreadId, id: number, startedAt?: number) {
+      const cancelled = yield* store((saved) => saved.cancel(thread, id, startedAt)).pipe(
+        Effect.mapError(() => new ToolFailure({ message: 'Could not cancel the watch.' })),
+      )
 
-        return cancelled
-      })
+      if (cancelled) {
+        yield* cancelledWatch(thread, id, cancelled.room ?? undefined)
+      }
+
+      return cancelled !== undefined
+    }, Effect.uninterruptible)
 
     const service = ThreadWatches.of({
       start,
@@ -440,8 +460,7 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
         return watch?.threadId === thread ? watchLog(watch) : undefined
       },
       cancel,
-      discard: (thread: ThreadId, id: number) =>
-        discard(thread, id).pipe(Effect.tap(() => Effect.sync(() => rooms.changed()))),
+      discard: cancelledWatch,
       subscribe: (listener: Listener) => {
         listeners.add(listener)
 

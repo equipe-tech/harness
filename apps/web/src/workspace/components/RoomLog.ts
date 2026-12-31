@@ -162,6 +162,8 @@ const postingHint = ({ offline, readOnly }: Props) => {
   return readOnly ? collaborationOff : undefined
 }
 
+const logViewport = (h: LogH) => h.div.class('room-scroll').attr('tabindex', '0')
+
 const postList = (h: LogH, props: Props, model: typeof RoomLogModel.Type) => {
   const { posts, outgoing, threads, members, total, resending, hasOlder } = props
   const hint = postingHint(props)
@@ -218,21 +220,18 @@ const postList = (h: LogH, props: Props, model: typeof RoomLogModel.Type) => {
       )
   }
 
-  return h.div
-    .class('room-scroll')
-    .attr('tabindex', '0')
-    .children(
-      olderPosts(h, props.olderStatus),
-      h.ol
-        .class('room-posts')
-        .attrs({ 'aria-label': 'Posts', role: 'list' })
-        .onMount(
-          RoomLogWindow({ keys, indices, jump: model.jump, hasOlder, total }).pipe(
-            Mount.map((window) => RoomLogMessage.ScrolledPosts(window)),
-          ),
-        )
-        .children(indices.map(item)),
-    )
+  return logViewport(h).children(
+    olderPosts(h, props.olderStatus),
+    h.ol
+      .class('room-posts')
+      .attrs({ 'aria-label': 'Posts', role: 'list' })
+      .onMount(
+        RoomLogWindow({ keys, indices, jump: model.jump, hasOlder, total }).pipe(
+          Mount.map((window) => RoomLogMessage.ScrolledPosts(window)),
+        ),
+      )
+      .children(indices.map(item)),
+  )
 }
 
 const jumpLabel = (unseen: number) => {
@@ -295,7 +294,7 @@ export const RoomLog = Html.component({
       .class('room-log')
       .children(
         h.props.posts.length === 0 && !h.props.outgoing
-          ? h.p.class('room-empty').children('No posts yet.')
+          ? logViewport(h).children(h.p.class('room-empty').children('No posts yet.'))
           : PromptFolds(h, { key: h.props.key, view: () => postList(h, h.props, model) }),
         !model.atEnd && jumpButton(h, h.props.total - model.seen),
       ),

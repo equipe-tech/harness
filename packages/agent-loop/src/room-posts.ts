@@ -308,7 +308,7 @@ export const savePost = Effect.fnUntraced(function* (sql: Sql, input: AgentPost)
   const saved = yield* roomPost(sql, input.post)
 
   if (saved) {
-    const listening = yield* roomListeners(sql, saved.room)
+    const listening = yield* roomListeners(sql, saved.room, saved.post.sequence)
     const paused = roomPaused(yield* roomBudget(sql, saved.room), yield* Clock.currentTimeMillis)
 
     return { ...receipt(saved, true), listening, paused }
@@ -339,8 +339,12 @@ export const savePost = Effect.fnUntraced(function* (sql: Sql, input: AgentPost)
   yield* checkMentions(sql, log.room, mentions)
 
   const now = yield* Clock.currentTimeMillis
-  const { receivers } = yield* insertPost(sql, log, input, mentions, now)
-  const listening = mentions.length ? yield* roomListeners(sql, log.room) : new Set<ThreadId>()
+  const { sequence, receivers } = yield* insertPost(sql, log, input, mentions, now)
+
+  const listening = mentions.length
+    ? yield* roomListeners(sql, log.room, sequence, now)
+    : new Set<ThreadId>()
+
   const result = yield* meetRoomWatches(sql, log.room, now)
 
   return { ...receipt(yield* savedPost(sql, input.post), false, receivers), listening, ...result }
@@ -412,9 +416,9 @@ export const savePostOfUser = Effect.fnUntraced(function* (
   const now = yield* Clock.currentTimeMillis
 
   if (saved) {
-    yield* resendRoomDeliveries(sql, log.room, saved.post.sequence, now)
+    const met = yield* resendRoomDeliveries(sql, log.room, saved.post.sequence, now)
 
-    return receipt(yield* savedPost(sql, input.post), true)
+    return { ...receipt(yield* savedPost(sql, input.post), true), met }
   }
 
   const mentions = yield* userMentions(input)

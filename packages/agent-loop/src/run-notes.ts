@@ -62,9 +62,7 @@ const roomLine = ({ id, name, watch }: Report) => {
   const count = watch?.room?.posts ?? 0
 
   const reason =
-    count === 0
-      ? 'the timeout passed'
-      : `${count} matching ${count === 1 ? 'post' : 'posts'}. See the room note that follows`
+    count === 0 ? 'the timeout passed' : `${count} matching ${count === 1 ? 'post' : 'posts'}`
 
   return `#${id} ${JSON.stringify(name ?? 'Room')}: ${reason}.`
 }

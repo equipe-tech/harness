@@ -1,3 +1,4 @@
+import { roomWaitName } from '@harness/contracts/room'
 import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
@@ -127,6 +128,10 @@ WHEN EXISTS (SELECT 1 FROM room_wakes)
     WHEN 'QuestionAnswered' THEN 1
     WHEN 'InputQueued' THEN json_type(NEW.payload, '$.origin') IS NULL
       AND json_type(NEW.payload, '$.background') IS NULL AND json_type(NEW.payload, '$.continuation') IS NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM room_deliveries
+        WHERE thread_id = NEW.thread_id AND input_id = json_extract(NEW.payload, '$.inputId')
+      )
   END END
 BEGIN
   UPDATE room_wakes SET counted = 0
@@ -143,6 +148,7 @@ WHERE json_valid(threads.thread_group)
   AND threads.coordinator IS NULL AND threads.archived_at IS NULL`,
   `CREATE INDEX IF NOT EXISTS room_posts_run ON room_posts (author, run_id) WHERE run_id IS NOT NULL`,
   `CREATE INDEX IF NOT EXISTS room_unread_room ON room_unread (room)`,
+  `CREATE INDEX IF NOT EXISTS room_deliveries_input ON room_deliveries (thread_id, input_id)`,
   `CREATE INDEX IF NOT EXISTS room_deliveries_sending
 ON room_deliveries (thread_id, requested_at, sequence) WHERE state = 'Sending'`,
   `CREATE TRIGGER IF NOT EXISTS room_unread_read AFTER INSERT ON thread_events
@@ -193,6 +199,13 @@ BEGIN
     SELECT 1 FROM room_members
     WHERE thread_id = NEW.id AND room = json_extract(background_waits.watch, '$.target.room')
   );
+END`,
+  `CREATE TRIGGER IF NOT EXISTS room_watch_renamed AFTER UPDATE OF thread_group ON threads
+WHEN json_valid(NEW.thread_group)
+  AND EXISTS (SELECT 1 FROM background_waits WHERE thread_id = NEW.id AND ${roomWait})
+BEGIN
+  UPDATE background_waits SET name = '${roomWaitName('')}' || json_extract(NEW.thread_group, '$.name')
+    WHERE thread_id = NEW.id AND ${roomWait};
 END`,
   `CREATE TRIGGER IF NOT EXISTS room_watch_forgotten AFTER DELETE ON threads
 BEGIN

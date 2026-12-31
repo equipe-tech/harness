@@ -77,7 +77,12 @@ const composerContainer = (h: H, key: string, replaceTurnOn: boolean | undefined
   return replaceTurnOn ? compose.onMount(ConsumedTurnOn()) : compose
 }
 
-export const roomComposer = (h: H, view: RoomView, replaceTurnOn?: boolean): RoomPart => {
+export const roomComposer = (
+  h: H,
+  view: RoomView,
+  replaceTurnOn?: boolean,
+  pause?: RoomPart,
+): RoomPart => {
   const { key, state, members, queries } = view
   const { visible, readOnly, reconnecting, live } = roomAccess(queries)
 
@@ -100,6 +105,7 @@ export const roomComposer = (h: H, view: RoomView, replaceTurnOn?: boolean): Roo
   const field = editor(h, view, draft, readOnly, drawer, replaceTurnOn === true)
 
   return composerContainer(h, key, replaceTurnOn).children(
+    pause,
     composerFrame(h, {
       label: 'Room post',
       live: true,
@@ -111,7 +117,7 @@ export const roomComposer = (h: H, view: RoomView, replaceTurnOn?: boolean): Roo
       submit: () => AppMessage.SubmittedRoomPost({ key, post: freshId() }),
       raised: [h.div.class('composer-row').children(field, sendButton(h, disabled, reason))],
       context: undefined,
-    }),
+    }).key('composer'),
     reachLine(h, check),
   )
 }

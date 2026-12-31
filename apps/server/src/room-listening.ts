@@ -6,6 +6,7 @@ import { writtenByUser } from '@harness/agent-loop/run-authority'
 import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { RunId, ThreadId } from '@harness/contracts/ids'
+import { roomWaitName } from '@harness/contracts/room'
 import type { RoomId } from '@harness/contracts/room'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { StartWatch } from '@harness/tools/watch-tool'
@@ -45,7 +46,7 @@ const register = Effect.fnUntraced(
       id,
       threadId,
       cwd,
-      name: `Room: ${name}`,
+      name: roomWaitName(name),
       watch: { startedAt, deadline, target: { kind, until, room } },
     }
 
@@ -131,7 +132,7 @@ export const makeRoomListening = Effect.fnUntraced(function* (
       }
     }
 
-    yield* follow(rows.filter(({ id }) => !active.has(id)))
+    yield* follow(rows.filter(({ id, name }) => active.get(id)?.name !== name))
   })
 
   const recover = (room: RoomId, met: ReadonlyArray<ThreadId>) => {
@@ -198,10 +199,9 @@ export const makeRoomListening = Effect.fnUntraced(function* (
   return {
     start,
     saved,
-    changed,
     observe,
     refresh: refresh(),
-    released: (room: RoomId) => fork(retry(refresh(room))),
+    released: (room?: RoomId) => fork(retry(refresh(room))),
     subscribe: (listener: Listener) =>
       Effect.acquireRelease(
         Effect.sync(() => listeners.add(listener)),

@@ -6,19 +6,18 @@ import { roomBudget } from '@harness/agent-loop/room-wakes'
 import { RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import { RoomPostId } from '@harness/contracts/room'
-import { Deferred, Effect, Schema, Stream } from 'effect'
+import { Effect, Schema, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import {
   exec,
   responseEnded,
-  signal,
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { continuableWaits } from './continuable-waits.ts'
 import { deliveryRoom, released, timed } from './room-delivery.fixture.ts'
 import { liveRooms, roomEventsAfter, roomRunEnded, task } from './rooms.fixture.ts'
-import { reply, tagged } from './scenario.test-utils.ts'
+import { pollUntil, reply, tagged } from './scenario.test-utils.ts'
 import { names, scripted } from './thread-requests.fixture.ts'
 import { makeThreadWatches } from './thread-watches.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
@@ -180,37 +179,18 @@ test('reading in another live run takes back the wake, restores the deadline and
     Effect.gen(function* () {
       const room = yield* deliveryRoom
       const { target, sql, store } = room
-      const busy = yield* Deferred.make<void>()
-      const gate = yield* Deferred.make<void>()
-      let turn = 0
-
-      const provider = scripted(() => {
-        turn++
-
-        if (turn === 1) {
-          return watch()
-        }
-
-        if (turn === 3) {
-          return Stream.fromEffect(signal(busy).pipe(Effect.andThen(Deferred.await(gate)))).pipe(
-            Stream.drain,
-            Stream.concat(tool(exec('step', 'text(1)'))),
-          )
-        }
-
-        return reply('Done.')()
-      })
-
-      const server = yield* liveRooms(room, provider)
+      const { server } = yield* listening(room)
       const { execution, rooms } = server
+      const next = task(target, 'Other')
 
-      yield* execution.submit(task(target))
-
-      yield* released(server, target)
-
-      yield* execution.submit(task(target, 'Other'))
-
-      yield* Deferred.await(busy)
+      yield* store.append(target, {
+        _tag: 'InputQueued',
+        text: next.text,
+        inputId: next.inputId,
+        delivery: 'Interrupt',
+        mentions: [],
+        attachments: [],
+      })
 
       const pull = yield* Stream.toPull(rooms.watch(room))
 
@@ -229,7 +209,7 @@ test('reading in another live run takes back the wake, restores the deadline and
         { inputId: null, watch: { outcome: { result: 'met' } } },
       ])
 
-      yield* signal(gate)
+      yield* execution.submit(next)
 
       yield* released(server, target)
 
@@ -248,6 +228,35 @@ test('reading in another live run takes back the wake, restores the deadline and
 
       expect(tagged(history, 'RoomPostsRead')).toHaveLength(1)
       expect((yield* roomBudget(sql, room.room)).used).toBe(0)
+    }),
+  ))
+
+test('a listening member shows the new name of a renamed group', () =>
+  timed(
+    Effect.gen(function* () {
+      const room = yield* deliveryRoom
+      const { target, source, project, group, policy, store } = room
+      const { server } = yield* listening(room)
+
+      yield* policy.group({
+        action: 'rename',
+        project,
+        group,
+        name: 'Ship',
+        threads: [source, target],
+      })
+
+      yield* server.rooms.refresh
+
+      const [summary] = yield* TestClock.withLive(
+        pollUntil(
+          Effect.sync(() => server.execution.watches?.list(target) ?? []),
+          ([watch]) => watch?.name === 'Room: Ship',
+        ),
+      )
+
+      expect(summary?.name).toBe('Room: Ship')
+      expect(yield* store.backgroundWaits(target)).toMatchObject([{ name: 'Room: Ship' }])
     }),
   ))
 
@@ -275,6 +284,13 @@ test('leaving or closing a room silently ends listening in storage and the envir
 
       yield* server.rooms.refresh
 
+      yield* TestClock.withLive(
+        pollUntil(
+          Effect.sync(() => server.execution.watches?.list(target)),
+          (rows) => rows?.length === 0,
+        ),
+      )
+
       expect(server.execution.watches?.list(target)).toEqual([])
       expect(server.execution.watches?.list(source)).toHaveLength(1)
 
@@ -282,6 +298,13 @@ test('leaving or closing a room silently ends listening in storage and the envir
         ...room,
         action: { _tag: 'TurnOff', room: room.room, sequence: 0 },
       })
+
+      yield* TestClock.withLive(
+        pollUntil(
+          Effect.sync(() => server.execution.watches?.list(source)),
+          (rows) => rows?.length === 0,
+        ),
+      )
 
       yield* TestClock.adjust('11 minutes')
 
@@ -382,7 +405,7 @@ test('cancel_thread_request cancels the room watch without continuing the recipi
   timed(
     Effect.gen(function* () {
       const {
-        room: { source, target },
+        room: { source, target, sql, room },
         server,
         held,
       } = yield* heldRequest
@@ -393,6 +416,20 @@ test('cancel_thread_request cancels the room watch without continuing the recipi
         return yield* Effect.die('Missing request')
       }
 
+      yield* released(server, target)
+
+      yield* server.execution.watches?.rooms.refresh ?? Effect.void
+
+      const post = yield* savePost(sql, {
+        ...identity(source),
+        post: RoomPostId.make('met'),
+        mention: [target],
+        text: 'Ready',
+      })
+
+      expect(post.met).toEqual([target])
+      expect((yield* roomBudget(sql, room)).used).toBe(1)
+
       const receipt = yield* server.coordination.execute(
         { ...identity(source), runId: requested.runId },
         'cancel_thread_request',
@@ -400,12 +437,33 @@ test('cancel_thread_request cancels the room watch without continuing the recipi
       )
 
       expect(result(receipt)).toMatchObject({ status: 'cancelled' })
+      expect((yield* roomBudget(sql, room)).used).toBe(0)
       expect(server.execution.watches?.list(target)).toEqual([])
       expect(yield* server.store.backgroundWaits(target)).toEqual([])
 
       yield* TestClock.adjust('11 minutes')
 
       expect(tagged(yield* server.store.read(target), 'InputAccepted')).toHaveLength(1)
+    }),
+  ))
+
+test('closing the room ends a request held only by its room watch as cancelled', () =>
+  timed(
+    Effect.gen(function* () {
+      const { server, room } = yield* heldRequest
+
+      yield* server.rooms.change({
+        ...room,
+        action: { _tag: 'TurnOff', room: room.room, sequence: 0 },
+      })
+
+      const history = yield* roomEventsAfter(
+        server,
+        room.source,
+        (events) => tagged(events, 'ThreadRequestClosed').length > 0,
+      )
+
+      expect(tagged(history, 'ThreadRequestClosed')).toMatchObject([{ status: 'cancelled' }])
     }),
   ))
 

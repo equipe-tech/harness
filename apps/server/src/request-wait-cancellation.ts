@@ -85,7 +85,9 @@ export const makeRequestWaitCancellation = (
 
       for (const wait of waits.filter((entry) => claimed.includes(entry.id))) {
         if (wait.watch) {
-          yield* watches.discard(id, wait.id)
+          const { target } = wait.watch
+
+          yield* watches.discard(id, wait.id, target.kind === 'room' ? target.room : undefined)
         } else {
           background.stop(id, wait.id)
 

@@ -11,7 +11,7 @@ import { Scene, Story } from 'effect/ui/testing'
 
 import { escapeMessage } from './app-escape.ts'
 import { QuestionForm } from './app-question.ts'
-import { blankEditor, threadDetail, threadScene } from './app-scene.test-utils.ts'
+import { blankEditor, threadDetail } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { asking, listing, target } from './App.room-questions.fixture.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
@@ -20,7 +20,9 @@ import {
   apiMember,
   openPage,
   releaseRoom,
+  roomEditor,
   roomId,
+  threadSceneWithRoom,
   roomStory,
   roomWorkspace,
 } from './room-posts.fixture.ts'
@@ -43,15 +45,6 @@ const request = AppMessage.RequestedRoomOff({ key })
 const confirm = AppMessage.ConfirmedRoomOff({ key, room: roomId, sequence: 0 })
 const off = AppMessage.CaughtUpRoom({ key, room: null, total: null })
 const pending = () => roomStory().send(request).send(confirm).expectExact(ChangeRoom)
-
-const roomEditor = {
-  value: { text: '', mentions: [] },
-  readOnly: false,
-  acceptsImages: false,
-  autofocus: true,
-  openOnlyIfFree: true,
-  historyScope: key,
-}
 
 const latest = (sequence: number): RoomPost => ({
   sequence,
@@ -131,14 +124,6 @@ test('an open confirmation never deletes a room that replaced the one it was ope
     action: { _tag: 'TurnOff', room, sequence: 2 },
   })
 })
-
-const threadSceneWithRoom = () =>
-  threadScene(roomWorkspace)(threadDetail(apiMember))
-    .expectMount(blankEditor)
-    .click(button('Open room'))
-    .resolve(HtmlCommand.Focus, { found: true })
-    .mounted(PanelWidth)
-    .expectMount(ChipEditor(roomEditor))
 
 test('the first of Off and the receipt closes the dialog and the second never takes focus', () => {
   const story = pending().keepPending(ChangeRoom).loaded('room', { _tag: 'Off' }).send(off)

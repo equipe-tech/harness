@@ -1,8 +1,10 @@
 import { releaseThreadWaits, savedWaits } from '@harness/agent-loop/background-waits'
+import type { SavedWait } from '@harness/agent-loop/background-waits'
 import { decidingRunSucceeded } from '@harness/agent-loop/outcome-wakes'
 import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
+import type { RoomId } from '@harness/contracts/room'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import type { SubmitThreadInput, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { isWorker } from '@harness/thread-runtime/thread-runtime'
@@ -38,7 +40,7 @@ const appendBatch = Effect.fnUntraced(function* (
 })
 
 type Delivery = {
-  readonly roomChanged?: () => void
+  readonly roomReleased?: (room: RoomId) => void
   readonly stored: ThreadLookup
   readonly authority: ThreadAuthority
   readonly owned: (id: ThreadId) => boolean
@@ -81,6 +83,21 @@ export const makeBackgroundCompletions = (
         Effect.provide(threadDatabaseReader(database)),
       )
 
+    const release = Effect.fnUntraced(function* (
+      sql: SqlClient.SqlClient,
+      thread: ThreadId,
+      waits: ReadonlyArray<SavedWait>,
+      released: ReadonlyArray<number>,
+    ) {
+      yield* savedWaits(sql).release(thread, released)
+
+      for (const { watch, id } of waits) {
+        if (watch?.target.kind === 'room' && released.includes(id)) {
+          delivery.roomReleased?.(watch.target.room)
+        }
+      }
+    }, Effect.uninterruptible)
+
     const saveBatch = Effect.fnUntraced(function* (
       id: ThreadId,
       thread: Pick<SavedThread, 'coordinator' | 'sideChat'>,
@@ -111,11 +128,7 @@ export const makeBackgroundCompletions = (
         continues: mayContinue && (yield* decidingRunSucceeded(sql, id)),
       })
 
-      yield* savedWaits(sql).release(id, released)
-
-      if (waits.some((wait) => wait.watch?.target.kind === 'room' && released.includes(wait.id))) {
-        delivery.roomChanged?.()
-      }
+      yield* release(sql, id, waits, released)
 
       yield* appendBatch(store, id, batch)
 

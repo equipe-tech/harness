@@ -1,3 +1,4 @@
+import { Array as Arr } from 'effect'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { Menu } from 'effect/ui/kit'
@@ -17,6 +18,7 @@ type Submenu<M> = {
 export type Choice<M> = {
   readonly value: string
   readonly label: string
+  readonly group?: string
   readonly icon?: IconName
   readonly message?: M | undefined
   readonly href?: string
@@ -39,6 +41,11 @@ export const choiceSections = <M>(
 
 const menuItems = <M>(choices: ReadonlyArray<Choice<M>>) =>
   choices.map(({ value, label, disabled = false }) => ({ value, label, disabled }))
+
+const choiceGroups = <M>(
+  choices: ReadonlyArray<Choice<M>>,
+): ReadonlyArray<Arr.NonEmptyReadonlyArray<Choice<M>>> =>
+  Arr.isReadonlyArrayNonEmpty(choices) ? Arr.groupWith(choices, (a, b) => a.group === b.group) : []
 
 const areaId = (key: string) => `${encodeURIComponent(key)}-area`
 
@@ -187,6 +194,27 @@ export const choiceMenu = <M>(
 
       const trigger = menu.trigger({ element: h.button.class(look).attrs(hint) }).children(content)
 
+      const groupItems = (entries: Arr.NonEmptyReadonlyArray<Choice<M>>) => {
+        const items = entries.flatMap((choice) => [
+          choice.divided === true &&
+            menu.separator(h.div.key(`divider-${choice.value}`).class('menu-divider')),
+          choice.submenu === undefined ? item(choice) : submenuItem(choice, choice.submenu),
+        ])
+
+        const { group: label, value: group } = entries[0]
+
+        return label === undefined
+          ? items
+          : menu
+              .group({ element: h.div.key('group-' + group), group })
+              .children(
+                menu
+                  .groupLabel({ element: h.div.class('menu-group-label'), group })
+                  .children(label),
+                items,
+              )
+      }
+
       const popup =
         menu.mounted &&
         menu
@@ -194,13 +222,7 @@ export const choiceMenu = <M>(
           .children(
             menu
               .popup(h.div.class('menu', menuClass))
-              .children(
-                choices.flatMap((choice) => [
-                  choice.divided === true &&
-                    menu.separator(h.div.key(`divider-${choice.value}`).class('menu-divider')),
-                  choice.submenu === undefined ? item(choice) : submenuItem(choice, choice.submenu),
-                ]),
-              ),
+              .children(choiceGroups(choices).flatMap(groupItems)),
           )
 
       if (owner === undefined) {
