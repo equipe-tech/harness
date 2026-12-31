@@ -103,6 +103,46 @@ test('the card stands beside the row under the pointer and follows it to another
   await until(besideRow(2))
 })
 
+test('showing a fresh branch after reusing the words leaves the card height unchanged', async () => {
+  const { page, until, point } = await openSidebar()
+
+  await point(0)
+
+  await until(`${besideRow(0)} && ${card}.textContent.includes('preview-topic')`)
+
+  await point(2)
+
+  await until(besideRow(2))
+
+  await page.evaluate(`(() => {
+    const heights = document.body.dataset
+    const observer = new MutationObserver(() => {
+      const preview = ${card}
+      if (!preview?.textContent.includes('Ask 0.')) return
+      const height = preview.getBoundingClientRect().height
+      if (preview.textContent.includes('preview-topic')) {
+        heights.livePreviewHeight = String(height)
+        observer.disconnect()
+      } else {
+        heights.cachedPreviewHeight = String(height)
+      }
+    })
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true })
+  })()`)
+
+  await point(0)
+
+  await until('document.body.dataset.livePreviewHeight !== undefined')
+
+  const [cached, live] = await page.evaluate<ReadonlyArray<number>>(`[
+    Number(document.body.dataset.cachedPreviewHeight),
+    Number(document.body.dataset.livePreviewHeight)
+  ]`)
+
+  expect(cached).toBeGreaterThan(0)
+  expect(live).toBe(cached)
+})
+
 const scrollFromFirstRow = async (distance: string) => {
   const opened = await openSidebar()
 

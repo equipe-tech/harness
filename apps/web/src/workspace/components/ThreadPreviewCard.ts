@@ -1,13 +1,15 @@
 import { ThreadId } from '@harness/contracts/ids'
+import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Effect, Schema, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Component, Mount, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { Positioning } from 'effect/ui/kit'
 
+import { RecentThreads } from '../../queries/GetRecentThread.ts'
 import { GetThread } from '../../queries/GetThread.ts'
 import { hoveredThread } from '../hovered-thread.ts'
-import { ThreadExcerpt, threadExcerpt } from '../thread-excerpt.ts'
+import { ThreadExcerpt, ThreadWords, threadExcerpt } from '../thread-excerpt.ts'
 import {
   clipsTitle,
   pointerMoves,
@@ -24,7 +26,13 @@ export type ThreadPreviewTarget = typeof ThreadPreviewTarget.Type
 const ThreadPreviewCardModel = Schema.Struct({
   open: Schema.Boolean,
   shown: Schema.NullOr(Schema.Struct({ ...PreviewedThread.fields, clipped: Schema.Boolean })),
-  received: Schema.NullOr(Schema.Struct({ id: ThreadId, excerpt: Schema.NullOr(ThreadExcerpt) })),
+  received: Schema.NullOr(
+    Schema.Struct({
+      id: ThreadId,
+      excerpt: Schema.NullOr(ThreadExcerpt),
+      cachedSequence: Schema.optionalKey(Schema.Natural),
+    }),
+  ),
   reserved: Schema.Boolean,
   onRow: Schema.Boolean,
   quietUntil: Schema.NullOr(Schema.Literals(['NextRow', 'PointerMoves'])),
@@ -35,7 +43,11 @@ type Model = typeof ThreadPreviewCardModel.Type
 const Message = UiSchema.TaggedEnum({
   ChangedTarget: { moved: Schema.Boolean },
   RestedOnRow: { id: ThreadId, clipped: Schema.Boolean },
-  StartedRead: {},
+  StartedRead: {
+    id: ThreadId,
+    cached: Schema.NullOr(Schema.Struct({ sequence: Schema.Natural, words: ThreadWords })),
+  },
+  RetryingRead: { id: ThreadId, generation: Schema.Natural },
   ReceivedExcerpt: { id: ThreadId, excerpt: Schema.NullOr(ThreadExcerpt) },
   EndedRead: { id: ThreadId },
   PressedPointer: {},
@@ -73,24 +85,70 @@ const restOnRow = (id: ThreadId, { open }: Model) =>
     ),
   )
 
-const readExcerpt = ({ read }: ThreadPreviewTarget) =>
-  Subscription.make('thread-preview-read', [read.id, read.preview, read.generation ?? 0], () =>
-    Stream.succeed(Message.StartedRead()).pipe(
-      Stream.concat(
-        hoveredThread(read).pipe(
-          Stream.filter((result) => !AsyncResult.isInitial(result)),
-          Stream.map((result) =>
-            AsyncResult.isSuccess(result) && result.value.id === read.id
-              ? threadExcerpt(result.value)
-              : null,
-          ),
-          Stream.changes,
-          Stream.map((excerpt) => Message.ReceivedExcerpt({ id: read.id, excerpt })),
+const receiveExcerpt = (
+  { id, preview, generation }: ThreadPreviewTarget['read'],
+  detail: ThreadDetail,
+) => {
+  const excerpt = threadExcerpt(detail)
+
+  return Effect.as(
+    preview
+      ? Effect.void
+      : Effect.flatMap(RecentThreads, (recent) =>
+          recent.rememberExcerpt(detail, excerpt, generation),
         ),
-      ),
-      Stream.concat(Stream.succeed(Message.EndedRead({ id: read.id }))),
+    Message.ReceivedExcerpt({ id, excerpt }),
+  )
+}
+
+const followExcerpt = (read: ThreadPreviewTarget['read']) =>
+  hoveredThread(read).pipe(
+    Stream.filter(
+      (result) =>
+        !AsyncResult.isInitial(result) &&
+        !(AsyncResult.isSuccess(result) && (result.waiting || result.value.retrying)),
+    ),
+    Stream.mapEffect((result) =>
+      AsyncResult.isSuccess(result) && result.value.id === read.id
+        ? receiveExcerpt(read, result.value)
+        : Effect.succeed(Message.ReceivedExcerpt({ id: read.id, excerpt: null })),
+    ),
+    Stream.changes,
+  )
+
+const readExcerpt = ({ read, thread }: ThreadPreviewTarget) => {
+  const generation = read.generation ?? 0
+
+  return Subscription.make('thread-preview-read', [read.id, read.preview, generation], () =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const recent = yield* RecentThreads
+
+        const retries = read.preview
+          ? Stream.empty
+          : yield* recent.excerptRetries(read.id, generation)
+
+        const cached = read.preview
+          ? null
+          : yield* recent.getExcerpt(read.id, thread.lifecycleSequence)
+
+        const live = followExcerpt(read).pipe(
+          Stream.merge(
+            Stream.map(retries, (retry) => Message.RetryingRead(retry)),
+            {
+              haltStrategy: 'left',
+            },
+          ),
+        )
+
+        return Stream.succeed(Message.StartedRead({ id: read.id, cached })).pipe(
+          Stream.concat(live),
+          Stream.concat(Stream.succeed(Message.EndedRead({ id: read.id }))),
+        )
+      }),
     ),
   )
+}
 
 const leaveRows = Subscription.make(
   'thread-preview-leave',
@@ -118,6 +176,13 @@ const listenedTarget = ({ quietUntil, onRow }: Model, target: ThreadPreviewTarge
 
 const shows = ({ open, shown }: Model, { thread }: ThreadPreviewTarget) =>
   open && shown?.thread.id === thread.id
+
+const readingFor = (shown: NonNullable<Model['shown']>, received: Model['received']) =>
+  received?.id === shown.thread.id &&
+  (received.cachedSequence === undefined ||
+    received.cachedSequence === shown.thread.lifecycleSequence)
+    ? received.excerpt
+    : ('Pending' as const)
 
 export const ThreadPreviewCard = Html.component({
   name: 'ThreadPreviewCard',
@@ -165,7 +230,28 @@ export const ThreadPreviewCard = Html.component({
         reserved: $.model.received?.id !== id,
       })
     },
-    StartedRead: ($) => $.evolve({ received: null }),
+    StartedRead: ($, { id, cached }) =>
+      targetId($.props) === id
+        ? $.evolve({
+            received: cached && {
+              id,
+              excerpt: { ...cached.words, branch: null, question: null },
+              cachedSequence: cached.sequence,
+            },
+          })
+        : $.model,
+    RetryingRead: ($, { id, generation }) => {
+      const read = $.props.target?.read
+      const { received } = $.model
+
+      return read?.id === id &&
+        !read.preview &&
+        (read.generation ?? 0) === generation &&
+        received?.id === id &&
+        received.cachedSequence !== undefined
+        ? $.evolve({ received: null })
+        : $.model
+    },
     ReceivedExcerpt: ($, { id, excerpt }) =>
       targetId($.props) === id ? $.evolve({ received: { id, excerpt } }) : $.model,
     EndedRead: ($, { id }) =>
@@ -215,14 +301,7 @@ export const ThreadPreviewCard = Html.component({
             h.div
               .class('thread-preview')
               .attr('data-reserved', reserved ? '' : undefined)
-              .children(
-                threadPreview(
-                  h,
-                  shown,
-                  received?.id === shown.thread.id ? received.excerpt : 'Pending',
-                  h.props.now,
-                ),
-              ),
+              .children(threadPreview(h, shown, readingFor(shown, received), h.props.now)),
           ),
     ),
 })

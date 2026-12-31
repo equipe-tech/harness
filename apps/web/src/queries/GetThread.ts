@@ -3,7 +3,7 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Schema, Stream } from 'effect'
 import { Query } from 'effect/ui'
 
-import { WatchedThread } from '../workspace/services/thread-frames.ts'
+import { ThreadAttemptFailed, WatchedThread } from '../workspace/services/thread-frames.ts'
 import { threadReadHeaders } from '../workspace/services/thread-headers.ts'
 import {
   ThreadWatch,
@@ -24,14 +24,18 @@ export class GetThread extends Query.StreamService<GetThread>()('workspace/GetTh
       const watchThread = yield* ThreadWatch
       const recent = yield* RecentThreads
 
-      return ({ id, preview }) => {
+      return ({ id, preview, generation = 0 }) => {
         const source = preview
           ? Stream.fromEffect(
               client
                 .GetThread({ id }, { headers: threadReadHeaders })
                 .pipe(Effect.mapError(workspaceFailure)),
             )
-          : recent.trackOpening(id, watchThread(id))
+          : recent
+              .trackOpening(id, watchThread(id))
+              .pipe(
+                Stream.provideService(ThreadAttemptFailed, recent.failExcerptRead(id, generation)),
+              )
 
         return source.pipe(
           Stream.tapError(({ reason }) => {

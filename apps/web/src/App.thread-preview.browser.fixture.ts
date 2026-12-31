@@ -17,6 +17,8 @@ const tasks = Array.from({ length: 40 }, (_, index): ThreadDetail => ({
   ...parent,
   id: ThreadId.make('task-' + index),
   title: 'Task ' + index,
+  lifecycleSequence: parent.sequence,
+  branch: 'preview-topic',
   timeline: [
     { _tag: 'Message', sequence: 1, role: 'User', text: 'Ask ' + index + '.', sentAt: null },
   ],

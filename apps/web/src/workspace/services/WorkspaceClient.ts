@@ -26,6 +26,7 @@ import { GitHubStreams } from './GitHubStreams.ts'
 import { PullRequestWatch } from './PullRequestWatch.ts'
 import { TerminalWatch } from './TerminalWatch.ts'
 import {
+  ThreadAttemptFailed,
   followThreadFrame,
   joinThreadParts,
   reconnectGeneration,
@@ -365,18 +366,23 @@ const threadSnapshots = (
         return Effect.succeed(latest)
       }),
       Stream.filter((thread) => thread !== undefined),
+      Stream.tapError(({ reason }) =>
+        reason === 'Unavailable' ? Effect.flatten(ThreadAttemptFailed) : Effect.void,
+      ),
       Stream.catch((error) => {
         const previous = latest
 
         latest = undefined
 
-        if (error.reason !== 'Unavailable' || previous?.reconnectGeneration === undefined) {
+        if (error.reason !== 'Unavailable' || previous === undefined) {
           return Stream.fail(error)
         }
 
         const { reconnectGeneration: _, ...retained } = previous
 
-        return Stream.succeed(retained).pipe(Stream.concat(Stream.fail(error)))
+        return Stream.succeed({ ...retained, retrying: true as const }).pipe(
+          Stream.concat(Stream.fail(error)),
+        )
       }),
       Stream.retry(watchRetry),
     )
