@@ -8,8 +8,10 @@ import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { post } from './room-post.fixture.ts'
+import { roomStory, postedMessage, openPage } from './room-posts.fixture.ts'
 import { ReadRoomPosts } from './workspace/room-commands.ts'
 import { roomKey } from './workspace/room-panel.ts'
+import { SaveRoomDraft } from './workspace/saved-room-drafts.ts'
 import type { WatchedRoom } from './workspace/services/RoomWatch.ts'
 import { openedRoom } from './workspace/worker-panel.ts'
 
@@ -49,6 +51,33 @@ const room = (group = target.group, rooms?: AppModel['rooms']) => {
     .loaded('room', stream(51))
     .keepPending('projects')
 }
+
+const matches = (name: string) => name.startsWith('room-echo')
+
+test('an older echo settles a lost reply only in its original room and saves the next draft', () => {
+  const { echoed, request, message } = postedMessage
+  const key = roomKey(request)
+  const next = { text: 'Next', mentions: [] }
+
+  const restored = (room: RoomId) =>
+    roomStory([{ key, message: next, outgoing: { request, message, since: 5 } }])
+      .loaded('room', openPage({ room, posts: [post(7)], total: 7, hasOlder: true }))
+      .send(AppMessage.RequestedOlderPosts({ key, before: 7 }))
+      .resolve(ReadRoomPosts, { room, posts: [echoed], total: 7, hasOlder: true })
+
+  expect(restored(replacement).subscriptions.some(matches)).toBe(false)
+
+  const story = restored(original)
+  const echo = story.subscriptions.find(matches)
+
+  expect(echo).toBeDefined()
+
+  story
+    .subscription(echo ?? '', AppMessage.EchoedRoomPost({ key, post: request.post }))
+    .expectExact(SaveRoomDraft.make({ key, message: next, outgoing: null }))
+
+  expect(story.model.rooms.drafts[key]?.outgoing).toBeNull()
+})
 
 const loading = () =>
   room()
