@@ -243,6 +243,7 @@ const makeRoomDelivery = Effect.fnUntraced(function* (database: string) {
         const startedAt = yield* Clock.currentTimeMillis
 
         yield* resumeQueued(queued).pipe(
+          Effect.retry({ times: 1, while: ({ reason }) => reason === 'InvalidInput' }),
           retrySubmission(startedAt + recoveryWindow),
           Effect.catch(({ reason }) =>
             Effect.logWarning('Could not resume queued room input.', { thread, reason }),
