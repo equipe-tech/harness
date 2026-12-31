@@ -229,3 +229,35 @@ test('chooses the next preset from the exact zoom and never pans without a press
 
   expect(place).toBe(0)
 })
+
+test('forgets a press that left the drawing and was released outside', async () => {
+  const page = await openPage({ width: 900, height: 700 })
+
+  const stage = "document.querySelector('.inline-stage')"
+
+  expect(await waitFor(page, `${stage} !== null`)).toBe(true)
+
+  for (let press = 0; press < 4; press++) {
+    await page.click(control('Zoom in'))
+  }
+
+  expect(await waitFor(page, `${stage}.scrollLeft > 0`)).toBe(true)
+
+  const from = await page.evaluate<number>(`${stage}.scrollLeft`)
+
+  await mouse(page, 'mousePressed', 300, 100)
+
+  await mouse(page, 'mouseMoved', 300, 690)
+
+  await mouse(page, 'mouseReleased', 300, 690)
+
+  await mouse(page, 'mousePressed', 300, 690)
+
+  await mouse(page, 'mouseMoved', 260, 100)
+
+  await mouse(page, 'mouseMoved', 200, 100)
+
+  expect(await page.evaluate(`${stage}.scrollLeft`)).toBe(from)
+
+  await mouse(page, 'mouseReleased', 200, 100)
+})

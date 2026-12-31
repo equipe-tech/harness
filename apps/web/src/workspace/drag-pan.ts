@@ -75,6 +75,16 @@ export const dragToPan = (stage: HTMLElement, signal: AbortSignal) => {
   }
 
   stage.addEventListener(
+    'pointerleave',
+    () => {
+      if (held?.dragged === false) {
+        release()
+      }
+    },
+    { signal },
+  )
+
+  stage.addEventListener(
     'click',
     (event) => {
       if (suppressClick) {
