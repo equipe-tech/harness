@@ -43,6 +43,7 @@ import { makeUserTerminals } from './user-terminals.ts'
 import type { UserTerminals } from './user-terminals.ts'
 import { readWorkerLimit } from './worker-limit-settings.ts'
 import { invalidSettings, unavailable } from './workspace-unavailable.ts'
+import { makeWorktreeCommands } from './worktree-commands.ts'
 
 export type EnvironmentAccess = {
   readonly background?: CommandSessions['Service']['background']
@@ -66,6 +67,7 @@ export const makeThreadEnvironment = <E>(
     const fs = yield* FileSystem.FileSystem
     const { checkout, reserveCommand } = makeCheckoutAccess(fs)
     const remoteCommands = makeRemoteCommands()
+    const worktreeCommands = makeWorktreeCommands()
 
     const commands = CommandSessions.layerWithEnvironment(undefined, (cwd, command) =>
       Effect.map(reserveCommand(cwd), (release) => () => {
@@ -88,6 +90,8 @@ export const makeThreadEnvironment = <E>(
 
       if (output._tag === 'EventAppended') {
         watches.rooms.observe(output.threadId, output.event)
+
+        worktreeCommands.observe(output.threadId, output.event)
       }
     })
 
@@ -177,6 +181,7 @@ export const makeThreadEnvironment = <E>(
       watches,
       terminals,
       remoteCommands,
+      worktreeCommands,
       workingDirectory,
       runtime,
       taskWorktrees,

@@ -1,4 +1,4 @@
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { basename, join, relative } from 'node:path'
 
 import type { ThreadId } from '@harness/contracts/ids'
@@ -22,6 +22,8 @@ import { makeCheckoutRecovery } from './checkout-recovery.ts'
 import { inspectWorktree, isLinkedWorktree } from './git-checkout.ts'
 import type { WorktreeInspection } from './git-checkout.ts'
 import { releaseRetiredBranch } from './retired-branch.ts'
+import { makeWorktreeFollowing } from './worktree-following.ts'
+import type { WorktreeFollowing } from './worktree-following.ts'
 import { makeWorktreeRemoval } from './worktree-removal.ts'
 import { placementRoot } from './worktree-root.ts'
 import { worktreeSnapshot } from './worktree-snapshot.ts'
@@ -48,10 +50,12 @@ type DiscardPlan = {
   readonly pending: PendingDiscard | null
 }
 
+export type CheckoutRecovery = Effect.Success<ReturnType<typeof makeCheckoutRecovery>>
+
 export class WorktreeReclaim extends Context.Service<
   WorktreeReclaim,
   {
-    readonly recovery: Effect.Success<ReturnType<typeof makeCheckoutRecovery>>
+    readonly recovery: CheckoutRecovery & { readonly following: WorktreeFollowing }
     readonly shared: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
     readonly exclusive: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
     readonly linked: (project: string, path: string) => Effect.Effect<boolean>
@@ -84,6 +88,7 @@ const concurrentPlacements = 2
 export const worktreeReclaimLayer = (
   worktrees: (project: string) => string = worktreeRoot,
   archiveGraceMs = 0,
+  temporaryRoots: ReadonlyArray<string> = [tmpdir(), '/tmp'],
 ) =>
   Layer.effect(
     WorktreeReclaim,
@@ -168,7 +173,19 @@ export const worktreeReclaimLayer = (
         archiveGraceMs,
       )
 
-      const recovery = yield* makeCheckoutRecovery(catalog, fs, worktrees)
+      const checkouts = yield* makeCheckoutRecovery(catalog, fs, worktrees)
+
+      const recovery = {
+        ...checkouts,
+        following: makeWorktreeFollowing({
+          fs,
+          catalog,
+          exclusive,
+          reserved,
+          observe: checkouts.observe,
+          temporaryRoots,
+        }),
+      }
 
       const reclaim = (thread: ThreadCheckout) =>
         managedProject(thread).pipe(

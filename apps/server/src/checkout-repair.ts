@@ -252,16 +252,22 @@ const recreate = Effect.fnUntraced(function* (
   }
 }, Effect.uninterruptible)
 
+export const matchesDirectory = Effect.fnUntraced(function* (
+  catalog: Catalog,
+  fs: FileSystem.FileSystem,
+  path: string,
+) {
+  const saved = yield* catalog.storage.directory(path).pipe(Effect.mapError(unavailable))
+
+  return Option.isNone(saved) || saved.value === (yield* directoryIdentity(fs, path))
+})
+
 export const makeCheckoutRepair = (
   catalog: Catalog,
   fs: FileSystem.FileSystem,
   root: (project: string) => string,
 ) => {
-  const matchesProject = Effect.fnUntraced(function* (path: string) {
-    const saved = yield* catalog.storage.directory(path).pipe(Effect.mapError(unavailable))
-
-    return Option.isNone(saved) || saved.value === (yield* directoryIdentity(fs, path))
-  })
+  const matchesProject = (path: string) => matchesDirectory(catalog, fs, path)
 
   const inspectDirectory = Effect.fnUntraced(function* (thread: PlacedThread) {
     const info = yield* pathInfo(fs, thread.cwd)
