@@ -51,6 +51,7 @@ const rejected = ({ reason }: WorkspaceError): State =>
 
 const maxAge = Duration.toMillis('1 hour')
 const retryWindow = Duration.toMillis('10 minutes')
+const recoveryWindow = Duration.toMillis('30 seconds')
 const backoff = Schedule.min([Schedule.exponential('100 millis'), Schedule.spaced('30 seconds')])
 
 const retryStorage = <A, E extends { readonly _tag: string }>(query: Effect.Effect<A, E>) =>
@@ -68,6 +69,14 @@ const retryBefore = (deadline: number) =>
       Effect.succeed(Math.min(deadline - now, Duration.toMillis(duration))),
     ),
   )
+
+const retrySubmission =
+  (deadline: number) =>
+  <A, R>(attempt: Effect.Effect<A, WorkspaceError, R>) =>
+    Effect.retry(attempt, {
+      while: ({ reason }) => reason === 'Busy' || reason === 'Unavailable',
+      schedule: retryBefore(deadline),
+    })
 
 const beforeSubmission = Effect.fnUntraced(function* (
   reader: SqlClient.SqlClient,
@@ -200,10 +209,7 @@ const makeRoomDelivery = Effect.fnUntraced(function* (database: string) {
 
     const state = yield* attempt.pipe(
       Effect.retry({ times: 1, while: ({ reason }) => reason === 'InvalidInput' }),
-      Effect.retry({
-        while: ({ reason }) => reason === 'Busy' || reason === 'Unavailable',
-        schedule: retryBefore(row.requestedAt + retryWindow),
-      }),
+      retrySubmission(row.requestedAt + retryWindow),
       Effect.catch((error) => reconcile(row, error)),
     )
 
@@ -225,7 +231,10 @@ const makeRoomDelivery = Effect.fnUntraced(function* (database: string) {
       if (queued) {
         recovering.delete(thread)
 
+        const startedAt = yield* Clock.currentTimeMillis
+
         yield* submit(queued, true).pipe(
+          retrySubmission(startedAt + recoveryWindow),
           Effect.catch(({ reason }) =>
             Effect.logWarning('Could not resume queued room input.', { thread, reason }),
           ),
