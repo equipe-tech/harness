@@ -65,7 +65,7 @@ test('startup resumes a sent delivery that queued but never started with its ori
     Effect.gen(function* () {
       const { events, submitted } = yield* restart([])
 
-      expect(submitted).toEqual(['room:Review'])
+      expect(submitted).toEqual([inputId])
       expect(tagged(events, 'InputAccepted')).toMatchObject([{ inputId: 'room:Review' }])
       expect(tagged(events, 'InputQueued')).toHaveLength(1)
     }),
