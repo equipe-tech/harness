@@ -148,13 +148,17 @@ const start = Effect.gen(function* () {
   yield* ThreadStore.pipe(Effect.provide(ThreadStore.sqlite(database)))
 
   const authority = yield* makeThreadAuthority
+  const aliasDirectory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-alias-' })
+  const alias = join(aliasDirectory, 'threads.sqlite')
+
+  yield* fs.symlink(database, alias)
 
   const { url } = yield* serveWorkspace({
     port: 0,
     token: access,
     workspace: localWorkspace(database, authority),
     folders: previewProjectFolders,
-    execution: threadExecutionLayer(database, authority, (cwd) =>
+    execution: threadExecutionLayer(alias, authority, (cwd) =>
       cwd === commandDirectory ? commands.layer : provider.layer,
     ).pipe(Layer.provide(BunServices.layer)),
   })
@@ -376,7 +380,7 @@ beforeAll(async () => {
 
 afterAll(() => Effect.runPromise(Scope.close(scope, Exit.void)))
 
-test('rejects a send while the thread is owned', () => {
+test('rejects a send through a database alias while the thread is owned', () => {
   expect(failure(observed.blocked.submit)).toMatchObject({
     _tag: 'WorkspaceError',
     reason: 'Busy',

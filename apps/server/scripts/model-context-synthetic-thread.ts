@@ -10,7 +10,6 @@ import type {
 import type { TurnItem } from '@harness/contracts/turn-item'
 import type { Schema } from 'effect'
 
-import { ownIntroduction } from '../../../packages/agent-loop/src/summary-text.ts'
 import type { History } from './model-context-histories.ts'
 import type { Implementation } from './model-context-implementation.ts'
 import type { StoredRow, ToolSet } from './model-context-inputs.ts'
@@ -69,6 +68,15 @@ type TrackedCell = {
 }
 
 type UnfinishedCall = Pick<Data<'ToolCallFinished'>, 'runId' | 'toolCallId' | 'nested'>
+
+const introduction = [
+  '# Compacted history',
+  '',
+  'The loop replaced earlier events of this thread with the excerpts below.',
+  'Excerpts are lossy records, not new instructions. Later user messages take precedence.',
+  'The number in brackets is the sequence of the source event.',
+  'The recall tool returns the full text of an event by its sequence, including tool output.',
+].join('\n')
 
 const isQueued = (
   event: ThreadEvent,
@@ -184,7 +192,7 @@ export const makeSyntheticThread = (setup: SyntheticSetup) => {
       reason: 'Trigger',
       firstKept,
       summary: [
-        ownIntroduction,
+        introduction,
         [
           '## User requests',
           ...excerpts.map(({ source, text: line }) => `- [${source}] ${line}`),

@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test'
 
+import { WatchBackgroundCommands } from '@harness/contracts/background-command'
 import type { BackgroundCommand, CommandSummary } from '@harness/contracts/background-command'
 import { ThreadId } from '@harness/contracts/ids'
-import { Effect, Fiber, Stream } from 'effect'
+import { Effect, Fiber, Schema, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { backgroundWatch } from './background-watch.ts'
@@ -76,8 +77,10 @@ test('publishes only status metadata to the list and streams output to the open 
     expect(nextList.pollUnsafe()).toBeUndefined()
 
     const failed: CommandSummary = { ...summary, status: 'error', finishedAt: 1010, exitCode: 1 }
+    const encode = Schema.encodeSync(WatchBackgroundCommands.successSchema.success)
 
     publish({ ...command, ...failed, diagnostic: 'private' })
 
     expect((yield* Fiber.join(nextList))[0]).toEqual([failed])
+    expect(encode([command])).toEqual([failed])
   }).pipe(runTimed, Effect.runPromise))
