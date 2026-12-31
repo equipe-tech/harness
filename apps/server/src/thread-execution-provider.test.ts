@@ -16,15 +16,9 @@ import {
   withOtherProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { boardTool } from './board-tool.ts'
-import { failure, run, threadProject } from './scenario.test-utils.ts'
+import { failure, run, threadProject, watchHost } from './scenario.test-utils.ts'
 import { storedThread } from './thread-attempt.ts'
 import { makeThreadEnvironment } from './thread-environment.ts'
-
-const watchHost = {
-  settled: () => undefined,
-  changed: () => undefined,
-  verify: () => Effect.void,
-}
 
 test('keeps the model settings and delegation rights of overlapping owners separate', () =>
   run(

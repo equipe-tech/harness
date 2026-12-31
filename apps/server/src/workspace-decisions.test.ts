@@ -1,18 +1,13 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
-import { BunServices } from '@effect/platform-bun'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
-import type { DecisionScope, ProjectDecisions } from '@harness/contracts/project-decisions'
-import {
-  ThreadCatalog,
-  threadCatalogLayer,
-  makeThreadAuthority,
-} from '@harness/thread-runtime/thread-runtime'
+import type { ProjectDecisions } from '@harness/contracts/project-decisions'
+import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, Fiber, Layer, Option, Queue, Stream } from 'effect'
 
 import {
@@ -22,8 +17,14 @@ import {
   withOtherProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { makeDecisionObserver } from './decision-observer.ts'
-import { createThread, run, threadProject } from './scenario.test-utils.ts'
-import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
+import {
+  createThread,
+  nextSuggestion,
+  reviewProvider,
+  run,
+  serve,
+  threadProject,
+} from './scenario.test-utils.ts'
 import { makeWorkspaceDecisions } from './workspace-decisions.ts'
 
 const observer = { enabled: true, model: 'stub-claude', thinking: 'high' }
@@ -60,11 +61,7 @@ const prepared = Effect.fnUntraced(function* (
 
   const scripted = scriptedProvider(replies, withOtherProvider)
 
-  const provider = {
-    ...(yield* ModelProvider.pipe(Effect.provide(scripted.layer))),
-    accounts: () =>
-      Effect.succeed([{ provider: 'Claude' as const, id: 'review', label: 'Observer' }]),
-  }
+  const provider = yield* reviewProvider(scripted)
 
   const outcomes = yield* Queue.unbounded<string>()
 
@@ -118,17 +115,6 @@ const finishTurn = Effect.fnUntraced(function* (
   }
 })
 
-const nextSuggestion = (
-  { service }: Pick<Fixture, 'service'>,
-  scope: DecisionScope,
-  previous?: string,
-) =>
-  service.watch(scope).pipe(
-    Stream.filter((view) => view.proposal !== null && view.proposal.id !== previous),
-    Stream.runHead,
-    Effect.map(Option.getOrThrow),
-  )
-
 const observations = (database: string) => {
   using db = new Database(database, { readonly: true })
 
@@ -155,24 +141,10 @@ test('a completed chat hands only human input to the chosen observer; approval g
         withOtherProvider.map((m) => ({ ...m, contextWindow: 64_000 })),
       )
 
-      const execution = Context.get(
-        yield* Layer.build(
-          threadExecutionLayer(
-            database,
-            yield* makeThreadAuthority,
-            () => main.layer,
-            Layer.succeedContext(catalog),
-            directory,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            decisions.observe,
-          ).pipe(Layer.provide(BunServices.layer)),
-        ),
-        ThreadExecution,
-      )
+      const execution = yield* serve(database, main, directory, {
+        catalog: Layer.succeedContext(catalog),
+        observe: decisions.observe,
+      })
 
       const submit = (id: typeof thread, message: string, key: string) =>
         execution

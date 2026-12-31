@@ -11,17 +11,51 @@ import {
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { privateMemory } from '@harness/contracts/memory'
-import type { MemoryNote, MemoryPolicy, MemoryScope } from '@harness/contracts/memory'
+import type { MemoryChange, MemoryPolicy, MemoryScope } from '@harness/contracts/memory'
+import { ThreadReferences } from '@harness/tools/work-tools'
 import { Context, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
+import { TestClock } from 'effect/testing'
 
 import { memoryReader, readThreadMemory } from './memory-reader.ts'
+import { accepted, ended, queued } from './thread-lifecycle.fixture.ts'
+import { threadReferences } from './thread-references.ts'
 import { ThreadCatalog, threadCatalogLayer } from './thread-runtime.ts'
 import { runScenario, startProject } from './thread-starts.fixture.ts'
 
 const project = '/project'
 const source = ThreadId.make('source')
 const worker = ThreadId.make('worker')
+
+const memoryChanges = (memory: (typeof ThreadCatalog.Service)['memory']) => {
+  const update = (project: MemoryScope, change: MemoryChange) =>
+    Effect.flatMap(memory.read(project), ({ version }) =>
+      memory.update({ project, version, change }),
+    )
+
+  return {
+    configure: (scope: MemoryScope, policy: MemoryPolicy) =>
+      update(scope, { _tag: 'Configure', policy }),
+    save: (scope: MemoryScope, topic: string) =>
+      update(scope, {
+        _tag: 'Save',
+        id: null,
+        note: { kind: 'Preference', topic, text: `${topic} text`, source: null },
+      }),
+  }
+}
+
+const tracedDatabaseWorker = (requests: Array<string>) => {
+  class Reader extends Worker {
+    override postMessage(message: { readonly _tag: string }) {
+      requests.push(message._tag)
+
+      super.postMessage(message)
+    }
+  }
+
+  return (url: URL, reader: boolean) => (reader ? new Reader(url) : new Worker(url))
+}
 
 const setup = Effect.gen(function* () {
   const { catalog, filename, thread } = yield* startProject
@@ -32,25 +66,6 @@ const setup = Effect.gen(function* () {
   yield* catalog.prepareWorker(worker, caller)
 
   const sql = Context.get(yield* Layer.build(threadDatabaseReader(filename)), SqlClient.SqlClient)
-  const { memory } = catalog
-
-  const configure = (scope: MemoryScope, policy: MemoryPolicy) =>
-    Effect.flatMap(memory.read(scope), ({ version }) =>
-      memory.update({ project: scope, version, change: { _tag: 'Configure', policy } }),
-    )
-
-  const save = (scope: MemoryScope, topic: string, link: MemoryNote['source'] = null) =>
-    Effect.flatMap(memory.read(scope), ({ version }) =>
-      memory.update({
-        project: scope,
-        version,
-        change: {
-          _tag: 'Save',
-          id: null,
-          note: { kind: 'Preference', topic, text: `${topic} text`, source: link },
-        },
-      }),
-    )
 
   const edit = (statement: string) =>
     Effect.sync(() => {
@@ -65,7 +80,7 @@ const setup = Effect.gen(function* () {
     saved?.entries.map(({ scope, topic }) => `${scope} ${topic}`),
   )
 
-  return { caller, catalog, filename, configure, save, edit, read, topics }
+  return { caller, catalog, filename, ...memoryChanges(catalog.memory), edit, read, topics }
 })
 
 test('each model lookup checks permission and notes in one reader request, without a transaction', () =>
@@ -74,23 +89,11 @@ test('each model lookup checks permission and notes in one reader request, witho
       const { caller, filename, save, configure } = yield* setup
       const requests: Array<string> = []
 
-      class Reader extends Worker {
-        override postMessage(message: { readonly _tag: string }) {
-          requests.push(message._tag)
-
-          super.postMessage(message)
-        }
-      }
-
       yield* Effect.void.pipe(Effect.provide(ThreadStore.sqlite(filename)))
 
       const context = yield* Layer.build(
         threadDatabaseReader(filename).pipe(
-          Layer.provide(
-            threadDatabaseWorkers(filename, (url, reader) =>
-              reader ? new Reader(url) : new Worker(url),
-            ),
-          ),
+          Layer.provide(threadDatabaseWorkers(filename, tracedDatabaseWorker(requests))),
         ),
       )
 
@@ -159,6 +162,149 @@ test('a project without notes still reports its history policy until memory is o
 
       expect(yield* read()).toBeUndefined()
     }),
+  ))
+
+test('workers read standing decisions in their coordinator project without gaining other notes or history', () =>
+  runScenario(
+    Effect.gen(function* () {
+      const { caller, catalog, filename, configure, save, edit, read } = yield* setup
+      const isolated = ThreadId.make('isolated')
+      const mismatched = ThreadId.make('mismatched')
+      const nested = ThreadId.make('nested')
+      const store = yield* ThreadStore.pipe(Effect.provide(ThreadStore.sqlite(filename)))
+      const references = yield* ThreadReferences.pipe(Effect.provide(threadReferences(filename)))
+
+      yield* TestClock.setTime(10)
+
+      yield* catalog.prepareWorker(isolated, caller, {
+        checkout: { project, cwd: '/worktrees/isolated', systemPrompt: '' },
+      })
+
+      yield* catalog.prepareWorker(mismatched, caller, {
+        checkout: { project: '/other', cwd: '/worktrees/other', systemPrompt: '' },
+      })
+
+      yield* catalog.prepareWorker(nested, worker)
+
+      const shared = { ...privateMemory, history: 'All' } as const
+
+      const legacy = yield* configure(project, shared)
+
+      yield* save(null, 'Tone')
+
+      yield* store.appendBatch(source, [queued, accepted, ended])
+
+      yield* edit(`INSERT INTO project_decisions (project,number,choice,instead,why,retired,created_at)
+        VALUES ('/project',1,'Round once.','Round each line.','Avoid drift.',0,1),
+          ('/project',2,'Retired choice.',NULL,NULL,1,2),('/other',3,'Other choice.',NULL,NULL,0,3)`)
+
+      expect(yield* read(worker)).toBeUndefined()
+
+      const observer = { enabled: true, model: 'observer', thinking: 'low' }
+      const settings = yield* catalog.decisions.configure({ version: 'initial', observer })
+
+      yield* edit('ALTER TABLE memory_settings DROP COLUMN access_version')
+
+      yield* Layer.build(threadCatalogLayer(filename))
+
+      expect(yield* catalog.memory.read(project)).toMatchObject({
+        version: legacy.version,
+        policy: shared,
+      })
+
+      const decision = {
+        id: 'decision-1',
+        scope: 'project',
+        kind: 'Decision',
+        topic: 'D1',
+        text: 'Round once. Instead of: Round each line. Why: Avoid drift.',
+        updatedAt: 1,
+        source: null,
+        available: true,
+      } as const
+
+      const workerMemory = {
+        history: 'Private' as const,
+        entries: [decision],
+        workerScope: expect.any(String),
+      }
+
+      const beforePrivateNote = yield* read(worker)
+
+      expect(beforePrivateNote).toEqual(workerMemory)
+
+      const saved = yield* save(project, 'Dock')
+
+      expect(saved.version).not.toBe(legacy.version)
+      expect(yield* read(worker)).toEqual(beforePrivateNote)
+      expect(yield* read(isolated)).toEqual(workerMemory)
+      expect(yield* read(mismatched)).toBeUndefined()
+      expect(yield* read(nested)).toBeUndefined()
+
+      const sessions = references.list(worker, 5)
+      const log = store.readLog(source, { from: 1, through: 1 }, references.access(worker))
+      const denied = { _tag: 'Failure', failure: { _tag: 'ToolFailure' } }
+
+      expect([yield* Effect.result(sessions), yield* Effect.result(log)]).toMatchObject([
+        denied,
+        denied,
+      ])
+
+      yield* configure(project, { ...shared, workers: true })
+
+      const granted = yield* read(worker)
+
+      expect(granted).toMatchObject({ history: 'All', workerScope: expect.any(String) })
+      expect(granted?.workerScope).not.toBe(beforePrivateNote?.workerScope)
+      expect(granted?.entries.map(({ topic }) => topic)).toEqual(['Dock', 'D1', 'Tone'])
+      expect(yield* sessions).toMatchObject({ members: [{ thread: source }] })
+
+      expect(yield* log).toMatchObject([{ text: 'Next' }, { _tag: 'InputAccepted' }])
+
+      yield* configure(project, shared)
+
+      const beforeMemoryOff = yield* read(worker)
+
+      expect(beforeMemoryOff).toEqual(workerMemory)
+      expect(beforeMemoryOff?.workerScope).not.toBe(beforePrivateNote?.workerScope)
+
+      yield* configure(project, { ...shared, enabled: false })
+
+      expect(yield* read(worker)).toBeUndefined()
+
+      yield* configure(project, shared)
+
+      const restoredMemory = yield* read(worker)
+
+      expect(restoredMemory).toEqual(workerMemory)
+      expect(restoredMemory?.workerScope).not.toBe(beforeMemoryOff?.workerScope)
+
+      const off = yield* catalog.decisions.configure({
+        version: settings.version,
+        observer: { ...observer, enabled: false },
+      })
+
+      expect(yield* read(worker)).toBeUndefined()
+
+      yield* catalog.decisions.configure({ version: off.version, observer })
+
+      const restoredExperiment = yield* read(worker)
+
+      expect(restoredExperiment).toEqual(workerMemory)
+      expect(restoredExperiment?.workerScope).not.toBe(restoredMemory?.workerScope)
+
+      yield* edit('UPDATE threads SET archived_at = 1 WHERE coordinator IS NULL')
+
+      expect(yield* read(worker)).toBeUndefined()
+
+      yield* edit('UPDATE threads SET archived_at = NULL WHERE coordinator IS NULL')
+
+      expect(yield* read(worker)).toEqual(restoredExperiment)
+
+      yield* catalog.removeProject(project, 2)
+
+      expect(yield* read(worker)).toBeUndefined()
+    }).pipe(Effect.provide(TestClock.layer())),
   ))
 
 test('personal notes follow their own switch and yield to project notes with the same topic, newest first', () =>
@@ -232,18 +378,8 @@ test('resident memoryReader serves warm hits without SQL, invalidates on writes,
       const { caller, filename } = yield* setup
       const requests: Array<string> = []
 
-      class Reader extends Worker {
-        override postMessage(message: { readonly _tag: string }) {
-          requests.push(message._tag)
-
-          super.postMessage(message)
-        }
-      }
-
       const workers = yield* Layer.build(
-        residentDatabaseWorkers(filename, (url, reader) =>
-          reader ? new Reader(url) : new Worker(url),
-        ),
+        residentDatabaseWorkers(filename, tracedDatabaseWorker(requests)),
       )
 
       const catalog = Context.get(
@@ -253,23 +389,7 @@ test('resident memoryReader serves warm hits without SQL, invalidates on writes,
         ThreadCatalog,
       )
 
-      const configure = (scope: MemoryScope, policy: MemoryPolicy) =>
-        Effect.flatMap(catalog.memory.read(scope), ({ version }) =>
-          catalog.memory.update({ project: scope, version, change: { _tag: 'Configure', policy } }),
-        )
-
-      const save = (scope: MemoryScope, topic: string) =>
-        Effect.flatMap(catalog.memory.read(scope), ({ version }) =>
-          catalog.memory.update({
-            project: scope,
-            version,
-            change: {
-              _tag: 'Save',
-              id: null,
-              note: { kind: 'Preference', topic, text: `${topic} text`, source: null },
-            },
-          }),
-        )
+      const { configure, save } = memoryChanges(catalog.memory)
 
       const store = Context.get(
         yield* Layer.build(ThreadStore.sqlite(filename)).pipe(Effect.provideContext(workers)),
@@ -340,5 +460,35 @@ test('resident memoryReader serves warm hits without SQL, invalidates on writes,
 
       expect(yield* check(caller)).toEqual({ queries: ['Query'], topics: ['Dock'] })
       expect(yield* check(caller)).toEqual({ queries: ['Query'], topics: ['Dock'] })
+
+      yield* database.writer.sql`INSERT INTO project_decisions (project,number,choice,created_at)
+        VALUES (${project},1,'Round once.',0)`
+
+      expect(yield* check(worker)).toEqual({ queries: ['Query'], topics: undefined })
+
+      const observer = { enabled: true, model: 'observer', thinking: 'low' }
+      const settings = yield* catalog.decisions.configure({ version: 'initial', observer })
+
+      expect(yield* check(worker)).toEqual({ queries: ['Query'], topics: ['D1'] })
+      expect(yield* check(worker)).toEqual({ queries: [], topics: ['D1'] })
+
+      const scope = { project, thread: caller }
+      const { version } = yield* catalog.decisions.read(scope)
+
+      yield* catalog.decisions.update({ ...scope, version, change: { _tag: 'Retire', number: 1 } })
+
+      expect(yield* check(worker)).toEqual({ queries: ['Query'], topics: [] })
+
+      yield* database.writer.sql`INSERT INTO project_decisions (project,number,choice,created_at)
+        VALUES (${project},2,'Round at the end.',1)`
+
+      expect(yield* check(worker)).toEqual({ queries: ['Query'], topics: ['D2'] })
+
+      yield* catalog.decisions.configure({
+        version: settings.version,
+        observer: { ...observer, enabled: false },
+      })
+
+      expect(yield* check(worker)).toEqual({ queries: ['Query'], topics: undefined })
     }),
   ))

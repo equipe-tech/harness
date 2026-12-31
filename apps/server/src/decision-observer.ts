@@ -80,6 +80,7 @@ const proposalFor = (input: Input, change: typeof ProposedChange.Type): Decision
   return {
     ...fields,
     quote,
+    author: 'User',
     id: crypto.randomUUID(),
     operation,
     target,

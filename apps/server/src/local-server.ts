@@ -268,10 +268,16 @@ const serve = Effect.fnUntraced(function* (
   const renameBranch = makeRenameBranch(threads, worktrees)
   const board = yield* makeBoardSettings(database)
 
-  const tools = yield* runtimeToolDefinitions(database, models, renameBranch, {
-    tool: boardTool,
-    enabled: board.enabled,
-  })
+  const tools = yield* runtimeToolDefinitions(
+    database,
+    models,
+    renameBranch,
+    {
+      tool: boardTool,
+      enabled: board.enabled,
+    },
+    decisions.decide,
+  )
 
   yield* Effect.forkScoped(
     worktrees.reclaimIdle.pipe(

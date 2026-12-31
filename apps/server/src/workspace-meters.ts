@@ -5,6 +5,7 @@ import type { EstimateInput } from '@harness/agent-loop/history-compaction'
 import type { ModelCapability, ProviderAccount } from '@harness/agent-loop/model-provider'
 import { readQuota, readQuotaBatch } from '@harness/agent-loop/quota-ledger'
 import { latestThreadAccount } from '@harness/agent-loop/thread-store'
+import { withDecide } from '@harness/agent-loop/tool-registry'
 import type { ToolDefinition } from '@harness/agent-loop/tool-registry'
 import type { ThreadId } from '@harness/contracts/ids'
 import { claudeModelFamily } from '@harness/contracts/provider-quota'
@@ -21,6 +22,7 @@ export type MeterSources = {
   readonly models: ReadonlyArray<ModelCapability>
   readonly tools: {
     readonly hasRecall?: boolean
+    readonly decide?: ToolDefinition
     readonly coordinator: ReadonlyArray<ToolDefinition>
     readonly worker: ReadonlyArray<ToolDefinition>
     readonly readOnlyWorker: ReadonlyArray<ToolDefinition>
@@ -63,9 +65,11 @@ export const memoryCharacters = (
   memory: VisibleMemory | undefined,
 ) => approvedContext(memory, compactionWindow(model), tools.hasRecall ?? false)?.characters ?? 0
 
-const meteredTools = (row: MeteredRow, { tools }: MeterSources) => {
+const meteredTools = (row: MeteredRow, { tools }: MeterSources, memory?: VisibleMemory) => {
   if (!isWorkerRow(row)) {
-    return tools.coordinator
+    return tools.decide && memory?.decisionAccess
+      ? withDecide(tools.decide)(tools.coordinator)
+      : tools.coordinator
   }
 
   return row.readOnly ? tools.readOnlyWorker : tools.worker
@@ -92,7 +96,7 @@ export const contextMeter = (
     systemPrompt: row.systemPrompt,
     hasRecall: sources.tools.hasRecall ?? false,
     memoryCharacters: memoryCharacters(model, sources, memory),
-    tools: meteredTools(row, sources),
+    tools: meteredTools(row, sources, memory),
   })
 
   return {

@@ -23,6 +23,7 @@ import {
   SubscriptionRef,
 } from 'effect'
 
+import { agentDrafts } from './decide-tool.ts'
 import { makeDecisionObserver, observerSelection } from './decision-observer.ts'
 
 type Store = ThreadCatalog['Service']['decisions']
@@ -72,6 +73,7 @@ export const makeWorkspaceDecisions = Effect.fnUntraced(function* (
   const pending = new Map<ThreadId, Pending>()
   const writing = yield* Semaphore.make(1)
   const suggest = makeDecisionObserver(provider, ledger)
+  const drafts = agentDrafts(store)
 
   yield* store.closeSuggestions.pipe(Effect.ignore({ log: 'Warn' }))
 
@@ -121,6 +123,8 @@ export const makeWorkspaceDecisions = Effect.fnUntraced(function* (
 
     const saved = yield* store.configure(update)
 
+    drafts.clear()
+
     yield* forget([...pending])
 
     yield* notify(null)
@@ -166,7 +170,16 @@ export const makeWorkspaceDecisions = Effect.fnUntraced(function* (
   const review = Effect.fnUntraced(function* (
     thread: ThreadId,
     end: Parameters<Store['observation']>[1],
+    draft: ReturnType<typeof drafts.take>,
   ) {
+    if (draft) {
+      const entry = yield* store.agentProposal(thread, end, draft)
+
+      if (entry) {
+        return yield* writing.withPermit(publish(entry))
+      }
+    }
+
     const input = yield* store.observation(thread, end)
 
     if (!input) {
@@ -221,6 +234,7 @@ export const makeWorkspaceDecisions = Effect.fnUntraced(function* (
     }
 
     const { event, threadId } = output
+    const draft = drafts.take(threadId, event)
 
     if (
       event._tag === 'InputQueued' ||
@@ -236,7 +250,7 @@ export const makeWorkspaceDecisions = Effect.fnUntraced(function* (
 
     if (event._tag === 'RunEnded' && !event.failure && !event.waits) {
       fork(
-        review(threadId, event).pipe(
+        review(threadId, event, draft).pipe(
           Effect.ignore,
           Effect.catchDefect(() => Effect.void),
         ),
@@ -258,5 +272,5 @@ export const makeWorkspaceDecisions = Effect.fnUntraced(function* (
       ),
   })
 
-  return { service, observe }
+  return { service, observe, decide: drafts.tool }
 })

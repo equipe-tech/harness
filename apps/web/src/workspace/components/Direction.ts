@@ -1,10 +1,12 @@
 import { ProjectDecisions } from '@harness/contracts/project-decisions'
+import type { ProjectDecision } from '@harness/contracts/project-decisions'
 import { Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { icon } from '#components/Icon'
 
+import type { ConversationEntry } from '../conversation-pages.ts'
 import { decisionIndex } from '../decision-index.ts'
 import { overviewHeading } from './ActivityRow.ts'
 import { decisionRow } from './DecisionRow.ts'
@@ -14,19 +16,15 @@ import type { ThreadLinks } from './ThreadLink.ts'
 
 export const inlineDecisions = <M>(
   h: Html.H<M>,
-  view: ProjectDecisions | null,
-  sequence: number,
-) => {
-  const rows = view && decisionIndex(view).inline.get(sequence)
-
-  return (
-    rows &&
-    h.div
-      .key(`decisions-${sequence}`)
-      .class('decision-callouts')
-      .children(rows.map((item) => decisionRow(h, item)))
-  )
-}
+  rows: ReadonlyArray<ProjectDecision> | undefined,
+  entry: ConversationEntry,
+) =>
+  rows &&
+  (entry._tag === 'Message' || entry._tag === 'Answer' || entry._tag === 'RunContinued') &&
+  h.div
+    .key(`decisions-${entry.sequence}`)
+    .class('decision-callouts')
+    .children(rows.map((item) => decisionRow(h, item)))
 
 const DirectionMessage = UiSchema.TaggedEnum({
   ToggledRetired: {},

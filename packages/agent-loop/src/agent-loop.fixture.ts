@@ -94,6 +94,7 @@ type LoopParts<PE, PR, TE, TR> = {
   readonly spill?: Layer.Layer<ToolOutputSpill> | undefined
   readonly quota?: Layer.Layer<QuotaLedger> | undefined
   readonly instructions?: Layer.Layer<DirectoryInstructions> | Layer.Layer<never> | undefined
+  readonly loop?: typeof AgentLoop.layer | undefined
 }
 
 export const agentLoopLayer = <PE = never, PR = never, TE = never, TR = never>({
@@ -105,8 +106,9 @@ export const agentLoopLayer = <PE = never, PR = never, TE = never, TR = never>({
   spill = ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
   quota = QuotaLedger.discard,
   instructions = Layer.empty,
+  loop = AgentLoop.layer,
 }: LoopParts<PE, PR, TE, TR>) =>
-  AgentLoop.layer.pipe(
+  loop.pipe(
     Layer.provide(quota),
     Layer.provideMerge(
       Layer.mergeAll(

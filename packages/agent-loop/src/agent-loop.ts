@@ -50,6 +50,7 @@ import {
 import { ThreadStore } from './thread-store.ts'
 import type { ThreadStoreError } from './thread-store.ts'
 import { ToolOutputSpill } from './tool-output.ts'
+import type { DecisionTool } from './tool-registry.ts'
 import { workerDelegation } from './worker-delegation.ts'
 
 type AgentLoopError = ProviderError | ThreadStoreError
@@ -97,7 +98,7 @@ export class AgentLoop extends Context.Service<
     ) => Effect.Effect<void, AgentLoopError>
   }
 >()('@harness/agent-loop/AgentLoop') {
-  static readonly make = (provided?: LoopCatalog) =>
+  static readonly make = (provided?: LoopCatalog, decide?: DecisionTool) =>
     Effect.gen(function* () {
       const store = yield* ThreadStore
       const readRunStart = yield* runStartReader(store)
@@ -125,6 +126,7 @@ export class AgentLoop extends Context.Service<
         provided,
         cells,
         output.render,
+        decide,
       )
 
       const loadInstructions = yield* instructionLoader(
@@ -185,7 +187,7 @@ export class AgentLoop extends Context.Service<
             const stop = Deferred.makeUnsafe<void>()
             const notice = Deferred.makeUnsafe<void>()
 
-            const { pipeline, ...prepared } = yield* prepareRequest(
+            const prepared = yield* prepareRequest(
               threadId,
               run.id,
               history,
@@ -193,11 +195,17 @@ export class AgentLoop extends Context.Service<
               requestStart,
             ).pipe(Effect.catchTag('ProviderError', (error) => failRun(run, error)))
 
+            const bind = ({ request, pipeline }: typeof prepared.initial) => ({
+              request,
+              executeCall: pipeline(threadId, run, history, control),
+            })
+
             const phase: Streaming = {
               _tag: 'Streaming',
               run,
               gate,
-              ...prepared,
+              ...bind(prepared.initial),
+              refresh: Effect.map(prepared.refresh, bind),
               pendingWorkers: new Set(
                 projectPendingCalls(history, run.id).map(({ worker }) => worker),
               ),
@@ -205,7 +213,6 @@ export class AgentLoop extends Context.Service<
               stop,
               notice,
               ...attempt,
-              executeCall: pipeline(threadId, run, history, control),
             }
 
             control.phase = phase
@@ -347,7 +354,11 @@ export class AgentLoop extends Context.Service<
                 }
 
                 if (failure) {
-                  return yield* recoverOrFail(phase, failure, produced)
+                  return yield* recoverOrFail(
+                    { ...phase, request: settled.request },
+                    failure,
+                    produced,
+                  )
                 }
 
                 const saved = yield* store.readForRun(threadId)

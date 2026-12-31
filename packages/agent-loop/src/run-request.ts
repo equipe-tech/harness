@@ -185,8 +185,7 @@ export const makeModelRequest = (
     const current = modelContext(planned)
 
     const owner = yield* parentToolOwner(inheritance, parent)
-    const selected = yield* select(threadId, runId, planned, owner)
-    const { tools } = selected
+    const selectAccess = yield* select(threadId, runId, planned, owner)
 
     const compactions = planCompactions(
       model,
@@ -194,7 +193,7 @@ export const makeModelRequest = (
         events: planned,
         runId,
         systemPrompt: settings.systemPrompt,
-        tools,
+        tools: selectAccess(memory.decisionAccess).tools,
         fileOperations,
         hasRecall,
         memoryCharacters: memory.characters,
@@ -234,19 +233,21 @@ export const makeModelRequest = (
       responseId: ResponseId.make(crypto.randomUUID()),
       firstAcceptedSequence: firstAcceptedSequence ?? acceptedSequence(accepted),
       account: runAccount(events, runId),
-      messages,
       readAttachment,
-      tools,
-    } satisfies ModelRequest
+    } satisfies Omit<ModelRequest, 'messages' | 'tools'>
 
-    const request: ModelRequest = {
-      ...base,
-      ...(yield* memory.include(messages, compactions.length > 0)),
+    const prepare = ({
+      decisionAccess,
+      context,
+    }: Effect.Success<ReturnType<typeof memory.refresh>>) => {
+      const { tools, pipeline } = selectAccess(decisionAccess)
+      const request: ModelRequest = { ...base, ...context, tools }
+
+      return { request, pipeline }
     }
 
-    const refresh = memory
-      .refresh(messages)
-      .pipe(Effect.map((latest): ModelRequest => ({ ...base, ...latest })))
-
-    return { request, refresh, pipeline: selected.pipeline }
+    return {
+      initial: prepare(yield* memory.include(messages, compactions.length > 0)),
+      refresh: Effect.map(memory.refresh(messages), prepare),
+    }
   })

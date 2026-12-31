@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
+import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { ThreadId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
 
@@ -11,7 +12,7 @@ import {
   stop,
   thread,
 } from '../../agent-loop/src/agent-loop.fixture.ts'
-import { request, user } from './provider-claude.fixture.ts'
+import { assistant, definition, request, toolResponse, user } from './provider-claude.fixture.ts'
 import { acknowledge, planRequest } from './session-plan.ts'
 
 test('continues an equal rebuilt prefix only while its content matches', () => {
@@ -62,6 +63,124 @@ test('continues the live process with a run note alone', () => {
   })
 
   expect(planRequest(session, request(history), 'launch')).toEqual({ _tag: 'Fresh' })
+})
+
+test('rebuilds instead of sending a result to a warm decide call with unredacted arguments', () => {
+  const tools = [{ ...definition, name: 'decide' }]
+  const first = request([user('Record the material choice.')], { tools })
+  const call = { ...toolResponse(0), name: 'decide', arguments: { choice: 'Use cork tiles.' } }
+  const session = acknowledge(first, 'launch', [call], new Set([call.toolCallId]))
+
+  const result = {
+    _tag: 'ToolResult',
+    toolCallId: call.toolCallId,
+    outcome: { _tag: 'Completed', content: 'Proposal created.' },
+  } as const
+
+  const original = request([...first.messages, assistant(first, [call]), result], { tools })
+
+  const redacted = request(
+    [...first.messages, assistant(first, [{ ...call, arguments: {} }]), result],
+    { tools },
+  )
+
+  expect(planRequest(session, original, 'launch')).toEqual({
+    _tag: 'Continue',
+    input: { _tag: 'ToolResults', results: [result] },
+  })
+
+  expect(planRequest(session, redacted, 'launch')).toEqual({ _tag: 'Fresh' })
+})
+
+const workerRequest = (
+  history: ModelRequest['messages'],
+  text: string | undefined,
+  scope = 'consent-1',
+) => {
+  const records =
+    text === undefined ? [] : [{ number: 4, line: JSON.stringify({ topic: 'D4', text }) }]
+
+  const note = records.map(({ line }) => ({ _tag: 'RunNote', text: line, memory: true }) as const)
+
+  return request([...note, ...history], { workerDecisions: { scope, records } })
+}
+
+test('updates one decision in place and can retire the last one without losing the scope', () => {
+  const first = user('Check the finish.')
+  const ready = acknowledge(workerRequest([first], 'Use wax.'), 'launch', [], new Set())
+  const second = user('Check materials.')
+  const updated = workerRequest([first, second], 'Use oil.')
+
+  expect(planRequest(ready, updated, 'launch')).toMatchObject({
+    _tag: 'Continue',
+    input: {
+      _tag: 'User',
+      messages: [user(expect.stringMatching(/\n\{"topic":"D4","text":"Use oil\."\}$/u)), second],
+    },
+  })
+
+  const current = acknowledge(updated, 'launch', [], new Set())
+  const third = user('Continue.')
+  const empty = workerRequest([first, second, third], undefined)
+
+  expect(planRequest(current, empty, 'launch')).toMatchObject({
+    _tag: 'Continue',
+    input: {
+      _tag: 'User',
+      messages: [user(expect.stringContaining('Retired project decisions: D4.')), third],
+    },
+  })
+
+  expect(planRequest(current, workerRequest([first, second], undefined), 'launch')).toEqual({
+    _tag: 'Fresh',
+  })
+
+  const cleared = acknowledge(empty, 'launch', [], new Set())
+  const fourth = user('Check the new convention.')
+
+  expect(
+    planRequest(cleared, workerRequest([first, second, third, fourth], 'Use varnish.'), 'launch'),
+  ).toMatchObject({
+    _tag: 'Continue',
+    input: {
+      _tag: 'User',
+      messages: [user(expect.stringContaining('"text":"Use varnish."')), fourth],
+    },
+  })
+})
+
+test('does not continue a worker session across consent scopes', () => {
+  const first = user('Check the finish.')
+  const ready = acknowledge(workerRequest([first], 'Use wax.'), 'launch', [], new Set())
+  const history = [first, user('Continue.')]
+
+  expect(planRequest(ready, workerRequest(history, 'Use wax.', 'consent-2'), 'launch')).toEqual({
+    _tag: 'Fresh',
+  })
+})
+
+test('rebuilds for a decision change while a tool result is pending', () => {
+  const first = user('Check the finish.')
+  const initial = workerRequest([first], 'Use wax.')
+  const call = toolResponse(0)
+  const awaiting = acknowledge(initial, 'launch', [call], new Set([call.toolCallId]))
+
+  const result = {
+    _tag: 'ToolResult',
+    toolCallId: call.toolCallId,
+    outcome: { _tag: 'Completed', content: 'Checked.' },
+  } as const
+
+  const history = [first, assistant(initial, [call]), result]
+
+  expect(planRequest(awaiting, workerRequest(history, 'Use wax.'), 'launch')).toEqual({
+    _tag: 'Continue',
+    input: { _tag: 'ToolResults', results: [result] },
+  })
+
+  expect(planRequest(awaiting, workerRequest(history, 'Use oil.'), 'launch')).toEqual({
+    _tag: 'Fresh',
+  })
 })
 
 test.each([

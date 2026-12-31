@@ -1,180 +1,40 @@
 import { expect, test } from 'bun:test'
 
-import { ThreadId } from '@harness/contracts/ids'
-import type {
-  DecisionProposal,
-  DecisionScope,
-  DecisionUpdate,
-  ProjectDecision,
-  ProjectDecisions,
-} from '@harness/contracts/project-decisions'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import { Deferred, Effect, Layer, Queue, Stream } from 'effect'
-import { KeyValueStore } from 'effect/persistence'
+import { Deferred, Effect, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
-import { Component } from 'effect/ui'
-import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
+import { HtmlLocator } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
 
-import { run, settled } from './app-play.test-utils.ts'
-import { edited, threadDetail } from './app-scene.test-utils.ts'
-import { AppMessage } from './app-state.ts'
-import { App } from './App.ts'
-import { button } from './button-locator.fixture.ts'
 import {
-  live,
-  workspaceHttp,
-  workspaceProtocol,
-  workspaceRequests,
-} from './workspace-rpc.test-utils.ts'
-import { RememberThread } from './workspace/remember-thread.ts'
-import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
-
-const thread = ThreadId.make('units')
-const project = '/work/shop'
-const source = { thread, sequence: 4, revision: 0 }
-
-const detail: ThreadDetail = {
-  ...threadDetail({
-    id: thread,
-    title: 'Choose units',
-    project,
-    projectName: 'Shop',
-    provider: 'Codex',
-    status: 'Done',
-    lastActivityAt: null,
-  }),
-  sequence: 6,
-  timeline: [
-    { _tag: 'Message', role: 'User', text: 'Use metric.', sentAt: null, sequence: 4 },
-    { _tag: 'Message', role: 'Assistant', text: 'Done.', sentAt: null, sequence: 6, final: true },
-  ],
-}
-
-const other = { ...detail, id: ThreadId.make('other'), title: 'Other thread' }
-
-const proposal: DecisionProposal = {
-  id: 'proposal',
-  operation: 'Add',
-  target: null,
-  choice: 'Use metres',
-  why: 'Consistent scaling',
-  instead: 'feet',
-  source,
-  quote: 'Use metric.',
-}
-
-const standing: ProjectDecision = {
-  number: 2,
-  at: 12_000,
-  choice: 'Use metres',
-  why: 'Consistent scaling',
-  instead: 'feet',
-  replaces: 1,
-  retired: false,
-  source,
-}
-
-const previous: ProjectDecision = {
-  number: 1,
-  at: 10_000,
-  choice: 'Use feet',
-  why: null,
-  instead: null,
-  replaces: null,
-  retired: true,
-  source: { ...source, thread: other.id },
-}
-
-const snapshot: ProjectDecisions = {
+  approved,
+  listed,
+  mountDecisionApp,
+  other,
+  previous,
   project,
-  thread,
-  version: 'v1',
-  permitted: true,
-  observer: { enabled: true, model: 'observer', thinking: 'low' },
-  decisions: [],
   proposal,
-}
-
-const approved = { ...snapshot, version: 'v2', proposal: null, decisions: [standing, previous] }
-
-const requests = workspaceRequests(
-  'MarkThreadRead',
-  'GetProviderUsage',
-  'GetNewChat',
-  'UpdateProjectDecisions',
-)
-
-const listed = { preview: false, threads: [detail, other] }
+  snapshot,
+  source,
+  standing,
+  thread,
+} from './app-decisions.test-utils.ts'
+import { run } from './app-play.test-utils.ts'
+import { edited } from './app-scene.test-utils.ts'
+import { AppMessage } from './app-state.ts'
+import { button } from './button-locator.fixture.ts'
+import { live } from './workspace-rpc.test-utils.ts'
 
 const mountWith = Effect.fnUntraced(function* (workspace = live(listed)) {
-  const frames = yield* Queue.unbounded<ProjectDecisions>()
-  const replies = yield* Queue.unbounded<ProjectDecisions | WorkspaceError | 'Broken'>()
-  const watches: Array<DecisionScope> = []
-  const updates: Array<DecisionUpdate> = []
-
-  const client = workspaceHttp(requests).pipe(
-    Layer.provide(
-      requests.toLayer({
-        MarkThreadRead: () => Effect.void,
-        GetProviderUsage: () => Effect.succeed({ accounts: [] }),
-        GetNewChat: () => Effect.fail(new WorkspaceError({ reason: 'Unavailable' })),
-        UpdateProjectDecisions: (request) =>
-          Effect.gen(function* () {
-            updates.push(request)
-
-            const result = yield* Queue.take(replies)
-
-            if (result === 'Broken') {
-              return yield* Effect.die('Broken response')
-            }
-
-            return result instanceof WorkspaceError ? yield* Effect.fail(result) : result
-          }),
-      }),
-    ),
-  )
-
-  const protocol = workspaceProtocol(
-    workspace,
-    (id) => live(id === thread ? detail : other),
-    undefined,
-    undefined,
-    (scope) => {
-      watches.push(scope)
-
-      return Stream.fromQueue(frames)
-    },
-  )
-
-  const app = App.pipe(
-    Component.provide(
-      Layer.mergeAll(
-        client,
-        workspaceWatches(protocol, { token: () => undefined, lock: () => undefined }),
-        RememberThread.toLayer(() => Effect.void),
-        KeyValueStore.layerMemory,
-      ),
-    ),
-  )
-
-  const play = yield* HtmlPlay.make(app, { selected: thread })
+  const mounted = yield* mountDecisionApp({ workspace })
 
   const openBoard = Effect.suspend(() => {
-    play.root.send(AppMessage.OpenedBoard())
+    mounted.play.root.send(AppMessage.OpenedBoard())
 
-    return play.expect(direction).toExist()
+    return mounted.play.expect(direction).toExist()
   })
 
-  return {
-    play,
-    openBoard,
-    watches,
-    updates,
-    push: (view: ProjectDecisions) => settled(frames, view),
-    reply: (response: ProjectDecisions | WorkspaceError | 'Broken') => settled(replies, response),
-  }
+  return { ...mounted, openBoard }
 })
 
 const mount = mountWith()

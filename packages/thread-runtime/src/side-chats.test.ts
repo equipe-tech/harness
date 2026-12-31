@@ -550,7 +550,7 @@ test('reads the last run of a parent from its inputs alone', () =>
     }),
   ))
 
-test('project decisions reach a coordinator but neither its side chat nor its worker', () =>
+test('project decisions reach a coordinator and its worker but not its side chat', () =>
   runScenario(
     Effect.gen(function* () {
       const { catalog, filename, parent, open } = yield* project
@@ -558,12 +558,6 @@ test('project decisions reach a coordinator but neither its side chat nor its wo
       yield* open()
 
       yield* catalog.prepareWorker(worker, parent)
-
-      yield* catalog.memory.update({
-        project: '/project',
-        version: 'initial',
-        change: { _tag: 'Configure', policy: { ...privateMemory, workers: true } },
-      })
 
       yield* catalog.decisions.configure({
         version: 'initial',
@@ -586,6 +580,6 @@ test('project decisions reach a coordinator but neither its side chat nor its wo
 
       expect(yield* decisions(parent)).toEqual(['Round once.'])
       expect(yield* decisions(side)).toEqual([])
-      expect(yield* decisions(worker)).toEqual([])
+      expect(yield* decisions(worker)).toEqual(['Round once.'])
     }),
   ))

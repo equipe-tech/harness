@@ -9,7 +9,7 @@ import { Html } from 'effect/ui/html'
 
 import { icon } from '#components/Icon'
 
-import { decisionAlternative, decisionStatus } from '../decision-index.ts'
+import { decisionAlternative, decisionProvenance, decisionStatus } from '../decision-index.ts'
 import { decisionCard } from './DecisionCard.ts'
 import {
   changeFor,
@@ -118,6 +118,7 @@ const rowHeader = (
 ) => {
   const note = decisionAlternative(item, view)
   const state = decisionStatus(item, view)
+  const provenance = decisionProvenance(item.author)
   const ask = `Reference D${item.number} in your message`
 
   return h.div.class('decision-heading').children(
@@ -131,6 +132,7 @@ const rowHeader = (
           .class('decision-body')
           .children(
             state && h.span.class('decision-state').children(state),
+            provenance && h.span.class('decision-state').children(provenance),
             h.span.class('decision-choice').children(item.choice),
             note && h.span.class('decision-alternative').children(note),
           ),

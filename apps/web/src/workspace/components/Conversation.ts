@@ -1,7 +1,7 @@
 import { ThreadId } from '@harness/contracts/ids'
 import type { InputId } from '@harness/contracts/ids'
 import { attachmentWithholdingNotice } from '@harness/contracts/input-attachment'
-import type { ProjectDecisions } from '@harness/contracts/project-decisions'
+import type { ProjectDecision, ProjectDecisions } from '@harness/contracts/project-decisions'
 import type { ThreadDetail, ThreadSummary, TimelineEntry } from '@harness/contracts/workspace-rpc'
 import { Effect, Schedule, Schema, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
@@ -13,6 +13,7 @@ import type { WorkDisplay } from '../../settings/preferences.ts'
 import { commandOutcome } from '../background-commands.ts'
 import { conversationPages, pageEntries, visibleStep } from '../conversation-pages.ts'
 import type { ConversationEntry } from '../conversation-pages.ts'
+import { decisionIndex } from '../decision-index.ts'
 import { limitPause, quotaPaused } from '../quota-pause.ts'
 import { retryWait, runActivity, runActivityMark } from '../run-activity.ts'
 import { recordedStop, runStopText, unrecordedStopText } from '../run-stop.ts'
@@ -89,7 +90,7 @@ type Workers = ReadonlyArray<ThreadSummary>
 type Participants<M> = {
   readonly workers: Workers
   readonly links: ThreadLinks<M> | undefined
-  readonly decisions: ProjectDecisions | null
+  readonly decisions: ReadonlyMap<number | undefined, ReadonlyArray<ProjectDecision>> | undefined
 }
 
 const noWorkers: Workers = []
@@ -240,8 +241,7 @@ const entriesView = <M>(
         first.sentAt !== null &&
         messageTime(h, first.sentAt).key('started').class('timeline-time'),
       row,
-      (entry._tag === 'Message' || entry._tag === 'Answer') &&
-        inlineDecisions(h, participants.decisions, entry.sequence),
+      inlineDecisions(h, participants.decisions?.get(entry.sequence), entry),
     ]
   })
 
@@ -458,7 +458,11 @@ export const conversation = <M>(
       const content = contentView(
         h,
         thread,
-        { workers, links, decisions },
+        {
+          workers,
+          links,
+          decisions: decisions ? decisionIndex(decisions).inline(thread) : undefined,
+        },
         workDisplay,
         pending,
         retry,
