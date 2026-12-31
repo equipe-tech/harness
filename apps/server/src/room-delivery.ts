@@ -130,7 +130,7 @@ const makeRoomDelivery = Effect.fnUntraced(function* (database: string) {
   const workers = yield* FiberMap.make<ThreadId>()
   const launch = yield* FiberMap.runtime(workers)()
   const rescan = new Set<ThreadId>()
-  const recovering = new Map<ThreadId, Pending>()
+  const recovering = new Map<ThreadId, ReadonlyArray<Pending>>()
 
   const receiptOf = (row: Pending) =>
     readInputReceiptEvents(database, row.thread, row.inputId).pipe(
@@ -147,10 +147,14 @@ const makeRoomDelivery = Effect.fnUntraced(function* (database: string) {
     return receipt === 'InputWithdrawn' ? failed('Withdrawn') : rejected(error)
   })
 
-  const disposition = Effect.fnUntraced(function* (row: Pending, resumeOnly: boolean) {
-    const receipt = yield* receiptOf(row)
+  const submit = Effect.fnUntraced(function* (row: Pending, resumeOnly: boolean = false) {
+    const receipt = yield* receiptOf(row).pipe(Effect.mapError(unavailable))
 
-    if (receipt === 'InputAccepted' || (resumeOnly && receipt !== 'InputQueued')) {
+    if (resumeOnly && receipt !== 'InputQueued') {
+      return
+    }
+
+    if (receipt === 'InputAccepted') {
       return sent
     }
 
@@ -159,16 +163,13 @@ const makeRoomDelivery = Effect.fnUntraced(function* (database: string) {
     }
 
     const queued = receipt === 'InputQueued'
-    const state = yield* beforeSubmission(reader, store, row, queued)
 
-    return queued && state ? sent : state
-  })
-
-  const submit = Effect.fnUntraced(function* (row: Pending, resumeOnly: boolean = false) {
-    const state = yield* disposition(row, resumeOnly).pipe(Effect.mapError(unavailable))
+    const state = yield* beforeSubmission(reader, store, row, queued).pipe(
+      Effect.mapError(unavailable),
+    )
 
     if (state) {
-      return state
+      return queued ? sent : state
     }
 
     const { thread, inputId, text, marks, requestedAt } = row
@@ -220,6 +221,14 @@ const makeRoomDelivery = Effect.fnUntraced(function* (database: string) {
     }
   })
 
+  const resumeQueued = Effect.fnUntraced(function* (rows: ReadonlyArray<Pending>) {
+    for (const row of rows) {
+      if (yield* submit(row, true)) {
+        return
+      }
+    }
+  })
+
   const drain = Effect.fnUntraced(function* (thread: ThreadId) {
     yield* Effect.yieldNow
 
@@ -233,7 +242,7 @@ const makeRoomDelivery = Effect.fnUntraced(function* (database: string) {
 
         const startedAt = yield* Clock.currentTimeMillis
 
-        yield* submit(queued, true).pipe(
+        yield* resumeQueued(queued).pipe(
           retrySubmission(startedAt + recoveryWindow),
           Effect.catch(({ reason }) =>
             Effect.logWarning('Could not resume queued room input.', { thread, reason }),
@@ -276,8 +285,8 @@ const makeRoomDelivery = Effect.fnUntraced(function* (database: string) {
     const now = yield* Clock.currentTimeMillis
     const queued = yield* retryStorage(queuedRoomDeliveries(reader, now - maxAge))
 
-    for (const row of queued) {
-      recovering.set(row.thread, row)
+    for (const [thread, rows] of Map.groupBy(queued.toReversed(), (row) => row.thread)) {
+      recovering.set(thread, rows)
     }
 
     yield* deliver([...recovering.keys()])

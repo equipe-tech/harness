@@ -264,6 +264,49 @@ test('a recovery retry leaves a newly withdrawn input withdrawn', () =>
     }),
   ))
 
+test('a recovery retry starts the earlier queued input after the newest is withdrawn', () =>
+  timed(
+    Effect.gen(function* () {
+      const room = yield* deliveryRoom
+      const { target, store, sql } = room
+      const later = InputId.make('room:Later')
+
+      yield* room.save('Earlier')
+
+      yield* room.save('Later')
+
+      yield* store.appendBatch(target, [queued(target, 'Earlier'), queued(target, 'Later')])
+
+      yield* sql`UPDATE room_deliveries SET state = 'Sent'`
+
+      yield* withdrawMarker(room)
+
+      const server = yield* room.server()
+
+      const delivery = yield* openDelivery(room, server, (request, mentions, options) =>
+        request.inputId === later
+          ? Effect.fail(new WorkspaceError({ reason: 'Busy' }))
+          : server.execution.submit(request, mentions, options),
+      )
+
+      expect(yield* delayedBeforeMarker(delivery)).toBe('backoff')
+
+      yield* store.append(target, { _tag: 'InputWithdrawn', inputId: later })
+
+      yield* TestClock.adjust('100 millis')
+
+      yield* delivery.settled('Marker')
+
+      yield* released(server, target)
+
+      const events = yield* store.read(target)
+
+      expect(tagged(events, 'InputAccepted')).toMatchObject([{ inputId: 'room:Earlier' }])
+
+      expect(tagged(events, 'RunEnded')).toHaveLength(1)
+    }),
+  ))
+
 test('a persistently busy recovery gives newer pending input its turn after thirty seconds', () =>
   timed(
     Effect.gen(function* () {
