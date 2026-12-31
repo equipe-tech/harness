@@ -148,6 +148,9 @@ dl.settings-rows {
   flex-wrap: wrap;
   gap: var(--space-1-5);
 }
+.timeline .decision-editor {
+  scroll-margin-block-end: calc(var(--composer-block, 0px) + var(--space-2));
+}
 .decision-editor label {
   gap: var(--space-1);
   font-size: var(--type-mini-size);
