@@ -54,8 +54,8 @@ const LeftTurnOn = Mount.makeStream(
 
 const offRoom = (h: H, view: RoomView, name: string) => {
   const { state, key, workspace, queries } = view
-  const { change } = state.rooms
-  const current = change?.key === key && change.action._tag === 'TurnOn' ? change : null
+  const change = state.rooms.changes[key]
+  const current = change?.action._tag === 'TurnOn' ? change : undefined
   const pending = current?.error === null
   const offline = roomReconnecting(queries)
 

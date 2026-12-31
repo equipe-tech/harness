@@ -39,11 +39,15 @@ const Model = Schema.Struct({
   revision: Schema.Natural,
   speech: Schema.String,
   batch: Batch,
-  turningOff: Schema.Boolean,
+  turningOff: Schema.NullOr(RoomId),
 })
 
 const Message = UiSchema.TaggedEnum({
-  ChangedRoom: { speech: Schema.String, added: Schema.NullOr(Batch), closed: Schema.Boolean },
+  ChangedRoom: {
+    speech: Schema.String,
+    added: Schema.NullOr(Batch),
+    closed: Schema.NullOr(RoomId),
+  },
   CollectedPosts: {},
 })
 
@@ -107,6 +111,14 @@ const roomSpeech = (props: Props, previous: Props) => {
 
 const announce = (speech: string) => ({ speech, revision: (revision: number) => revision + 1 })
 
+const closingRoom = ({ local, room }: Props, held: RoomId | null) => {
+  if (local === null) {
+    return held
+  }
+
+  return local ? room : null
+}
+
 const RoomAnnouncements = Html.component({
   name: 'RoomAnnouncements',
   props: Props,
@@ -117,33 +129,33 @@ const RoomAnnouncements = Html.component({
     revision: 0,
     speech: '',
     batch: silent,
-    turningOff: props.local === true,
+    turningOff: closingRoom(props, null),
   }),
   onPropsChange: (props, previous) =>
     Message.ChangedRoom({
       speech: roomSpeech(props, previous),
       added: newPosts(props, previous),
-      closed: props.off && previous.total !== null,
+      closed: props.off ? previous.room : null,
     }),
   update: {
     ChangedRoom: ($, { added, closed, speech }) => {
       const { batch, turningOff } = $.model
-      const local = $.props.local ?? turningOff
+      const closing = closingRoom($.props, turningOff)
 
       if ($.props.off) {
         return $.evolve({
           batch: silent,
-          turningOff: false,
-          ...(closed && !local && announce('The room was turned off.')),
+          turningOff: null,
+          ...(closed && closed !== closing && announce('The room was turned off.')),
         })
       }
 
       if (added === null) {
-        return $.evolve({ turningOff: local, batch: silent, ...announce(speech) })
+        return $.evolve({ turningOff: closing, batch: silent, ...announce(speech) })
       }
 
       return $.evolve({
-        turningOff: local,
+        turningOff: closing,
         ...(speech && announce(speech)),
         ...(added.count && { batch: { count: batch.count + added.count, title: added.title } }),
       })
@@ -193,10 +205,12 @@ const openForm = ({ members, state, queries }: RoomView) => {
     : null
 }
 
-const localTurnOff = ({ key, state }: RoomView) => {
-  const { change } = state.rooms
+const localTurnOff = ({ key, state }: RoomView, room: RoomId | null) => {
+  const change = state.rooms.changes[key]
 
-  return change?.key === key && change.action._tag === 'TurnOff' ? change.error === null : null
+  return change?.action._tag === 'TurnOff' && change.action.room === room
+    ? change.error === null
+    : null
 }
 
 const empty = { room: null, total: null, posts: [] }
@@ -228,7 +242,7 @@ export const roomAnnouncements = (h: H, view: RoomView): RoomPart => {
     props: {
       members: memberStates(members),
       form: openForm(view),
-      local: localTurnOff(view),
+      local: localTurnOff(view, page.room),
       off: room?._tag === 'Off',
       paused: announcedPause(view),
       room: page.room,

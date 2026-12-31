@@ -96,3 +96,27 @@ test('a 360px pause keeps the question, log and draft in reach and Continue retu
     [true, 'Keep this'],
   )
 })
+
+test('a reset elsewhere moves focus from the open Continue menu to the log', async () => {
+  const { page, click, until } = await mounted(1440, '<body>', 800)
+
+  await click('[aria-label="Open room for Checkout"]')
+
+  await until(`!!${element(last)}`)
+
+  await page.evaluate("document.dispatchEvent(new Event('pause-count'))")
+
+  await until(`!!${element(resume)}`)
+
+  await page.evaluate(`${element(resume)}.focus()`)
+
+  await page.press('Enter')
+
+  await until("!!document.activeElement.closest('.room-paused .room-menu')")
+
+  await page.evaluate("document.dispatchEvent(new Event('reset-count'))")
+
+  await until(`!${element('.room-paused')}`)
+
+  expect(await page.evaluate(focused('.room-scroll'))).toBe(true)
+})

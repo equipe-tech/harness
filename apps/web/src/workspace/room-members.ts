@@ -37,10 +37,8 @@ const finished = ({ status, alert, lifecycle }: ThreadSummary) =>
   (status === 'Idle' && alert?.kind === 'Done') ||
   lifecycle?.state === 'Completed'
 
-export const listensToRoom = ({ group, status, waitingFor }: ThreadSummary) =>
-  status === 'Running' &&
-  group !== undefined &&
-  waitingFor?.includes(roomWaitName(group.name)) === true
+export const listensToRoom = ({ status, listening }: ThreadSummary) =>
+  status === 'Running' && listening === true
 
 export const roomWaitText = (thread: ThreadSummary) => {
   const { group, waitingFor } = thread

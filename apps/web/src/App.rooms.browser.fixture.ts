@@ -65,7 +65,12 @@ const members = Array.from(
 const search: ThreadDetail =
   options['listening'] === undefined
     ? member
-    : { ...member, waitingFor: ['Room: Checkout'], lastActivityAt: Date.now() - 180_000 }
+    : {
+        ...member,
+        waitingFor: ['Room: Checkout'],
+        listening: true,
+        lastActivityAt: Date.now() - 180_000,
+      }
 
 const threads = [search, waiting, ...members, other]
 const rooms = [target, { project: target.project, group: 'other' }]
@@ -278,6 +283,10 @@ Effect.gen(function* () {
 
   document.addEventListener('pause-deadline', () =>
     Effect.runSync(publishBudget({ preset: 'autonomous', used: 6, limit: 512, deadline: 1 })),
+  )
+
+  document.addEventListener('reset-count', () =>
+    Effect.runSync(publishBudget({ ...interactive, used: 0 })),
   )
 
   document.addEventListener('stop-collaboration', () => {

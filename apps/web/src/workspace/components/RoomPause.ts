@@ -1,3 +1,4 @@
+import type { RoomId } from '@harness/contracts/room'
 import { AsyncResult } from 'effect/reactivity'
 
 import { buttonClass } from '#components/Button'
@@ -8,6 +9,7 @@ import type { RoomPart, RoomView } from '../../app-room-view.ts'
 import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
 import { roomPause, roomPauseTime } from '../room-budget.ts'
+import { changeableRoom } from '../room-changes.ts'
 import { roomBudgetFailureText } from '../room-failure.ts'
 import { choiceMenu, choiceSections } from './ChoiceMenu.ts'
 import type { Choice } from './ChoiceMenu.ts'
@@ -27,7 +29,7 @@ const durations = [
   { hours: 168, label: '7 days or 512 runs' },
 ]
 
-const pauseChoices = (key: string, pause: Pause, disabled: boolean): Choices => {
+const pauseChoices = (key: string, room: RoomId, pause: Pause, disabled: boolean): Choices => {
   if (!pause) {
     return []
   }
@@ -40,7 +42,7 @@ const pauseChoices = (key: string, pause: Pause, disabled: boolean): Choices => 
     group,
     label,
     disabled,
-    message: AppMessage.PickedRoomBudget({ key, hours }),
+    message: AppMessage.PickedRoomBudget({ key, room, hours }),
   }))
 }
 
@@ -84,19 +86,18 @@ const pausedNote = (h: H, pause: NonNullable<Pause>, trigger: RoomPart, alert: R
 }
 
 const pauseState = ({ queries, state, key }: RoomView) => {
-  const page = AsyncResult.isSuccess(queries.room) ? queries.room.value : undefined
+  const watched = AsyncResult.isSuccess(queries.room) ? queries.room.value : undefined
+  const page = watched?._tag === 'Opened' ? watched : undefined
   const pause = roomPause(page, state.sidebarNow)
-  const { change } = state.rooms
+  const change = state.rooms.changes[key]
 
-  const current =
-    pause &&
-    page?._tag === 'Opened' &&
-    change?.key === key &&
-    change.action._tag === 'SetBudget' &&
-    change.action.room === page.room
+  const current = pause && change?.action._tag === 'SetBudget' && change.action.room === page?.room
 
   return { page, pause, error: current ? change.error : undefined }
 }
+
+const openedMenu = ({ rooms: { menu } }: RoomView['state'], room: RoomId) =>
+  menu?.room === room ? menu.name : undefined
 
 export const roomPauseControls = (h: H, view: RoomView, name: string | undefined) => {
   const { queries, state, key, workspace } = view
@@ -109,8 +110,10 @@ export const roomPauseControls = (h: H, view: RoomView, name: string | undefined
   }
 
   const offline = roomReconnecting(queries)
-  const disabled = offline || pending
-  const choices = pauseChoices(key, pause, disabled)
+  const disabled = !changeableRoom(state, queries, key)
+  const { room } = page
+  const choices = pauseChoices(key, room, pause, disabled)
+  const opened = openedMenu(state, room)
 
   const common = {
     disabled: offline,
@@ -121,7 +124,7 @@ export const roomPauseControls = (h: H, view: RoomView, name: string | undefined
   const menu = choiceMenu(h, {
     ...common,
     key: 'room-options',
-    open: state.rooms.menu === 'Room',
+    open: opened === 'Room',
     label: `Room options for ${name}`,
     look: buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }),
     content: icon(h, 'more'),
@@ -133,11 +136,11 @@ export const roomPauseControls = (h: H, view: RoomView, name: string | undefined
           label: 'Turn off room…',
           danger: true,
           disabled,
-          message: AppMessage.RequestedRoomOff({ key }),
+          message: AppMessage.RequestedRoomOff({ key, room }),
         },
       ],
     ]),
-    changed: (open) => AppMessage.ChangedRoomMenu({ menu: open ? 'Room' : null }),
+    changed: (open) => AppMessage.ChangedRoomMenu({ menu: open ? { name: 'Room', room } : null }),
   })
 
   const alert =
@@ -152,14 +155,14 @@ export const roomPauseControls = (h: H, view: RoomView, name: string | undefined
   const trigger = choiceMenu(h, {
     ...common,
     key: 'room-continue',
-    open: state.rooms.menu === 'Paused',
+    open: opened === 'Paused',
     label,
     side: 'top',
     look: buttonClass({ variant: 'secondary', size: 'xs' }),
     wrapperClass: 'room-continue',
     content: label,
     choices,
-    changed: (open) => AppMessage.ChangedRoomMenu({ menu: open ? 'Paused' : null }),
+    changed: (open) => AppMessage.ChangedRoomMenu({ menu: open ? { name: 'Paused', room } : null }),
   })
 
   return { phrase, menu, note: pausedNote(h, pause, trigger, alert) }

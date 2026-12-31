@@ -5,20 +5,30 @@ import type { RoomBudget } from '@harness/contracts/room'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect } from 'effect'
 import { Component } from 'effect/ui'
+import { HtmlCommand } from 'effect/ui/html'
 import { HtmlLocator } from 'effect/ui/html/testing'
 import { Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator, TestHost } from 'effect/ui/testing'
 
 import { ReturnFocus } from '#components/ReturnFocus'
 
+import { issued } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { asking, mountRoom, roomProps, runRoom } from './App.room-questions.fixture.ts'
 import { button } from './button-locator.fixture.ts'
-import { openPage, roomId, threadSceneWithRoom } from './room-posts.fixture.ts'
+import {
+  openPage,
+  releaseRoom,
+  roomId,
+  roomStory,
+  threadSceneWithRoom,
+} from './room-posts.fixture.ts'
 import { ChangeRoom } from './workspace/room-commands.ts'
 
 const interactive: RoomBudget = { preset: 'interactive', used: 12, limit: 32 }
 const exhausted = { ...interactive, used: 32 }
+const key = '["/work","release"]'
+const replacement = RoomId.make('replacement')
 
 const watched = (budget: RoomBudget, room = roomId) => ({
   ...openPage({ room, posts: [], total: 0, hasOlder: false }),
@@ -28,6 +38,14 @@ const watched = (budget: RoomBudget, room = roomId) => ({
 const scene = (budget: RoomBudget) => threadSceneWithRoom().loaded('room', watched(budget))
 
 const paused = () => scene(exhausted).mounted(ReturnFocus)
+
+const reset = (target: typeof releaseRoom, room: RoomId, hours: 1 | 4) =>
+  issued(
+    ChangeRoom.make({
+      ...target,
+      action: { _tag: 'SetBudget', room, budget: { preset: 'autonomous', hours } },
+    }),
+  )
 
 const open = MenuEvents.RequestedOpen({ triggerId: null, reason: 'trigger-press' })
 const note = HtmlLocator.role('group', { name: 'Room paused' })
@@ -114,7 +132,7 @@ test('a running room clears a failure on retry and never shows a stale failure a
     .childEmit(Menu, 'room-options', MenuEvents.Picked({ value: '1' }))
     .expect(alert)
     .toBeAbsent()
-    .loaded('room', watched(exhausted, RoomId.make('replacement')))
+    .loaded('room', watched(exhausted, replacement))
     .mounted(ReturnFocus)
     .fail(ChangeRoom, new RoomError({ reason: 'Changed' }))
     .expect(alert)
@@ -141,7 +159,7 @@ test('the Continue menu closes when a post elsewhere resets the count', () =>
       const props = roomProps(member, [member])
       const { play } = yield* mountRoom({ ...props, watched: watched(exhausted) })
 
-      play.root.send(AppMessage.ChangedRoomMenu({ menu: 'Paused' }))
+      yield* play.click(resume)
 
       yield* play.expect(HtmlLocator.role('menuitem', { name: '32 runs without you' })).toExist()
 
@@ -154,3 +172,253 @@ test('the Continue menu closes when a post elsewhere resets the count', () =>
       yield* play.expect(resume).toBeAbsent()
     }),
   ))
+
+test.each([
+  { name: 'Room options for Checkout', item: 'Turn off room…' },
+  { name: 'Continue', item: '32 runs without you' },
+])('the $name menu closes when another room replaces the one it was opened for', ({ name, item }) =>
+  runRoom(
+    Effect.gen(function* () {
+      const member = asking('API', 1)
+      const props = roomProps(member, [member])
+      const { play } = yield* mountRoom({ ...props, watched: watched(exhausted) })
+      const choice = HtmlLocator.role('menuitem', { name: item })
+
+      yield* play.click(button(name))
+
+      yield* play.expect(choice).toExist()
+
+      play.root.setProps({ ...props, watched: watched(exhausted, replacement) })
+
+      yield* TestHost.settle
+
+      expect(play.root.model()?.rooms.menu).toBeNull()
+
+      yield* play.expect(choice).toBeAbsent()
+
+      yield* play.click(button(name))
+
+      yield* play.expect(choice).toExist()
+    }),
+  ),
+)
+
+test('a pick made for a replaced room changes nothing in its replacement', () => {
+  const story = roomStory()
+    .loaded('room', watched(interactive, replacement))
+    .send(AppMessage.PickedRoomBudget({ key, room: roomId, hours: 4 }))
+    .expectNone()
+    .send(AppMessage.RequestedRoomOff({ key, room: roomId }))
+    .expectNone()
+
+  expect(story.model.rooms.turningOff).toBeNull()
+
+  story.send(AppMessage.PickedRoomBudget({ key, room: replacement, hours: 4 }))
+
+  expect(story.pending.at(-1)?.command.args).toMatchObject({ action: { room: replacement } })
+})
+
+test('the reply for a replaced room never settles the change of its replacement', () => {
+  const first = reset(releaseRoom, roomId, 4)
+  const second = reset(releaseRoom, replacement, 4)
+  const pick = AppMessage.PickedRoomBudget({ key, room: replacement, hours: 4 })
+
+  roomStory()
+    .loaded('room', watched(interactive))
+    .send(AppMessage.PickedRoomBudget({ key, room: roomId, hours: 4 }))
+    .keepPending(ChangeRoom)
+    .loaded('room', watched(interactive, replacement))
+    .send(pick)
+    .expectExact(first, second)
+    .fail(first, new RoomError({ reason: 'Changed' }))
+    .send(pick)
+    .expectExact(second)
+})
+
+const turnOn = issued(ChangeRoom.make({ ...releaseRoom, action: { _tag: 'TurnOn' } }))
+
+const turnedOnBeforeReply = () =>
+  roomStory()
+    .loaded('room', { _tag: 'Off' })
+    .send(AppMessage.RequestedRoomOn({ key }))
+    .keepPending(ChangeRoom)
+    .loaded('room', watched(interactive))
+
+test('an open room accepts a budget before the reply that turned it on, and that reply settles nothing', () => {
+  const pick = AppMessage.PickedRoomBudget({ key, room: roomId, hours: 4 })
+  const budget = reset(releaseRoom, roomId, 4)
+  const story = turnedOnBeforeReply().send(pick).expectExact(turnOn, budget)
+
+  story.fail(turnOn, new WorkspaceError({ reason: 'Unavailable' }))
+
+  expect(story.model.rooms.changes[key]).toMatchObject({
+    action: { _tag: 'SetBudget' },
+    error: null,
+  })
+
+  story.send(pick).expectExact(budget)
+})
+
+test('an open room can be turned off before the reply that turned it on', () => {
+  const request = AppMessage.RequestedRoomOff({ key, room: roomId })
+
+  const turnOff = issued(
+    ChangeRoom.make({ ...releaseRoom, action: { _tag: 'TurnOff', room: roomId, sequence: 0 } }),
+  )
+
+  turnedOnBeforeReply()
+    .send(request)
+    .send(AppMessage.ConfirmedRoomOff({ key, room: roomId, sequence: 0 }))
+    .expectExact(turnOn, turnOff)
+})
+
+test('the late reply of the same action settles only the request that sent it', () => {
+  const story = turnedOnBeforeReply()
+    .send(AppMessage.RequestedRoomOff({ key, room: roomId }))
+    .send(AppMessage.CaughtUpRoom({ key, room: null, total: null }))
+    .resolve(HtmlCommand.Focus, { found: true })
+    .keepPending(ChangeRoom)
+    .loaded('room', { _tag: 'Off' })
+    .send(AppMessage.RequestedRoomOn({ key }))
+    .expectExact(turnOn, turnOn)
+    .fail(ChangeRoom, new WorkspaceError({ reason: 'Unavailable' }))
+    .send(AppMessage.SettledRoomChange({ key, request: 1, error: null }))
+    .send(AppMessage.RequestedRoomOn({ key }))
+    .expectExact(turnOn)
+
+  expect(story.model.rooms.changes[key]).toEqual({
+    request: 2,
+    action: { _tag: 'TurnOn' },
+    error: null,
+  })
+})
+
+test('a pending turn off keeps its dialog open until another room replaces the one it names', () => {
+  const story = roomStory()
+    .loaded('room', watched(interactive))
+    .send(AppMessage.RequestedRoomOff({ key, room: roomId }))
+    .send(AppMessage.ConfirmedRoomOff({ key, room: roomId, sequence: 0 }))
+    .keepPending(ChangeRoom)
+    .send(AppMessage.ClosedRoomOff())
+
+  expect(story.model.rooms.turningOff).toBe(key)
+
+  story.loaded('room', watched(interactive, replacement)).send(AppMessage.ClosedRoomOff())
+
+  expect(story.model.rooms.turningOff).toBeNull()
+})
+
+test('a pending turn off disables the choices of its room but not those of a replacement', () => {
+  const choice = HtmlLocator.role('menuitem', { name: '4 hours or 512 runs' })
+
+  scene(interactive)
+    .childEmit(Menu, 'room-options', MenuEvents.Picked({ value: 'TurnOff' }))
+    .click(button('Turn off room'))
+    .keepPending(ChangeRoom)
+    .childEmit(Menu, 'room-options', open)
+    .expect(choice)
+    .toHaveAttribute('aria-disabled', 'true')
+    .expect(turnOff)
+    .toHaveAttribute('aria-disabled', 'true')
+    .expect(button('Cancel'))
+    .toBeDisabled()
+    .loaded('room', watched(interactive, replacement))
+    .childEmit(Menu, 'room-options', open)
+    .expect(choice)
+    .toHaveAttribute('aria-disabled', false)
+    .expect(turnOff)
+    .toHaveAttribute('aria-disabled', false)
+    .expect(button('Cancel'))
+    .toBeDisabled(false)
+    .childEmit(Menu, 'room-options', MenuEvents.Picked({ value: '4' }))
+    .expectExact(
+      issued(
+        ChangeRoom.make({
+          ...releaseRoom,
+          action: { _tag: 'TurnOff', room: roomId, sequence: 0 },
+        }),
+      ),
+      reset(releaseRoom, replacement, 4),
+    )
+})
+
+test('a room seen on retires a failed turn on, so turning it off later shows no old failure', () =>
+  runRoom(
+    Effect.gen(function* () {
+      const member = asking('API', 1)
+      const props = roomProps(member, [member])
+      const target = '["/project","group"]'
+      const failed = { request: 1, action: { _tag: 'TurnOn' }, error: 'Unavailable' } as const
+
+      const { play } = yield* mountRoom({
+        ...props,
+        initial: {
+          ...props.initial,
+          rooms: { ...props.initial.rooms, changes: { [target]: failed } },
+        },
+        watched: { _tag: 'Off' },
+      })
+
+      yield* play.expect(alert).toExist()
+
+      play.root.setProps({ ...props, watched: { ...watched(interactive), reconnecting: true } })
+
+      yield* TestHost.settle
+
+      expect(play.root.model()?.rooms.changes[target]).toEqual(failed)
+
+      play.root.setProps({ ...props, watched: watched(interactive) })
+
+      yield* TestHost.settle
+
+      play.root.setProps({ ...props, watched: { _tag: 'Off' } })
+
+      yield* play.expect(button('Turn on room')).toExist()
+
+      yield* play.expect(alert).toBeAbsent()
+    }),
+  ))
+
+test('a change in another room neither forgets nor settles the one still in flight', () => {
+  const other = { project: '/work', group: 'test' }
+  const otherKey = '["/work","test"]'
+  const otherRoom = RoomId.make('other')
+
+  const first = reset(releaseRoom, roomId, 4)
+  const second = reset(other, otherRoom, 4)
+  const third = reset(releaseRoom, roomId, 1)
+  const pick = (hours: 1 | 4) => AppMessage.PickedRoomBudget({ key, room: roomId, hours })
+
+  const show = (target: typeof other, room: RoomId) => {
+    story
+      .send(AppMessage.OpenedRoom({ ...target, from: 'Group' }))
+      .resolve(HtmlCommand.Focus, { found: true })
+      .keepPending(ChangeRoom)
+      .loaded('room', watched(interactive, room))
+  }
+
+  const story = roomStory()
+    .loaded('room', watched(interactive))
+    .send(pick(4))
+    .keepPending(ChangeRoom)
+
+  show(other, otherRoom)
+
+  story
+    .send(AppMessage.CaughtUpRoom({ key, room: null, total: null }))
+    .send(AppMessage.PickedRoomBudget({ key: otherKey, room: otherRoom, hours: 4 }))
+
+  show(releaseRoom, roomId)
+
+  story.send(pick(1)).expectExact(first, second)
+
+  story.resolve(first, Component.noop).send(pick(1)).expectExact(second, third)
+
+  story.keepPending(ChangeRoom)
+
+  show(other, otherRoom)
+
+  story
+    .send(AppMessage.PickedRoomBudget({ key: otherKey, room: otherRoom, hours: 1 }))
+    .expectExact(second, third)
+})

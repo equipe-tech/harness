@@ -41,9 +41,13 @@ test('a broadcast can start a listener but an addressed post goes only to its re
     group: { id: 'release', name: 'Release' },
     status: 'Running',
     waitingFor: ['Room: Release', 'tests'],
+    listening: true,
   }))
 
+  const checks = listeners.map(({ listening: _, ...check }) => check)
+
   expect(roomDraftCheck(addressed(''), members).reach).toBe('No mention, so nobody starts')
+  expect(roomDraftCheck(addressed(''), checks).reach).toBe('No mention, so nobody starts')
 
   expect(roomDraftCheck(addressed(''), listeners).reach).toBe(
     'No mention. Only listening members may start.',

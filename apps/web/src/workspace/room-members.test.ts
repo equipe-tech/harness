@@ -26,8 +26,14 @@ const member = (name: string, fields: Partial<ThreadSummary> = {}) =>
 const completed = member('completed', { lifecycle: { state: 'Completed', revision: '1', at: 1 } })
 
 test('only a sole wait for this room replaces working in the count and only the room shortens it', () => {
-  const one = member('first', { status: 'Running', waitingFor: ['Room: Group'] })
-  const both = member('second', { status: 'Running', waitingFor: ['tests', 'Room: Group'] })
+  const one = member('first', { status: 'Running', waitingFor: ['Room: Group'], listening: true })
+
+  const both = member('second', {
+    status: 'Running',
+    waitingFor: ['tests', 'Room: Group'],
+    listening: true,
+  })
+
   const unrelated = member('third', { status: 'Running', waitingFor: ['Room: Other'] })
 
   expect(roomMemberRows([one, both, unrelated, completed]).glance).toBe(
@@ -38,6 +44,13 @@ test('only a sole wait for this room replaces working in the count and only the 
   expect(roomWaitText(both)).toBe('Listening · Waiting for tests')
   expect(roomWaitText(unrelated)).toBe('Waiting for Room: Other')
   expect(waitText(one)).toBe('Waiting for Room: Group')
+})
+
+test('a check named after the room is work, not listening', () => {
+  const check = member('check', { status: 'Running', waitingFor: ['Room: Group'] })
+
+  expect(roomMemberRows([check]).glance).toBe('1 working')
+  expect(roomWaitText(check)).toBe('Waiting for Room: Group')
 })
 
 test('lists inactive coordinators and placed starts, not children, outsiders or archived threads', () => {

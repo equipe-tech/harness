@@ -85,10 +85,21 @@ const caughtUp = (key: string, total: number | null, room: RoomId | null = null)
     Stream.make(AppMessage.CaughtUpRoom({ key, room, total })),
   )
 
-const closedPauseMenu = ({ rooms, sidebarNow }: AppModel, { room }: RoomQueries) =>
-  rooms.menu === 'Paused' &&
-  !(AsyncResult.isSuccess(room) && roomPause(room.value, sidebarNow)?.paused) &&
-  Subscription.make('room-resumed', Stream.make(AppMessage.ChangedRoomMenu({ menu: null })))
+const lostMenu = ({ rooms: { menu }, sidebarNow }: AppModel, { room }: RoomQueries) => {
+  if (!menu) {
+    return undefined
+  }
+
+  const page = AsyncResult.isSuccess(room) ? room.value : undefined
+  const same = page?._tag === 'Opened' && page.room === menu.room
+
+  return (
+    !(same && (menu.name === 'Room' || roomPause(page, sidebarNow)?.paused)) &&
+    Subscription.make('room-lost-menu', [menu.name, menu.room], () =>
+      Stream.make(AppMessage.ChangedRoomMenu({ menu: null })),
+    )
+  )
+}
 
 type Facts = ReadonlyArray<Subscription.Subscription<typeof AppMessage.Type> | false | undefined>
 
@@ -133,6 +144,18 @@ const replacedPost = (rooms: RoomPanel, key: string, room: RoomId) => {
   )
 }
 
+const turnedOn = (rooms: RoomPanel, key: string, page: WatchedRoom) => {
+  const change = rooms.changes[key]
+
+  return (
+    change?.action._tag === 'TurnOn' &&
+    !page.reconnecting &&
+    Subscription.make('room-turned-on', [key, change.request], () =>
+      Stream.make(AppMessage.SawRoomOn({ key, request: change.request })),
+    )
+  )
+}
+
 const postSubscriptions = (rooms: RoomPanel, key: string, page: WatchedRoom): Facts => {
   if (page._tag === 'Off') {
     return [caughtUp(key, null)]
@@ -145,6 +168,7 @@ const postSubscriptions = (rooms: RoomPanel, key: string, page: WatchedRoom): Fa
 
   return [
     olderSubscription(rooms, key, page),
+    turnedOn(rooms, key, page),
     replacedPost(rooms, key, room),
     echoed &&
       Subscription.make('room-echo', [key, post], () =>
@@ -183,7 +207,7 @@ export const roomSubscriptions = (model: AppModel, queries: RoomQueries): Facts 
     activeRoomResends(model, queries) !== rooms.resends &&
       Subscription.make('expired-room-resends', Stream.make(AppMessage.ExpiredRoomResends())),
     lostQuestion(model, queries),
-    closedPauseMenu(model, queries),
+    lostMenu(model, queries),
     target !== null && firstQuestion(model, queries, target),
     older !== null &&
       older.key !== key &&

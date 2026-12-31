@@ -7,6 +7,7 @@ import { dialogFrame } from '#components/DialogFrame'
 import type { RoomView } from '../../app-room-view.ts'
 import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
+import { blocksRoom, changeableRoom } from '../room-changes.ts'
 import { roomChangeFailureText } from '../room-failure.ts'
 import { roomReconnecting } from './RoomMembers.ts'
 
@@ -21,12 +22,18 @@ const description = (name: string, total: number) => {
 }
 
 const turningOff = ({ state, key, queries }: RoomView) => {
-  const { change } = state.rooms
-  const current = change?.key === key && change.action._tag === 'TurnOff' ? change : null
-  const sending = current?.error === null
+  const change = state.rooms.changes[key]
+  const current = change?.action._tag === 'TurnOff' ? change : undefined
+  const page = AsyncResult.isSuccess(queries.room) ? queries.room.value : undefined
+  const sending = blocksRoom(current, page)
   const offline = roomReconnecting(queries)
 
-  return { error: current?.error, sending, offline, disabled: sending || offline }
+  return {
+    error: current?.error,
+    sending,
+    offline,
+    disabled: !changeableRoom(state, queries, key),
+  }
 }
 
 export const roomDialog = (h: H, view: RoomView) => {
