@@ -183,12 +183,7 @@ export const checkpointReads = (
 ) => {
   const source = journal(history, runId, cellId)
 
-  if (
-    !source ||
-    source.start.replayOf ||
-    source.end.replayOf ||
-    source.lost?._tag === 'CellEnded'
-  ) {
+  if (!source || source.start.replayOf || source.lost?._tag === 'CellEnded') {
     return undefined
   }
 
@@ -242,11 +237,9 @@ export const restartReceipts = (
     }
   }
 
-  const replayOf = start.replayOf ?? end.replayOf
-
-  if (replayOf) {
+  if (start.replayOf) {
     return {
-      report: `Historical cell only. No live tools ran. Use wait on source cell ${replayOf}.`,
+      report: `Historical cell only. No live tools ran. Use wait on source cell ${start.replayOf}.`,
     }
   }
 

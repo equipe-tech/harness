@@ -178,7 +178,7 @@ describe.each([
 
   beforeAll(async () => {
     observed = await race(action, when)
-  }, 35_000)
+  })
 
   test('preserves the effect boundary across input retries', () => {
     const { events, stopped, call } = observed
@@ -272,7 +272,7 @@ describe('a stale cancel, a retry and a follow-up', () => {
 
   beforeAll(async () => {
     observed = await continueAppend()
-  }, 35_000)
+  })
 
   test('leave the pending append authorized', () => {
     const { call, retry, followUp, events, provider, marker } = observed

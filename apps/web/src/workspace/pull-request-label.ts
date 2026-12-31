@@ -12,13 +12,6 @@ export type Tone = 'Ready' | 'Failed' | 'Waiting' | 'Running' | 'Progress' | 'Me
 
 type State = PullRequestBadge['state']
 
-export const stateNames: Record<State, string> = {
-  Draft: 'Draft',
-  Open: 'Open',
-  Merged: 'Merged',
-  Closed: 'Closed',
-}
-
 const stateIcons: Record<State, IconName> = {
   Draft: 'pullRequestDraft',
   Open: 'pullRequest',
@@ -45,7 +38,7 @@ export const stateMark = (state: State, { kind }: PullRequestStatus): StateMark 
   return {
     icon: stateIcons[state],
     tone: queued ? 'Waiting' : stateTones[state],
-    text: queued ? 'Queued' : stateNames[state],
+    text: queued ? 'Queued' : state,
   }
 }
 
@@ -60,15 +53,15 @@ const quiet = (tone: Tone, text: string): StatusLook => ({ tone, text, dot: null
 const attention = (tone: Tone, text: string): StatusLook => ({ tone, text, dot: 'Attention' })
 
 const looks: Record<PullRequestStatus['kind'], StatusLook> = {
-  Merged: quiet('Merged', stateNames.Merged),
-  Closed: quiet('Failed', stateNames.Closed),
+  Merged: quiet('Merged', 'Merged'),
+  Closed: quiet('Failed', 'Closed'),
   Conflict: attention('Failed', 'Conflicts'),
   ChecksFailing: attention('Failed', 'Checks failing'),
   ChecksCancelled: attention('Failed', 'Checks cancelled'),
   ApprovalNeeded: attention('Waiting', 'Checks awaiting approval'),
   ChangesRequested: attention('Waiting', 'Changes requested'),
   Unresolved: attention('Waiting', 'Unresolved comments'),
-  Draft: quiet('Quiet', stateNames.Draft),
+  Draft: quiet('Quiet', 'Draft'),
   BlockedBelow: attention('Waiting', 'Blocked below'),
   Queued: quiet('Waiting', 'In the merge queue'),
   Behind: quiet('Waiting', 'Behind base'),
@@ -129,9 +122,9 @@ export const badgeLabel = ({ number, state, status, stack, stale, others }: Pull
 
   return [
     `PR #${number}`,
-    stateNames[state].toLowerCase(),
+    state.toLowerCase(),
     stack !== undefined && stack.size > 1 && `${stack.position} of ${stack.size} in stack`,
-    text !== stateNames[state] && `${text.charAt(0).toLowerCase()}${text.slice(1)}`,
+    text !== state && `${text.charAt(0).toLowerCase()}${text.slice(1)}`,
     stale && 'last known state',
     others > 0 && `${others} more linked`,
   ]

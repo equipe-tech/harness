@@ -282,7 +282,6 @@ export const ThreadModelMenuNoDeps = ThreadModelMenuDef.make({
       chosen,
       summary: modelSummary({ ...chosen, thinking: h.props.thinking }, h.props.provider),
       quota: h.props.quota,
-      align: 'end',
       open: h.props.open && h.props.editable,
       search: model.search,
       disabled: !h.props.editable,

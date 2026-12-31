@@ -7,6 +7,19 @@ import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { PlayCompletionSound } from './settings/completion-sound.ts'
 import { defaultPreferences, SavePreferences } from './settings/preferences.ts'
+import type { NotificationPreferences } from './settings/preferences.ts'
+
+const synced = (changes: Partial<typeof NotificationPreferences.Type> = {}) =>
+  AppMessage.SyncedNotifications({
+    notifications: {
+      inAppNotifications: false,
+      systemNotifications: false,
+      attentionOnly: false,
+      notificationContent: 'Private',
+      completionSound: 'None',
+      ...changes,
+    },
+  })
 
 test('a remote completion mute takes effect during an unrelated save but not over a local reversal', () => {
   const story = Story.start(AppNoDeps, {
@@ -14,15 +27,7 @@ test('a remote completion mute takes effect during an unrelated save but not ove
     initialPreferences: defaultPreferences,
   }).keepPending('workspace')
 
-  const mute = AppMessage.SyncedNotifications({
-    notifications: {
-      inAppNotifications: false,
-      systemNotifications: false,
-      attentionOnly: true,
-      notificationContent: 'Private',
-      completionSound: 'None',
-    },
-  })
+  const mute = synced({ attentionOnly: true })
 
   const wide = { ...defaultPreferences, chatWidth: 'Wide' } as const
 
@@ -50,17 +55,7 @@ test('a late storage update cannot undo a local privacy edit while its save is q
   story
     .send(AppMessage.ChangedPreferences({ preferences: defaultPreferences }))
     .keepPending(SavePreferences)
-    .send(
-      AppMessage.SyncedNotifications({
-        notifications: {
-          inAppNotifications: false,
-          systemNotifications: false,
-          attentionOnly: false,
-          notificationContent: 'Preview',
-          completionSound: 'None',
-        },
-      }),
-    )
+    .send(synced({ notificationContent: 'Preview' }))
     .expectExact(SavePreferences)
 
   expect(story.model.preferences.notificationContent).toBe('Private')
@@ -112,15 +107,7 @@ test('stops playback when another tab mutes sound after a local save settles', (
     initialPreferences: defaultPreferences,
   }).keepPending('workspace')
 
-  const mute = AppMessage.SyncedNotifications({
-    notifications: {
-      inAppNotifications: false,
-      systemNotifications: false,
-      attentionOnly: false,
-      notificationContent: 'Private',
-      completionSound: 'None',
-    },
-  })
+  const mute = synced()
 
   story
     .send(

@@ -248,17 +248,12 @@ const readSources = Effect.fnUntraced(function* (
     progress.done += 1
   })
 
-  yield* Effect.forEach(
-    transcripts,
-    (read) => read.pipe(Effect.catch(skipped), Effect.andThen(count)),
-    { discard: true },
-  )
+  const read = <R>(source: Effect.Effect<void, unknown, R>) =>
+    source.pipe(Effect.catch(skipped), Effect.andThen(count))
 
-  yield* Effect.forEach(
-    threads,
-    (read) => read.pipe(Effect.catch(skipped), Effect.andThen(count)),
-    { discard: true },
-  )
+  yield* Effect.forEach(transcripts, read, { discard: true })
+
+  yield* Effect.forEach(threads, read, { discard: true })
 })
 
 export const refreshUsageIndex = (

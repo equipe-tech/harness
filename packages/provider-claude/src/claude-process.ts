@@ -33,12 +33,13 @@ export const claudeCommand = (
   { command, args, cwd }: ClaudeLaunch,
   action: ReadonlyArray<string>,
   env: ClaudeCommand['env'],
+  stdin: ChildProcess.CommandInput = 'ignore',
 ) =>
   ChildProcess.make(command, [...args, ...action], {
     extendEnv: true,
     env,
     cwd,
-    stdin: 'ignore',
+    stdin,
     stderr: 'ignore',
     detached: false,
     killSignal: 'SIGKILL',
@@ -77,17 +78,6 @@ export const detectCli = Effect.fnUntraced(
     ),
 )
 
-export const cachedCli = Effect.fnUntraced(function* (
-  spawner: ChildProcessSpawner.ChildProcessSpawner['Service'],
-  command: ClaudeLaunch,
-) {
-  return yield* detectCli(spawner, command).pipe(
-    Effect.cachedWithTTL((exit) =>
-      Exit.isSuccess(exit) && exit.value.compatible ? '10 minutes' : 0,
-    ),
-  )
-})
-
 export const checkCli = Effect.fnUntraced(function* (
   spawner: ChildProcessSpawner.ChildProcessSpawner['Service'],
   command: ClaudeLaunch,
@@ -123,15 +113,12 @@ export const startProcess = Effect.fnUntraced(function* (
 
     const handle = yield* spawner
       .spawn(
-        ChildProcess.make(command.command, [...command.args, ...launchArguments(settings, file)], {
-          cwd: command.cwd,
-          env: launchEnvironment(command.env, command.cacheTtl),
-          extendEnv: true,
-          detached: false,
-          killSignal: 'SIGKILL',
-          stdin: Stream.fromQueue(input).pipe(Stream.encodeText),
-          stderr: 'ignore',
-        }),
+        claudeCommand(
+          command,
+          launchArguments(settings, file),
+          launchEnvironment(command.env, command.cacheTtl),
+          Stream.fromQueue(input).pipe(Stream.encodeText),
+        ),
       )
       .pipe(
         Effect.catchIf(

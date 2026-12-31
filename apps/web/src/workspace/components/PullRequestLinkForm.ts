@@ -1,29 +1,12 @@
-import { Effect } from 'effect'
-import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 import { fieldKeys, inputClass } from '#components/Input'
+import { ReturnFocus } from '#components/ReturnFocus'
 
 import { LinkField } from '../pull-request-link-field.ts'
 import type { PullRequestActions, PullRequestView } from '../pull-request-view.ts'
-
-export const ReturnLinkFocus = Mount.make('ReturnLinkFocus', {}, (input: HTMLInputElement) =>
-  Effect.acquireRelease(Effect.succeed(Component.noop), () =>
-    Effect.sync(() => {
-      if (input.ownerDocument.activeElement === input) {
-        const section = input.closest('.pull-request-section')
-
-        const target =
-          section?.querySelector<HTMLElement>('.pull-request-link-open') ??
-          section?.querySelector<HTMLElement>('.pull-request-menu-trigger')
-
-        target?.focus({ preventScroll: true })
-      }
-    }),
-  ),
-)
 
 export const linkOpener = <M>(
   h: Html.H<M>,
@@ -81,7 +64,12 @@ export const linkForm = <M>(
           autocomplete: 'off',
           readonly: sending ? 'true' : undefined,
         })
-        .onMount(ReturnLinkFocus({}))
+        .onMount(
+          ReturnFocus({
+            container: '.pull-request-section',
+            target: '.pull-request-link-open, .pull-request-menu-trigger',
+          }),
+        )
         .value(form.text)
         .on('input', ({ value }) => actions.editedLink(value))
         .on('keydown', fieldKeys(actions.submittedLink, actions.cancelledLink), {

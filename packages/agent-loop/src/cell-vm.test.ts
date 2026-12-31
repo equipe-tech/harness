@@ -4,14 +4,9 @@ import { ThreadId } from '@harness/contracts/ids'
 import { Clock, Effect } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import {
-  CellStream,
-  CellWorkerFactory,
-  compileCellRuntime,
-  openCellWorker,
-} from './cell-runtime.ts'
+import { CellStream, compileCellRuntime, openCellWorker } from './cell-runtime.ts'
 import { makeCellVmCache } from './cell-vm.ts'
-import { CellWorkerPool } from './cell-worker-pool.ts'
+import { CellWorkerFactory, CellWorkerPool } from './cell-worker-pool.ts'
 
 test('a help-only catalog change reuses the same QuickJS VM inside the worker', async () => {
   const workerUrl = new URL('./cell-vm-worker.fixture.ts', import.meta.url)

@@ -21,8 +21,6 @@ import type { CellTool, HostMessage } from './cell-protocol.ts'
 import { checkoutCellWorker } from './cell-worker-pool.ts'
 import { ToolFailure } from './tool-registry.ts'
 
-export { CellWorkerFactory } from './cell-worker-pool.ts'
-
 const decodeWorker = Schema.decodeUnknownOption(WorkerMessage)
 const interruptGrace = '250 millis'
 
@@ -30,8 +28,6 @@ type CellMessage = Exclude<
   WorkerMessage,
   { readonly _tag: 'Stopped' | 'Output' | 'Yield' | 'Image' }
 >
-
-const workerError = (message: string): CellMessage => ({ _tag: 'Error', message })
 
 export const compileCellRuntime = Effect.tryPromise({
   try: async () => {
@@ -211,7 +207,7 @@ const connect = (lease: Lease, output: CellStream, inbox: Queue.Queue<CellMessag
   const fail = (message: string) => {
     failed = true
 
-    Queue.offerUnsafe(inbox, workerError(message))
+    Queue.offerUnsafe(inbox, { _tag: 'Error', message })
   }
 
   const append = (message: Extract<WorkerMessage, { _tag: 'Output' }>) => {

@@ -2,14 +2,13 @@ import { expect, test } from 'bun:test'
 
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Schema } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { Component } from 'effect/ui'
 import { Story } from 'effect/ui/testing'
 
 import { imageAttachment } from '../../../packages/agent-loop/src/attachment.fixture.ts'
-import { threadDetail } from './app-scene.test-utils.ts'
+import { threadDetail, threadSummary } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { CancelThreadRun, SendThreadInput } from './workspace/components/Composer.ts'
@@ -20,16 +19,7 @@ const id = ThreadId.make('offline')
 const inputId = InputId.make('original')
 const other = ThreadId.make('other')
 
-const row: ThreadSummary = {
-  id,
-  project: '/project',
-  projectName: 'project',
-  title: 'Review',
-  provider: 'Codex',
-  status: 'Idle',
-  lastActivityAt: null,
-}
-
+const row = threadSummary({ id })
 const detail = threadDetail(row)
 const workspace = { threads: [row, { ...row, id: other }], preview: false }
 const resumed = { ...workspace, reconnectGeneration: 1 }

@@ -226,10 +226,6 @@ export const recordStart = Effect.fnUntraced(function* (
     SELECT thread_group FROM threads WHERE id = ${target}
   `
 
-  if (!recipient) {
-    return yield* denied()
-  }
-
   const inserted = yield* sql`
     INSERT INTO coordination_starts(target, project, started_by, granted)
     VALUES (${target}, ${project}, ${source}, 1)
@@ -247,7 +243,7 @@ export const recordStart = Effect.fnUntraced(function* (
     return
   }
 
-  if (recipient.thread_group === null) {
+  if (recipient?.thread_group === null) {
     const [sender] = yield* sql<{
       readonly thread_group: string | null
       readonly title: string | null
@@ -342,8 +338,6 @@ export const makeCoordination = (database: string) => {
 
   return {
     directory: (source: ThreadId) => read((sql) => directory(sql, source)),
-    authorizeOrganization: (source: ThreadId, target: ThreadId) =>
-      read((sql) => authorizeOrganization(sql, source, target)),
     manageGroup: (source: ThreadId, input: Omit<typeof GroupThreads.Type, 'project'>) =>
       write((sql) => manageGroup(sql, source, input)),
     get: (project: string) =>

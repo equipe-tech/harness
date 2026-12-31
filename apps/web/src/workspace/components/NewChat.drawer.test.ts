@@ -126,17 +126,17 @@ test('waits for the spaced file query and inserts only its current result on Tab
   })
 })
 
-test('creates the chat with a thread of the chosen project picked from the workspace', () => {
-  const thread = {
-    id: ThreadId.make('plan'),
-    project: '/fixture',
-    projectName: 'fixture',
-    title: 'Release plan',
-    provider: 'Codex' as const,
-    status: 'Done' as const,
-    lastActivityAt: null,
-  }
+const thread = {
+  id: ThreadId.make('plan'),
+  project: '/fixture',
+  projectName: 'fixture',
+  title: 'Release plan',
+  provider: 'Codex' as const,
+  status: 'Done' as const,
+  lastActivityAt: null,
+}
 
+test('creates the chat with a thread of the chosen project picked from the workspace', () => {
   const foreign = { ...thread, id: ThreadId.make('foreign'), project: '/other' }
 
   const view = opened()
@@ -156,17 +156,9 @@ test('creates the chat with a thread of the chosen project picked from the works
 })
 
 test('follows the workspace and the clock only while @ is open', () => {
-  const thread = {
-    id: ThreadId.make('plan'),
-    project: '/fixture',
-    projectName: 'fixture',
-    title: 'Release plan',
-    provider: 'Codex' as const,
-    status: 'Idle' as const,
-    lastActivityAt: 0,
-  }
+  const active = { ...thread, status: 'Idle' as const, lastActivityAt: 0 }
 
-  const view = HtmlScene.start(NewChatNoDeps, { ...newChatProps, threads: [thread] })
+  const view = HtmlScene.start(NewChatNoDeps, { ...newChatProps, threads: [active] })
     .loaded('newChat', fixtureChoices)
     .loaded('checkout', fixtureCheckout)
     .mounted(FitComposerContext)
@@ -195,16 +187,6 @@ test('follows the workspace and the clock only while @ is open', () => {
 })
 
 test('decides an Enter from the latest edit and offers no leaving thread', () => {
-  const thread = {
-    id: ThreadId.make('plan'),
-    project: '/fixture',
-    projectName: 'fixture',
-    title: 'Release plan',
-    provider: 'Codex' as const,
-    status: 'Done' as const,
-    lastActivityAt: null,
-  }
-
   const entered = (text: string, leaving: ReadonlyArray<ThreadId> = []) =>
     Story.start(NewChatNoDeps, { ...newChatProps, leaving, threads: [thread] })
       .loaded('newChat', fixtureChoices)

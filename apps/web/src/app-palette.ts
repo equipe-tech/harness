@@ -9,6 +9,7 @@ import { HtmlCommand } from 'effect/ui/html'
 import { ListNavigation } from 'effect/ui/kit'
 
 import { AppDef } from './app-definition.ts'
+import type { AppUpdate } from './app-definition.ts'
 import { commandEntries, shownThread } from './app-palette-commands.ts'
 import { liveSidebar, selectedId } from './app-queries.ts'
 import { hiddenSettings } from './app-settings.ts'
@@ -134,17 +135,15 @@ const paletteGroups = (
   )
 }
 
-type Update = Parameters<typeof closedPalette>[0]
-
 const closedPalette = AppDef.update('ClosedPalette', ($) => $.evolve({ palette: null }))
 
-const editedQuery = ($: Update, query: string) =>
+const editedQuery = ($: AppUpdate, query: string) =>
   $.evolve({
     palette: (palette) =>
       palette && { ...palette, query, active: null, reveal: palette.reveal + 1 },
   })
 
-const openPalette = ($: Update) => {
+const openPalette = ($: AppUpdate) => {
   const { model, queries } = $
 
   if (!AsyncResult.isSuccess(queries.workspace)) {
@@ -177,7 +176,7 @@ const openPalette = ($: Update) => {
   }).run(...(thread === undefined ? [] : [loadThreadLocation(thread.id, opening)]))
 }
 
-const shownEntries = ($: Update) =>
+const shownEntries = ($: AppUpdate) =>
   $.model.palette === null ? [] : paletteEntries(paletteGroups($, $.model.palette))
 
 const shownSidebar = ({ overlaidSidebar, overlaidPanel, workerPanel }: AppModel) => ({
@@ -187,7 +186,7 @@ const shownSidebar = ({ overlaidSidebar, overlaidPanel, workerPanel }: AppModel)
   settings: null,
 })
 
-const shownRow = ($: Update) => {
+const shownRow = ($: AppUpdate) => {
   const { model, queries } = $
   const row = shownThread($)
 
@@ -209,7 +208,7 @@ const shownRow = ($: Update) => {
   }
 }
 
-const runEntry = ($: Update, entry: Entry | undefined) =>
+const runEntry = ($: AppUpdate, entry: Entry | undefined) =>
   entry === undefined
     ? $.model
     : $.evolve({

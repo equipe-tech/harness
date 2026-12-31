@@ -21,7 +21,7 @@ const fixture = (provider: ReturnType<typeof scriptedProvider>) =>
 
     yield* execution.submit({ id, inputId: InputId.make('measure'), text: 'Read the docs.' })
 
-    return { id, cwd, database, execution }
+    return { id, cwd, execution }
   })
 
 const tags = (outputs: ReadonlyArray<ThreadOutput>) =>

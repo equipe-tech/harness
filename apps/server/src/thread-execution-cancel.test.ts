@@ -27,6 +27,7 @@ import {
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import {
+  appendEvents,
   createThread,
   failure,
   pollUntil,
@@ -42,7 +43,7 @@ import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const fixture = (provider: ReturnType<typeof scriptedProvider>) =>
   Effect.gen(function* () {
-    const { fs, directory, database, cwd, id } = yield* threadProject
+    const { fs, database, cwd, id } = yield* threadProject
     const execution = yield* serve(database, provider)
 
     const events = savedEvents(database, id)
@@ -61,7 +62,7 @@ const fixture = (provider: ReturnType<typeof scriptedProvider>) =>
       Result.isSuccess,
     )
 
-    return { fs, directory, database, cwd, id, execution, events, live, until, openRun, released }
+    return { fs, database, cwd, id, execution, events, live, until, openRun, released }
   })
 
 const cancelled = (events: ReadonlyArray<ThreadEvent>) =>
@@ -222,24 +223,7 @@ test('cancels an open saved run after its working directory is gone', async () =
     Effect.gen(function* () {
       const { fs, database, cwd, id, execution, events } = yield* fixture(provider)
 
-      yield* Effect.flatMap(ThreadStore, (store) =>
-        Effect.gen(function* () {
-          yield* store.append(id, {
-            _tag: 'InputQueued',
-            attachments: [],
-            mentions: [],
-            inputId: InputId.make('orphan'),
-            text: 'Left open by a terminal.',
-            delivery: 'FollowUp',
-          })
-
-          yield* store.append(id, {
-            _tag: 'InputAccepted',
-            inputId: InputId.make('orphan'),
-            runId: orphan,
-          })
-        }),
-      ).pipe(Effect.provide(ThreadStore.sqlite(database)))
+      yield* appendEvents(database, id, startedInput(InputId.make('orphan'), orphan))
 
       const before = yield* events
 
@@ -335,12 +319,10 @@ test('a delayed cancellation receipt leaves the replacement owner’s paused inb
       const { database, id } = yield* threadProject
       const runId = RunId.make('cancelled')
 
-      yield* ThreadStore.use((store) =>
-        store.appendBatch(id, [
-          ...startedInput(InputId.make('old'), runId),
-          { _tag: 'RunCancelled', runId },
-        ]),
-      ).pipe(Effect.provide(ThreadStore.sqlite(database)))
+      yield* appendEvents(database, id, [
+        ...startedInput(InputId.make('old'), runId),
+        { _tag: 'RunCancelled', runId },
+      ])
 
       const stopped = yield* Deferred.make<void>()
       const reading = yield* Deferred.make<void>()

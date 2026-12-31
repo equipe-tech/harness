@@ -25,7 +25,7 @@ import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import type { StoredThread } from '@harness/thread-runtime/thread-runtime'
+import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
 import { ConfigProvider, Effect, Schema } from 'effect'
 import type { Option } from 'effect'
 
@@ -57,7 +57,6 @@ const portable = join(home, 'Portable Harness')
 const command = native ? [join(portable, 'harness')] : [process.execPath, join(home, 'harness.js')]
 
 const project = join(home, 'project ')
-const neighboringProject = join(home, 'project')
 const cwd = join(project, 'subdir')
 const resumeProject = join(home, 'resume-project ')
 const resumeNeighboringProject = join(home, 'resume-project')
@@ -73,8 +72,8 @@ const start = (
   directory: string,
   args: ReadonlyArray<string>,
   env: Readonly<Record<string, string>> = {},
-) => {
-  const child = guard.start({
+) =>
+  guard.start({
     cmd: [...command, ...args],
     cwd: directory,
     env: {
@@ -86,9 +85,6 @@ const start = (
     },
     stdout: 'pipe',
   })
-
-  return child
-}
 
 type HarnessProcess = ReturnType<typeof start>
 
@@ -411,7 +407,6 @@ const scheduleScenario = (task: () => Promise<void>) => {
 beforeAll(async () => {
   await Promise.all([
     mkdir(cwd, { recursive: true }),
-    mkdir(neighboringProject),
     mkdir(resumeCwd, { recursive: true }),
     mkdir(resumeNeighboringProject),
     mkdir(other),
@@ -420,7 +415,6 @@ beforeAll(async () => {
   ])
 
   await Promise.all([
-    initProject(project, cwd, neighboringProject),
     initProject(resumeProject, resumeCwd, resumeNeighboringProject),
     writeFile(
       join(bin, 'claude'),
@@ -870,7 +864,7 @@ describe.each([
   ['--speed', 'fast'],
 ])('open run settings %s', (flag, value) => {
   let resumed: Awaited<ReturnType<typeof result>>
-  let saved: Option.Option<StoredThread>
+  let saved: Option.Option<SavedThread>
 
   scheduleScenario(async () => {
     await ensureSharedServer()
@@ -1149,7 +1143,7 @@ describe('unavailable saved directory', () => {
   const directory = join(home, 'removed-project')
   let resumed: Awaited<ReturnType<typeof result>>
   let history: ReadonlyArray<ThreadEvent>
-  let saved: Option.Option<StoredThread>
+  let saved: Option.Option<SavedThread>
 
   scheduleScenario(async () => {
     await ensureSharedServer()
@@ -1182,7 +1176,7 @@ describe('unavailable saved directory', () => {
 describe('an unreadable attachment on resume', () => {
   const flags = ['--thinking', 'high', '--attach', join(sharedState, 'missing.png')]
   let resumed: Awaited<ReturnType<typeof result>>
-  let saved: Option.Option<StoredThread>
+  let saved: Option.Option<SavedThread>
 
   scheduleScenario(async () => {
     await ensureSharedServer()

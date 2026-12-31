@@ -1,37 +1,10 @@
 import { expect, test } from 'bun:test'
-import { join } from 'node:path'
 
-import { BunFileSystem } from '@effect/platform-bun'
 import { pendingInput } from '@harness/agent-loop/thread-projections'
-import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
-import { Effect, FileSystem, Layer, Option } from 'effect'
+import { Effect, Option } from 'effect'
 
-import { makeThreadLifecycle } from './thread-lifecycle.ts'
-import { makeThreadAuthority, ThreadCatalog, threadCatalogLayer } from './thread-runtime.ts'
-
-const fixture = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem
-  const cwd = yield* fs.makeTempDirectoryScoped()
-  const filename = join(cwd, 'threads.sqlite')
-
-  const context = yield* Layer.build(
-    Layer.merge(threadCatalogLayer(filename), ThreadStore.sqlite(filename)),
-  )
-
-  const catalog = yield* ThreadCatalog.pipe(Effect.provide(context))
-  const store = yield* ThreadStore.pipe(Effect.provide(context))
-
-  const id = yield* catalog.create({
-    cwd,
-    systemPrompt: '',
-    model: 'fixture',
-    thinking: 'low',
-    speed: 'standard',
-  })
-
-  return { catalog, store, id, filename }
-})
+import { fixture } from './thread-lifecycle.fixture.ts'
 
 const followUp = {
   _tag: 'InputQueued',
@@ -82,12 +55,7 @@ test('archive closes a paused worker with its failure only after the coordinator
     const restored = [yield* catalog.find(id), yield* catalog.find(worker)]
 
     return { refused, before, archived, restored, events: yield* store.read(worker) }
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunFileSystem.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
 
   expect(result.refused).toMatchObject({ _tag: 'ThreadSettingsOpenRun' })
   expect(result.before).toMatchObject({ _tag: 'RunPaused' })
@@ -152,12 +120,7 @@ test('archive rolls back a paused worker end when a later worker is still runnin
     yield* catalog.archives.archive(id, 2)
 
     return { refused, before, after: yield* snapshot }
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunFileSystem.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
 
   expect(result.refused).toMatchObject({ _tag: 'ThreadSettingsOpenRun' })
 
@@ -196,12 +159,7 @@ test('archive withdraws only pending background follow-ups before immediate unar
     yield* catalog.archives.unarchive(id)
 
     return yield* store.read(id)
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunFileSystem.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
 
   expect(pendingInput(events)).toMatchObject([{ inputId: 'continue' }, { inputId: 'message' }])
 
@@ -214,8 +172,7 @@ test('archive withdraws only pending background follow-ups before immediate unar
 
 test('archiving a reviewed completion refuses a thread that was reopened or completed again', async () => {
   const result = await Effect.gen(function* () {
-    const { catalog, id, filename } = yield* fixture
-    const { change } = makeThreadLifecycle(filename, yield* makeThreadAuthority)
+    const { catalog, id, change } = yield* fixture
 
     const set = (revision: string | null, _tag: 'Complete' | 'Reopen') =>
       change({ id, sequence: 0, revision, change: { _tag } })
@@ -242,12 +199,7 @@ test('archiving a reviewed completion refuses a thread that was reopened or comp
     yield* archive(again.revision)
 
     return { refused, kept, archived: yield* archivedAt }
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunFileSystem.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
 
   expect(result.refused.map(({ _tag }) => _tag)).toEqual([
     'ThreadDeletionChanged',

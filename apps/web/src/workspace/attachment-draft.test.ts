@@ -1,8 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { AttachmentId } from '@harness/contracts/input-attachment'
-
-import { imageAttachment } from '../../../../packages/agent-loop/src/attachment.fixture.ts'
+import { namedImage } from '../../../../packages/agent-loop/src/attachment.fixture.ts'
 import {
   addedImages,
   attachmentIds,
@@ -14,20 +12,19 @@ import {
 } from './attachment-draft.ts'
 import { blankDraft } from './thread-draft.ts'
 
-const attachment = (name: string, hex: string) => ({
-  ...imageAttachment,
-  id: AttachmentId.make(hex.repeat(64)),
-  name,
-})
-
 const picked = (key: string, content: BlobPart = 'image') => ({
   key: ImageKey.make(key),
   file: new File([content], `${key}.png`, { type: 'image/png' }),
 })
 
+const note = {
+  key: ImageKey.make('note'),
+  file: new File(['note'], 'note.txt', { type: 'text/plain' }),
+}
+
 test('keeps the first slot of an image added twice, whichever upload finishes first', () => {
-  const first = attachment('a.png', 'a')
-  const second = attachment('b.png', 'b')
+  const first = namedImage('a.png', 'a')
+  const second = namedImage('b.png', 'b')
 
   const added = addedImages(blankDraft, [picked('a'), picked('b'), picked('again')]).draft
   const withSecond = uploadedImage(added, ImageKey.make('b'), second)
@@ -50,16 +47,11 @@ test('rejects only the image above 5 MiB and uploads the image at exactly 5 MiB'
 })
 
 test('keeps a rejection and an upload failure on screen until the next add', () => {
-  const note = {
-    key: ImageKey.make('note'),
-    file: new File(['note'], 'note.txt', { type: 'text/plain' }),
-  }
-
   const added = addedImages(blankDraft, [picked('kept'), note, picked('failed'), picked('pending')])
-  const kept = uploadedImage(added.draft, ImageKey.make('kept'), attachment('kept.png', 'a'))
+  const kept = uploadedImage(added.draft, ImageKey.make('kept'), namedImage('kept.png', 'a'))
   const failed = failedImage(kept, ImageKey.make('failed'), 'Unavailable')
   const removed = removedImage(failed, ImageKey.make('kept'))
-  const finished = uploadedImage(removed, ImageKey.make('pending'), attachment('pending.png', 'b'))
+  const finished = uploadedImage(removed, ImageKey.make('pending'), namedImage('pending.png', 'b'))
 
   expect(uploadFailureText(finished.uploadErrors)).toBe(
     'Attach a PNG, JPEG, GIF, or WebP image. Could not upload the images. Select them again to retry.',
@@ -71,11 +63,6 @@ test('keeps a rejection and an upload failure on screen until the next add', () 
 test('keeps an upload failure on screen when another add starts before the other uploads finish', () => {
   const added = addedImages(blankDraft, [picked('failed'), picked('pending')]).draft
   const failed = failedImage(added, ImageKey.make('failed'), 'Unavailable')
-
-  const note = {
-    key: ImageKey.make('note'),
-    file: new File(['n'], 'n.txt', { type: 'text/plain' }),
-  }
 
   const pasted = addedImages(failed, [picked('next'), note]).draft
 

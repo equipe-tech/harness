@@ -19,7 +19,7 @@ import {
   scriptedProvider,
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { pollUntil, run, serve, threadProject } from './scenario.test-utils.ts'
+import { failure, pollUntil, run, serve, threadProject } from './scenario.test-utils.ts'
 import { savedEvents } from './thread-attempt.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 
@@ -126,10 +126,7 @@ test('keeps a failed browser run and its cells until the next send resumes it', 
   expect(rejected).toMatchObject({ _tag: 'Failure', failure: { reason: 'UnknownAttachment' } })
   expect(Option.isSome(activeRun(failed))).toBe(true)
 
-  expect(Result.isFailure(terminal) ? terminal.failure : undefined).toMatchObject({
-    _tag: 'ThreadLockError',
-    reason: 'Busy',
-  })
+  expect(failure(terminal)).toMatchObject({ _tag: 'ThreadLockError', reason: 'Busy' })
 
   expect(provider.requestAt(2).runId).toBe(provider.requestAt(0).runId)
 

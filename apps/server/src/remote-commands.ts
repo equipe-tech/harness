@@ -14,8 +14,6 @@ type Listener = (command: RemoteCommand) => void
 
 type Reach = RemoteCommand['reach']
 
-const reopening = new Set(['reopen'])
-
 const writing = new Set([
   'create',
   'new',
@@ -40,7 +38,7 @@ const stepReach = (words: ReadonlyArray<string>, writesRequest: boolean): Reach 
   const gitHub = after(words, 'gh')
   const pullRequest = after(gitHub, 'pr')
 
-  if (pullRequest.some((word) => reopening.has(word))) {
+  if (pullRequest.includes('reopen')) {
     return 'Project'
   }
 

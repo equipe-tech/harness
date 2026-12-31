@@ -1,8 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { listedStatus, stackSummary } from './pull-request-stack-view.ts'
-import { pullRequestVerdict } from './pull-request-verdict.ts'
-import { layer, linked } from './pull-request.test-utils.ts'
+import { layer, linked, verdictOf } from './pull-request.test-utils.ts'
 
 const statuses = (below: Parameters<typeof layer>[1], top: Parameters<typeof layer>[1] = {}) => {
   const layers = [layer(1, below), layer(2, top)] as const
@@ -44,16 +43,7 @@ test('keeps the merge of a stack in its summary while comments are unresolved', 
     stack: { source: 'Native', base: 'main', position: 2, layers },
   })
 
-  const verdict = pullRequestVerdict({
-    linked: subject,
-    owned: true,
-    detail: null,
-    hold: null,
-    repository: null,
-    merging: false,
-    now: 0,
-    time: String,
-  })
+  const verdict = verdictOf(subject)
 
   expect(stackSummary(subject, verdict)).toMatchObject({
     title: '1 unresolved comment',

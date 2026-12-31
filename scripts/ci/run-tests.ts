@@ -46,30 +46,17 @@ export const withBundledWorkers = <A>(run: Run<A>): Promise<A> =>
   withTemporaryFiles(async (env) => {
     const directory = env.TMPDIR
 
-    const [databaseBuild, cellBuild] = await Promise.all([
-      Bun.build({
-        entrypoints: [join(agentLoop, 'database-worker.ts')],
-        outdir: directory,
-        target: 'bun',
-        minify: { syntax: true, whitespace: true },
-        naming: 'database-worker.js',
-      }),
-      Bun.build({
-        entrypoints: [join(agentLoop, 'cell-worker.ts')],
-        outdir: directory,
-        target: 'bun',
-        minify: { syntax: true, whitespace: true },
-        naming: 'cell-worker.js',
-      }),
-    ])
-
-    if (!databaseBuild.success || !cellBuild.success) {
-      for (const log of [...databaseBuild.logs, ...cellBuild.logs]) {
-        console.error(log)
-      }
-
-      throw new Error('Could not bundle test workers.')
-    }
+    await Promise.all(
+      ['database-worker.ts', 'cell-worker.ts'].map((name) =>
+        Bun.build({
+          entrypoints: [join(agentLoop, name)],
+          outdir: directory,
+          target: 'bun',
+          minify: { syntax: true, whitespace: true },
+          naming: '[name].js',
+        }),
+      ),
+    )
 
     return await run({
       ...env,

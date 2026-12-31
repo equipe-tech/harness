@@ -32,6 +32,13 @@ const note = (text: string, runId = request.runId) =>
     },
   ])
 
+const bodyOf = (source: ModelContext, runId: RunId) => {
+  const projected = projectRequestInput(source, { imageInput: false })
+
+  return responsesRequest({ ...request, runId, messages: contextMessages(projected) }, () => '')
+    .body
+}
+
 const messagesFor = (earlier: ModelContext, recent = context([])) =>
   contextMessages(appendContext(earlier, recent))
 
@@ -170,14 +177,8 @@ test('reuses the prepared prefix with group references when the next run starts'
     },
   ])
 
-  const send = (text: string, runId: RunId) => {
-    const projected = projectRequestInput(appendContext(earlier, note(text, runId)), {
-      imageInput: false,
-    })
-
-    return responsesRequest({ ...request, runId, messages: contextMessages(projected) }, () => '')
-      .body
-  }
+  const send = (text: string, runId: RunId) =>
+    bodyOf(appendContext(earlier, note(text, runId)), runId)
 
   const first = send('first', request.runId)
   const next = send('next', RunId.make('later'))
@@ -226,12 +227,8 @@ const turnData = (turn: number): ReadonlyArray<ThreadEventData> => {
   ]
 }
 
-const buildMeasuredBody = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
-  const projected = projectRequestInput(measuredContext(events), { imageInput: false })
-
-  return responsesRequest({ ...request, runId, messages: contextMessages(projected) }, () => '')
-    .body
-}
+const buildMeasuredBody = (events: ReadonlyArray<ThreadEvent>, runId: RunId) =>
+  bodyOf(measuredContext(events), runId)
 
 test('preserves prepared earlier input across saved prefix advances', () => {
   let sequence = 0

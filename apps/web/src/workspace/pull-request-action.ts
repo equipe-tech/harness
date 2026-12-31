@@ -74,7 +74,7 @@ const agent = (action: AgentAction) => ({ _tag: 'Agent' as const, action })
 
 const waiting = (text: string) => ({ _tag: 'Waiting' as const, text })
 
-const merge = (pullRequest: PullRequest) => ({
+export const merge = (pullRequest: PullRequest) => ({
   _tag: 'Merge' as const,
   queue: pullRequest.usesQueue,
 })

@@ -120,26 +120,22 @@ export const statusTargets = (
 
 const isCommitLike = (sha: string) => /\d/u.test(sha) && /[a-f]/u.test(sha)
 
-const itemReference = (number: string, repository: string | undefined) =>
-  repository === undefined
-    ? GitHubReference.cases.Item.make({ number: Number(number) })
-    : GitHubReference.cases.Item.make({ number: Number(number), repository })
-
-const commitReference = (sha: string, repository: string | undefined) =>
-  repository === undefined
-    ? GitHubReference.cases.Commit.make({ sha })
-    : GitHubReference.cases.Commit.make({ sha, repository })
-
 const matchedReference = (groups: Record<string, string | undefined>) => {
   const { itemRepository, number, commitRepository, sha, login } = groups
 
   if (number !== undefined) {
-    return itemReference(number, itemRepository)
+    return GitHubReference.cases.Item.make({
+      number: Number(number),
+      ...(itemRepository !== undefined && { repository: itemRepository }),
+    })
   }
 
   if (sha !== undefined) {
     return commitRepository !== undefined || isCommitLike(sha)
-      ? commitReference(sha, commitRepository)
+      ? GitHubReference.cases.Commit.make({
+          sha,
+          ...(commitRepository !== undefined && { repository: commitRepository }),
+        })
       : undefined
   }
 

@@ -140,13 +140,9 @@ test('the pointer highlights a partly visible row without scrolling the list', a
 
   await until(`[...${rows}].some((row) => row.ariaPosInSet === '30')`)
 
-  const [x = 0, y = 0] = String(
-    await page.evaluate(
-      `(({ left, top }) => left + 40 + ' ' + (top + 4))(${list}.getBoundingClientRect())`,
-    ),
+  const [x = 0, y = 0] = await page.evaluate<ReadonlyArray<number>>(
+    `(({ left, top }) => [left + 40, top + 4])(${list}.getBoundingClientRect())`,
   )
-    .split(' ')
-    .map(Number)
 
   await page.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
 

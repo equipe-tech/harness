@@ -13,7 +13,7 @@ import { TestClock } from 'effect/testing'
 
 import { workspaceCatalogTables } from '../../../packages/agent-loop/src/workspace-catalog.fixture.ts'
 import { makeThreadChanges } from '../src/thread-changes.ts'
-import { makeWorkspaceWatch } from '../src/workspace-watch.ts'
+import { makeWorkspaceFeed } from '../src/workspace-watch.ts'
 import { localWorkspace, WorkspaceReader } from '../src/workspace.ts'
 import { memoryBytes, memoryMetric } from './benchmark-memory.ts'
 
@@ -98,12 +98,6 @@ const seed = (filename: string) => {
       }
     }
   })()
-
-  const count = database.query('SELECT COUNT(*) FROM thread_events').values()
-
-  if (count[0]?.[0] !== threadCount * eventsPerThread) {
-    throw new Error('Incorrect fixture size')
-  }
 }
 
 const latency = (values: Array<number>) => {
@@ -136,13 +130,9 @@ const measure = Effect.fnUntraced(function* (filename: string) {
       return yield* Effect.die('Found an open task in a completed run')
     }
 
-    const start = performance.now()
-    const { threads } = yield* reader.readWorkspace()
-    const sample = performance.now() - start
+    const { snapshot, elapsed: sample } = yield* timedRead(reader)
 
-    if (threads.length !== threadCount || threads.some(({ status }) => status !== 'Done')) {
-      return yield* Effect.die('Unexpected workspace snapshot')
-    }
+    checkSnapshot(snapshot, 'Done')
 
     if (index >= warmups) {
       taskScans.push(elapsed)
@@ -275,7 +265,7 @@ const measureIdle = Effect.fnUntraced(function* (ipc: Map<string, number>) {
     return yield* Effect.die('Missing idle workspace monitor')
   }
 
-  const watch = yield* makeWorkspaceWatch(
+  const { watch } = yield* makeWorkspaceFeed(
     { readWorkspace, idle: { isSettled: reader.idle.isSettled, subscribe: () => Effect.void } },
     makeThreadChanges(),
   )

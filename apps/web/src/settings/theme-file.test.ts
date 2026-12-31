@@ -16,8 +16,8 @@ test('round-trips both native palettes without exporting additional settings', (
   const text = serializeThemeFile(withExtras)
 
   expect(Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(text)).toEqual(native)
-  expect(parseThemeFile(text)).toEqual({ theme: native, singleMode: null })
-  expect(parseThemeFile(JSON.stringify(withExtras))?.theme).toEqual(native)
+  expect(parseThemeFile(text)).toEqual(native)
+  expect(parseThemeFile(JSON.stringify(withExtras))).toEqual(native)
 })
 
 test('imports T3 v1 overrides and the opposite variant without carrying CSS or fonts', () => {
@@ -38,7 +38,7 @@ test('imports T3 v1 overrides and the opposite variant without carrying CSS or f
       css: 'body { background: url(https://example.org); }',
       syntax: { dark: { keyword: { color: '#00abcd', font_weight: 700 } } },
     }),
-  )?.theme
+  )
 
   expect(theme).toMatchObject({
     name: 'Lagoon',
@@ -76,11 +76,9 @@ test('maps VS Code colors to the inferred light mode and composites selection on
     }),
   )
 
-  expect(theme?.singleMode).toBe('light')
-  expect(theme?.theme.appearance).toBe('light')
-  expect(theme && parseThemeFile(serializeThemeFile(theme.theme))?.singleMode).toBe('light')
+  expect(theme?.appearance).toBe('light')
 
-  expect(theme?.theme.light).toMatchObject({
+  expect(theme?.light).toMatchObject({
     canvas: '#ffffff',
     text: '#112233',
     codeForeground: '#112233',
@@ -90,14 +88,14 @@ test('maps VS Code colors to the inferred light mode and composites selection on
     focus: '#abc123',
   })
 
-  expect(theme?.theme).not.toHaveProperty('include')
+  expect(theme).not.toHaveProperty('include')
 })
 
 test('honors an explicit VS Code mode over inferred brightness', () => {
   const theme = parseThemeFile('{"type":"light","colors":{"editor.background":"#112233"}}')
 
-  expect(theme?.theme.light.canvas).toBe('#112233')
-  expect(theme?.theme.dark.canvas).not.toBe('#112233')
+  expect(theme?.light.canvas).toBe('#112233')
+  expect(theme?.dark.canvas).not.toBe('#112233')
 })
 
 test('maps Zoes glass colors over the window and gives the accent priority over theme roles', () => {
@@ -120,19 +118,17 @@ test('maps Zoes glass colors over the window and gives the accent priority over 
   )
 
   expect(imported).toMatchObject({
-    singleMode: 'dark',
-    theme: {
-      name: 'Tide',
-      dark: {
-        canvas: '#102030',
-        surface: '#889098',
-        textMuted: '#aaccee',
-        accent: '#ffb224',
-        accentForeground: '#000000',
-        focus: '#ffb224',
-        entity: '#dd88ff',
-        messageSurface: '#002244',
-      },
+    name: 'Tide',
+    appearance: 'dark',
+    dark: {
+      canvas: '#102030',
+      surface: '#889098',
+      textMuted: '#aaccee',
+      accent: '#ffb224',
+      accentForeground: '#000000',
+      focus: '#ffb224',
+      entity: '#dd88ff',
+      messageSurface: '#002244',
     },
   })
 })
@@ -140,8 +136,8 @@ test('maps Zoes glass colors over the window and gives the accent priority over 
 test('keeps a single-appearance theme in its original mode through export and reimport', () => {
   const imported = parseThemeFile('{"name":"Fog","appearance":"light","colors":{"text":"#121314"}}')
 
-  expect(imported?.theme.light.accent).toBe('#121314')
-  expect(imported && parseThemeFile(serializeThemeFile(imported.theme))).toEqual(imported)
+  expect(imported?.light.accent).toBe('#121314')
+  expect(imported && parseThemeFile(serializeThemeFile(imported))).toEqual(imported)
 })
 
 const t3 = { version: 1, name: 'Ink', appearance: 'light', colors: { canvas: '#fff' } }
@@ -176,7 +172,7 @@ test('older Harness themes keep their previous action and foreground in both mod
     }),
   )
 
-  expect(file?.theme).toMatchObject({
+  expect(file).toMatchObject({
     dark: { action: '#22ddff', actionForeground: '#000000' },
     light: { action: '#b13400', actionForeground: '#ffffff' },
   })
@@ -192,17 +188,16 @@ test('T3 action and selected sidebar colors stay separate from focus on reimport
     }),
   )
 
-  expect(file?.theme.appearance).toBe('dark')
-  expect(file && parseThemeFile(serializeThemeFile(file.theme))?.singleMode).toBe('dark')
+  expect(file?.appearance).toBe('dark')
 
-  expect(file?.theme.dark).toMatchObject({
+  expect(file?.dark).toMatchObject({
     action: '#883344',
     actionForeground: '#ffffff',
     accent: '#00ffff',
     sidebarSelection: '#234567',
   })
 
-  expect(file && parseThemeFile(serializeThemeFile(file.theme))?.theme).toEqual(file?.theme)
+  expect(file && parseThemeFile(serializeThemeFile(file))).toEqual(file)
 })
 
 test('composites a translucent action foreground over the resolved T3 action fill', () => {
@@ -215,7 +210,7 @@ test('composites a translucent action foreground over the resolved T3 action fil
     }),
   )
 
-  expect(imported?.theme.dark.actionForeground).toBe('#8080ff')
+  expect(imported?.dark.actionForeground).toBe('#8080ff')
 })
 
 test('composites a translucent VS Code button text over the button fill', () => {
@@ -230,7 +225,7 @@ test('composites a translucent VS Code button text over the button fill', () => 
     }),
   )
 
-  expect(imported?.theme.dark).toMatchObject({
+  expect(imported?.dark).toMatchObject({
     accentForeground: '#8080ff',
     actionForeground: '#8080ff',
   })
@@ -246,5 +241,5 @@ test('a T3 foreground without a fill blends against the inherited action', () =>
     }),
   )
 
-  expect(imported?.theme.dark).toMatchObject({ action: '#e8e8e8', actionForeground: '#747474' })
+  expect(imported?.dark).toMatchObject({ action: '#e8e8e8', actionForeground: '#747474' })
 })

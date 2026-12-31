@@ -3,10 +3,10 @@ import { dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
-import type { ModelRequest, ProviderError, ProviderEvent } from '@harness/agent-loop/model-provider'
+import type { ModelRequest, ProviderError } from '@harness/agent-loop/model-provider'
 import { ThreadId } from '@harness/contracts/ids'
 import { Deferred, Effect, Fiber, FileSystem, Layer, Option, Stream } from 'effect'
-import { ChildProcess, ChildProcessSpawner } from 'effect/process'
+import type { ChildProcessSpawner } from 'effect/process'
 import { TestClock } from 'effect/testing'
 
 import {
@@ -16,6 +16,7 @@ import {
   readEvents,
   request,
   stubCommand,
+  streamPlatform,
   stubLayer,
   toolResponse,
   user,
@@ -36,47 +37,21 @@ const next = (previous: ModelRequest, answer: string, patch: Partial<ModelReques
 
 const at = (id: string) => request([user('follow-up')], { threadId: ThreadId.make(id) })
 
-const hasText = (events: ReadonlyArray<ProviderEvent>, text: string) =>
-  events.some(
-    (event) =>
-      event._tag === 'ItemClosed' &&
-      event.item._tag === 'AssistantText' &&
-      event.item.text === text,
-  )
-
 const observeChildren = () => {
   const children: Array<{
     readonly child: ChildProcessSpawner.ChildProcessHandle
     readonly promptFile: string | undefined
   }> = []
 
-  const platform = Layer.effect(
-    ChildProcessSpawner.ChildProcessSpawner,
-    Effect.gen(function* () {
-      const real = yield* ChildProcessSpawner.ChildProcessSpawner
+  const platform = streamPlatform((child, { args }) =>
+    Effect.sync(() => {
+      const promptFile = args[args.indexOf('--system-prompt-file') + 1]
 
-      return ChildProcessSpawner.make((command) =>
-        real.spawn(command).pipe(
-          Effect.tap((child) =>
-            Effect.sync(() => {
-              if (
-                ChildProcess.isStandardCommand(command) &&
-                !command.args.includes('--version') &&
-                !command.args.includes('auth')
-              ) {
-                const promptFile = command.args[command.args.indexOf('--system-prompt-file') + 1]
+      children.push({ child, promptFile: typeof promptFile === 'string' ? promptFile : undefined })
 
-                children.push({
-                  child,
-                  promptFile: typeof promptFile === 'string' ? promptFile : undefined,
-                })
-              }
-            }),
-          ),
-        ),
-      )
+      return child.stdout
     }),
-  ).pipe(Layer.provideMerge(BunServices.layer))
+  )
 
   const launchAt = (index: number) =>
     Effect.sync(() => {
@@ -110,7 +85,7 @@ const signatureChange = (patch: Partial<ModelRequest>) =>
 
       yield* readEvents(first)
 
-      return yield* readEvents(next(first, 'turn 1', patch))
+      return yield* readTurn(next(first, 'turn 1', patch))
     }).pipe(Effect.provide(stubLayer())),
   )
 
@@ -235,7 +210,7 @@ const deadProcess = () => {
 
       yield* Effect.exit(child.exitCode)
 
-      return yield* readEvents(next(first, 'turn 1'))
+      return yield* readTurn(next(first, 'turn 1'))
     }),
   )
 }
@@ -259,7 +234,7 @@ const expiry = () => {
 
       yield* Effect.exit(child.exitCode)
 
-      return { before, followUp: yield* TestClock.withLive(readEvents(next(first, 'turn 1'))) }
+      return { before, followUp: yield* TestClock.withLive(readTurn(next(first, 'turn 1'))) }
     }).pipe(provide, Effect.provide(TestClock.layer()), Effect.timeout('30 seconds')),
   )
 }
@@ -389,14 +364,14 @@ const versionRetry = () =>
 
         yield* Effect.promise(() => Bun.write(versionFile, '2.1.332'))
 
-        const after = yield* readEvents(at('version'))
+        const after = yield* readTurn(at('version'))
 
         yield* Effect.promise(() => Bun.write(versionFile, '0.1.0'))
 
         return {
           before,
           after,
-          cached: yield* readEvents(at('cached-version')),
+          cached: yield* readTurn(at('cached-version')),
         }
       }).pipe(
         Effect.provide(
@@ -410,7 +385,7 @@ const versionRetry = () =>
   })
 
 describe('launch settings', () => {
-  let responses: ReadonlyArray<ReadonlyArray<ProviderEvent>>
+  let responses: ReadonlyArray<string>
 
   beforeAll(async () => {
     responses = await Promise.all([
@@ -420,11 +395,11 @@ describe('launch settings', () => {
   })
 
   test('starts a new process when the thinking level changes', () => {
-    expect(hasText(responses[0] ?? [], 'turn 1')).toBe(true)
+    expect(responses[0]).toBe('turn 1')
   })
 
   test('starts a new process when tool definitions change', () => {
-    expect(hasText(responses[1] ?? [], 'turn 1')).toBe(true)
+    expect(responses[1]).toBe('turn 1')
   })
 })
 
@@ -463,7 +438,7 @@ describe('active process', () => {
 })
 
 describe('parked process', () => {
-  let recovered: ReadonlyArray<ProviderEvent>
+  let recovered: string
   let idle: Awaited<ReturnType<typeof expiry>>
   let lru: Awaited<ReturnType<typeof capacity>>
 
@@ -478,12 +453,12 @@ describe('parked process', () => {
   })
 
   test('starts a new process when a parked child dies', () => {
-    expect(hasText(recovered, 'turn 1')).toBe(true)
+    expect(recovered).toBe('turn 1')
   })
 
   test('closes an idle child and starts a replacement after expiration', () => {
     expect(idle.before).toBe(true)
-    expect(hasText(idle.followUp, 'turn 1')).toBe(true)
+    expect(idle.followUp).toBe('turn 1')
   })
 
   test('evicts the least recently used child rather than the first one launched', () => {
@@ -500,7 +475,7 @@ describe('CLI version', () => {
 
   test('retries a failed CLI version check and retains a successful check', () => {
     expect(version.before.reason).toBe('ProviderUnavailable')
-    expect(hasText(version.after, 'turn 1')).toBe(true)
-    expect(hasText(version.cached, 'turn 1')).toBe(true)
+    expect(version.after).toBe('turn 1')
+    expect(version.cached).toBe('turn 1')
   })
 })

@@ -25,9 +25,6 @@ const remedies: Record<Unimported['rule'], string> = {
     'no production source imports this dependency. Move it to devDependencies or remove it.',
 }
 
-const word = (name: string) =>
-  new RegExp(String.raw`(?<![\w$])${name.replaceAll('$', String.raw`\$`)}(?![\w$])`, 'gu')
-
 type Import = {
   readonly specifier: string
   readonly names: ReadonlyArray<string>
@@ -91,7 +88,7 @@ const internalUses = (text: string, name: string) => {
   const escaped = name.replaceAll('$', String.raw`\$`)
 
   return (
-    (body.match(word(name)) ?? []).length -
+    (body.match(new RegExp(String.raw`(?<![\w$])${escaped}(?![\w$])`, 'gu')) ?? []).length -
     (body.match(new RegExp(`${declaration}${escaped}(?![\\w$])`, 'gmu')) ?? []).length
   )
 }

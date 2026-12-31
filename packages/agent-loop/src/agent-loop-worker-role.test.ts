@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { InputId, ThreadId } from '@harness/contracts/ids'
+import { ThreadId } from '@harness/contracts/ids'
 import { Effect, Layer, Option, Schema, Stream } from 'effect'
 
 import {
@@ -14,12 +14,12 @@ import {
   thread,
   toolCall,
 } from './agent-loop.fixture.ts'
-import { AgentLoop } from './agent-loop.ts'
+import type { AgentLoop } from './agent-loop.ts'
 import { loopCatalog } from './code-mode-tools.ts'
 import type { ModelCapability } from './model-provider.ts'
 import { cancelSavedRun } from './run-cancellation.ts'
 import { TaskDelegation } from './task-delegation.ts'
-import { ThreadStore } from './thread-store.ts'
+import type { ThreadStore } from './thread-store.ts'
 import { defineTool, ToolRegistry } from './tool-registry.ts'
 import { AgentDefinitionError, AgentDefinitions } from './worker-role.ts'
 import type { AgentDefinition } from './worker-role.ts'
@@ -239,8 +239,6 @@ test('gives a new task for a worker that never started the role of its first tas
     provider,
     definitions(roles),
     Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
       const delegated = (yield* coordinate).find((event) => event._tag === 'TaskDelegated')
 
       worker = delegated?.worker ?? worker
@@ -249,11 +247,7 @@ test('gives a new task for a worker that never started the role of its first tas
 
       roles.set('reviewer', { instructions: 'Edited.', readOnly: false })
 
-      yield* loop.submit(thread, 'Ask it again.', 'Interrupt', InputId.make('again'))
-
-      yield* loop.run(thread)
-
-      return yield* store.read(thread)
+      return yield* submitAndRead('Ask it again.')
     }),
   )
 

@@ -34,7 +34,17 @@ export const pull = (number: number, fields: Pull = {}) => ({
   isMergeQueueEnabled: false,
   mergeQueueEntry: null,
   reviewThreads: { nodes: [] },
-  commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
+  timelineItems: { nodes: [] },
+  commits: {
+    nodes: [
+      {
+        commit: {
+          oid: fields['checkedCommit'] ?? commit(number),
+          statusCheckRollup: fields['rollup'] ?? null,
+        },
+      },
+    ],
+  },
   ...fields,
 })
 
@@ -43,19 +53,11 @@ export const checks = (
   ...laterPages: ReadonlyArray<ReadonlyArray<Pull>>
 ) => ({
   laterPages,
-  commits: {
-    nodes: [
-      {
-        commit: {
-          statusCheckRollup: {
-            contexts: {
-              pageInfo: { hasNextPage: laterPages.length > 0, endCursor: '0' },
-              nodes: contexts,
-            },
-          },
-        },
-      },
-    ],
+  rollup: {
+    contexts: {
+      pageInfo: { hasNextPage: laterPages.length > 0, endCursor: '0' },
+      nodes: contexts,
+    },
   },
 })
 

@@ -27,13 +27,9 @@ export class GetThread extends Query.StreamService<GetThread>()('workspace/GetTh
       return ({ id, preview }) => {
         const source = preview
           ? Stream.fromEffect(
-              client.GetThread({ id }, { headers: threadReadHeaders }).pipe(
-                Effect.mapError(workspaceFailure),
-                Effect.filterOrFail(
-                  (detail) => detail.id === id,
-                  () => new WorkspaceError({ reason: 'Unavailable' }),
-                ),
-              ),
+              client
+                .GetThread({ id }, { headers: threadReadHeaders })
+                .pipe(Effect.mapError(workspaceFailure)),
             )
           : recent.trackOpening(id, watchThread(id))
 

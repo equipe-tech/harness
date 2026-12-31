@@ -82,7 +82,6 @@ export type ImageControls<M> = {
   readonly add: (files: ReadonlyArray<File>) => M
   readonly remove: (key: ImageKey) => M
   readonly draggedIn: M
-  readonly draggedOut: M
 }
 
 export const acceptedImages = <M>(controls: ImageControls<M>) =>
@@ -145,7 +144,6 @@ export const composerImages = <M>(h: Html.H<M>, controls: ImageControls<M>) =>
 type ImageDrop<M> = {
   readonly images: ImageControls<M> | undefined
   readonly dragging: boolean
-  readonly draggedIn: M
   readonly draggedOut: M
 }
 
@@ -171,7 +169,7 @@ export const imageDropArea = <M, R, Node extends HTMLElement, Tag extends 'main'
     area: listening
       .dropTarget({ accepts: ['Files'], dropEffect: 'copy' })
       .on('drop', () => drop.draggedOut)
-      .on('dragenter', () => drop.draggedIn),
+      .on('dragenter', () => images.draggedIn),
     overlay: drop.dragging && imageDropOverlay(h),
   }
 }

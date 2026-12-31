@@ -328,21 +328,17 @@ const editingDialog = (h: H, model: NewProjectModel, queries: NewProjectQueries,
   })
 }
 
-const stepState = (
-  step: NewProjectModel['step'],
-  own: NewProjectModel['step'],
-  order: ReadonlyArray<NewProjectModel['step']>,
-) => {
+const stepOrder: ReadonlyArray<NewProjectModel['step']> = ['Folder', 'GitHub', 'Project']
+
+const stepState = (step: NewProjectModel['step'], own: NewProjectModel['step']) => {
   if (step === own) {
     return 'active'
   }
 
-  return order.indexOf(own) < order.indexOf(step) ? 'done' : 'pending'
+  return stepOrder.indexOf(own) < stepOrder.indexOf(step) ? 'done' : 'pending'
 }
 
 const creationSteps = (h: H, job: NewProjectJob, step: NewProjectModel['step']) => {
-  const order: ReadonlyArray<NewProjectModel['step']> = ['Folder', 'GitHub', 'Project']
-
   const steps = [
     { own: 'Folder' as const, title: 'Create folder', detail: job.shown },
     ...(job.github === null
@@ -362,12 +358,12 @@ const creationSteps = (h: H, job: NewProjectJob, step: NewProjectModel['step']) 
       h.li
         .key(item.own)
         .class('creation-step')
-        .attr('data-state', stepState(step, item.own, order))
+        .attr('data-state', stepState(step, item.own))
         .attr('aria-current', step === item.own ? 'step' : undefined)
         .children(
           h.span.class('clone-step-dot'),
           h.span.class('creation-step-title').children(item.title),
-          item.detail !== '' && h.span.class('creation-step-detail').children(item.detail),
+          item.detail !== '' && h.span.class('creation-step-detail truncate').children(item.detail),
         ),
     ),
   )

@@ -1,45 +1,27 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
-import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import type { ThreadEventData, ThreadOrigin } from '@harness/contracts/thread-event'
+import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Deferred, Effect } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { hold, scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { makeInterruptedRuns } from './interrupted-runs.ts'
 import { makeCanResume } from './parked-resumption.ts'
-import { run, serve, threadProject } from './scenario.test-utils.ts'
+import { appendEvents, run, serve, startedInput, threadProject } from './scenario.test-utils.ts'
+import { fromPeer } from './thread-requests.events.fixture.ts'
 
 const runId = RunId.make('open')
 
 const toolCallId = ToolCallId.make('call')
 
-const accepted = (name: string, origin?: ThreadOrigin): ReadonlyArray<ThreadEventData> => {
-  const inputId = InputId.make(name)
-
-  return [
-    {
-      _tag: 'InputQueued',
-      inputId,
-      text: 'Work',
-      delivery: 'Interrupt',
-      attachments: [],
-      mentions: [],
-      ...(origin && { origin }),
-    },
-    { _tag: 'InputAccepted', inputId, runId },
-  ]
-}
+const accepted = (name: string) => startedInput(InputId.make(name), runId)
 
 const fixture = Effect.gen(function* () {
   const { database, directory, id } = yield* threadProject
 
-  const append = (events: ReadonlyArray<ThreadEventData>) =>
-    Effect.flatMap(ThreadStore, (store) => store.appendBatch(id, events)).pipe(
-      Effect.provide(ThreadStore.sqlite(database)),
-    )
+  const append = (events: ReadonlyArray<ThreadEventData>) => appendEvents(database, id, events)
 
   const start = (end: 'Crash' | 'Quit' = 'Crash') =>
     Effect.scoped(
@@ -236,16 +218,10 @@ const workerReply: ReadonlyArray<ThreadEventData> = [
   { _tag: 'TaskFinished', runId, toolCallId },
 ]
 
-const request: ThreadOrigin = {
-  thread: ThreadId.make('sender'),
-  request: InputId.make('first'),
-  kind: 'Request',
-}
-
 test.each<[string, ReadonlyArray<ThreadEventData>]>([
   ['a parked thread wait', threadWait],
   ['a saved worker reply', workerReply],
-  ['a run that a thread request started', accepted('first', request)],
+  ['a run that a thread request started', fromPeer(InputId.make('first'), runId)],
 ])('leaves %s to its own scheduler', (_, events) =>
   timed(
     Effect.gen(function* () {

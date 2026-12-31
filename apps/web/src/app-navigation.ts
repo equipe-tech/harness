@@ -12,6 +12,7 @@ import type { H, ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { groupingAvailable } from './app-sidebar-groups.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import type { Queries } from './app-thread-navigation.ts'
 import { updatePill } from './desktop-update-status.ts'
 import type { ProjectSource } from './projects/project-sources.ts'
 import { GitHubCliAlert } from './workspace/components/GitHubCliAlert.ts'
@@ -106,11 +107,6 @@ const groupActions = (workspace: WorkspaceResult, state: AppModel) => {
   }
 
   return groupingAvailable(workspace, state) ? liveActions : heldActions
-}
-
-type Queries = {
-  readonly workspace: WorkspaceResult
-  readonly thread: ThreadResult
 }
 
 type Projects = AsyncResult.AsyncResult<NewChat, WorkspaceError>

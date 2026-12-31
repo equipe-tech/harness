@@ -13,7 +13,5 @@ export class GetUsageReport extends Query.Service<GetUsageReport>()('settings/Ge
   refetchInterval: (result) =>
     AsyncResult.isSuccess(result) && result.value.indexing ? '1 second' : '1 minute',
 }) {
-  static readonly layer = this.toLayer(
-    workspaceCall((client) => (request: UsageRequest) => client.GetUsageReport(request)),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.GetUsageReport))
 }

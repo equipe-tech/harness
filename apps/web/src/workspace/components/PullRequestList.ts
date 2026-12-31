@@ -10,7 +10,7 @@ import { listedStatus } from '../pull-request-stack-view.ts'
 import { pullRequestKey } from '../pull-request-state.ts'
 import type { PullRequestActions, PullRequestView } from '../pull-request-view.ts'
 import { linkForm, linkOpener } from './PullRequestLinkForm.ts'
-import { holdLine, loadFailure, offersLink } from './PullRequestSection.ts'
+import { holdLine, loadFailure, noticeLine, offersLink } from './PullRequestSection.ts'
 import { layerRow, stackList } from './PullRequestStackList.ts'
 
 const listedLook =
@@ -84,10 +84,6 @@ export const pullRequestList = <M>(
               ),
           ),
       offersLink(view, environment) && linkForm(h, view, actions),
-      h.p
-        .key('notice')
-        .class('environment-note')
-        .attr('role', 'status')
-        .children(view.notice ?? ''),
+      noticeLine(h, view.notice),
     )
 }

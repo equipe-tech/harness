@@ -1,6 +1,6 @@
 import type { ProviderUsage } from '@harness/contracts/provider-account'
 import { AccountSignIn, ProviderName } from '@harness/contracts/provider-account'
-import { ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Layer, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
@@ -9,7 +9,7 @@ import { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { providerIcon } from '#components/Icon'
 
-import { GetProviderUsage, providerUsageQueries } from '../../queries/GetProviderUsage.ts'
+import { GetProviderUsage } from '../../queries/GetProviderUsage.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
 import { AddAccount, MakeDefaultAccount, SignOutAccount } from '../provider-accounts.ts'
 import { providerIssue } from '../provider-diagnostics.ts'
@@ -18,9 +18,7 @@ import type { AccountAction } from './AccountMenu.ts'
 import { providerAccounts } from './ProviderAccounts.ts'
 import { SignInPrompt, signInDialog, signInPrompt } from './SignInDialog.ts'
 
-type Provider = ThreadSummary['provider']
-
-const providers = ThreadSummary.fields.provider.literals
+const providers = ProviderName.literals
 
 const ProvidersPageMessage = UiSchema.TaggedEnum({
   ClickedAddAccount: { provider: ProviderName },
@@ -61,7 +59,7 @@ type View = {
 
 const providerSection = (
   h: Html.H<Message>,
-  provider: Provider,
+  provider: ProviderName,
   usage: ProviderUsage,
   view: View,
 ) => {
@@ -201,7 +199,7 @@ export const ProvidersPageNoDeps = Html.component({
   props: Schema.Struct({ now: Schema.NullOr(Schema.Number), live: Schema.Boolean }),
   model: ProvidersPageModel,
   message: ProvidersPageMessage,
-  queries: providerUsageQueries,
+  queries: { usage: { query: GetProviderUsage, args: () => ({}) } },
 }).make({
   init: () => ({
     menu: null,
@@ -223,9 +221,7 @@ export const ProvidersPageNoDeps = Html.component({
         ? $.evolve({ signIn: null, outdated: readAt($.queries.usage) }).run(
             Command.interrupt(AddAccount),
           )
-        : $.evolve({
-            signIn: (prompt) => (prompt === null ? prompt : { ...prompt, url: event.url }),
-          }),
+        : $.evolve({ signIn: signInPrompt.progressed({ url: event.url, code: null }) }),
     FailedSignIn: ($) => $.evolve({ signIn: signInPrompt.failed }),
     RetriedSignIn: ($) =>
       !$.props.live || $.model.signIn === null

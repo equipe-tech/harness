@@ -58,7 +58,9 @@ export const attachChipField = <T, R>(
 
   const observer = new MutationObserver(() => {
     if (!composing) {
-      commitRead('Other')
+      const { range, insert: typed } = editBetween(value, surface.read())
+
+      commit(range, typed, 'Other')
     }
   })
 
@@ -165,12 +167,6 @@ export const attachChipField = <T, R>(
 
       emit()
     }
-  }
-
-  const commitRead = (kind: EditKind) => {
-    const { range, insert } = editBetween(value, surface.read())
-
-    commitEdit(applyEdit(value, range, insert), kind)
   }
 
   const inserted = (event: InputEvent, at: Selection) => {

@@ -41,7 +41,7 @@ type WindowState = {
 
 const noSessions: RetainedSessions = new Map()
 
-const isResponseEvent = (event: ThreadEvent | undefined): event is ResponseEvent =>
+export const isResponseEvent = (event: ThreadEvent | undefined): event is ResponseEvent =>
   event?._tag === 'ItemCompleted' &&
   event.item._tag !== 'UserMessage' &&
   event.item._tag !== 'ToolResult'

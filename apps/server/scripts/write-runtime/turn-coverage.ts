@@ -1,6 +1,6 @@
 import { Record, Schema } from 'effect'
 
-import { mean, percentile, round } from '../agent-loop-turn-metrics.ts'
+import { distribution } from '../agent-loop-turn-metrics.ts'
 
 const Span = Schema.Tuple([Schema.Finite, Schema.Finite])
 
@@ -148,13 +148,6 @@ const turnCosts = (
   }
 }
 
-const summary = (values: ReadonlyArray<number>) => ({
-  mean: round(mean(values), 5),
-  p50: round(percentile(values, 0.5), 5),
-  p95: round(percentile(values, 0.95), 5),
-  p99: round(percentile(values, 0.99), 5),
-})
-
 export const turnCoverage = (text: string, window: number) => {
   const { roster, turns, plans, batches, periods } = read(text)
   const warm = periods.find(({ phase }) => phase === 'warm')
@@ -205,7 +198,12 @@ export const turnCoverage = (text: string, window: number) => {
     throw new Error('No completed turns')
   }
 
-  const ms = Record.map(first, (_, name) => summary(costs.map((row) => row[name])))
+  const ms = Record.map(first, (_, name) =>
+    distribution(
+      costs.map((row) => row[name]),
+      5,
+    ),
+  )
 
   return { threads: threads.size, window, turns: costs.length, ms }
 }

@@ -432,16 +432,14 @@ test('sends no write when the GitHub CLI has no token', async () => {
   expect(result).toEqual({ outcome: { reason: 'SignedOut', detail: '' }, writes: [] })
 })
 
+const marked = (isDraft: boolean) =>
+  withGitHub(
+    single({ isDraft }, { markPullRequestReadyForReview: [accepted] }),
+    ({ service, calls }) =>
+      service.markReady(target(1), commit(1)).pipe(Effect.andThen(Effect.map(calls, logins))),
+  )
+
 test('marks a draft as ready and leaves a ready pull request alone', async () => {
-  const ready = reply(0, { data: { result: { pullRequest: { id: 'PR_1' } } } })
-
-  const marked = (isDraft: boolean) =>
-    withGitHub(
-      single({ isDraft }, { markPullRequestReadyForReview: [ready] }),
-      ({ service, calls }) =>
-        service.markReady(target(1), commit(1)).pipe(Effect.andThen(Effect.map(calls, logins))),
-    )
-
   expect(await marked(true)).toEqual({
     resolved: 1,
     used: ['query fixture-token-1', 'markPullRequestReadyForReview fixture-token-1'],

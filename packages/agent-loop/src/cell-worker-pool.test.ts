@@ -6,13 +6,8 @@ import { TestClock } from 'effect/testing'
 
 import { playCell } from './cell-playback.ts'
 import type { CellTool, HostMessage } from './cell-protocol.ts'
-import {
-  CellStream,
-  CellWorkerFactory,
-  compileCellRuntime,
-  openCellWorker,
-} from './cell-runtime.ts'
-import { CellWorkerPool, checkoutCellWorker } from './cell-worker-pool.ts'
+import { CellStream, compileCellRuntime, openCellWorker } from './cell-runtime.ts'
+import { CellWorkerFactory, CellWorkerPool, checkoutCellWorker } from './cell-worker-pool.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
 import type { Cell } from './code-mode-cells.ts'
 import { NestedWaits } from './nested-waits.ts'

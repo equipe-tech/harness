@@ -48,9 +48,9 @@ const defaultWorkDisplay = 'Summary'
 
 export const Preferences = Schema.Struct({
   theme: Theme,
-  accent: Accent.pipe(Schema.withDecodingDefaultKey(Effect.succeed('Theme' as const))),
-  windowOpacity: WindowOpacity.pipe(Schema.withDecodingDefaultKey(Effect.succeed(85))),
-  reduceMotion: ReduceMotion.pipe(Schema.withDecodingDefaultKey(Effect.succeed('System' as const))),
+  accent: Accent,
+  windowOpacity: WindowOpacity,
+  reduceMotion: ReduceMotion,
   colors: ThemeLibrary.pipe(
     Schema.catchDecoding(() => Effect.succeed(Option.some(defaultThemes))),
     Schema.withDecodingDefaultKey(Effect.succeed(defaultThemes)),
@@ -62,7 +62,7 @@ export const Preferences = Schema.Struct({
   ),
   inAppNotifications: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   systemNotifications: Schema.Boolean,
-  attentionOnly: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  attentionOnly: Schema.Boolean,
   notificationContent: NotificationContent.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(defaultNotificationContent)),
   ),

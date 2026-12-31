@@ -13,7 +13,7 @@ import { eventCharacters } from '../../../packages/agent-loop/src/stored-tool-ou
 import { localWorkspace, WorkspaceReader } from '../src/workspace.ts'
 import {
   measureSaturation,
-  saturationScenarioNames,
+  saturationScenarios,
   saturationThreads,
 } from './history-cache-saturation.ts'
 import { distribution, elapsed, retainedMemory, round } from './thread-history-measures.ts'
@@ -80,9 +80,6 @@ const megabytes = (payloads: ReadonlyArray<SeededPayload>) => {
   return round(characters / 1_048_576)
 }
 
-const repeat = <E, R>(measure: Effect.Effect<number, E, R>, times: number) =>
-  Effect.forEach(Array.from({ length: times }), () => measure)
-
 const readers = Effect.fnUntraced(function* (filename: string) {
   const database = yield* serverDatabase(filename)
 
@@ -123,14 +120,17 @@ const measureReads = Effect.fnUntraced(function* (filename: string, group: Threa
 
   yield* plain(id)
 
-  const plainMs = distribution(yield* repeat(elapsed(plain(id)), 10))
-  const readThreadUnheldMs = distribution(yield* repeat(elapsed(workspace.readThread(id)), 5))
+  const plainMs = distribution(yield* Effect.replicateEffect(elapsed(plain(id)), 10))
+
+  const readThreadUnheldMs = distribution(
+    yield* Effect.replicateEffect(elapsed(workspace.readThread(id)), 5),
+  )
 
   const coldMs = distribution(
     yield* Effect.forEach([...group.ids.slice(1), id], (thread) => elapsed(store.read(thread))),
   )
 
-  const warmMs = distribution(yield* repeat(elapsed(store.read(id)), 20))
+  const warmMs = distribution(yield* Effect.replicateEffect(elapsed(store.read(id)), 20))
 
   const turnMs = distribution(
     yield* Effect.forEach(
@@ -144,7 +144,7 @@ const measureReads = Effect.fnUntraced(function* (filename: string, group: Threa
   )
 
   const invalidatedMs = distribution(
-    yield* repeat(
+    yield* Effect.replicateEffect(
       Effect.suspend(() => {
         external.run(
           'UPDATE thread_events SET recorded_at = recorded_at WHERE thread_id = ? AND sequence = 1',
@@ -157,7 +157,9 @@ const measureReads = Effect.fnUntraced(function* (filename: string, group: Threa
     ),
   )
 
-  const readThreadHeldMs = distribution(yield* repeat(elapsed(workspace.readThread(id)), 5))
+  const readThreadHeldMs = distribution(
+    yield* Effect.replicateEffect(elapsed(workspace.readThread(id)), 5),
+  )
 
   yield* sameHistory(filename, id)
 
@@ -432,8 +434,8 @@ const benchmark = Effect.gen(function* () {
     reads: server(Effect.forEach(groups, (group) => measureReads(filename, group))),
     memory: server(measureMemory(filename, groups)),
     agents: Effect.forEach(modes, (mode) => server(runAgents(filename, mode, agentIds(mode)))),
-    saturation: Effect.forEach(saturationScenarioNames, (name) =>
-      server(measureSaturation(filename, name, saturated, saturationRounds, heapProbe)),
+    saturation: Effect.forEach(saturationScenarios, (scenario) =>
+      server(measureSaturation(filename, scenario, saturated, saturationRounds, heapProbe)),
     ),
     tabs: Effect.forEach(tabScenarios, (scenario) =>
       server(measureTabs(filename, scenario.id, scenario, heapProbe)),

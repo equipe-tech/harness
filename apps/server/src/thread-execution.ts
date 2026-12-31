@@ -114,7 +114,7 @@ export class ThreadExecution extends Context.Service<
         request: UpdateThreadSettings,
       ) => Effect.Effect<void, WorkspaceError | ThreadSettingsError>
       readonly closeCommandSessions: (ids: ReadonlyArray<ThreadId>) => Effect.Effect<void>
-      readonly releaseTaskWorktrees?: (coordinator: ThreadId) => Effect.Effect<void>
+      readonly releaseTaskWorktrees: (coordinator: ThreadId) => Effect.Effect<void>
       readonly summarizeInheritance: (
         id: ThreadId,
         thread: Pick<SavedThread, 'inherited'>,
@@ -341,15 +341,17 @@ export const threadExecutionLayer = <E>(
 
       const agentBusy = (id: ThreadId) => attempts.has(id) || owners.has(id)
 
+      const withdraw = (id: ThreadId, inputId: InputId) =>
+        withdrawInput(id, inputId).pipe(
+          Effect.tap(() => Effect.sync(() => changes.publish(id, 'Durable'))),
+        )
+
       const completions = yield* makeBackgroundCompletions(database, environment.background, {
         stored,
         authority,
         owned: agentBusy,
         submit,
-        withdraw: (id, inputId) =>
-          withdrawInput(id, inputId).pipe(
-            Effect.tap(() => Effect.sync(() => changes.publish(id, 'Durable'))),
-          ),
+        withdraw,
         changes,
       })
 
@@ -364,10 +366,7 @@ export const threadExecutionLayer = <E>(
           resume,
           cancel: cancelRun,
           cancelInput,
-          withdrawInput: (id, inputId) =>
-            withdrawInput(id, inputId).pipe(
-              Effect.tap(() => Effect.sync(() => changes.publish(id, 'Durable'))),
-            ),
+          withdrawInput: withdraw,
           isRunning: (id) => attempts.has(id),
           attemptOf: (id) => attempts.get(id),
           checkouts: environment.taskWorktrees,

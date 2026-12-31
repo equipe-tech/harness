@@ -249,7 +249,7 @@ export const QuotaResumeNoDeps = Html.component({
           .children(
             providerIcon(h, provider),
             h.span
-              .class('quota-limit-title')
+              .class('quota-limit-title truncate')
               .children(`${usageLimitOwner[provider]} usage limit reached`),
             now !== null &&
               windows.length > 0 &&

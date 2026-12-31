@@ -26,7 +26,7 @@ export const runId = RunId.make('limited')
 export const inputId = InputId.make('initial')
 export const work = { id: 'work', label: 'Work', provider: 'Codex' } as const
 export const schedule = { _tag: 'Schedule', resetsAt: 2000 } as const
-const blocked = { window: 300, usedPercent: 100, resetsAt: 2000, observedAt: 0 }
+export const blocked = { window: 300, usedPercent: 100, resetsAt: 2000, observedAt: 0 }
 export const available = { window: 300, usedPercent: 3, resetsAt: 90_000, observedAt: 2000 }
 
 export const limited: ProviderUsage = {

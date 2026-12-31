@@ -51,6 +51,9 @@ const withHistory = <A, E, R>(run: (db: Database, filename: string) => Effect.Ef
     return yield* run(db, filename)
   }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.timeout('30 seconds'))
 
+const openReader = (...source: Parameters<typeof localWorkspace>) =>
+  WorkspaceReader.pipe(Effect.provide(localWorkspace(...source)))
+
 const addThread = (db: Database, threadId: ThreadId, events: ReadonlyArray<string>) => {
   db.run(
     "INSERT INTO threads (id, cwd, model, thinking, speed, system_prompt, tool_mode) VALUES (?, '/project', 'gpt-6.2-sol', 'medium', 'standard', '', 'direct')",
@@ -92,9 +95,7 @@ test('publishes a repeated startup failure even when the watcher misses the runn
           ThreadCatalog,
         )
 
-        const reader = yield* WorkspaceReader.pipe(
-          Effect.provide(localWorkspace(filename, yield* makeThreadAuthority)),
-        )
+        const reader = yield* openReader(filename, yield* makeThreadAuthority)
 
         const changes = makeThreadChanges()
 
@@ -165,9 +166,7 @@ const endingDuringProbe = (view: 'list' | 'detail', endAt: 'before' | 'after') =
           return (ending ? finish : Effect.void).pipe(Effect.andThen(authority.isLive(thread)))
         })
 
-      const reader = yield* WorkspaceReader.pipe(
-        Effect.provide(localWorkspace(filename, observeActivity(authority, probe))),
-      )
+      const reader = yield* openReader(filename, observeActivity(authority, probe))
 
       return yield* (
         view === 'list'
@@ -211,9 +210,7 @@ test('a read acknowledgment sends a new detail when the checkout changed without
 
         db.run('UPDATE threads SET cwd = ? WHERE id = ?', [cwd, id])
 
-        const reader = yield* WorkspaceReader.pipe(
-          Effect.provide(localWorkspace(filename, yield* makeThreadAuthority)),
-        )
+        const reader = yield* openReader(filename, yield* makeThreadAuthority)
 
         const source = { changes: makeThreadChanges(), tail: () => undefined }
         const pull = yield* Stream.toPull(watchThread(reader, source, id))
@@ -253,9 +250,7 @@ test('a read acknowledgment cannot keep a paused run running after its transient
         const activity = [false, false, true]
         const probe = () => Effect.sync(() => activity.shift() ?? false)
 
-        const reader = yield* WorkspaceReader.pipe(
-          Effect.provide(localWorkspace(filename, observeActivity(authority, probe))),
-        )
+        const reader = yield* openReader(filename, observeActivity(authority, probe))
 
         const source = { changes: makeThreadChanges(), tail: () => undefined }
         const pull = yield* Stream.toPull(watchThread(reader, source, id))
@@ -315,9 +310,7 @@ test('reads the replacement run start from refreshed list history', async () => 
         const authority = yield* makeThreadAuthority
         const probe = (thread: ThreadId) => replace.pipe(Effect.andThen(authority.isLive(thread)))
 
-        const reader = yield* WorkspaceReader.pipe(
-          Effect.provide(localWorkspace(filename, observeActivity(authority, probe))),
-        )
+        const reader = yield* openReader(filename, observeActivity(authority, probe))
 
         return yield* authority.withOwnership(id, (owner) => owner.trackRun(reader.readWorkspace()))
       }),
@@ -327,17 +320,14 @@ test('reads the replacement run start from refreshed list history', async () => 
   expect(threads).toMatchObject([{ id, status: 'Running', runStartedAt: 102, lastActivityAt: 103 }])
 })
 
-test('the list ignores unreadable legacy activity files and isolates unreadable saved runs', async () => {
+test('the list isolates unreadable saved runs', async () => {
   const { threads, detail } = await Effect.runPromise(
     withHistory((db, filename) =>
       Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem
         const active = ThreadId.make('broken-probe')
         const corrupt = ThreadId.make('broken-run')
         const malformed = ThreadId.make('invalid-json')
         const prior = ThreadId.make('only-old-run-is-broken')
-        const key = new Bun.CryptoHasher('sha256').update(active).digest('hex')
-        const locks = join(filename, '..', 'thread-locks')
         const invalid = JSON.stringify({ _tag: 'RunPaused', runId: 'old-run' })
 
         addThread(db, active, [
@@ -361,15 +351,9 @@ test('the list ignores unreadable legacy activity files and isolates unreadable 
           ended,
         ])
 
-        yield* fs.makeDirectory(locks)
-
-        yield* fs.writeFileString(join(locks, `${key}.lock.active`), 'not a SQLite file'.repeat(16))
-
         const authority = yield* makeThreadAuthority
 
-        const reader = yield* WorkspaceReader.pipe(
-          Effect.provide(localWorkspace(filename, authority)),
-        )
+        const reader = yield* openReader(filename, authority)
 
         const lifecycleIndex = db.query(
           "SELECT partial FROM pragma_index_list('thread_events') WHERE name = 'thread_events_lifecycle'",
@@ -450,9 +434,7 @@ test('a parked thread wait stays running in the sidebar and detail until its dir
 
         addThread(db, ThreadId.make('unstarted'), [started, wait])
 
-        const reader = yield* WorkspaceReader.pipe(
-          Effect.provide(localWorkspace(filename, yield* makeThreadAuthority)),
-        )
+        const reader = yield* openReader(filename, yield* makeThreadAuthority)
 
         const list = reader
           .readWorkspace()

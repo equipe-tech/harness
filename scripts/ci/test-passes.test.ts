@@ -15,6 +15,8 @@ import { join, resolve } from 'node:path'
 
 import { Schema } from 'effect'
 
+import { inheritedEnvironment } from './inherited-environment.test-utils.ts'
+
 const repository = resolve(import.meta.dirname, '../..')
 
 const alpha = 'packages/demo/src/alpha.test.ts'
@@ -59,12 +61,6 @@ const exitCode = await runUnpassedTests(
 await Bun.write('ran.log', JSON.stringify({ exitCode, ran, selection: metrics.selection }))
 `
 
-const inherited = Object.fromEntries(
-  Object.entries(process.env).filter(
-    ([name]) => !name.startsWith('GIT_') && name !== 'CI' && name !== 'HARNESS_FRESH_CHECKS',
-  ),
-)
-
 const Outcome = Schema.Struct({
   exitCode: Schema.Finite,
   ran: Schema.Array(Schema.String),
@@ -75,35 +71,7 @@ const decodeOutcome = Schema.decodeUnknownSync(Schema.fromJsonString(Outcome))
 
 let directory: string
 
-type Step =
-  | 'failed'
-  | 'passed'
-  | 'repeated'
-  | 'inCi'
-  | 'fresh'
-  | 'gitVariable'
-  | 'importEdited'
-  | 'stylesheetEdited'
-  | 'configEdited'
-  | 'importCreated'
-  | 'afterImportCreated'
-  | 'swapped'
-  | 'afterSwap'
-  | 'freshFailure'
-  | 'afterFreshFailure'
-  | 'firstWorker'
-  | 'sameWorker'
-  | 'changedWorker'
-  | 'recentPass'
-  | 'expiredPass'
-  | 'futurePass'
-  | 'unreadableInput'
-  | 'unrecorded'
-  | 'redirected'
-  | 'withoutGit'
-
-let outcomes: Readonly<Record<Step, typeof Outcome.Type>>
-
+let outcomes: Awaited<ReturnType<typeof runScenarios>>
 let keptUnrelatedFile: boolean
 let redirectedFiles: ReadonlyArray<string>
 
@@ -114,7 +82,12 @@ const runTests = async (
 ) => {
   const child = Bun.spawn(
     [process.execPath, 'scripts/ci/test-passes-driver.ts', String(testExitCode), ...swapped],
-    { cwd: directory, env: { ...inherited, ...env }, stdout: 'ignore', stderr: 'inherit' },
+    {
+      cwd: directory,
+      env: { ...inheritedEnvironment, ...env },
+      stdout: 'ignore',
+      stderr: 'inherit',
+    },
   )
 
   expect(await child.exited).toBe(0)
@@ -131,7 +104,7 @@ const setRecordAge = async (hours: number) => {
   }
 }
 
-beforeAll(async () => {
+const runScenarios = async () => {
   directory = await mkdtemp(join(tmpdir(), 'harness-test-passes-'))
 
   await Promise.all([
@@ -161,7 +134,7 @@ beforeAll(async () => {
     ...[
       'scripts/ci/test-passes.ts',
       'scripts/ci/test-run.ts',
-      'scripts/ci/validation-sample.ts',
+      'scripts/ci/git.ts',
       'scripts/ci/installed-packages.ts',
       'scripts/ci/select-tests.ts',
       'dev/scripts/workspace-packages.ts',
@@ -170,7 +143,7 @@ beforeAll(async () => {
   ])
 
   const git = (args: ReadonlyArray<string>) =>
-    Bun.spawn(['git', ...args], { cwd: directory, env: inherited }).exited
+    Bun.spawn(['git', ...args], { cwd: directory, env: inheritedEnvironment }).exited
 
   expect(await git(['init', '--quiet'])).toBe(0)
 
@@ -276,7 +249,7 @@ beforeAll(async () => {
 
   const withoutGit = await runTests(7)
 
-  outcomes = {
+  return {
     failed,
     passed,
     repeated,
@@ -303,6 +276,10 @@ beforeAll(async () => {
     importCreated,
     afterImportCreated,
   }
+}
+
+beforeAll(async () => {
+  outcomes = await runScenarios()
 })
 
 afterAll(() => rm(directory, { recursive: true, force: true }))

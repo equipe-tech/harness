@@ -3,10 +3,19 @@ import { dirname, join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { Deferred, Effect, Fiber, FileSystem } from 'effect'
+import type { Scope } from 'effect'
 
 import { DirectoryInstructions } from './directory-instructions.ts'
 
 const start = Effect.forkChild({ startImmediately: true })
+
+const run = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope>) =>
+  effect.pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
 
 test('siblings share one physical parent lookup and follow retargeted links on the next read', () =>
   Effect.gen(function* () {
@@ -92,12 +101,7 @@ test('siblings share one physical parent lookup and follow retargeted links on t
           }),
       }),
     )
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunFileSystem.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  ))
+  }).pipe(run))
 
 test('a later sibling sees a parent link replaced during the same lookup', () =>
   Effect.gen(function* () {
@@ -153,12 +157,7 @@ test('a later sibling sees a parent link replaced during the same lookup', () =>
       { path: 'app/AGENTS.md', text: 'app' },
       { path: 'lib/AGENTS.md', text: 'lib' },
     ])
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunFileSystem.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  ))
+  }).pipe(run))
 
 test('a concurrent request sees an edit made after the first read', () =>
   Effect.gen(function* () {
@@ -206,12 +205,7 @@ test('a concurrent request sees an edit made after the first read', () =>
       [{ path: 'app/AGENTS.md', text: 'First' }],
       [{ path: 'app/AGENTS.md', text: 'Second' }],
     ])
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunFileSystem.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  ))
+  }).pipe(run))
 
 test('parallel reads respect the working directory and requested path order', () =>
   Effect.gen(function* () {
@@ -246,10 +240,4 @@ test('parallel reads respect the working directory and requested path order', ()
       ],
       [{ path: 'api/AGENTS.md', text: 'Right API' }],
     ])
-  }).pipe(
-    Effect.provide(DirectoryInstructions.layer),
-    Effect.scoped,
-    Effect.provide(BunFileSystem.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  ))
+  }).pipe(Effect.provide(DirectoryInstructions.layer), run))

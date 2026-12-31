@@ -14,7 +14,7 @@ import {
 import { ThreadExecution, threadExecutionLayer } from '../src/thread-execution.ts'
 import { localWorkspace, WorkspaceReader } from '../src/workspace.ts'
 import { benchmarkTools } from './agent-loop-tools.ts'
-import { percentile, round } from './agent-loop-turn-metrics.ts'
+import { round, sampleSummary } from './agent-loop-turn-metrics.ts'
 import { benchmarkModel } from './agent-loop-workload.ts'
 import { memoryBytes, memoryMetric } from './benchmark-memory.ts'
 
@@ -26,14 +26,6 @@ const makeInputs = (threads: number) =>
   }))
 
 type Inputs = ReturnType<typeof makeInputs>
-
-const distribution = (samples: ReadonlyArray<number>) => ({
-  n: samples.length,
-  p50: round(percentile(samples, 0.5)),
-  p95: round(percentile(samples, 0.95)),
-  p99: round(percentile(samples, 0.99)),
-  max: round(percentile(samples, 1)),
-})
 
 const elapsed = (start: number) => round(performance.now() - start)
 
@@ -183,7 +175,7 @@ const inspect = Effect.fnUntraced(function* (
     changed.push(yield* verify('Running', { id, recordedAt }))
   }
 
-  return { firstMs, unchangedMs: distribution(unchanged), changedMs: distribution(changed) }
+  return { firstMs, unchangedMs: sampleSummary(unchanged), changedMs: sampleSummary(changed) }
 })
 
 export const runSubmissionBatch = Effect.fnUntraced(function* (
@@ -356,8 +348,8 @@ export const runSubmissionBatch = Effect.fnUntraced(function* (
     reads,
     accepted: receipts.length,
     rejected: Object.fromEntries(Array.from(reasons, ([reason, ids]) => [reason, ids.length])),
-    receiptMs: distribution(receipts),
-    submissionMs: distribution(submissions),
+    receiptMs: sampleSummary(receipts),
+    submissionMs: sampleSummary(submissions),
     submittedMs,
     active,
     settledMs,

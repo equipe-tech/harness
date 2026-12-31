@@ -255,8 +255,6 @@ test.each([
   expect(view.pending.map(({ command }) => command.name)).not.toContain('HtmlCommand.waitForPaint')
 })
 
-const pressedEnter = AppMessage.EnteredPalette({ shown: { query: '', key: null } })
-
 test('Stop run stops the side chat that has the focus and leaves its parent running', () => {
   const running = { status: 'Running', runId: RunId.make('run') } as const
 
@@ -275,7 +273,7 @@ test('Stop run stops the side chat that has the focus and leaves its parent runn
     .keepPending(GetThreadLocation)
     .keepPending('savedProjects')
     .send(AppMessage.EditedPaletteQuery({ query: 'stop run' }))
-    .send(pressedEnter)
+    .send(AppMessage.EnteredPalette({ shown: { query: '', key: null } }))
     .resolve(HtmlCommand.WaitForPaint, undefined)
     .keepPending(CancelThreadRun)
 

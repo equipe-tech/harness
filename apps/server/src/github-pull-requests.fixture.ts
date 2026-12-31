@@ -119,11 +119,7 @@ const repositoryOf = (key: string, found: Repository) => {
 const missingStackField = () => {
   const message = "Field 'stack' doesn't exist on type 'PullRequest'"
 
-  return answer(
-    1,
-    JSON.stringify({ errors: [{ message, extensions: { fieldName: 'stack' } }] }),
-    `gh: ${message}`,
-  )
+  return rejected(undefined, [{ message, extensions: { fieldName: 'stack' } }])
 }
 
 const drifted = ({ drift }: World, found: Repository, previous: number): Repository => {

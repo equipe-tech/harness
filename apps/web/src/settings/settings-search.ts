@@ -10,7 +10,7 @@ export type SettingMatch = {
   readonly target: string | null
 }
 
-type Entry = readonly [title: string, target: string, terms?: string, access?: 'LiveOnly']
+type Entry = readonly [title: string, target: string, terms: string, access?: 'LiveOnly']
 
 const areaTerms: Record<SettingsArea, string> = {
   Appearance: 'look style interface',
@@ -110,7 +110,7 @@ const settings = SettingsArea.literals.flatMap((area) => [
     text: `${area} ${areaTerms[area]}`.toLowerCase(),
     liveOnly: false,
   },
-  ...(entries[area] ?? []).map(([title, target, terms = '', access]) => ({
+  ...(entries[area] ?? []).map(([title, target, terms, access]) => ({
     area,
     title,
     target,

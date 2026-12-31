@@ -14,7 +14,7 @@ export const hasInputContent = (text: string, attachmentCount: number) =>
 
 const missingContent = { path: ['text'], issue: 'Provide text or at least one attachment.' }
 
-const inputContent = Schema.makeFilter(
+export const inputContent = Schema.makeFilter(
   ({
     text,
     attachmentIds,

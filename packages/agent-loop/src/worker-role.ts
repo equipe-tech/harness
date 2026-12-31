@@ -49,11 +49,8 @@ export class AgentDefinitions extends Context.Service<
   }
 >()('@harness/agent-loop/AgentDefinitions') {}
 
-type RoleChoice = {
+type RoleChoice = Pick<AgentDefinition, 'model' | 'thinking' | 'speed'> & {
   readonly role?: WorkerRole
-  readonly model?: string | undefined
-  readonly thinking?: ThinkingLevel | undefined
-  readonly speed?: Speed | undefined
 }
 
 const unknownRole = (

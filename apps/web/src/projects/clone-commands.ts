@@ -5,7 +5,7 @@ import {
 } from '@harness/contracts/github-repositories'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Schema } from 'effect'
-import { Command } from 'effect/ui'
+import { Command, Component, Query } from 'effect/ui'
 
 import { GitHubTag } from '../settings/github-connection.ts'
 import { ProjectsTag } from '../workspace/projects-tag.ts'
@@ -34,10 +34,6 @@ export class StartClone extends Command.Service<StartClone>()('projects/StartClo
   static readonly layer = this.toLayer(CloneRepositoryStream)
 }
 
-export class RefreshGitHub extends Command.Service<RefreshGitHub>()('projects/RefreshGitHub', {
-  args: {},
-  success: Schema.Void,
-  invalidates: () => [GitHubTag],
-}) {
-  static readonly layer = this.toLayer(Effect.succeed(() => Effect.void))
-}
+export const RefreshGitHub = Command.make('projects/RefreshGitHub', { args: {} }, () =>
+  Query.invalidate(GitHubTag).pipe(Effect.as(Component.noop)),
+)

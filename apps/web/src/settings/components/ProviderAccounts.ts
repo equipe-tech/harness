@@ -268,7 +268,7 @@ export const providerAccounts = <M>(h: Html.H<M>, options: ProviderAccounts<M>) 
 
   return h.div.class('account-table').children(
     h.div.class('account-table-top').children(
-      h.span.class('account-count').children(counted(options.accounts.length, 'account')),
+      h.span(counted(options.accounts.length, 'account')),
       options.live &&
         h.button
           .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))

@@ -7,6 +7,7 @@ import { Command, Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
 
 import { AppDef } from './app-definition.ts'
+import type { AppUpdate } from './app-definition.ts'
 import { delivered, preparedDelivery } from './app-pull-request-agent.ts'
 import { writable } from './app-pull-request-link.ts'
 import { localPatch, selectionMatches } from './app-pull-request-queries.ts'
@@ -47,9 +48,7 @@ const openedView = AppDef.update('OpenedPullRequestView', ($, { view }) =>
   $.evolve({ workerPanel: (panel) => openedPullRequestView(panel, view) }),
 )
 
-type Update = Parameters<typeof openedView>[0]
-
-const paged = ($: Update, change: (page: PullRequestPage) => PullRequestPage) =>
+const paged = ($: AppUpdate, change: (page: PullRequestPage) => PullRequestPage) =>
   $.evolve({
     pullRequests: () => ({ ...$.model.pullRequests, page: change($.model.pullRequests.page) }),
   })
@@ -64,7 +63,7 @@ const refreshed = AppDef.update('RefreshedPullRequestPage', ($, { id }) =>
     : $.model,
 )
 
-const shownOf = ($: Update, id: ThreadId) =>
+const shownOf = ($: AppUpdate, id: ThreadId) =>
   shownPullRequest($.model.pullRequests, id, $.model.pullRequestBadges[id]?.number)
 
 const sentText = (change: PullRequestChange) =>
@@ -120,7 +119,7 @@ const accepted = (page: PullRequestPage, slot: string, change: PullRequestChange
   }
 }
 
-const confirmedAutoMerge = ($: Update, slot: string, change: PullRequestChange) => {
+const confirmedAutoMerge = ($: AppUpdate, slot: string, change: PullRequestChange) => {
   const detail = Option.getOrUndefined(AsyncResult.value($.queries.pullRequestDetail))
 
   return change._tag === 'AutoMerge' &&
@@ -165,7 +164,7 @@ const requestedHelp = AppDef.update(
   },
 )
 
-const currentLineSlot = ($: Update) => {
+const currentLineSlot = ($: AppUpdate) => {
   const id = selectedId($.queries.workspace, $.model, $.props.selected)
 
   if (id === undefined) {
@@ -177,14 +176,14 @@ const currentLineSlot = ($: Update) => {
   return lineSlot(id, shown && pullRequestKey(shown.target))
 }
 
-const clearedLine = ($: Update, slot: string, body: string) =>
+const clearedLine = ($: AppUpdate, slot: string, body: string) =>
   paged($, (page) => {
     const next = withoutText(withoutLineFailure(page, slot), slot, body.trim())
 
     return currentLineSlot($) === slot ? { ...next, ...clearedDiffSelection } : next
   })
 
-const lineSubject = ($: Update, id: ThreadId) => {
+const lineSubject = ($: AppUpdate, id: ThreadId) => {
   const shown = shownOf($, id)
 
   return {
@@ -195,7 +194,7 @@ const lineSubject = ($: Update, id: ThreadId) => {
   }
 }
 
-const lineDraft = ($: Update, id: ThreadId) => {
+const lineDraft = ($: AppUpdate, id: ThreadId) => {
   const { page } = $.model.pullRequests
   const { shown, slot, files, current } = lineSubject($, id)
 
@@ -216,7 +215,7 @@ const lineDraft = ($: Update, id: ThreadId) => {
 type LineDraft = NonNullable<ReturnType<typeof lineDraft>>
 
 const postedLine = (
-  $: Update,
+  $: AppUpdate,
   id: ThreadId,
   { range, body, slot, head }: LineDraft,
   target: PullRequestTarget,
@@ -252,7 +251,7 @@ const postedLine = (
 }
 
 const agentLine = (
-  $: Update,
+  $: AppUpdate,
   id: ThreadId,
   newInputId: InputId,
   { range, body, slot }: Pick<LineDraft, 'range' | 'body' | 'slot'>,
@@ -326,7 +325,7 @@ const settledLine = AppDef.update('SettledLinePost', ($, { id, sequence, post, e
   )
 })
 
-const pickedFile = ($: Update, path: string) =>
+const pickedFile = ($: AppUpdate, path: string) =>
   paged($, (page) => ({
     ...revealedFile(page, path, 'start'),
     folds: { ...page.folds, [path]: true },

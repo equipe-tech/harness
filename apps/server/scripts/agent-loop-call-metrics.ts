@@ -1,10 +1,10 @@
 import type { RunObserver } from '@harness/thread-runtime/run-observation'
 
 import {
+  distribution,
   eventMark,
   markPhases,
   mean,
-  percentile,
   phaseMeans,
   round,
   toolMarks,
@@ -43,15 +43,10 @@ type OpenCall = {
 
 const summarizeCalls = (records: ReadonlyArray<CallRecord>) => {
   const of = (pick: (record: CallRecord) => number) => records.map(pick)
-  const wall = of(({ wallMs }) => wallMs)
 
   return {
     window: records.length,
-    call_ms: {
-      mean: round(mean(wall)),
-      p50: round(percentile(wall, 0.5)),
-      p95: round(percentile(wall, 0.95)),
-    },
+    call_ms: distribution(of(({ wallMs }) => wallMs)),
     cpu_ms_per_call: round(mean(of(({ cpuMs }) => cpuMs))),
     provider_ms_per_call: round(mean(of(({ providerMs }) => providerMs))),
     max_input_tokens: Math.max(0, ...of(({ inputTokens }) => inputTokens)),

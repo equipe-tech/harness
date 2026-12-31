@@ -1,4 +1,4 @@
-import { Effect } from 'effect'
+import { Effect, Layer } from 'effect'
 import { UiSchema } from 'effect/ui'
 import { BrowserHost, Html } from 'effect/ui/html'
 
@@ -21,7 +21,6 @@ const images = document.body.hasAttribute('data-images')
       add: () => Message.ChangedImages(),
       remove: () => Message.ChangedImages(),
       draggedIn: Message.ChangedImages(),
-      draggedOut: Message.ChangedImages(),
     }
   : undefined
 
@@ -53,8 +52,4 @@ const Fixture = Html.component({
     ),
 })
 
-BrowserHost.mountEffect(Fixture, {}, document.body).pipe(
-  Effect.andThen(Effect.never),
-  Effect.scoped,
-  Effect.runFork,
-)
+BrowserHost.mount(Fixture, {}, document.body).pipe(Layer.launch, Effect.runFork)

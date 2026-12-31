@@ -3,6 +3,7 @@ import { Command, Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
 
 import { AppDef } from './app-definition.ts'
+import type { AppUpdate } from './app-definition.ts'
 import { selectedId } from './app-queries.ts'
 import { AppMessage } from './app-state.ts'
 import { LinkThreadPullRequest } from './workspace/pull-request-commands.ts'
@@ -13,19 +14,11 @@ import { environmentOf } from './workspace/pull-request-state.ts'
 import type { LinkForm } from './workspace/pull-request-state.ts'
 import { connectedWorkspace } from './workspace/workspace-connection.ts'
 
-const cancelledLink = AppDef.update('CancelledPullRequestLink', ($, { id }) => {
-  const { [id]: _, ...links } = $.model.pullRequests.links
-
-  return $.evolve({ pullRequests: () => ({ ...$.model.pullRequests, links }) })
-})
-
-type Update = Parameters<typeof cancelledLink>[0]
-
-export const writable = ({ queries, model, props }: Update, id: ThreadId) =>
+export const writable = ({ queries, model, props }: AppUpdate, id: ThreadId) =>
   connectedWorkspace(queries.workspace) !== undefined &&
   selectedId(queries.workspace, model, props.selected) === id
 
-const stored = ($: Update, id: ThreadId, link: LinkForm | null) => {
+const stored = ($: AppUpdate, id: ThreadId, link: LinkForm | null) => {
   const { [id]: _, ...others } = $.model.pullRequests.links
 
   return $.evolve({
@@ -100,6 +93,8 @@ export const pullRequestLinkUpdates = {
       : stored($, id, { ...link, text, error: null })
   }),
   SubmittedPullRequestLink: submittedLink,
-  CancelledPullRequestLink: cancelledLink,
+  CancelledPullRequestLink: AppDef.update('CancelledPullRequestLink', ($, { id }) =>
+    stored($, id, null),
+  ),
   SettledPullRequestLink: settledLink,
 }

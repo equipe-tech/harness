@@ -13,6 +13,7 @@ import {
   answer,
   assistantText,
   exec,
+  overflow,
   runWithDelegation,
   responseEnded,
   signal,
@@ -339,18 +340,11 @@ const earlier = () => Stream.make(assistantText('Earlier work. '.repeat(5000)), 
 test('a retry after a context overflow leaves the notice for the next request', async () => {
   const { started, release } = gates()
 
-  const overflow = Stream.fromEffect(Effect.andThen(signal(started), Deferred.await(release))).pipe(
-    Stream.drain,
-    Stream.concat(
-      Stream.fail(new ProviderError({ reason: 'ContextOverflow', message: 'Fixture overflow.' })),
-    ),
-  )
-
   const provider = provide([
     earlier,
     earlier,
     earlier,
-    () => overflow,
+    () => Stream.concat(pausedAt(started, release, [], []), overflow()),
     () => Stream.make(exec('step', 'text("done")'), responseEnded('ToolUse')),
     stop,
   ])

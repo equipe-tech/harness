@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
-import { Effect, FileSystem, Stream } from 'effect'
+import { Effect, Stream } from 'effect'
 
 import { checkoutPatches, readCheckoutDiff } from './checkout-diff.ts'
 import { git } from './git-checkout.ts'
-import { commit, repository } from './pull-request.fixture.ts'
+import { commit, push, temporaryRepository } from './pull-request.fixture.ts'
 import { run } from './scenario.test-utils.ts'
 
 test('keeps the tracked diff when the raw separator spans two chunks', async () => {
@@ -31,9 +31,7 @@ test('keeps the tracked diff when the raw separator spans two chunks', async () 
 test('keeps the counts and surrounding patches when a tracked file exceeds the Git output limit', () =>
   run(
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const root = yield* fs.makeTempDirectoryScoped()
-      const cwd = yield* repository(join(root, 'project'))
+      const { fs, cwd } = yield* temporaryRepository
       const write = (name: string, text: string) => fs.writeFileString(join(cwd, name), text)
 
       yield* write('middle.txt', 'old\n')
@@ -44,7 +42,7 @@ test('keeps the counts and surrounding patches when a tracked file exceeds the G
 
       yield* commit(cwd, 'files')
 
-      yield* git(cwd, ['update-ref', 'refs/remotes/origin/main', 'HEAD'])
+      yield* push(cwd, 'main')
 
       yield* write('a.txt', 'first\n')
 
@@ -115,9 +113,7 @@ test('counts a split oversized line and keeps the following lines and files in s
 test('skips patches that exceed the combined budget but keeps a later small patch', () =>
   run(
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const root = yield* fs.makeTempDirectoryScoped()
-      const cwd = yield* repository(join(root, 'project'))
+      const { fs, cwd } = yield* temporaryRepository
       const line = '界'.repeat(350_000)
 
       yield* fs.writeFileString(join(cwd, '0.txt'), 'x'.repeat(410_000))
@@ -161,9 +157,7 @@ test('skips patches that exceed the combined budget but keeps a later small patc
 test('compares committed, local and untracked work with the default branch', () =>
   run(
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-diff-' })
-      const cwd = yield* repository(join(root, 'project'))
+      const { fs, cwd } = yield* temporaryRepository
       const write = (name: string, text: string) => fs.writeFileString(join(cwd, name), text)
 
       yield* write('link', 'file\n')
@@ -178,7 +172,7 @@ test('compares committed, local and untracked work with the default branch', () 
 
       yield* commit(cwd, 'files')
 
-      yield* git(cwd, ['update-ref', 'refs/remotes/origin/main', 'HEAD'])
+      yield* push(cwd, 'main')
 
       yield* git(cwd, ['switch', '--quiet', '-c', 'feat/totals'])
 
@@ -227,9 +221,7 @@ test('compares committed, local and untracked work with the default branch', () 
 test('keeps every patch with its own file when a tracked file was rewritten with the same content', () =>
   run(
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-diff-' })
-      const cwd = yield* repository(join(root, 'project'))
+      const { fs, cwd } = yield* temporaryRepository
       const write = (name: string, text: string) => fs.writeFileString(join(cwd, name), text)
       const quoted = 'say "ação"\t\\ \u007f.txt'
 
@@ -245,7 +237,7 @@ test('keeps every patch with its own file when a tracked file was rewritten with
 
       yield* commit(cwd, 'files')
 
-      yield* git(cwd, ['update-ref', 'refs/remotes/origin/main', 'HEAD'])
+      yield* push(cwd, 'main')
 
       yield* write('a.txt', 'same\n')
 
@@ -284,9 +276,7 @@ test('keeps every patch with its own file when a tracked file was rewritten with
 test('keeps the patches of two renames whose joined names read the same', () =>
   run(
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-diff-' })
-      const cwd = yield* repository(join(root, 'project'))
+      const { fs, cwd } = yield* temporaryRepository
 
       yield* fs.makeDirectory(join(cwd, 'x b'))
 
@@ -298,7 +288,7 @@ test('keeps the patches of two renames whose joined names read the same', () =>
 
       yield* commit(cwd, 'files')
 
-      yield* git(cwd, ['update-ref', 'refs/remotes/origin/main', 'HEAD'])
+      yield* push(cwd, 'main')
 
       yield* fs.makeDirectory(join(cwd, 'y b'))
 
@@ -333,9 +323,7 @@ test('keeps the patches of two renames whose joined names read the same', () =>
 test('keeps the patches of two names that are not valid UTF-8', () =>
   run(
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-diff-' })
-      const cwd = yield* repository(join(root, 'project'))
+      const { cwd } = yield* temporaryRepository
       const first = yield* git(cwd, ['hash-object', '-w', '--stdin'], 'ação\n')
       const second = yield* git(cwd, ['hash-object', '-w', '--stdin'], 'second\n')
 
@@ -347,7 +335,7 @@ test('keeps the patches of two names that are not valid UTF-8', () =>
 
       yield* commit(cwd, 'files')
 
-      yield* git(cwd, ['update-ref', 'refs/remotes/origin/main', 'HEAD'])
+      yield* push(cwd, 'main')
 
       yield* git(cwd, ['read-tree', 'HEAD~1'])
 

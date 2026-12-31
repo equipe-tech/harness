@@ -335,19 +335,16 @@ export const userLine = (content: ReadonlyArray<UserBlock>, hold = false) => {
 export const assistantLine = (model: string, content: ReadonlyArray<AssistantBlock>) =>
   line({ type: 'assistant', message: { role: 'assistant', model, content } })
 
-const requestLine = (requestId: string, subtype: 'interrupt' | 'initialize') =>
-  line({ type: 'control_request', request_id: requestId, request: { subtype } })
+const requestLine = (requestId: string, request: Schema.Json) =>
+  line({ type: 'control_request', request_id: requestId, request })
 
-export const interruptLine = (requestId: string) => requestLine(requestId, 'interrupt')
+export const interruptLine = (requestId: string) => requestLine(requestId, { subtype: 'interrupt' })
 
-export const initializeLine = (requestId: string) => requestLine(requestId, 'initialize')
+export const initializeLine = (requestId: string) =>
+  requestLine(requestId, { subtype: 'initialize' })
 
 export const usageLine = (requestId: string) =>
-  line({
-    type: 'control_request',
-    request_id: requestId,
-    request: { subtype: 'get_usage', skip_behaviors: true },
-  })
+  requestLine(requestId, { subtype: 'get_usage', skip_behaviors: true })
 
 export const CliModel = Schema.Struct({
   value: Schema.String,

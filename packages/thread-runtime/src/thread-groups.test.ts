@@ -7,7 +7,7 @@ import { Effect, Layer } from 'effect'
 
 import { makeCoordination } from './coordination.ts'
 import { threadCatalogLayer } from './thread-runtime.ts'
-import { startProject } from './thread-starts.fixture.ts'
+import { runScenario, startProject } from './thread-starts.fixture.ts'
 
 const project = '/project'
 const newer = '{"id":"api","name":"API","icon":"bolt"}'
@@ -48,11 +48,8 @@ const split = Effect.gen(function* () {
   return { filename, first, second, other, save, stored, coordination: makeCoordination(filename) }
 })
 
-const run = <A, E>(effect: Effect.Effect<A, E, never>) =>
-  effect.pipe(Effect.timeout('30 seconds'), Effect.runPromise)
-
 test('reads one group with its icon when an older build added a member without it', () =>
-  run(
+  runScenario(
     Effect.gen(function* () {
       const { coordination, first, second, save } = yield* split
 
@@ -65,7 +62,7 @@ test('reads one group with its icon when an older build added a member without i
       expect((yield* coordination.get(project)).groups).toEqual([
         { id: 'api', name: 'Client', icon: 'bolt', threads: [first, second] },
       ])
-    }).pipe(Effect.scoped),
+    }),
   ))
 
 test.each([
@@ -90,19 +87,19 @@ test.each([
     [null, null, null],
   ],
 ] as const)('%s reaches every member of a split group and heals its metadata', (_, input, rows) =>
-  run(
+  runScenario(
     Effect.gen(function* () {
       const { coordination, stored } = yield* split
 
       yield* coordination.group({ project, group: 'api', ...input })
 
       expect(yield* stored).toEqual([...rows])
-    }).pipe(Effect.scoped),
+    }),
   ),
 )
 
 test('saves an icon that an older build does not know outside the field that it reads', () =>
-  run(
+  runScenario(
     Effect.gen(function* () {
       const { coordination, stored } = yield* split
       const rename = { project, group: 'api', action: 'rename' } as const
@@ -140,11 +137,11 @@ test('saves an icon that an older build does not know outside the field that it 
       yield* coordination.group({ ...rename, look: { glyph: 'bolt' } })
 
       expect(yield* stored).toEqual([newer, newer, null])
-    }).pipe(Effect.scoped),
+    }),
   ))
 
 test('restores the look and the new name after an older build rewrites one member', () =>
-  run(
+  runScenario(
     Effect.gen(function* () {
       const { coordination, first, second, save } = yield* split
       const look = { glyph: 'bolt', color: 'red' }
@@ -156,11 +153,11 @@ test('restores the look and the new name after an older build rewrites one membe
       expect((yield* coordination.get(project)).groups).toEqual([
         { id: 'api', name: 'Client', icon: 'bolt', look, threads: [first, second] },
       ])
-    }).pipe(Effect.scoped),
+    }),
   ))
 
 test('moving the only member with the icon keeps it on the group left behind', () =>
-  run(
+  runScenario(
     Effect.gen(function* () {
       const { coordination, first, second } = yield* split
 
@@ -175,16 +172,16 @@ test('moving the only member with the icon keeps it on the group left behind', (
         { id: 'api', name: 'API', icon: 'bolt', threads: [second] },
         { id: expect.any(String), name: 'Web', threads: [first] },
       ])
-    }).pipe(Effect.scoped),
+    }),
   ))
 
 test('opening the catalog heals saved rows before the workspace reads them', () =>
-  run(
+  runScenario(
     Effect.gen(function* () {
       const { filename, stored } = yield* split
 
       yield* Layer.build(threadCatalogLayer(filename))
 
       expect(yield* stored).toEqual([newer, newer, null])
-    }).pipe(Effect.provide(BunFileSystem.layer), Effect.scoped),
+    }).pipe(Effect.provide(BunFileSystem.layer)),
   ))

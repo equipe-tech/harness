@@ -5,12 +5,11 @@ import {
   responseEnded,
   scriptedProvider,
   signal,
-  thread,
+  submitAndRead,
   testTool,
   toolCall,
   writeMarker,
 } from './agent-loop.fixture.ts'
-import { AgentLoop } from './agent-loop.ts'
 
 const [database, marker] = Schema.decodeUnknownSync(Schema.Tuple([Schema.String, Schema.String]))(
   Bun.argv.slice(2, 4),
@@ -46,11 +45,5 @@ const tools = [
 ]
 
 await Effect.runPromise(
-  Effect.gen(function* () {
-    const loop = yield* AgentLoop
-
-    yield* loop.submit(thread, 'write a marker', 'Interrupt')
-
-    yield* loop.run(thread)
-  }).pipe(Effect.provide(loopLayer(provider.layer, tools, database))),
+  submitAndRead('write a marker').pipe(Effect.provide(loopLayer(provider.layer, tools, database))),
 )

@@ -1,44 +1,24 @@
 import { expect, test } from 'bun:test'
-import { dirname, join } from 'node:path'
+import { dirname } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { localDatabase } from '@harness/server/local-connection'
 import { withLocalServer } from '@harness/server/local-server'
 import { waitForDesktopService } from '@harness/server/service-lifecycle'
-import {
-  Clock,
-  ConfigProvider,
-  Deferred,
-  Duration,
-  Effect,
-  FileSystem,
-  Latch,
-  Redacted,
-} from 'effect'
+import { Clock, Deferred, Duration, Effect, FileSystem, Latch, Redacted } from 'effect'
 import type { Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { userService } from '../../server/src/service-manager.ts'
 import { attach } from './attach.ts'
+import { disposableDatabase } from './disposable-database.fixture.ts'
 import { pairingUrl } from './navigation.ts'
-
-const database = ConfigProvider.layer(
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const directory = yield* fs.makeTempDirectoryScoped()
-
-    return ConfigProvider.fromEnvRecord({
-      HARNESS_DATABASE: join(directory, 'threads.sqlite'),
-      HARNESS_PORT: '0',
-    })
-  }),
-)
 
 const run = <A, E>(program: Effect.Effect<A, E, BunServices.BunServices | Scope.Scope>) =>
   Effect.runPromise(
     program.pipe(
       Effect.scoped,
-      Effect.provide(database),
+      Effect.provide(disposableDatabase),
       Effect.provide(BunServices.layer),
       Effect.timeout('30 seconds'),
     ),

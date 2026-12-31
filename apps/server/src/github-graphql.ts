@@ -1,7 +1,7 @@
 import type { PullRequestHold } from '@harness/contracts/pull-request'
 import { Clock, Context, Data, Effect, Option, Ref, Schema, Semaphore, Stream } from 'effect'
 import type { PlatformError, Redacted } from 'effect'
-import { ChildProcess, ChildProcessSpawner } from 'effect/process'
+import { ChildProcessSpawner } from 'effect/process'
 
 import { gh, gitHubHost, gitHubToken } from './github-cli.ts'
 import { makeGitHubQuotas } from './github-quotas.ts'
@@ -177,9 +177,7 @@ export const gitHubTransport = (command: string) =>
         const request = token === undefined ? quotas.start() : null
 
         const child = yield* spawner.spawn(
-          gh(command, args, 'both', { token, ...(input !== undefined && { input }) }).pipe(
-            ChildProcess.setEnv({ GH_DEBUG: '' }),
-          ),
+          gh(command, args, 'both', { token, ...(input !== undefined && { input }) }),
         )
 
         const output = yield* Effect.all(

@@ -7,7 +7,7 @@ import { copyOnWrite } from './copy-on-write-map.ts'
 
 type CallItem = Extract<ThreadEvent, { _tag: 'ItemCompleted' }>
 
-type CallProgress = Extract<ThreadEvent, { _tag: 'ToolCallStarted' | 'ToolCallFinished' }>
+export type CallProgress = Extract<ThreadEvent, { _tag: 'ToolCallStarted' | 'ToolCallFinished' }>
 
 type OpenItem = { readonly index: number; readonly event: CallItem }
 

@@ -38,6 +38,24 @@ import {
   StoreUnavailable,
 } from './credential-store.ts'
 
+const revealAccess = (access: Pick<ChatGptCredential, 'accountId' | 'accessToken'>) => ({
+  accountId: access.accountId,
+  accessToken: Redacted.value(access.accessToken),
+})
+
+const revealSaved = (saved: Option.Option<ChatGptCredential>) =>
+  Option.map(saved, (credential) => ({
+    ...credential,
+    accessToken: Redacted.value(credential.accessToken),
+    refreshToken: Redacted.value(credential.refreshToken),
+  }))
+
+const gated = <A>(
+  isOpen: () => boolean,
+  reason: StoreUnavailable['reason'],
+  effect: Effect.Effect<A, StoreUnavailable>,
+) => Effect.suspend(() => (isOpen() ? effect : Effect.fail(new StoreUnavailable({ reason }))))
+
 const renewalScenario = () =>
   run(
     Effect.gen(function* () {
@@ -82,7 +100,7 @@ const renewalScenario = () =>
 test('returns a fresh token without a refresh and reads accounts without a refresh near expiry', async () => {
   const renewal = await renewalScenario()
 
-  expect(renewal.fresh).toEqual({ accountId, accessToken: Redacted.make(oldAccess) })
+  expect(revealAccess(renewal.fresh)).toEqual({ accountId, accessToken: oldAccess })
   expect(renewal.callsWhileFresh).toBe(0)
 
   expect(renewal.nearExpiry).toEqual([{ accountId, expiresAt: DateTime.makeUnsafe(120_000) }])
@@ -101,11 +119,12 @@ test('refreshes a still-valid token near expiry and stores its replacement', asy
     },
   ])
 
-  expect(renewal.renewed).toEqual({ accountId, accessToken: Redacted.make(accessToken) })
+  expect(revealAccess(renewal.renewed)).toEqual({ accountId, accessToken })
 
-  expect(Option.getOrUndefined(renewal.saved)).toMatchObject({
+  expect(Option.getOrUndefined(revealSaved(renewal.saved))).toMatchObject({
     expiresAt: DateTime.makeUnsafe(661_000),
-    refreshToken: Redacted.make(nextRefresh),
+    accessToken,
+    refreshToken: nextRefresh,
   })
 })
 
@@ -134,30 +153,21 @@ const together = (response: () => Response) =>
 
         yield* TestClock.setTime(120_000)
 
-        const first = yield* auth.credential.pipe(
+        const startCaller = auth.credential.pipe(
           Effect.exit,
           Effect.forkChild({ startImmediately: true }),
         )
+
+        const first = yield* startCaller
 
         yield* Deferred.await(entered)
 
-        const second = yield* auth.credential.pipe(
-          Effect.exit,
-          Effect.forkChild({ startImmediately: true }),
-        )
-
-        const third = yield* auth.credential.pipe(
-          Effect.exit,
-          Effect.forkChild({ startImmediately: true }),
-        )
+        const second = yield* startCaller
+        const third = yield* startCaller
 
         yield* Deferred.succeed(complete, undefined)
 
-        const results = yield* Effect.all([
-          Fiber.join(first),
-          Fiber.join(second),
-          Fiber.join(third),
-        ])
+        const results = yield* Fiber.joinAll([first, second, third])
 
         return { results, requests, accounts: yield* auth.accounts }
       }).pipe(Effect.provide(layer))
@@ -248,16 +258,9 @@ test.each([
     )
 
     expect(outcome.error).toMatchObject({ _tag: 'RefreshFailed', reason: 'UnexpectedStatus' })
-    expect(outcome.after).toEqual(outcome.before)
+    expect(revealSaved(outcome.after)).toEqual(revealSaved(outcome.before))
   },
 )
-
-const replacementCredential = ChatGptCredential.make({
-  accountId,
-  accessToken: Redacted.make(accessToken),
-  refreshToken: Redacted.make(nextRefresh),
-  expiresAt: DateTime.makeUnsafe(20_000),
-})
 
 const recoverAccess = (
   respond: () => Effect.Effect<Response>,
@@ -309,12 +312,14 @@ test('refreshes the rejected account when another account signs in before 401 re
   ).toEqual(Result.succeed([accountId, accessToken]))
 
   expect(observed.accounts).toEqual([accountId, otherAccountId])
-  expect(observed.other).toEqual(Option.some(otherCredential))
+  expect(revealSaved(observed.other)).toEqual(revealSaved(Option.some(otherCredential)))
 })
 
 test('reuses a fresh same-account credential saved before 401 recovery without a refresh grant', async () => {
   const replacement = ChatGptCredential.make({
-    ...replacementCredential,
+    accountId,
+    accessToken: Redacted.make(accessToken),
+    refreshToken: Redacted.make(nextRefresh),
     expiresAt: DateTime.makeUnsafe(600_000),
   })
 
@@ -339,7 +344,7 @@ test('does not save a refresh response for a different account after a 401', asy
     failure: { _tag: 'RefreshFailed', reason: 'AccountChanged' },
   })
 
-  expect(observed.after).toEqual(observed.before)
+  expect(revealSaved(observed.after)).toEqual(revealSaved(observed.before))
   expect(observed.accounts).toEqual([accountId])
 })
 
@@ -380,7 +385,7 @@ test('returns the same-account replacement another process saved before refresh 
 
   expect(outcome.access).toMatchObject({ accountId })
   expect(Redacted.value(outcome.access.accessToken)).toBe('other-access')
-  expect(outcome.saved).toEqual(Option.some(replacement))
+  expect(revealSaved(outcome.saved)).toEqual(revealSaved(Option.some(replacement)))
 })
 
 test('resolves each saved account separately and signs out of one account', async () => {
@@ -514,12 +519,7 @@ test('returns the rotation on write failure and retries saving it before reusing
 
           return CredentialStore.of({
             ...store,
-            set: (credential) =>
-              Effect.suspend(() =>
-                writable
-                  ? store.set(credential)
-                  : Effect.fail(new StoreUnavailable({ reason: 'Write' })),
-              ),
+            set: (credential) => gated(() => writable, 'Write', store.set(credential)),
           })
         }),
       ).pipe(Layer.provide(CredentialStore.layerMemory(entry)))
@@ -563,13 +563,13 @@ test('returns the rotation on write failure and retries saving it before reusing
     }),
   )
 
-  const expected = { accountId, accessToken: Redacted.make(accessToken) }
+  const expected = { accountId, accessToken }
 
-  expect(outcome.first).toEqual(expected)
-  expect(outcome.fromMemory).toEqual(expected)
-  expect(outcome.readOnly).toEqual(expected)
-  expect(outcome.afterRead).toEqual(outcome.beforeRecovery)
-  expect(outcome.recovered).toEqual(expected)
+  expect(revealAccess(outcome.first)).toEqual(expected)
+  expect(revealAccess(outcome.fromMemory)).toEqual(expected)
+  expect(revealAccess(outcome.readOnly)).toEqual(expected)
+  expect(revealSaved(outcome.afterRead)).toEqual(revealSaved(outcome.beforeRecovery))
+  expect(revealAccess(outcome.recovered)).toEqual(expected)
   expect(outcome.attempted).toEqual([oldRefresh])
 
   expect(
@@ -590,10 +590,7 @@ test('keeps the rotated token when the store cannot be read right after the refr
 
       const store = Layer.succeed(CredentialStore, {
         ...saved,
-        get: (account) =>
-          Effect.suspend(() =>
-            readable ? saved.get(account) : Effect.fail(new StoreUnavailable({ reason: 'Read' })),
-          ),
+        get: (account) => gated(() => readable, 'Read', saved.get(account)),
       })
 
       const layer = authLayer(
@@ -634,8 +631,8 @@ test('keeps the rotated token when the store cannot be read right after the refr
 
   expect(outcome.failure).toMatchObject({ _tag: 'StoreUnavailable', reason: 'Read' })
 
-  expect(outcome.recovered).toEqual(
-    Result.succeed({ accountId, accessToken: Redacted.make(accessToken) }),
+  expect(Result.map(outcome.recovered, revealAccess)).toEqual(
+    Result.succeed({ accountId, accessToken }),
   )
 
   expect(outcome.attempted).toEqual([oldRefresh])
@@ -655,16 +652,8 @@ test('saves the second of two unsaved rotations after the store recovers', async
 
       const store = Layer.succeed(CredentialStore, {
         ...saved,
-        get: (account) =>
-          Effect.suspend(() =>
-            readable ? saved.get(account) : Effect.fail(new StoreUnavailable({ reason: 'Read' })),
-          ),
-        set: (credential) =>
-          Effect.suspend(() =>
-            available
-              ? saved.set(credential)
-              : Effect.fail(new StoreUnavailable({ reason: 'Write' })),
-          ),
+        get: (account) => gated(() => readable, 'Read', saved.get(account)),
+        set: (credential) => gated(() => available, 'Write', saved.set(credential)),
       })
 
       const layer = authLayer(
@@ -728,12 +717,7 @@ test('drops an unsaved rotation when 401 recovery finds a newer same-account cre
 
       const store = Layer.succeed(CredentialStore, {
         ...saved,
-        set: (credential) =>
-          Effect.suspend(() =>
-            rejectWrite
-              ? Effect.fail(new StoreUnavailable({ reason: 'Write' }))
-              : saved.set(credential),
-          ),
+        set: (credential) => gated(() => !rejectWrite, 'Write', saved.set(credential)),
       })
 
       return yield* Effect.gen(function* () {
@@ -813,8 +797,8 @@ test('times out an unanswered refresh without deleting the stored credential', a
 
   expect(outcome.error).toMatchObject({ _tag: 'RefreshFailed', reason: 'RequestTimeout' })
 
-  expect(Option.getOrUndefined(outcome.saved)).toMatchObject({
-    refreshToken: Redacted.make(oldRefresh),
+  expect(Option.getOrUndefined(revealSaved(outcome.saved))).toMatchObject({
+    refreshToken: oldRefresh,
   })
 })
 

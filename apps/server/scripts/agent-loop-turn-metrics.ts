@@ -276,14 +276,22 @@ const percentiles = (values: ReadonlyArray<number>) => {
 export const percentile = (values: ReadonlyArray<number>, fraction: number) =>
   percentiles(values)(fraction)
 
-const distribution = (values: ReadonlyArray<number>) => {
+export const sampleSummary = (samples: ReadonlyArray<number>) => ({
+  n: samples.length,
+  p50: round(percentile(samples, 0.5)),
+  p95: round(percentile(samples, 0.95)),
+  p99: round(percentile(samples, 0.99)),
+  max: round(percentile(samples, 1)),
+})
+
+export const distribution = (values: ReadonlyArray<number>, digits = 3) => {
   const at = percentiles(values)
 
   return {
-    mean: round(mean(values)),
-    p50: round(at(0.5)),
-    p95: round(at(0.95)),
-    p99: round(at(0.99)),
+    mean: round(mean(values), digits),
+    p50: round(at(0.5), digits),
+    p95: round(at(0.95), digits),
+    p99: round(at(0.99), digits),
   }
 }
 

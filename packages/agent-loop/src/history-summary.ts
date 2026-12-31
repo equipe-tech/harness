@@ -11,6 +11,7 @@ import {
 } from './event-text.ts'
 import { displacedRequest, excerptPriority } from './evidence-signals.ts'
 import { frequentRequests } from './frequent-recall.ts'
+import { isResponseEvent } from './history-entries.ts'
 import { definedCall } from './instruction-paths.ts'
 import { noticeExcerpt } from './notice-text.ts'
 import { recallResults } from './recall-records.ts'
@@ -29,7 +30,7 @@ import type { FileOperations } from './tool-registry.ts'
 import { followingLimit } from './topic-recall.ts'
 import { userRecord } from './user-input-recall.ts'
 
-type StoredExcerpts = {
+export type StoredExcerpts = {
   readonly excerpts: ReadonlyArray<SummaryExcerpt>
   readonly dropped: number
 }
@@ -67,11 +68,7 @@ const responseEntries = (events: ReadonlyArray<ThreadEvent>) => {
   for (const event of events) {
     let entry = event.sequence
 
-    if (
-      event._tag === 'ItemCompleted' &&
-      event.item._tag !== 'UserMessage' &&
-      event.item._tag !== 'ToolResult'
-    ) {
+    if (isResponseEvent(event)) {
       entry = responses.get(event.responseId) ?? entry
 
       responses.set(event.responseId, entry)
@@ -159,17 +156,15 @@ const resultExcerpt = (
   { sequence, outcome, cellDelivery }: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>,
   call: ToolCall | undefined,
   cellId: CellId | undefined,
-): SummaryExcerpt => {
-  return {
-    category: outcome._tag === 'Completed' ? 'Result' : 'Failure',
-    source: sequence,
-    text: [
-      `${call?.name ?? 'tool'}: ${outcomeStatus(outcome)}`,
-      ...(cellId ? [`with yielded cell ${cellId}`] : []),
-      ...cellImageNames(cellDelivery),
-    ].join(' '),
-  }
-}
+): SummaryExcerpt => ({
+  category: outcome._tag === 'Completed' ? 'Result' : 'Failure',
+  source: sequence,
+  text: [
+    `${call?.name ?? 'tool'}: ${outcomeStatus(outcome)}`,
+    ...(cellId ? [`with yielded cell ${cellId}`] : []),
+    ...cellImageNames(cellDelivery),
+  ].join(' '),
+})
 
 const toolExcerpts = (
   event: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>,

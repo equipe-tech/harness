@@ -16,15 +16,6 @@ const decodeCandidate = Schema.decodeUnknownOption(
 )
 
 const candidates = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
-  const ready = yield* sql`
-    SELECT 1 FROM pragma_table_info('threads') WHERE name = 'lifecycle'
-      AND EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'thread_workspace_state')
-  `
-
-  if (!ready.length) {
-    return []
-  }
-
   const rows = yield* sql`
     SELECT t.id, t.lifecycle
     FROM threads t CROSS JOIN thread_workspace_state w ON w.thread_id = t.id

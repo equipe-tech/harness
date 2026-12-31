@@ -241,7 +241,7 @@ class ReadWindow {
   }
 }
 
-const utf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+export const utf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 const decodeText = (bytes: Uint8Array) => {
   try {

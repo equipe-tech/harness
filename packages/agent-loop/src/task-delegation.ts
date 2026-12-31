@@ -147,12 +147,6 @@ export const selectionRefusal = (
     ? `No model has the ID ${value}. Set model to one of: ${choices.join(', ')}.`
     : `Model ${model} does not accept ${value} ${field}. Set ${field} to one of: ${choices.join(', ')}.`
 
-const projectWorkerSettings = (events: ReadonlyArray<ThreadEvent>, worker: ThreadId) =>
-  events.find(
-    (event): event is DelegatedTask & { readonly settings: ThreadSettings } =>
-      event._tag === 'TaskDelegated' && event.worker === worker && event.settings !== undefined,
-  )?.settings
-
 export const unknownWorker = (worker: ThreadId) =>
   `No worker has the ID ${worker}. Use the worker ID from a delegate or message_worker result, or from a worker that the user mentions.`
 
@@ -199,15 +193,13 @@ export const workerMessageEvent = (
     return Option.some({ _tag: 'WorkerMessaged', runId, toolCallId, worker, text })
   }
 
-  const settings = projectWorkerSettings(events, worker)
-
   return Option.some({
     _tag: 'TaskDelegated',
     runId,
     toolCallId,
     worker,
     task: text,
-    ...(settings && { settings }),
+    ...(first.settings && { settings: first.settings }),
     ...(first.role && { role: first.role }),
     ...(first.isolation && { isolation: {} }),
   })

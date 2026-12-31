@@ -23,16 +23,25 @@ const checkCell = CellId.make('cell-2')
 const migrate = ToolCallId.make('call-migrate')
 const summarized = { stored: { excerpts: [], dropped: 0 }, budget: 1000, fileOperations: () => [] }
 
-const events = sequenced([
+const acceptedInput = (
+  text: string,
+  fields: Partial<Extract<ThreadEventData, { _tag: 'InputQueued' }>> = {},
+  id = inputId,
+): ReadonlyArray<ThreadEventData> => [
   {
     _tag: 'InputQueued',
     attachments: [],
     mentions: [],
-    inputId,
-    text: 'ship it',
+    inputId: id,
+    text,
     delivery: 'Interrupt',
+    ...fields,
   },
-  { _tag: 'InputAccepted', inputId, runId },
+  { _tag: 'InputAccepted', inputId: id, runId },
+]
+
+const events = sequenced([
+  ...acceptedInput('ship it'),
   {
     _tag: 'ItemCompleted',
     runId,
@@ -145,19 +154,13 @@ test('retains the handle when the cell ends while its yield is being delivered',
 })
 
 test('clips a long request before its worker note so the note and the closing text both stay', () => {
-  const request = sequenced([
-    {
-      _tag: 'InputQueued',
-      attachments: [],
+  const request = sequenced(
+    acceptedInput(`${'a'.repeat(600)} @Quote ${'b'.repeat(600)} Keep the old tests.`, {
       mentions: [
         { start: 601, end: 607, target: { _tag: 'Worker', thread: ThreadId.make('worker-1') } },
       ],
-      inputId,
-      text: `${'a'.repeat(600)} @Quote ${'b'.repeat(600)} Keep the old tests.`,
-      delivery: 'Interrupt',
-    },
-    { _tag: 'InputAccepted', inputId, runId },
-  ])
+    }),
+  )
 
   expect(compileSummary({ ...summarized, events: request, from: 1, until: 3 }).excerpts).toEqual([
     {
@@ -172,15 +175,7 @@ test('drops a character that either edge of an omission would split', () => {
   const text = `${'a'.repeat(528)}🦕${'b'.repeat(100)}🦕${'c'.repeat(351)}`
 
   const history = sequenced([
-    {
-      _tag: 'InputQueued',
-      attachments: [],
-      mentions: [],
-      inputId,
-      text,
-      delivery: 'Interrupt',
-    },
-    { _tag: 'InputAccepted', inputId, runId },
+    ...acceptedInput(text),
     {
       _tag: 'ItemCompleted',
       runId,
@@ -198,18 +193,7 @@ test('drops a character that either edge of an omission would split', () => {
 })
 
 test('keeps an accepted continuation as a run note instead of an empty request', () => {
-  const continued = sequenced([
-    {
-      _tag: 'InputQueued',
-      attachments: [],
-      mentions: [],
-      inputId,
-      text: '',
-      delivery: 'Interrupt',
-      continuation: true,
-    },
-    { _tag: 'InputAccepted', inputId, runId },
-  ])
+  const continued = sequenced(acceptedInput('', { continuation: true }))
 
   expect(compileSummary({ ...summarized, events: continued, from: 1, until: 3 }).excerpts).toEqual([
     {
@@ -225,60 +209,31 @@ const fileOperations = ({ name, arguments: input }: { name: string; arguments: u
     ? [{ operation: name === 'read' ? ('Read' as const) : ('Changed' as const), path: input }]
     : []
 
+const started = (line: number, name: string, path: string): ThreadEventData => ({
+  _tag: 'ToolCallStarted',
+  runId,
+  toolCallId: ToolCallId.make(`nested-${line}`),
+  nested: { cellId, line, name, arguments: path },
+})
+
+const finished = (line: number, content: string): ThreadEventData => ({
+  _tag: 'ToolCallFinished',
+  runId,
+  toolCallId: ToolCallId.make(`nested-${line}`),
+  nested: { cellId, line },
+  outcome: { _tag: 'Completed', content },
+})
+
 test('keeps the latest operation of each exact path across cuts', () => {
   const fileEvents = sequenced([
-    {
-      _tag: 'ToolCallStarted',
-      runId,
-      toolCallId: ToolCallId.make('nested-1'),
-      nested: { cellId, line: 1, name: 'apply_patch', arguments: 'config.ts' },
-    },
-    {
-      _tag: 'ToolCallStarted',
-      runId,
-      toolCallId: ToolCallId.make('nested-2'),
-      nested: { cellId, line: 2, name: 'read', arguments: 'notes.txt' },
-    },
-    {
-      _tag: 'ToolCallFinished',
-      runId,
-      toolCallId: ToolCallId.make('nested-2'),
-      nested: { cellId, line: 2 },
-      outcome: { _tag: 'Completed', content: 'notes' },
-    },
-    {
-      _tag: 'ToolCallStarted',
-      runId,
-      toolCallId: ToolCallId.make('nested-3'),
-      nested: { cellId, line: 3, name: 'apply_patch', arguments: 'config.ts' },
-    },
-    {
-      _tag: 'ToolCallFinished',
-      runId,
-      toolCallId: ToolCallId.make('nested-3'),
-      nested: { cellId, line: 3 },
-      outcome: { _tag: 'Completed', content: 'patched' },
-    },
-    {
-      _tag: 'ToolCallFinished',
-      runId,
-      toolCallId: ToolCallId.make('nested-1'),
-      nested: { cellId, line: 1 },
-      outcome: { _tag: 'Completed', content: 'patched' },
-    },
-    {
-      _tag: 'ToolCallStarted',
-      runId,
-      toolCallId: ToolCallId.make('nested-4'),
-      nested: { cellId, line: 4, name: 'read', arguments: 'notes.txt \n# Heading' },
-    },
-    {
-      _tag: 'ToolCallFinished',
-      runId,
-      toolCallId: ToolCallId.make('nested-4'),
-      nested: { cellId, line: 4 },
-      outcome: { _tag: 'Completed', content: 'other notes' },
-    },
+    started(1, 'apply_patch', 'config.ts'),
+    started(2, 'read', 'notes.txt'),
+    finished(2, 'notes'),
+    started(3, 'apply_patch', 'config.ts'),
+    finished(3, 'patched'),
+    finished(1, 'patched'),
+    started(4, 'read', 'notes.txt \n# Heading'),
+    finished(4, 'other notes'),
   ])
 
   const first = compileSummary({
@@ -314,21 +269,7 @@ test('explicit decisions, their reasons and the newest correction survive low-va
   ]
 
   const source = sequenced(
-    initial.flatMap((text, index): ReadonlyArray<ThreadEventData> => {
-      const id = InputId.make(String(index))
-
-      return [
-        {
-          _tag: 'InputQueued',
-          inputId: id,
-          text,
-          attachments: [],
-          mentions: [],
-          delivery: 'Interrupt',
-        },
-        { _tag: 'InputAccepted', inputId: id, runId },
-      ]
-    }),
+    initial.flatMap((text, index) => acceptedInput(text, {}, InputId.make(String(index)))),
   )
 
   const result = compileSummary({
@@ -349,21 +290,15 @@ test('explicit decisions, their reasons and the newest correction survive low-va
 test.each([100, 1000])(
   'keeps a request with %i mentions and only complete notes in its excerpt',
   (count) => {
-    const history = sequenced([
-      {
-        _tag: 'InputQueued',
-        inputId,
-        text: '@A '.repeat(count) + 'Keep the deadline.',
-        attachments: [],
-        delivery: 'Interrupt',
+    const history = sequenced(
+      acceptedInput('@A '.repeat(count) + 'Keep the deadline.', {
         mentions: Array.from({ length: count }, (_, i) => ({
           start: i * 3,
           end: i * 3 + 2,
           target: { _tag: 'Group' as const, group: 'team-' + i },
         })),
-      },
-      { _tag: 'InputAccepted', inputId, runId },
-    ])
+      }),
+    )
 
     const { excerpts, summary } = compileSummary({
       ...summarized,

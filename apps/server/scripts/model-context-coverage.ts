@@ -66,17 +66,16 @@ const queuedAcross = (events: ReadonlyArray<ThreadEvent>, boundary: number, stri
   })
 }
 
-const isResponseItem = (event: ThreadEvent) =>
-  event._tag === 'ItemCompleted' &&
-  event.item._tag !== 'UserMessage' &&
-  event.item._tag !== 'ToolResult'
-
 const responsesAcrossCut = (events: ReadonlyArray<ThreadEvent>, firstKept: number) => {
   const firsts = new Map<string, number>()
   const across = new Set<string>()
 
   for (const event of events) {
-    if (event._tag !== 'ItemCompleted' || !isResponseItem(event)) {
+    if (
+      event._tag !== 'ItemCompleted' ||
+      event.item._tag === 'UserMessage' ||
+      event.item._tag === 'ToolResult'
+    ) {
       continue
     }
 
@@ -111,12 +110,6 @@ const cutCounts = () => ({
 })
 
 type CutCounts = ReturnType<typeof cutCounts>
-
-const latestCut = (events: ReadonlyArray<ThreadEvent>) =>
-  events.findLast(
-    (event): event is Extract<ThreadEvent, { _tag: 'HistoryCompacted' }> =>
-      event._tag === 'HistoryCompacted',
-  )
 
 const finishedCalls = (helpers: ReferenceHelpers, planned: ReadonlyArray<ThreadEvent>) => {
   const finished = new Map<string, number>()
@@ -263,7 +256,7 @@ export const makeCoverage = (helpers: ReferenceHelpers) => {
     context: ModelContext,
     state: PointState,
   ) => {
-    const cut = latestCut(events)
+    const cut = events.findLast((event) => event._tag === 'HistoryCompacted')
 
     if (cut === undefined) {
       return

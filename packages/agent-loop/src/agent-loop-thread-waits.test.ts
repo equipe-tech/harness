@@ -9,6 +9,8 @@ import {
   loopScenario,
   parkedRun,
   responseEnded,
+  runAndRead,
+  runTask,
   savedRun,
   scriptedProvider,
   stop,
@@ -26,25 +28,18 @@ const question = toolCall('ask', 'scope', { questions: [{ question: 'Which route
 const reply = () => Stream.make(assistantText('Route verified.'), responseEnded())
 const outcome = '{"request":"client","status":"completed","answer":"Compatible."}'
 
-const run = Effect.flatMap(AgentLoop, (loop) => loop.run(thread)).pipe(
-  Effect.andThen(Effect.flatMap(ThreadStore, (store) => store.read(thread))),
-)
-
 const start = Effect.flatMap(ThreadStore, (store) => store.appendBatch(thread, saved)).pipe(
-  Effect.andThen(run),
+  Effect.andThen(runAndRead),
 )
 
 const startWorker = Effect.fnUntraced(function* (events: ReadonlyArray<ThreadEvent>) {
-  const loop = yield* AgentLoop
   const [task] = projectPendingCalls(events)
 
   if (task?._tag !== 'TaskDelegated') {
     throw new Error('Expected a pending delegation')
   }
 
-  yield* loop.submit(task.worker, task.task, 'Interrupt', InputId.make('task:audit'))
-
-  yield* loop.run(task.worker)
+  yield* runTask(task.worker, task.toolCallId, task.task)
 
   return task.worker
 })
@@ -84,7 +79,7 @@ test('answers a worker and reads its completion while a thread wait survives thr
   const program = Effect.gen(function* () {
     const loop = yield* AgentLoop
     const worker = yield* startWorker(yield* start)
-    const messaged = yield* run
+    const messaged = yield* runAndRead
 
     expect(projectPendingCalls(messaged)).toMatchObject([{ worker, toolCallId: 'answer' }])
     expect(results(messaged)).toMatchObject([{ toolCallId: 'audit' }])
@@ -100,7 +95,7 @@ test('answers a worker and reads its completion while a thread wait survives thr
 
     yield* loop.run(worker)
 
-    const asked = yield* run
+    const asked = yield* runAndRead
 
     expect(provider.requestAt(3).messages).toContainEqual(
       expect.objectContaining({
@@ -110,11 +105,11 @@ test('answers a worker and reads its completion while a thread wait survives thr
     )
 
     expect(projectPendingQuestion(asked)).toMatchObject({ toolCallId: 'publish' })
-    expect(yield* run).toEqual(asked)
+    expect(yield* runAndRead).toEqual(asked)
 
     yield* loop.submit(thread, 'Not yet.', 'Interrupt')
 
-    const parked = yield* run
+    const parked = yield* runAndRead
 
     expect(provider.requestAt(4).messages).toContainEqual(
       expect.objectContaining({
@@ -125,14 +120,13 @@ test('answers a worker and reads its completion while a thread wait survives thr
 
     expect(parked.at(-1)).toMatchObject({ _tag: 'ResponseEnded', decision: 'End' })
     expect(pendingThreadWaits(parked)).toMatchObject([{ toolCallId: 'review' }])
-    expect(yield* run).toEqual(parked)
+    expect(yield* runAndRead).toEqual(parked)
 
     status = outcome
 
-    const finished = yield* run
-    const runId = savedRun
+    const finished = yield* runAndRead
 
-    expect(provider.requestAt(5).runId).toBe(runId)
+    expect(provider.requestAt(5).runId).toBe(savedRun)
 
     expect(
       provider
@@ -149,7 +143,7 @@ test('answers a worker and reads its completion while a thread wait survives thr
       { toolCallId: 'review', outcome: { _tag: 'Completed', content: outcome } },
     ])
 
-    expect(finished.at(-1)).toMatchObject({ _tag: 'RunEnded', runId })
+    expect(finished.at(-1)).toMatchObject({ _tag: 'RunEnded', runId: savedRun })
   })
 
   await loopScenario(provider.layer, [], program).pipe(
@@ -174,11 +168,11 @@ test('delivers a ready wait result while the delegated worker is still pending',
     ])
 
     expect(results(parked)).toMatchObject([{ toolCallId: 'review' }])
-    expect(yield* run).toEqual(parked)
+    expect(yield* runAndRead).toEqual(parked)
 
     yield* startWorker(parked)
 
-    const finished = yield* run
+    const finished = yield* runAndRead
 
     expect(results(finished)).toMatchObject([
       { toolCallId: 'review' },

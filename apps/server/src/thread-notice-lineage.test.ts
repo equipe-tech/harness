@@ -8,28 +8,13 @@ import type { Schema } from 'effect'
 
 import { scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { appendEvents, pollUntil, reply, run, startedInput, tagged } from './scenario.test-utils.ts'
-import { ended, fromPeer, queuedOutcome } from './thread-requests.events.fixture.ts'
-import { names, projectPair, requestServer } from './thread-requests.fixture.ts'
+import { ended, fromPeer, queuedOutcome, startedTests } from './thread-requests.events.fixture.ts'
+import { names, projectPair, requestServer, runsEnded } from './thread-requests.fixture.ts'
 
 const user = RunId.make('user')
 const requested = RunId.make('requested')
 const woken = RunId.make('woken')
 const incoming = InputId.make('incoming')
-
-const command = (runId: RunId, id: number): ThreadEventData => ({
-  _tag: 'CommandSessionOpened',
-  runId,
-  sessionId: id,
-  background: {
-    id,
-    name: 'Build ' + id,
-    command: 'true',
-    completion: 'resume',
-    status: 'running',
-    startedAt: 1,
-    lastLine: '',
-  },
-})
 
 const wokenByOlderBuild: ReadonlyArray<ThreadEventData> = [
   queuedOutcome(ThreadId.make('peer'), 'old', 'Done.'),
@@ -102,12 +87,7 @@ test('a requested run keeps the notice tools through two Continues and a restart
               continuation: true,
             })
 
-            const events = yield* pollUntil(
-              server.store.read(source),
-              (history) =>
-                tagged(history, 'RunEnded').length === (id === 'first' ? 1 : 2) &&
-                !server.execution.agentBusy(source),
-            )
+            const events = yield* runsEnded(server, source, id === 'first' ? 1 : 2)
 
             const { runId } = provider.requestAt(0)
 
@@ -176,7 +156,7 @@ test.each([
   },
   {
     name: 'requested work and work without any scope gets none',
-    other: [...wokenByOlderBuild, command(woken, 900_002), ended(woken)],
+    other: [...wokenByOlderBuild, startedTests(woken, 900_002), ended(woken)],
     ends: 3,
     mayNotify: undefined,
     results: nothing,
@@ -188,7 +168,7 @@ test.each([
 
       yield* appendEvents(database, source, [
         ...fromPeer(incoming, requested, target),
-        command(requested, 900_001),
+        startedTests(requested, 900_001),
         ended(requested),
         ...other,
       ])
@@ -196,11 +176,7 @@ test.each([
       const provider = scriptedProvider([reply('Noted.')])
       const server = yield* requestServer(database, directory, provider)
 
-      const events = yield* pollUntil(
-        server.store.read(source),
-        (history) =>
-          tagged(history, 'RunEnded').length === ends && !server.execution.agentBusy(source),
-      )
+      const events = yield* runsEnded(server, source, ends)
 
       const followUps = tagged(events, 'InputQueued').filter(({ background }) => background)
 

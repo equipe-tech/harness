@@ -355,7 +355,6 @@ const modeTokens = (mode: ColorMode, palette: Palette, contrast: number) => {
 
   const syntax = (role: ColorRole) => ink(palette[role], palette.codeBackground)
   const primary = palette.action
-  const onPrimary = ink(palette.actionForeground, primary)
   const border = palette.border
   const share = edgeShare(palette)
 
@@ -363,8 +362,6 @@ const modeTokens = (mode: ColorMode, palette: Palette, contrast: number) => {
     share === null
       ? opaque
       : palette.text + Hex.encode(new Uint8Array([Math.round(Math.min(1, share * scale) * 255)]))
-
-  const error = palette.error
 
   return {
     '--surface-sheet': palette.canvas,
@@ -405,7 +402,7 @@ const modeTokens = (mode: ColorMode, palette: Palette, contrast: number) => {
       '#f2f2f2',
       mix(primary, strongestInk(palette.actionForeground), 0.12),
     ),
-    '--control-on-primary': onPrimary,
+    '--control-on-primary': ink(palette.actionForeground, primary),
     '--control-secondary': palette.secondary,
     '--control-secondary-hover': original(
       'secondary',
@@ -432,7 +429,7 @@ const modeTokens = (mode: ColorMode, palette: Palette, contrast: number) => {
     '--status-running': palette.running,
     '--status-waiting': palette.warning,
     '--status-ready': palette.success,
-    '--status-failed': error,
+    '--status-failed': palette.error,
     '--status-progress': palette.progress,
     '--status-merged': palette.merged,
     '--reference-file': ink(readable(palette.constant, palette.canvas)),
@@ -443,13 +440,13 @@ const modeTokens = (mode: ColorMode, palette: Palette, contrast: number) => {
       'error',
       'oklch(0.62 0.2 25 / 0.12)',
       'oklch(0.57 0.21 25 / 0.12)',
-      `${error}1f`,
+      `${palette.error}1f`,
     ),
     '--control-destructive-bg-hover': original(
       'error',
       'oklch(0.62 0.2 25 / 0.18)',
       'oklch(0.57 0.21 25 / 0.18)',
-      `${error}2e`,
+      `${palette.error}2e`,
     ),
     '--control-destructive-ink': original('error', 'oklch(0.5 0.2 25)', '#ff8589'),
     '--theme-syntax-comment': syntax('comment'),

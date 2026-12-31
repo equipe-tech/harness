@@ -271,9 +271,7 @@ const storeLayer = (filename: string) =>
 
         const identity = origin === 'Input' ? [name, hash] : [origin, name, hash]
 
-        const id = AttachmentId.make(
-          new Bun.CryptoHasher('sha256').update(JSON.stringify(identity)).digest('hex'),
-        )
+        const id = AttachmentId.make(sha256(Buffer.from(JSON.stringify(identity))))
 
         yield* publish(hash, bytes)
 

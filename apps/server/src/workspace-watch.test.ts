@@ -10,7 +10,7 @@ import { TestClock } from 'effect/testing'
 import { scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { run, runTimed, serve, threadProject } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
-import { makeWorkspaceFeed, makeWorkspaceWatch } from './workspace-watch.ts'
+import { makeWorkspaceFeed } from './workspace-watch.ts'
 
 const thread: ThreadSummary = {
   id: ThreadId.make('listed-thread'),
@@ -38,7 +38,7 @@ const fixture = Effect.fnUntraced(function* () {
 
   return {
     changes,
-    watch: yield* makeWorkspaceWatch({ readWorkspace }, changes),
+    watch: (yield* makeWorkspaceFeed({ readWorkspace }, changes)).watch,
     reads: () => reads,
     save: (next: ThreadSummary['status']) => {
       status = next
@@ -53,7 +53,7 @@ test('refreshes a list when a durable hint arrives during its first read', async
     const release = yield* Deferred.make<void>()
     let status = thread.status
 
-    const watch = yield* makeWorkspaceWatch(
+    const { watch } = yield* makeWorkspaceFeed(
       {
         readWorkspace: () =>
           Effect.gen(function* () {
@@ -157,7 +157,7 @@ test('keeps a read acknowledgment while a refresh has captured Done but still sh
         return snapshot
       })
 
-    const watch = yield* makeWorkspaceWatch({ readWorkspace }, changes)
+    const { watch } = yield* makeWorkspaceFeed({ readWorkspace }, changes)
     const pull = yield* Stream.toPull(watch)
 
     yield* pull
@@ -196,7 +196,7 @@ test('does not stamp an in-flight list with a later archive or suppress a coales
     const captured = yield* Deferred.make<void>()
     const release = yield* Deferred.make<void>()
 
-    const watch = yield* makeWorkspaceWatch(
+    const { watch } = yield* makeWorkspaceFeed(
       {
         readWorkspace: () =>
           Deferred.succeed(captured, undefined).pipe(
@@ -362,7 +362,7 @@ test('a monitored settled list skips idle reads, wakes on change and still catch
     let reads = 0
     const listeners = new Set<() => void>()
 
-    const watch = yield* makeWorkspaceWatch(
+    const { watch } = yield* makeWorkspaceFeed(
       {
         readWorkspace: () =>
           Effect.sync(() => {

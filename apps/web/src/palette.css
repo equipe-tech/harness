@@ -17,17 +17,6 @@
   box-shadow: inset 0 calc(-1 * var(--edge-hairline-width)) 0 var(--edge-default);
   color: var(--ink-text-muted);
 }
-.palette-input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--ink-text);
-}
-.palette-input::placeholder {
-  color: var(--control-placeholder);
-}
 .palette-list {
   max-height: 440px;
   min-height: 0;

@@ -15,8 +15,6 @@ import type { ModelRequest, ProviderAccount, ProviderEvent } from './model-provi
 import { contextMessages } from './thread-projections.ts'
 import type { ModelContext } from './thread-projections.ts'
 
-type ModelProviderAccounts = Effect.Effect<ReadonlyArray<ProviderAccount>>
-
 const request: ModelRequest = {
   threadId: ThreadId.make('routing'),
   runId: RunId.make('run'),
@@ -66,22 +64,23 @@ test('a text-only request can grow to include an image in the next message', () 
   expect(send(prompt(2, true))(imageAttachment)).toBe(imageBase64)
 })
 
+const capability = (id: string) =>
+  ({
+    id,
+    name: id,
+    thinkingLevels: ['low'],
+    speeds: ['standard', 'fast'],
+    provider: 'Codex',
+    imageInput: false,
+    contextWindow: 1024,
+  }) as const
+
 const fixture = () => {
   const calls: Array<string> = []
 
   const providers = ['sample-a', 'sample-b'].map((id) =>
     Layer.succeed(ModelProvider, {
-      models: [
-        {
-          id,
-          name: id,
-          thinkingLevels: ['low'],
-          speeds: ['standard', 'fast'],
-          provider: 'Codex',
-          imageInput: false,
-          contextWindow: 1024,
-        },
-      ],
+      models: [capability(id)],
       stream: (input) => {
         calls.push(`${id}:${input.model}`)
 
@@ -115,10 +114,14 @@ test('routes by the model declared by a provider', async () => {
   expect(calls).toEqual(['sample-b:sample-b'])
 })
 
-test('rejects an unknown model before reaching a provider', async () => {
+test.each([
+  ['unknown model', { model: 'other' }],
+  ['unsupported thinking level', { thinking: 'max' }],
+  ['unsupported speed', { speed: 'ultrafast' }],
+] as const)('rejects an %s before reaching a provider', async (_, override) => {
   const { calls, send } = fixture()
 
-  expect(await send({ ...request, model: 'other' })).toMatchObject({
+  expect(await send({ ...request, ...override })).toMatchObject({
     _tag: 'Failure',
     failure: { _tag: 'ProviderError', reason: 'InvalidRequest' },
   })
@@ -126,41 +129,9 @@ test('rejects an unknown model before reaching a provider', async () => {
   expect(calls).toEqual([])
 })
 
-test('rejects an unsupported thinking level before reaching a provider', async () => {
-  const { calls, send } = fixture()
-
-  expect(await send({ ...request, thinking: 'max' })).toMatchObject({
-    _tag: 'Failure',
-    failure: { _tag: 'ProviderError', reason: 'InvalidRequest' },
-  })
-
-  expect(calls).toEqual([])
-})
-
-test('rejects an unsupported speed before reaching a provider', async () => {
-  const { calls, send } = fixture()
-
-  expect(await send({ ...request, speed: 'ultrafast' })).toMatchObject({
-    _tag: 'Failure',
-    failure: { _tag: 'ProviderError', reason: 'InvalidRequest' },
-  })
-
-  expect(calls).toEqual([])
-})
-
-const accountProvider = (id: string, accounts: ModelProviderAccounts) =>
+const accountProvider = (id: string, accounts: Effect.Effect<ReadonlyArray<ProviderAccount>>) =>
   Layer.succeed(ModelProvider, {
-    models: [
-      {
-        id,
-        name: id,
-        thinkingLevels: ['low'],
-        speeds: ['standard'],
-        provider: 'Codex',
-        imageInput: false,
-        contextWindow: 1024,
-      },
-    ],
+    models: [capability(id)],
     stream: () => Stream.empty,
     accounts: () => accounts,
   })

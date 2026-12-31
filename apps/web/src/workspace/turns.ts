@@ -76,13 +76,11 @@ export const turnsOf = (timeline: Timeline) => {
   }
 }
 
-const latestTurnEntry = (timeline: Timeline) => {
+export const latestTurn = (timeline: Timeline) => {
   const start = turnStarts(timeline).at(-1)
 
-  return start === undefined ? undefined : timeline[start]
+  return start === undefined ? 0 : (timeline[start]?.sequence ?? 0)
 }
-
-export const latestTurn = (timeline: Timeline) => latestTurnEntry(timeline)?.sequence ?? 0
 
 const preview = (text: string) => text.replaceAll(/\s+/gu, ' ').trim().slice(0, previewLength)
 

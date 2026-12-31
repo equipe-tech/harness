@@ -58,6 +58,11 @@ const scene = (
 
 const badge = HtmlLocator.role('button', { name: 'Workers: 1 running, 1 waiting' })
 const panel = HtmlLocator.role('complementary', { name: 'Environment' })
+const overview = HtmlLocator.role('region', { name: 'All workers' })
+
+const overviewRow = (name: string | RegExp) =>
+  Locator.inside(overview, HtmlLocator.role('button', { name }))
+
 const separator = HtmlLocator.role('separator', { name: 'Resize the environment panel' })
 
 const openWorker = (...opening: Parameters<typeof scene>) =>
@@ -75,7 +80,6 @@ test('shows elapsed worker run time in the composer tray across tool activity', 
   const tray = HtmlLocator.role('group', { name: 'Active workers' })
   const waitingRow = HtmlLocator.role('button', { name: /^Audit src\/pdf/u })
   const waitingInTray = Locator.inside(tray, waitingRow)
-  const overview = HtmlLocator.role('region', { name: 'All workers' })
 
   scene()
     .loaded('workspace', { ...workspace, threads: [coordinator, pausedForAnswer, active, done] })
@@ -141,9 +145,7 @@ test('lists every worker in delegation order on the Overview tab', () => {
     .keepPending('worker')
     .click(Locator.inside(panel, HtmlLocator.role('button', { name: 'Overview' })))
 
-  const rows = view.all(
-    Locator.inside(HtmlLocator.role('region', { name: 'All workers' }), HtmlLocator.role('button')),
-  )
+  const rows = view.all(Locator.inside(overview, HtmlLocator.role('button')))
 
   expect(rows.map((row) => row.attrs?.['title'])).toEqual([
     'Audit src/cli',
@@ -153,17 +155,12 @@ test('lists every worker in delegation order on the Overview tab', () => {
 })
 
 test('folds the finished workers of a long list and keeps the active ones in view', () => {
-  const finished = Array.from({ length: 6 }, (_, index) => ({
-    ...summary(`worker-done-${index}`, `Finished ${index}`, 'Done', id),
-    lastActivityAt: index,
-  }))
-
-  const overview = HtmlLocator.role('region', { name: 'All workers' })
+  const six = [0, 1, 2, 3, 4, 5].map((index) => finished(index))
 
   const view = openWorker()
     .keepPending('worker')
-    .loaded('workspace', { ...workspace, threads: [coordinator, ...finished, running, waiting] })
-    .loaded('thread', detail(coordinator, [...finished, running, waiting]))
+    .loaded('workspace', { ...workspace, threads: [coordinator, ...six, running, waiting] })
+    .loaded('thread', detail(coordinator, [...six, running, waiting]))
     .click(Locator.inside(panel, HtmlLocator.role('button', { name: 'Overview' })))
 
   const titles = () =>
@@ -191,28 +188,24 @@ const finished = (index: number, status: ThreadSummary['status'] = 'Done') => ({
 
 test('keeps a focused worker in Overview until the focus moves to another row', () => {
   const four = [0, 1, 2, 3].map((index) => finished(index))
-  const overview = HtmlLocator.role('region', { name: 'All workers' })
-  const row = (name: string) => Locator.inside(overview, HtmlLocator.role('button', { name }))
 
   openWorker()
     .keepPending('worker')
     .loaded('workspace', { ...workspace, threads: [coordinator, ...four, finished(4, 'Running')] })
     .click(Locator.inside(panel, HtmlLocator.role('button', { name: 'Overview' })))
-    .fire(row('Finished 0'), 'focusin', { within: false })
+    .fire(overviewRow('Finished 0'), 'focusin', { within: false })
     .loaded('workspace', { ...workspace, threads: [coordinator, ...four, finished(4)] })
-    .expect(row('Finished 0'))
+    .expect(overviewRow('Finished 0'))
     .toExist()
-    .expect(row('Finished 1'))
+    .expect(overviewRow('Finished 1'))
     .toBeAbsent()
-    .fire(row('Finished 4'), 'focusin', { within: true })
-    .expect(row('Finished 0'))
+    .fire(overviewRow('Finished 4'), 'focusin', { within: true })
+    .expect(overviewRow('Finished 0'))
     .toBeAbsent()
 })
 
 test('names the role and settings of a worker in Overview and above its conversation', () => {
-  const overview = HtmlLocator.role('region', { name: 'All workers' })
   const details = HtmlLocator.role('group', { name: 'Worker details' })
-  const row = (name: RegExp) => Locator.inside(overview, HtmlLocator.role('button', { name }))
   const identity = Locator.text('reviewer \u00b7 gpt-6.2-sol \u00b7 high \u00b7 fast')
 
   openWorker()
@@ -232,9 +225,9 @@ test('names the role and settings of a worker in Overview and above its conversa
     .expect(Locator.inside(details, Locator.text('Audit src/api')))
     .toExist()
     .click(Locator.inside(panel, HtmlLocator.role('button', { name: 'Overview' })))
-    .expect(Locator.inside(row(/^Audit src\/api/u), identity))
+    .expect(Locator.inside(overviewRow(/^Audit src\/api/u), identity))
     .toExist()
-    .expect(Locator.inside(row(/^Audit src\/cli/u), identity))
+    .expect(Locator.inside(overviewRow(/^Audit src\/cli/u), identity))
     .toBeAbsent()
     .expect(details)
     .toBeAbsent()
@@ -261,7 +254,6 @@ test('stops counting run time above the conversation of a finished worker', () =
 test('closes only the worker tab and lets the user reopen it from Overview', () => {
   const worker = HtmlLocator.role('button', { name: 'Audit src/api' })
   const tab = Locator.inside(HtmlLocator.role('navigation', { name: 'Environment views' }), worker)
-  const overview = HtmlLocator.role('region', { name: 'All workers' })
   const maximize = HtmlLocator.role('button', { name: 'Maximize the environment panel' })
 
   openWorker()

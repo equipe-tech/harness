@@ -28,23 +28,30 @@ export const seedCatalog = Effect.gen(function* () {
   return filename
 })
 
+export const requiredDatabase = Effect.fnUntraced(function* (filename: string) {
+  const database = yield* serverDatabase(filename)
+
+  return database ?? (yield* Effect.die('Missing server database'))
+})
+
+export const withServerStore = <A, E>(filename: string, effect: Effect.Effect<A, E, ThreadStore>) =>
+  effect.pipe(
+    Effect.provide(ThreadStore.sqlite(filename)),
+    Effect.provide(threadDatabaseWorkers(filename)),
+  )
+
 export const open = <A, E>(
   filename: string,
   use: (read: ReadChanges, external: Database) => Effect.Effect<A, E>,
 ) =>
-  Effect.gen(function* () {
-    const database = yield* serverDatabase(filename)
+  withServerStore(
+    filename,
+    Effect.gen(function* () {
+      const database = yield* requiredDatabase(filename)
+      using external = new Database(filename)
 
-    if (!database) {
-      return yield* Effect.die('Missing server database')
-    }
-
-    using external = new Database(filename)
-
-    return yield* use(database.workspaceChanges, external)
-  }).pipe(
-    Effect.provide(ThreadStore.sqlite(filename)),
-    Effect.provide(threadDatabaseWorkers(filename)),
+      return yield* use(database.workspaceChanges, external)
+    }),
   )
 
 export const withCatalog = <E>(use: (filename: string) => Effect.Effect<void, E, Scope.Scope>) =>

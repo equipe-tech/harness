@@ -10,9 +10,10 @@ import type { DrawerContent, DrawerRow } from './components/ComposerDrawer.ts'
 import { counted } from './count-label.ts'
 import { fileChip, fileDrawer } from './file-mentions.ts'
 import type { FileSearch } from './file-mentions.ts'
-import { foldedName, foundMentions, leadingRank, nameRank } from './mention-catalog.ts'
+import { foundMentions, leadingRank, nameRank } from './mention-catalog.ts'
 import type { MentionScope } from './mention-catalog.ts'
 import { ChipTarget } from './message-draft.ts'
+import { foldText } from './palette-ranking.ts'
 import { groupMention, threadMention } from './reference-text.ts'
 import { activityAge } from './thread-summary.ts'
 
@@ -50,7 +51,7 @@ const describedName = (label: string, description: string) => ({
 const foundRows = (rows: ReadonlyArray<ThreadSummary>, query: string) =>
   rows
     .flatMap((row) => {
-      const rank = nameRank(foldedName(row.title), query)
+      const rank = nameRank(foldText(row.title), query)
 
       return rank === undefined ? [] : [{ row, rank }]
     })
@@ -151,7 +152,7 @@ const unmatched = ({ workers, scope }: NamedSources) => {
 }
 
 const namesFile = (files: FileSearch, query: string) =>
-  AsyncResult.isSuccess(files) && !files.waiting && foldedName(files.value[0] ?? '').includes(query)
+  AsyncResult.isSuccess(files) && !files.waiting && foldText(files.value[0] ?? '').includes(query)
 
 const bareChoice = (rows: number, workers: number, searching: boolean) => {
   if (rows > 0 || workers > 0) {
@@ -183,7 +184,7 @@ export const mentionDrawer = <M>(
   picked: Picked<M>,
 ): DrawerContent<M> => {
   const { workers, sideChats = [], scope, now } = sources
-  const folded = foldedName(query)
+  const folded = foldText(query)
   const content = fileDrawer(query, files, (path) => picked(fileChip(path)))
 
   const sections = [

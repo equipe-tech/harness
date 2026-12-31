@@ -236,15 +236,9 @@ test('exposes pending input without presenting it as a committed user message', 
 
 test('switching to Zen removes streaming text and shows only server-marked answers', () => {
   const thread: ThreadDetail = {
-    id: ThreadId.make('zen'),
-    project: '/workspace',
-    projectName: 'Workspace',
-    title: 'Estimate',
-    provider: 'Codex',
+    ...Struct.omit(worker, ['coordinator']),
     status: 'Running',
-    lastActivityAt: null,
     sequence: 4,
-    runStartedAt: null,
     timeline: [
       { _tag: 'Message', sequence: 1, sentAt: null, role: 'User', text: 'Estimate the cost.' },
       { _tag: 'Message', sequence: 2, sentAt: null, role: 'Assistant', text: 'Calculating.' },
@@ -261,9 +255,6 @@ test('switching to Zen removes streaming text and shows only server-marked answe
       },
     ],
     streaming: 'Partial estimate',
-    model: 'codex',
-    thinking: 'medium',
-    speed: 'standard',
   }
 
   HtmlScene.start(Timeline, { thread, display: 'Recent' })

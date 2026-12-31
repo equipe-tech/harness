@@ -6,6 +6,7 @@ import { HtmlCommand } from 'effect/ui/html'
 
 import { sideParent, sideRunOpen } from './app-chat-thread.ts'
 import { AppDef } from './app-definition.ts'
+import type { AppUpdate } from './app-definition.ts'
 import { selectedId } from './app-queries.ts'
 import { changedDraft, savedDraftUpdates } from './app-saved-drafts.ts'
 import { AppMessage } from './app-state.ts'
@@ -33,11 +34,9 @@ import {
 } from './workspace/worker-panel.ts'
 import { connectedWorkspace } from './workspace/workspace-connection.ts'
 
-type Update = Parameters<typeof pickedThread>[0]
-
 const focusTab = () => HtmlCommand.focus(SideChatsTab, () => Component.noop)
 
-const editedSide = ($: Update, id: ThreadId, edit: (side: SideStart) => SideStart) =>
+const editedSide = ($: AppUpdate, id: ThreadId, edit: (side: SideStart) => SideStart) =>
   $.combine(
     ($) =>
       $.evolve({
@@ -47,7 +46,7 @@ const editedSide = ($: Update, id: ThreadId, edit: (side: SideStart) => SideStar
     changedDraft($.model, id),
   )
 
-const sentChange = ($: Update, id: ThreadId, change: SideChatChange) =>
+const sentChange = ($: AppUpdate, id: ThreadId, change: SideChatChange) =>
   $.evolve({
     sideChats: (state) => ({
       ...state,
@@ -66,7 +65,7 @@ const sentChange = ($: Update, id: ThreadId, change: SideChatChange) =>
     ),
   )
 
-const refusedChange = ($: Update, id: ThreadId, change: SideChatChange) =>
+const refusedChange = ($: AppUpdate, id: ThreadId, change: SideChatChange) =>
   $.evolve({
     sideChats: (state) => ({
       ...state,
@@ -136,7 +135,7 @@ const listedPromoted = AppDef.update('ListedPromotedThread', ($, { id }) => {
   )
 })
 
-const leftChat = ($: Update, id: ThreadId) => {
+const leftChat = ($: AppUpdate, id: ThreadId) => {
   const focused = shownSideChat($.model.workerPanel)?.id === id
 
   return $.evolve({ workerPanel: (panel) => leftSideChat(panel, id) }).run(
@@ -144,7 +143,7 @@ const leftChat = ($: Update, id: ThreadId) => {
   )
 }
 
-const forgotten = ($: Update, id: ThreadId) =>
+const forgotten = ($: AppUpdate, id: ThreadId) =>
   $.combine(
     ($) => leftChat($, id),
     ($) =>
@@ -185,7 +184,7 @@ const confirmedDeletion = AppDef.update('ConfirmedSideDeletion', ($) => {
   )
 })
 
-const returnedChat = ($: Update, id: ThreadId) => {
+const returnedChat = ($: AppUpdate, id: ThreadId) => {
   const parent = sideParent($, id)
 
   return parent !== undefined &&

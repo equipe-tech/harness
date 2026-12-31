@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test'
 
-import { SqliteClient } from '@effect/sql-sqlite-bun'
 import {
   CellId,
   InputId,
@@ -12,15 +11,14 @@ import {
 } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect, Result } from 'effect'
-import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
 import { estimateContext } from './history-compaction.ts'
 import { followHistory } from './history-lineage.ts'
-import { installHistoryRevisions } from './history-revisions.ts'
 import { reduceRunHistory } from './run-history.ts'
 import { sequenced } from './thread-events.test-utils.ts'
 import { makeThreadHistoryCache } from './thread-history-cache.ts'
+import { historyTable, memory } from './thread-history.fixture.ts'
 import { unreadNotices } from './thread-notices.ts'
 import {
   contextMessages,
@@ -106,18 +104,9 @@ const history: ReadonlyArray<ThreadEventData> = [
   },
 ]
 
-const memory = SqliteClient.layer({ filename: ':memory:' })
-
 const scenario = (budget: number, firstKept = 12) =>
   Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient
-
-    yield* sql`CREATE TABLE thread_events (
-    thread_id TEXT NOT NULL, sequence INTEGER NOT NULL, payload TEXT NOT NULL,
-    recorded_at INTEGER, output_zstd BLOB, PRIMARY KEY (thread_id, sequence)
-  ) WITHOUT ROWID`
-
-    yield* installHistoryRevisions(sql)
+    const sql = yield* historyTable
 
     const insert = (id: ThreadId, sequence: number, event: ThreadEventData) =>
       sql`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES (${id}, ${sequence}, ${JSON.stringify(event)}, 1)`

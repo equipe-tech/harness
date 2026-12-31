@@ -30,3 +30,20 @@ export const streamReply = (
       .join(''),
     { headers: { 'content-type': 'text/event-stream' } },
   )
+
+export const textReply = (text: string, model?: string, id?: string) =>
+  streamReply(
+    [
+      { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
+      { type: 'content_block_stop', index: 0 },
+      {
+        type: 'message_delta',
+        delta: { stop_reason: 'end_turn', stop_sequence: null },
+        usage: { output_tokens: 1 },
+      },
+      { type: 'message_stop' },
+    ],
+    model,
+    id,
+  )

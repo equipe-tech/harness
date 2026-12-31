@@ -8,8 +8,7 @@ import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
 import { describedHint } from '#components/ControlHint'
-import { providerIcon } from '#components/Icon'
-import { icon } from '#components/Icon'
+import { icon, providerIcon } from '#components/Icon'
 import { projectAvatar } from '#components/ProjectAvatar'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 

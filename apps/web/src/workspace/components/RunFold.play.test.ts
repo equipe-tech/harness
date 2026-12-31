@@ -3,22 +3,14 @@ import { test } from 'bun:test'
 import { ThreadId } from '@harness/contracts/ids'
 import { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import type { TimelineEntry } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer, Schema } from 'effect'
-import { FetchHttpClient } from 'effect/http'
+import { Effect, Schema } from 'effect'
 import { Html } from 'effect/ui/html'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
-import { Locator, TestHost } from 'effect/ui/testing'
+import { Locator } from 'effect/ui/testing'
 
 import { WorkDisplay } from '../../settings/preferences.ts'
-import { TimelinePositions } from '../services/TimelinePositions.ts'
-import { WorkspaceClient } from '../services/WorkspaceClient.ts'
+import { conversationPlatform } from './Conversation.play.test-utils.ts'
 import { conversation } from './Conversation.ts'
-
-const platform = Layer.mergeAll(
-  TimelinePositions.layer,
-  TestHost.layer(),
-  WorkspaceClient.layer.pipe(Layer.provideMerge(FetchHttpClient.layer)),
-)
 
 const Timeline = Html.component({
   name: 'RunFoldPlay',
@@ -135,7 +127,7 @@ test('folds a run when it ends, reopens it in place and keeps the choice in hist
     yield* play.expect(fold).toHaveAttribute('aria-expanded', 'true')
 
     yield* play.expect(intermediate).toExist()
-  }).pipe(Effect.scoped, Effect.provide(platform), Effect.runPromise)
+  }).pipe(Effect.scoped, Effect.provide(conversationPlatform), Effect.runPromise)
 })
 
 test('shows live activity without the draft in Zen and drops it when the run ends', async () => {
@@ -165,5 +157,5 @@ test('shows live activity without the draft in Zen and drops it when the run end
     yield* play.expect(fold).toBeAbsent()
 
     yield* play.expect(answer).toExist()
-  }).pipe(Effect.scoped, Effect.provide(platform), Effect.runPromise)
+  }).pipe(Effect.scoped, Effect.provide(conversationPlatform), Effect.runPromise)
 })

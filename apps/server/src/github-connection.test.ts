@@ -36,11 +36,9 @@ case "$2" in
 esac
 `
 
-const account = (login: string, state: string) =>
+const account = (login: string, state = 'success', scopes?: string, tokenSource = 'keyring') =>
   JSON.stringify({
-    hosts: {
-      'github.com': [{ state, active: true, host: 'github.com', login, tokenSource: 'keyring' }],
-    },
+    hosts: { 'github.com': [{ state, active: true, login, tokenSource, scopes }] },
   })
 
 const withStub = <A>(
@@ -189,19 +187,15 @@ test('names a gh that is too old to report its sign-in', async () => {
   expect(observed.before).toEqual({ _tag: 'Outdated', version: '2.80.0', minimum: '2.81.0' })
 })
 
-const scoped = (scopes: string, tokenSource = 'keyring', login = 'ana') =>
-  JSON.stringify({
-    hosts: {
-      'github.com': [{ state: 'success', active: true, login, tokenSource, scopes }],
-    },
-  })
-
 test.each([
   ['gist, admin:org, repo', ['workflow']],
   ['gist', ['repo', 'read:org', 'workflow']],
 ])('grants every permission missing from %s', async (scopes, missing) => {
   const observed = await withStub(
-    { 'status.json': scoped(scopes), 'login.json': scoped('gist, repo, read:org, workflow') },
+    {
+      'status.json': account('ana', 'success', scopes),
+      'login.json': account('ana', 'success', 'gist, repo, read:org, workflow'),
+    },
     async (command) => {
       const signIn = await Effect.gen(function* () {
         const github = yield* GitHubConnection
@@ -246,16 +240,18 @@ const refusedGrant = (files: Readonly<Record<string, string>>) =>
 test('refuses a grant when another login is active or gh does not own the token', async () => {
   const refused = { reason: 'InvalidAccount', refreshed: false } as const
 
-  expect(await refusedGrant({ 'status.json': scoped('repo', 'keyring', 'bia') })).toEqual(refused)
+  expect(await refusedGrant({ 'status.json': account('bia', 'success', 'repo') })).toEqual(refused)
 
-  expect(await refusedGrant({ 'status.json': scoped('repo', 'GH_TOKEN') })).toEqual(refused)
+  expect(
+    await refusedGrant({ 'status.json': account('ana', 'success', 'repo', 'GH_TOKEN') }),
+  ).toEqual(refused)
 })
 
 test('withholds the code when the login changes while gh starts the refresh', async () => {
   expect(
     await refusedGrant({
-      'status.json': scoped('repo'),
-      'switched.json': scoped('repo', 'keyring', 'bia'),
+      'status.json': account('ana', 'success', 'repo'),
+      'switched.json': account('bia', 'success', 'repo'),
     }),
   ).toMatchObject({ refreshed: true })
 })

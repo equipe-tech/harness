@@ -2,15 +2,14 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { readHeldWaits, savedWaits, savedWatches } from '@harness/agent-loop/background-waits'
-import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
+import type { ProviderEvent } from '@harness/agent-loop/model-provider'
 import { threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { InputId, RunId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
-import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { CommandSessions } from '@harness/tools/command-sessions'
-import { Deferred, Effect, FileSystem, Schema, Stream } from 'effect'
+import { Deferred, Effect, FileSystem, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import {
@@ -19,8 +18,6 @@ import {
   hold,
   responseEnded,
   scriptedProvider,
-  stubModel,
-  toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { checkCompletion } from '../../../packages/thread-runtime/src/thread-completion.ts'
 import { makeBackgroundCompletions } from './background-completions.ts'
@@ -30,7 +27,6 @@ import {
   createThread,
   pollUntil,
   reply,
-  resultOf,
   run,
   startedInput,
   submitWhenParked,
@@ -39,7 +35,9 @@ import {
 import { storedThread } from './thread-attempt.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import {
+  changesAccount,
   ended,
+  fails,
   fromPeer,
   peerCancels,
   queuedOutcome,
@@ -47,37 +45,22 @@ import {
   startedTests,
   userStops,
 } from './thread-requests.events.fixture.ts'
-import { projectPair, requestServer } from './thread-requests.fixture.ts'
+import {
+  cancelSent,
+  conversation,
+  projectPair,
+  requestServer,
+  send,
+  viewOf,
+  views,
+} from './thread-requests.fixture.ts'
+import type { Turn } from './thread-requests.fixture.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
-
-type Turn = (request: ModelRequest) => Stream.Stream<ProviderEvent>
 
 const script =
   (code: string): Turn =>
   () =>
     Stream.make<ReadonlyArray<ProviderEvent>>(exec('wait', code), responseEnded('ToolUse'))
-
-const send =
-  (thread: ThreadId, notify = false): Turn =>
-  () =>
-    Stream.make<ReadonlyArray<ProviderEvent>>(
-      toolCall('message_thread', 'send', { thread, text: 'Look at this.', notify }),
-      responseEnded('ToolUse'),
-    )
-
-const receipt = Schema.decodeUnknownSync(
-  Schema.Struct({
-    content: Schema.fromJsonString(Schema.Struct({ request: Schema.NonEmptyString })),
-  }),
-)
-
-const cancelSent: Turn = (model) =>
-  Stream.make<ReadonlyArray<ProviderEvent>>(
-    toolCall('cancel_thread_request', 'cancel', {
-      request: receipt(resultOf(model, 'send')?.outcome).content.request,
-    }),
-    responseEnded('ToolUse'),
-  )
 
 const incomplete: Turn = () =>
   Stream.make<ReadonlyArray<ProviderEvent>>(assistantText('Partial.'), responseEnded('Length'))
@@ -109,30 +92,6 @@ const skipped = [
 ]
 
 const cases = waits.flatMap((wait) => skipped.map((stop) => ({ ...wait, ...stop })))
-
-const conversation = (turns: ReadonlyMap<ThreadId, ReadonlyArray<Turn>>) => {
-  const left = new Map(Array.from(turns, ([id, script]) => [id, [...script]]))
-
-  return scriptedProvider(
-    Array.from(
-      { length: 24 },
-      () => (model: ModelRequest) =>
-        (left.get(model.threadId)?.shift() ?? reply('Unexpected turn.'))(model),
-    ),
-    [{ ...stubModel, contextWindow: 200_000 }],
-  )
-}
-
-const views = Effect.fnUntraced(function* (database: string, id: ThreadId) {
-  const authority = yield* makeThreadAuthority
-
-  return yield* Effect.gen(function* () {
-    const reader = yield* WorkspaceReader
-    const { threads } = yield* reader.readWorkspace()
-
-    return [threads.find((thread) => thread.id === id), yield* reader.GetThread({ id })]
-  }).pipe(Effect.provide(localWorkspace(database, authority)))
-})
 
 test.each(cases)(
   'a $kind still continues its thread after a request run that $end',
@@ -298,21 +257,6 @@ const laterRequestRun = fromPeer(InputId.make('later'), later)
 const ownRun: History = startedInput(InputId.make('own'), own)
 const queuedEarly = startedInput(early, own).slice(0, 1)
 
-const fails = (
-  runId: RunId,
-  reason: 'OutputLimitReached' | 'BillingRestricted' | 'AccountChanged' = 'OutputLimitReached',
-): ThreadEventData => ({ _tag: 'RunEnded', runId, failure: { reason, message: 'Stopped.' } })
-
-const changesAccount = (runId: RunId): History => [
-  { _tag: 'ProviderAccountChanged', runId },
-  fails(runId, 'AccountChanged'),
-]
-
-type View = {
-  readonly status: ThreadSummary['status'] | undefined
-  readonly waitingFor: ThreadSummary['waitingFor'] | undefined
-}
-
 const running = { status: 'Running', waitingFor: ['Tests'] } as const
 const idle = { status: 'Idle', waitingFor: undefined } as const
 const failed = { status: 'Failed', waitingFor: undefined } as const
@@ -322,7 +266,7 @@ const drops = { completable: true, delivery: 'Dropped' } as const
 const defers = { completable: false, delivery: 'Deferred' } as const
 
 type Expected = {
-  readonly view: View
+  readonly view: ReturnType<typeof viewOf>
   readonly completable: boolean
   readonly delivery: 'Submitted' | 'Dropped' | 'Deferred'
   readonly accepted: ReadonlyArray<string>
@@ -478,11 +422,6 @@ const restarts = [
   { restart: 'after the command ended', exit: [exited] },
   { restart: 'that lost the command', exit: [] },
 ]
-
-const viewOf = (view: Pick<ThreadSummary, 'status' | 'waitingFor'> | undefined): View => ({
-  status: view?.status,
-  waitingFor: view?.waitingFor,
-})
 
 const saves = <A, E>(database: string, use: (sql: SqlClient.SqlClient) => Effect.Effect<A, E>) =>
   Effect.flatMap(SqlClient.SqlClient, use).pipe(Effect.provide(threadDatabaseWriter(database)))

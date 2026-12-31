@@ -4,7 +4,7 @@ import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contr
 import { Effect } from 'effect'
 
 import { sequenced } from './thread-events.test-utils.ts'
-import { makeThreadLog } from './thread-log.ts'
+import { makeLogSearch } from './thread-log.ts'
 
 const runId = RunId.make('delivery')
 const primary = ThreadId.make('delivery')
@@ -32,7 +32,7 @@ test('indexes newly accepted messages and drops replaced, removed and foreign co
   const result = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const read = yield* makeThreadLog
+        const { query: read } = yield* makeLogSearch
         const complete = sequenced([...initial, accept('b')])
         const moved = sequenced([...initial.slice(0, 2), queued('b', 'Florista'), accept('b')])
 
@@ -102,7 +102,7 @@ test('filters the log by source and returns only eligible text in its inventory 
   const result = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const read = yield* makeThreadLog
+        const { query: read } = yield* makeLogSearch
 
         return [
           yield* read(primary, history, { limit: 1 }),
@@ -136,7 +136,7 @@ test('isolates searches that overlap indexing, eviction and a later read of the 
   const results = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const read = yield* makeThreadLog
+        const { query: read } = yield* makeLogSearch
 
         const pages = yield* Effect.all(
           [
@@ -175,7 +175,7 @@ test('reclaims older indexes when multibyte text fills the shared page budget', 
   const result = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const read = yield* makeThreadLog
+        const { query: read } = yield* makeLogSearch
 
         yield* read(primary, history('Café A'), search)
 

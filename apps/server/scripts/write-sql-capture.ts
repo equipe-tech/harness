@@ -22,9 +22,7 @@ const capture = Effect.gen(function* () {
 
   const { runBenchmark } = yield* Effect.promise(() => import('./benchmark-agent-loop.ts'))
 
-  yield* publishStaged(output, (staged) =>
-    runBenchmark(recordedWorker(staged)).pipe(Effect.as(true)),
-  )
+  yield* publishStaged(output, (staged) => runBenchmark(recordedWorker(staged)))
 })
 
 await capture.pipe(Effect.provide(BunServices.layer), Effect.runPromise)

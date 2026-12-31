@@ -81,10 +81,9 @@ const render = (value: Plain | typeof missing) => {
     return value === missing ? '<missing>' : '<undefined>'
   }
 
-  const text =
-    JSON.stringify(value, (_key, entry: unknown) =>
-      entry === undefined ? '<undefined>' : typeof entry === 'bigint' ? `${entry}n` : entry,
-    ) ?? '<undefined>'
+  const text = JSON.stringify(value, (_key, entry: unknown) =>
+    entry === undefined ? '<undefined>' : typeof entry === 'bigint' ? `${entry}n` : entry,
+  )
 
   return text.length > shown ? `${text.slice(0, shown)}...(${text.length} characters)` : text
 }

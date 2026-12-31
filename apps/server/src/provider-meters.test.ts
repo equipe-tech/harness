@@ -37,28 +37,16 @@ import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 test('revisions select the latest saved binding and ignore unrelated unreadable history', async () => {
   const revisions = await Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const cwd = yield* fs.makeTempDirectoryScoped()
-    const filename = join(cwd, 'threads.sqlite')
-    const catalog = Layer.succeedContext(yield* Layer.build(threadCatalogLayer(filename)))
+    const { database, catalog, threads, thread, id: codex } = yield* quotaFixture
 
     const storage = yield* Layer.build(
-      Layer.mergeAll(ThreadStore.sqlite(filename), QuotaLedger.sqlite(filename)),
+      Layer.mergeAll(ThreadStore.sqlite(database), QuotaLedger.sqlite(database)),
     )
 
-    const threads = yield* ThreadCatalog.pipe(Effect.provide(catalog))
     const store = yield* ThreadStore.pipe(Effect.provide(storage))
     const { observe } = yield* QuotaLedger.pipe(Effect.provide(storage))
 
-    const settings = {
-      cwd,
-      thinking: 'off',
-      systemPrompt,
-      speed: 'standard',
-    } as const
-
-    const codex = yield* threads.create({ ...settings, model: 'gpt-6-luna' })
-    const claude = yield* threads.create({ ...settings, model: 'claude-haiku-5-5' })
+    const claude = yield* threads.create({ ...thread, model: 'claude-haiku-5-5' })
 
     yield* store.append(codex, {
       _tag: 'ProviderAccountBound',
@@ -72,7 +60,7 @@ test('revisions select the latest saved binding and ignore unrelated unreadable 
       account: 'latest',
     })
 
-    using writer = new Database(filename)
+    using writer = new Database(database)
 
     writer.run(
       'INSERT INTO thread_events (thread_id, sequence, payload) VALUES (?, 3, ?), (?, 1, ?)',
@@ -111,7 +99,7 @@ test('revisions select the latest saved binding and ignore unrelated unreadable 
 
     const reader = yield* WorkspaceReader.pipe(
       Effect.provide(
-        localWorkspace(filename, yield* makeThreadAuthority, catalog, {
+        localWorkspace(database, yield* makeThreadAuthority, catalog, {
           ...noMeterSources,
           accounts,
         }),
@@ -162,7 +150,7 @@ const quotaFixture = Effect.gen(function* () {
 
   const id = yield* threads.create(thread)
 
-  return { cwd, database, catalog, thread, id }
+  return { cwd, database, catalog, threads, thread, id }
 })
 
 test('runs and reads threads and New Chat when optional quota storage fails', async () => {
@@ -275,11 +263,7 @@ test('clears the last emitted quota at reset without a new thread event', async 
 })
 
 const quotaScenario = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem
-  const cwd = yield* fs.makeTempDirectoryScoped()
-  const database = join(cwd, 'threads.sqlite')
-  const catalog = Layer.succeedContext(yield* Layer.build(threadCatalogLayer(database)))
-  const threads = yield* Effect.provide(ThreadCatalog, catalog)
+  const { cwd, database, catalog, threads, thread: draftSettings } = yield* quotaFixture
 
   const claude = stubLayer({
     cwd,
@@ -361,14 +345,7 @@ const quotaScenario = Effect.gen(function* () {
 
   const home = yield* client.GetNewChat()
 
-  const draftId = yield* threads.create({
-    cwd,
-    model: 'gpt-6-luna',
-    thinking: 'off',
-    speed: 'standard',
-    systemPrompt,
-  })
-
+  const draftId = yield* threads.create(draftSettings)
   const draft = yield* client.GetThread({ id: draftId })
 
   using writer = new Database(database)

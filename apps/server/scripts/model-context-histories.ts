@@ -65,10 +65,7 @@ type ThreadRow = {
 }
 
 const latestModel = (events: ReadonlyArray<ThreadEvent>) =>
-  events.findLast(
-    (event): event is Extract<ThreadEvent, { _tag: 'ResponseEnded' }> =>
-      event._tag === 'ResponseEnded',
-  )?.model
+  events.findLast((event) => event._tag === 'ResponseEnded')?.model
 
 export const loadHistory = (target: HistoryTarget, inputs: Inputs) =>
   withDatabase(target, (db): History => {

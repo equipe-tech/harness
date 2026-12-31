@@ -7,6 +7,7 @@ import { counted } from '../../workspace/count-label.ts'
 import { usageAmount, usagePercent } from '../usage-totals.ts'
 import type { UsageKind, UsageMetric, UsageSummary } from '../usage-totals.ts'
 import { quotaTicks } from './QuotaMeter.ts'
+import { providerInk } from './UsageChart.ts'
 
 type SummaryActions<M> = {
   readonly pointed: (provider: ProviderName) => M
@@ -54,7 +55,7 @@ export const usageStats = <M>(
           h.span.class('usage-stat-name').children(providerIcon(h, provider), provider),
           h.strong.children(usageAmount(value, metric)),
           h.span
-            .class('usage-stat-note', `usage-ink-${provider.toLowerCase()}`)
+            .class('usage-stat-note', providerInk(provider))
             .children(
               quotaTicks(h, share * 100),
               h.span.children(`${usagePercent(share)} · ${counted(count, 'session')}`),

@@ -9,6 +9,8 @@ import type { Html } from 'effect/ui/html'
 import { badgeClass } from '#components/Badge'
 import { buttonClass } from '#components/Button'
 
+import { dateTime } from '../../workspace/components/MessageTime.ts'
+
 type Cleanup<M> = {
   readonly disabled: boolean
   readonly review: CleanStorage | null
@@ -18,8 +20,6 @@ type Cleanup<M> = {
   readonly cancelled: M
   readonly confirmed: (target: CleanStorage) => M
 }
-
-const eventTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
 const diskSize = (bytes: number | null) => {
   if (bytes === null) {
@@ -151,7 +151,7 @@ const history = <M>(h: Html.H<M>, events: ReadonlyArray<StorageEvent>) =>
                               : 'settings-row-title settings-strong',
                           )
                           .children(action),
-                        h.span.class('settings-row-detail').children(eventTime.format(at)),
+                        h.span.class('settings-row-detail').children(dateTime.format(at)),
                       ),
                     h.span.class('settings-row-detail settings-mono').children(path),
                     detail && h.span.class('settings-row-detail').children(detail),

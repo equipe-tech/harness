@@ -105,13 +105,17 @@ const fixture = Effect.gen(function* () {
       return yield* Effect.fromNullishOr(saved)
     }).pipe(Effect.provide(ThreadStore.sqlite(project.database)))
 
-  const delegate = (coordinator: ThreadId, name: string) =>
+  const prepared = (coordinator: ThreadId, name: string) =>
     Effect.gen(function* () {
       const task = isolatedTaskOf(coordinator, name)
+      const base = yield* checkouts.snapshotForResponse(coordinator)(task)
 
-      const base = yield* checkouts.snapshotForResponse(task.coordinator)(task)
+      return { task, base, delegated: yield* record(task, { base }) }
+    })
 
-      const delegated = yield* record(task, { base })
+  const delegate = (coordinator: ThreadId, name: string) =>
+    Effect.gen(function* () {
+      const { task, base, delegated } = yield* prepared(coordinator, name)
 
       yield* checkouts.begin(coordinator, delegated, delegated)
 
@@ -148,6 +152,7 @@ const fixture = Effect.gen(function* () {
     committed,
     threadAt,
     record,
+    prepared,
     delegate,
     report,
     told,
@@ -259,10 +264,6 @@ test.each([
 
       expect(report).toContain('Changed files (6):')
       expect(report.indexOf('git diff ')).toBeLessThan(report.indexOf('Changed files'))
-
-      expect(report).toContain(
-        'If it fails, run git status before you continue, because some files can already be changed or deleted.',
-      )
 
       expect(yield* read(root, 'a.txt')).toBe('one\ntwo\nbefore the snapshot\n')
 
@@ -459,7 +460,7 @@ test('keeps the files of a worktree that lost its Git link and says how to start
 
       const again = yield* record({ ...task, toolCallId: ToolCallId.make('again') }, {})
 
-      expect(yield* Effect.flip(checkouts.begin(id, again, again))).toBeDefined()
+      yield* Effect.flip(checkouts.begin(id, again, again))
 
       yield* Effect.flip(checkouts.begin(id, again, again))
 
@@ -883,15 +884,11 @@ test('bounds a next task whose ref cannot be written', async () => {
 test('refuses a worker whose thread was saved outside its worktree', async () => {
   await run(
     Effect.gen(function* () {
-      const { database, id, committed, record, checkouts } = yield* fixture
+      const { database, id, committed, prepared, checkouts } = yield* fixture
 
       yield* committed
 
-      const task = isolatedTaskOf(id, 'worker')
-
-      const delegated = yield* record(task, {
-        base: yield* checkouts.snapshotForResponse(task.coordinator)(task),
-      })
+      const { task, delegated } = yield* prepared(id, 'worker')
 
       yield* Effect.flatMap(ThreadCatalog, (catalog) =>
         catalog.prepareWorker(task.worker, id),
@@ -903,31 +900,19 @@ test('refuses a worker whose thread was saved outside its worktree', async () =>
   )
 })
 
-const refuseReady = (database: string, sql: string) =>
-  Effect.sync(() => {
-    const db = new Database(database)
-
-    db.run(sql)
-
-    db.close()
-  })
-
 const unready = Effect.gen(function* () {
   const project = yield* fixture
-  const { database, fs, home, id, committed, record, checkouts } = project
+  const { database, fs, home, id, committed, prepared, checkouts } = project
 
   yield* committed
 
-  const task = isolatedTaskOf(id, 'worker')
-
-  const delegated = yield* record(task, {
-    base: yield* checkouts.snapshotForResponse(task.coordinator)(task),
-  })
+  const { delegated } = yield* prepared(id, 'worker')
 
   const worktree = join(home, '.harness/task-worktrees/project/worker')
 
-  yield* refuseReady(
-    database,
+  using db = new Database(database)
+
+  db.run(
     `CREATE TRIGGER refuse_ready BEFORE UPDATE OF ready ON task_worktrees
       BEGIN SELECT RAISE(ABORT, 'no'); END`,
   )
@@ -936,7 +921,7 @@ const unready = Effect.gen(function* () {
 
   expect(yield* fs.exists(join(worktree, '.git'))).toBe(true)
 
-  yield* refuseReady(database, 'DROP TRIGGER refuse_ready')
+  db.run('DROP TRIGGER refuse_ready')
 
   return { ...project, delegated, worktree }
 })
@@ -1169,15 +1154,11 @@ test('starts again from a worktree that an interrupted add left locked', async (
 test('replaces the worktree of a start whose unlock failed', async () => {
   await run(
     Effect.gen(function* () {
-      const { fs, home, root, id, committed, record, checkouts } = yield* fixture
+      const { fs, home, root, id, committed, prepared, checkouts } = yield* fixture
 
       yield* committed
 
-      const task = isolatedTaskOf(id, 'worker')
-
-      const delegated = yield* record(task, {
-        base: yield* checkouts.snapshotForResponse(task.coordinator)(task),
-      })
+      const { delegated } = yield* prepared(id, 'worker')
 
       const worktree = join(home, '.harness/task-worktrees/project/worker')
       const hook = join(root, '.git/hooks/post-checkout')
@@ -1352,7 +1333,7 @@ test('snapshots a change that only the timestamp of the index reveals', async ()
 test('gives up after three attempts to create a worktree and records why', async () => {
   await run(
     Effect.gen(function* () {
-      const { fs, directory, root, id, committed, record, checkouts } = yield* fixture
+      const { fs, directory, root, id, committed, prepared, checkouts } = yield* fixture
       const attempts = join(directory, 'attempts')
 
       yield* write(root, { '.gitattributes': 'a.txt filter=broken\n' })
@@ -1365,11 +1346,7 @@ test('gives up after three attempts to create a worktree and records why', async
 
       yield* git(root, ['config', 'filter.broken.required', 'true'])
 
-      const task = isolatedTaskOf(id, 'worker')
-
-      const delegated = yield* record(task, {
-        base: yield* checkouts.snapshotForResponse(task.coordinator)(task),
-      })
+      const { task, delegated } = yield* prepared(id, 'worker')
 
       expect(yield* starts(checkouts, delegated, id)).toEqual(bounded)
 

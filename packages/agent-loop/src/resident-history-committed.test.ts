@@ -173,18 +173,11 @@ test('resident committed rows match cold SQLite reload and restart recovery acro
 
       expect(resident).toEqual(reloaded)
       expect(resident[1]).not.toHaveProperty('transient')
-      expect(resident[3]?._tag).toBe('ItemCompleted')
 
-      const itemEvent = resident[3]
-
-      expect(
-        itemEvent?._tag === 'ItemCompleted' &&
-          itemEvent.item._tag === 'ToolCall' &&
-          typeof itemEvent.item.arguments === 'object' &&
-          itemEvent.item.arguments !== null &&
-          'zero' in itemEvent.item.arguments &&
-          Object.is(itemEvent.item.arguments.zero, 0),
-      ).toBe(true)
+      expect(resident[3]).toMatchObject({
+        _tag: 'ItemCompleted',
+        item: { _tag: 'ToolCall', arguments: { zero: 0 } },
+      })
 
       expect(resident[11]).toMatchObject({ _tag: 'CellEnded', status: 'Interrupted' })
       expect(resident[11]).not.toHaveProperty('checkpoint')

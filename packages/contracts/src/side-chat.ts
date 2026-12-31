@@ -2,7 +2,7 @@ import { Schema } from 'effect'
 import { Rpc } from 'effect/rpc'
 
 import { ThreadId } from './ids.ts'
-import { hasInputContent, SubmitThreadInput } from './thread-input.ts'
+import { inputContent, SubmitThreadInput } from './thread-input.ts'
 import { ThreadSettings } from './thread-settings.ts'
 import { WorkspaceError } from './workspace-error.ts'
 
@@ -29,15 +29,7 @@ export const StartSideChat = Schema.Struct({
   access: SideChatAccess,
   ...ThreadSettings.fields,
   account: Schema.optionalKey(Schema.NonEmptyString),
-}).check(
-  Schema.makeFilter(
-    ({ text, attachmentIds }) =>
-      hasInputContent(text, attachmentIds?.length ?? 0) || {
-        path: ['text'],
-        issue: 'Provide text or at least one attachment.',
-      },
-  ),
-)
+}).check(inputContent)
 
 export type StartSideChat = typeof StartSideChat.Type
 

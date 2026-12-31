@@ -102,6 +102,12 @@ test('reads a Claude response with its hourly cache writes and advisor usage', (
   ])
 })
 
+const recorded = (id: string, usage: Tokens) => ({
+  timestamp: '2026-12-20T10:00:06.000Z',
+  type: 'token_usage_record',
+  payload: { response_id: id, usage },
+})
+
 test('counts a Codex response once when its record and its snapshot both report it', () => {
   const usage = tokens(100, 60, 8)
 
@@ -112,12 +118,8 @@ test('counts a Codex response once when its record and its snapshot both report 
       type: 'event_msg',
       payload: { type: 'thread_settings_applied', thread_settings: { service_tier: 'priority' } },
     },
-    {
-      timestamp: '2026-12-20T10:00:05.000Z',
-      type: 'token_usage_record',
-      payload: { response_id: 'response', usage },
-    },
-    count('2026-12-20T10:00:05.010Z', usage, usage),
+    recorded('response', usage),
+    count('2026-12-20T10:00:06.010Z', usage, usage),
   ])
 
   expect(records).toEqual([
@@ -127,7 +129,7 @@ test('counts a Codex response once when its record and its snapshot both report 
       project: '/work/app',
       model: 'gpt-6.2-sol',
       speed: 'fast',
-      at: Date.UTC(2026, 11, 20, 10, 0, 5),
+      at: Date.UTC(2026, 11, 20, 10, 0, 6),
       input: 40,
       output: 8,
       cacheRead: 60,
@@ -165,12 +167,6 @@ test('skips the history that a forked Codex session copies from its parent', () 
   ])
 
   expect(records.map(({ input, output }) => [input, output])).toEqual([[50, 4]])
-})
-
-const recorded = (id: string, usage: Tokens) => ({
-  timestamp: '2026-12-20T10:00:06.000Z',
-  type: 'token_usage_record',
-  payload: { response_id: id, usage },
 })
 
 test('replaces a Codex snapshot with the record of the same response that follows it', () => {

@@ -312,5 +312,3 @@ export const makeLogSearch = Effect.map(makeThreadLogIndex, ({ search }) => {
 
   return { query, rank }
 })
-
-export const makeThreadLog = Effect.map(makeLogSearch, (search) => search.query)

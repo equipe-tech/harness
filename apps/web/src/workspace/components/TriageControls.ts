@@ -27,7 +27,9 @@ const actions = [
   { action: 'CompleteNext', label: 'Complete', glyph: 'check', variant: 'secondary' },
 ] as const
 
-const steps = attentionShortcuts.filter(({ step }) => step === 'Previous' || step === 'Next')
+const steps = attentionShortcuts.filter(
+  (shortcut) => shortcut.step === 'Previous' || shortcut.step === 'Next',
+)
 
 export const triageControls = <M>(
   h: Html.H<M>,

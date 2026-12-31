@@ -1,4 +1,4 @@
-import { Effect } from 'effect'
+import { Array as Arr, Effect } from 'effect'
 
 import { escapeXml, fittingEntries, shortDescription } from './prompt-listing.ts'
 import { skillPath } from './skills.ts'
@@ -6,9 +6,8 @@ import type { SkillListing } from './skills.ts'
 
 export const skillCatalog = (available: SkillListing, directory: string, home: string) =>
   Effect.map(available, (skills) => {
-    const visible = skills.filter(
-      (skill, index) =>
-        skill.modelInvocation && skills.findIndex(({ name }) => name === skill.name) === index,
+    const visible = Arr.dedupeWith(skills, (left, right) => left.name === right.name).filter(
+      ({ modelInvocation }) => modelInvocation,
     )
 
     const entries = fittingEntries(

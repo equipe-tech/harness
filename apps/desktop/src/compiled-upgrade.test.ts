@@ -1,5 +1,4 @@
 import { beforeAll, expect, test } from 'bun:test'
-import { existsSync, watch } from 'node:fs'
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,6 +7,7 @@ import { $ } from 'bun'
 import { Schema } from 'effect'
 
 import { desktopMessages } from './packaged-runtime.ts'
+import { published } from './published-state.fixture.ts'
 
 const readOffer = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ owned: Schema.Boolean, upgrade: Schema.Boolean })),
@@ -92,21 +92,7 @@ const offerAfterUpdate = async () => {
       await service.exited
     })
 
-    const published = Promise.withResolvers<void>()
-
-    const check = () => {
-      if (existsSync(state)) {
-        published.resolve()
-      }
-    }
-
-    const watcher = watch(home, check)
-
-    processes.defer(() => watcher.close())
-
-    check()
-
-    await Promise.race([published.promise, service.exited])
+    await published(state, service)
 
     await registerEarlierService(home, database, service.pid)
 

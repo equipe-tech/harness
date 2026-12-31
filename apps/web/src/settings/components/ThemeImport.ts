@@ -5,7 +5,7 @@ import { Html, HtmlFiles } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { inputClass } from '#components/Input'
 
-import { ColorMode, ColorTheme } from '../theme-colors.ts'
+import { ColorTheme } from '../theme-colors.ts'
 import { parseThemeFile } from '../theme-file.ts'
 import { themeFileError } from '../zoes-theme.ts'
 
@@ -44,7 +44,7 @@ export const ThemeImport = Html.component({
   }),
   message: ThemeImportMessage,
   events: UiSchema.TaggedEnum({
-    Reviewed: { theme: ColorTheme, singleMode: Schema.NullOr(ColorMode) },
+    Reviewed: { theme: ColorTheme },
     Cancelled: {},
   }),
   restore: false,
@@ -84,11 +84,11 @@ export const ThemeImport = Html.component({
         return $.model
       }
 
-      const imported = parseThemeFile($.model.text)
+      const theme = parseThemeFile($.model.text)
 
-      return imported === null
+      return theme === null
         ? $.evolve({ error: themeFileError($.model.text) })
-        : $.emit({ _tag: 'Reviewed', ...imported })
+        : $.emit({ _tag: 'Reviewed', theme })
     },
     ClickedCancel: ($) => $.emit({ _tag: 'Cancelled' }),
   },

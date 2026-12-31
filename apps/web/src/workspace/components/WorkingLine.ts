@@ -1,18 +1,14 @@
 import { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import { Clock, Schedule, Schema, Stream } from 'effect'
+import { Schema, Stream } from 'effect'
 import { Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { workMark, WorkMarkName } from '#components/WorkMark'
 
-import { workingElapsed } from '../work-summary.ts'
+import { everySecond, workingElapsed } from '../work-summary.ts'
 import { usageSummary } from './UsageMeter.ts'
 
 const WorkingLineMessage = UiSchema.TaggedEnum({ UpdatedRunTime: { now: Schema.Number } })
-
-const runTime = Stream.fromEffect(Clock.currentTimeMillis).pipe(
-  Stream.repeat(Schedule.spaced('1 second')),
-)
 
 export const WorkingLine = Html.component({
   name: 'WorkingLine',
@@ -31,7 +27,7 @@ export const WorkingLine = Html.component({
   subscriptions: () => [
     Subscription.make(
       'run-clock',
-      Stream.map(runTime, (now) => WorkingLineMessage.UpdatedRunTime({ now })),
+      Stream.map(everySecond, (now) => WorkingLineMessage.UpdatedRunTime({ now })),
     ),
   ],
   view: (h, model) => {

@@ -1,29 +1,21 @@
-import { beforeAll, expect, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 
-import { browserFixture, sharedBrowserPage, waitFor } from '../../browser.test-utils.ts'
+import { serveBrowserFixture, waitFor } from '../../browser.test-utils.ts'
 
-let fixture: string
-let html: string
-const openPage = sharedBrowserPage()
-
-beforeAll(async () => {
-  const [code, ...css] = await Promise.all([
-    browserFixture(import.meta.resolve('./MermaidBlock.browser.fixture.ts')),
-    ...['tokens', 'styles', 'mermaid'].map((name) =>
-      Bun.file(new URL(`../../${name}.css`, import.meta.url)).text(),
-    ),
-  ])
-
-  const policy = "default-src 'none'; style-src 'self'; img-src blob:; connect-src blob:"
-
-  html = encodeURIComponent(`<!doctype html><style>${css.join('\n')}</style>
-    <meta http-equiv="Content-Security-Policy" content="${policy}"><body class="markdown">`)
-
-  fixture = code
+const openPage = serveBrowserFixture(import.meta.resolve('./MermaidBlock.browser.fixture.ts'), {
+  stylesheets: ['tokens', 'styles', 'mermaid'],
 })
 
-const mount = async (page: Bun.WebView, code: string, draft?: string) => {
-  await page.navigate(`data:text/html,${html}`)
+const policy =
+  "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src blob:; connect-src blob:"
+
+const mount = async (code: string, draft?: string) => {
+  const saved = draft === undefined ? '' : ` data-draft="${Bun.escapeHTML(draft)}"`
+
+  const page = await openPage({
+    head: `<meta http-equiv="Content-Security-Policy" content="${policy}">`,
+    body: `<body class="markdown"${saved}>${Bun.escapeHTML(code)}`,
+  })
 
   await page.cdp('Emulation.setDeviceMetricsOverride', {
     width: 360,
@@ -32,28 +24,20 @@ const mount = async (page: Bun.WebView, code: string, draft?: string) => {
     mobile: false,
   })
 
-  if (draft !== undefined) {
-    await page.evaluate(`document.body.dataset.draft = ${JSON.stringify(draft)}`)
-  }
-
-  await page.evaluate(
-    `(() => { document.body.textContent = ${JSON.stringify(code)}; ${fixture} })()`,
-  )
-
   expect(
     await waitFor(
       page,
       "document.querySelector('img')?.naturalWidth || document.querySelector('pre')",
     ),
   ).toBe(true)
+
+  return page
 }
 
 test('renders a chart as a themed blob and keeps its exact source available', async () => {
-  const page = await openPage(360)
-
   const code = 'xychart-beta\n x-axis [Jan, Feb]\n bar [10, 20]\n'
 
-  await mount(page, code)
+  const page = await mount(code)
 
   const readChart = () =>
     page.evaluate<{ background: string; isolated: boolean; month: boolean }>(`(async () => {
@@ -100,9 +84,7 @@ test('renders a chart as a themed blob and keeps its exact source available', as
 const wrap = '[aria-label="Wrap lines"]'
 
 test('carries a streamed wrap choice into saved Mermaid source and lets the user reverse it', async () => {
-  const page = await openPage()
-
-  await mount(page, 'flowchart LR\n A --> B', 'flowchart LR\n A\n')
+  const page = await mount('flowchart LR\n A --> B', 'flowchart LR\n A\n')
 
   await page.click(wrap)
 
@@ -120,9 +102,7 @@ test('carries a streamed wrap choice into saved Mermaid source and lets the user
 })
 
 test('keeps the original code instead of a broken image on invalid syntax', async () => {
-  const page = await openPage()
-
-  await mount(page, 'not-a-diagram <img src=x>')
+  const page = await mount('not-a-diagram <img src=x>')
 
   expect(await page.evaluate("document.querySelector('code')?.textContent")).toBe(
     'not-a-diagram <img src=x>',
@@ -136,9 +116,7 @@ test('keeps the original code instead of a broken image on invalid syntax', asyn
 })
 
 test('expands an inert flowchart, fits it after zoom and returns focus on Escape', async () => {
-  const page = await openPage(360, 640)
-
-  await mount(page, 'flowchart LR\n A --> B\n click B "https://example.org"')
+  const page = await mount('flowchart LR\n A --> B\n click B "https://example.org"')
 
   const svg = await page.evaluate("fetch(document.querySelector('img').src).then(r => r.text())")
 

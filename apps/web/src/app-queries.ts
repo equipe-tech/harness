@@ -34,10 +34,7 @@ import { activeCoordinator, isSideChat, isWorker } from './workspace/thread-summ
 import { focusedSideChat, shownSideChat, shownWorker } from './workspace/worker-panel.ts'
 import { connectedWorkspace } from './workspace/workspace-connection.ts'
 
-export const listedThread = (
-  workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
-  id: string | null,
-) =>
+export const listedThread = (workspace: WorkspaceResult, id: string | null) =>
   AsyncResult.isSuccess(workspace)
     ? workspace.value.threads.find((thread) => thread.id === id)
     : undefined
@@ -50,20 +47,15 @@ export const startingThread = (
     ? thread.value.starting === true
     : listedThread(workspace, id)?.starting === true
 
-export const threadListed = (
-  workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
-  id: ThreadId | null,
-) => listedThread(workspace, id) !== undefined
+export const threadListed = (workspace: WorkspaceResult, id: ThreadId | null) =>
+  listedThread(workspace, id) !== undefined
 
 export const defaultThread = (workspace: Workspace, changes: AppModel['threadChanges']) =>
   workspace.threads.find(
     (thread) => activeCoordinator(thread) && !deletingThread(changes, thread.id),
   )?.id
 
-const hostThread = (
-  workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
-  id: ThreadId | null,
-) => {
+const hostThread = (workspace: WorkspaceResult, id: ThreadId | null) => {
   const thread = listedThread(workspace, id)
 
   return thread && isSideChat(thread)

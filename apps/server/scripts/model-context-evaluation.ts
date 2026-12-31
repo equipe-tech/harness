@@ -94,11 +94,6 @@ const modelFor = (session: Session, { window, imageInput }: Configuration) => {
     : { id, contextWindow: window, imageInput }
 }
 
-const appendCompaction = (
-  planned: ReadonlyArray<ThreadEvent>,
-  compaction: Extract<ThreadEvent, { _tag: 'HistoryCompacted' }> | undefined,
-) => compaction && [...planned, compaction]
-
 const evaluateConfiguration = (
   session: Session,
   step: Step,
@@ -130,10 +125,9 @@ const evaluateConfiguration = (
     const chosen = decision._tag === 'Some' ? decision : overflow[side]
     const sequence = (planned[side].at(-1)?.sequence ?? 0) + 1
 
-    return appendCompaction(
-      planned[side],
-      chosen._tag === 'Some' ? { ...chosen.value, sequence, recordedAt: null } : undefined,
-    )
+    return chosen._tag === 'Some'
+      ? [...planned[side], { ...chosen.value, sequence, recordedAt: null }]
+      : undefined
   })
 
   const context =
@@ -328,10 +322,6 @@ export const evaluatePoint = (
   const where = measured ? point : undefined
 
   if (where) {
-    session.differences.compare(where, 'pendingInput', pending)
-
-    session.differences.compare(where, 'runId', active)
-
     session.differences.compare(
       where,
       'acceptedInput',

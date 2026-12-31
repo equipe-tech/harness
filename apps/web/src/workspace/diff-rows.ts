@@ -5,6 +5,7 @@ import type { CodeLine, ColoredCode } from './code-colors.ts'
 import { diffBlocks, firstRows } from './diff-lines.ts'
 import type { DiffBlock, DiffLine, DiffSide } from './diff-lines.ts'
 import { changedWords } from './diff-words.ts'
+import { fileName } from './file-mentions.ts'
 
 export type CodePiece = {
   readonly text: string
@@ -16,11 +17,7 @@ export type DiffCode = Readonly<Record<DiffSide, ReadonlyMap<number, ReadonlyArr
 
 type ChangedRanges = ReturnType<typeof changedWords>['before']
 
-const extensionOf = (path: string) => {
-  const name = path.slice(path.lastIndexOf('/') + 1)
-
-  return name.slice(name.lastIndexOf('.') + 1)
-}
+const extensionOf = (path: string) => fileName(path).split('.').at(-1) ?? ''
 
 const codePieces = (tokens: CodeLine, ranges: ChangedRanges) => {
   const pieces: Array<CodePiece> = []

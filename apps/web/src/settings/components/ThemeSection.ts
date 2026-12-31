@@ -5,6 +5,7 @@ import { buttonClass } from '#components/Button'
 import { namedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 
+import { outbound } from '../../workspace/components/ExternalLink.ts'
 import type { Preferences } from '../preferences.ts'
 import { Accent, swatches } from '../theme-accent.ts'
 import { selectedTheme } from '../theme-library.ts'
@@ -33,9 +34,8 @@ export const customRows = <M>(
       h.a
         .class(action)
         .attrs({
+          ...outbound,
           href: 'https://github.com/mingo023/zoes/tree/main/packages/desktop/themes',
-          target: '_blank',
-          rel: 'noopener noreferrer',
         })
         .children('Starter on GitHub', icon(h, 'outgoing')),
       h.button.class(action).attr('type', 'button').on('click', imported).children('Import'),

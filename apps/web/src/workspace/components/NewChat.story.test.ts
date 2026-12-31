@@ -405,7 +405,7 @@ test('creates the chat with a fresh input ID after only the branch changes', () 
   ])
 })
 
-test('turns a file chip into text that refers to nothing when the project or checkout changes', () => {
+test('turns a file chip into text that refers to nothing when the checkout changes', () => {
   const label = '@docs/[[group:ship]].md'
 
   const message = {

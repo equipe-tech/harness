@@ -3,29 +3,25 @@ import type { Question } from '@harness/contracts/question'
 import type { ThreadLifecycle } from '@harness/contracts/thread-lifecycle'
 import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Stream, SubscriptionRef } from 'effect'
-import { KeyValueStore } from 'effect/persistence'
 import { BrowserHost } from 'effect/ui/html'
 
+import { appServices } from './app-mount.test-utils.ts'
+import { threadDetail } from './app-scene.test-utils.ts'
 import { App } from './App.ts'
 import { workspaceHttp, workspaceProtocol, workspaceRequests } from './workspace-rpc.test-utils.ts'
-import { RememberThread } from './workspace/remember-thread.ts'
-import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 
 const finished = (name: string, lastActivityAt: number): ThreadDetail => ({
-  id: ThreadId.make(name),
-  project: '/work',
-  projectName: 'Work',
-  title: name,
-  provider: 'Codex',
-  status: 'Done',
-  alert: { kind: 'Done', sequence: 1 },
-  lastActivityAt,
+  ...threadDetail({
+    id: ThreadId.make(name),
+    project: '/work',
+    projectName: 'Work',
+    title: name,
+    provider: 'Codex',
+    status: 'Done',
+    alert: { kind: 'Done', sequence: 1 },
+    lastActivityAt,
+  }),
   sequence: 1,
-  runStartedAt: null,
-  timeline: [],
-  model: 'gpt-6.2-sol',
-  thinking: 'medium',
-  speed: 'standard',
 })
 
 const asking = (name: string, lastActivityAt: number, question: Question): ThreadDetail => ({
@@ -96,12 +92,5 @@ Effect.gen(function* () {
   yield* Effect.andThen(
     BrowserHost.mountEffect(App, { selected: ThreadId.make('Column') }, document.body),
     Effect.never,
-  ).pipe(
-    Effect.provide([
-      client,
-      workspaceWatches(protocol, { token: () => undefined, lock: () => undefined }),
-      RememberThread.toLayer(() => Effect.void),
-      KeyValueStore.layerMemory,
-    ]),
-  )
+  ).pipe(Effect.provide(appServices(client, protocol)))
 }).pipe(Effect.scoped, Effect.runFork)

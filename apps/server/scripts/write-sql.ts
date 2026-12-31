@@ -59,7 +59,7 @@ const plan = Command.make('plan', {}, () =>
   ),
 )
 
-const natural = Flag.withSchema(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)))
+const natural = Flag.withSchema(Schema.Natural)
 
 const replay = Command.make(
   'replay',

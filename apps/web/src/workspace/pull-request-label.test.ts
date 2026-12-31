@@ -6,8 +6,7 @@ import { pullRequestStatus } from '@harness/contracts/pull-request-status'
 import { shownItem } from './github-item-view.ts'
 import { badgeLabel, holdText, statusLook } from './pull-request-label.ts'
 import { listedStatus } from './pull-request-stack-view.ts'
-import { pullRequestVerdict } from './pull-request-verdict.ts'
-import { badge, layer, linked } from './pull-request.test-utils.ts'
+import { badge, layer, linked, verdictOf } from './pull-request.test-utils.ts'
 
 const run = (
   name: string,
@@ -100,16 +99,7 @@ test.each(cases)('shows the same status in the list, a link and the page: %#', (
   const link = shownItem({ owner, name, number, title, state, status, stale: false }, undefined)
     ?.view?.status
 
-  const page = pullRequestVerdict({
-    linked: subject,
-    owned: true,
-    detail: null,
-    hold: null,
-    repository: null,
-    merging: false,
-    now: 0,
-    time: String,
-  })
+  const page = verdictOf(subject)
 
   expect(listedStatus(subject, pullRequest, pullRequest)).toMatchObject({
     text: look.text,

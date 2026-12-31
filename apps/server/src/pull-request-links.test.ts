@@ -48,10 +48,10 @@ test('reads all branches of a repository at once and never looks up the default 
 
       yield* push(tracked, 'feat/tracked')
 
+      yield* Effect.all([thread(project), thread(local)])
+
       const first = yield* thread(one)
       const second = yield* thread(two)
-      const onDefault = yield* thread(project)
-      const unpushed = yield* thread(local)
       const renamed = yield* thread(tracked)
       const github = fakeGitHub()
 
@@ -73,17 +73,13 @@ test('reads all branches of a repository at once and never looks up the default 
         { branches: ['feat/one', 'feat/tracked', 'feat/two'], numbers: [] },
       ])
 
-      const badges = yield* numbers(service)
-
-      expect(badges).toEqual(
+      expect(yield* numbers(service)).toEqual(
         new Map([
           [first, 1],
           [second, 2],
           [renamed, 5],
         ]),
       )
-
-      expect(badges.has(onDefault) || badges.has(unpushed)).toBe(false)
     }),
   ))
 
@@ -563,15 +559,15 @@ test('keeps the last state while GitHub limits reads and retries after other fai
 
       github.behavior.merging = hold('SignedOut', null)
 
-      const merged = yield* Effect.result(
-        service.merge({
-          id,
-          target: { owner: 'acme', name: 'widgets', number: 12 },
-          base: 'main',
-          head,
-          queued: false,
-        }),
-      )
+      const merge = service.merge({
+        id,
+        target: { owner: 'acme', name: 'widgets', number: 12 },
+        base: 'main',
+        head,
+        queued: false,
+      })
+
+      const merged = yield* Effect.result(merge)
 
       expect(failure(merged)).toMatchObject({ _tag: 'WorkspaceError', reason: 'Unavailable' })
 
@@ -584,14 +580,6 @@ test('keeps the last state while GitHub limits reads and retries after other fai
 
       github.behavior.observing = hold('Offline', null)
 
-      expect(
-        yield* service.merge({
-          id,
-          target: { owner: 'acme', name: 'widgets', number: 12 },
-          base: 'main',
-          head,
-          queued: false,
-        }),
-      ).toBe('Merged')
+      expect(yield* merge).toBe('Merged')
     }),
   ))

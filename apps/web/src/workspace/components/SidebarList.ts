@@ -40,9 +40,6 @@ const retainedKeys = (state: ListState) => {
   ])
 }
 
-const sectionClass = <M>({ look }: Group<M>, tree: boolean) =>
-  look ?? (tree ? 'project' : 'activity-group')
-
 export const sidebarList = <M>(
   h: Html.H<M>,
   list: List<M>,
@@ -69,7 +66,7 @@ export const sidebarList = <M>(
     kind: 'sections',
     element: h.div.class(list.kind),
     sections: list.groups.map((group) => {
-      const look = sectionClass(group, list.kind === 'projects')
+      const look = group.look ?? (list.kind === 'projects' ? 'project' : undefined)
       const tree = look === 'project'
 
       return {

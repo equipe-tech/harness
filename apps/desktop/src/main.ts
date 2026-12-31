@@ -1,4 +1,3 @@
-import { release } from 'node:os'
 import { join } from 'node:path'
 
 import { Config, Effect, Schema } from 'effect'
@@ -8,7 +7,7 @@ import { appShutdown } from './app-shutdown.ts'
 import { destination, pairingUrl, previewFrame, serviceAction } from './navigation.ts'
 import { desktopMessages, launchRuntime } from './packaged-runtime.ts'
 import { confirmService, confirmServiceUpgrade } from './service-confirmation.ts'
-import { watchWorkspace } from './smoke.ts'
+import { smokeFlag, watchWorkspace } from './smoke.ts'
 import { showProgress } from './startup-page.ts'
 import { startupReply } from './startup-reply.ts'
 import type { Connection } from './startup-reply.ts'
@@ -28,9 +27,7 @@ type Workspace = {
 const permitted = (permission: string) =>
   permission === 'notifications' || permission === 'clipboard-sanitized-write'
 
-const smoke =
-  app.isPackaged &&
-  Effect.runSync(Config.String('HARNESS_DESKTOP_SMOKE').pipe(Config.withDefault('0'))) === '1'
+const smoke = app.isPackaged && smokeFlag('HARNESS_DESKTOP_SMOKE')
 
 let runtime: ReturnType<typeof launchRuntime> | undefined
 let smokePassed = false
@@ -72,10 +69,8 @@ const request = (action = 'connect') => {
   }
 }
 
-const acrylic = process.platform === 'win32' && Number(release().split('.')[2]) >= 22_621
-
 const browserFeatures = [
-  (process.platform === 'darwin' || acrylic) && 'HarnessGlass',
+  process.platform === 'darwin' && 'HarnessGlass',
   controls && 'HarnessServiceControls',
 ].filter(Boolean)
 
@@ -100,7 +95,6 @@ const openWindow = () => {
       titleBarOverlay: true,
       trafficLightPosition: { x: 18, y: 18 },
     }),
-    ...(acrylic && { backgroundColor: '#00000000', backgroundMaterial: 'acrylic' }),
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,

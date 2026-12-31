@@ -116,7 +116,6 @@ export const makePullRequestSync = Effect.fnUntraced(function* (
     rescan,
     refresh,
     commandEnded,
-    record: reads.record,
     canonical: ({ owner, name, number }: PullRequestTarget): PullRequestTarget => ({
       ...repositories.canonical({ owner, name }),
       number,

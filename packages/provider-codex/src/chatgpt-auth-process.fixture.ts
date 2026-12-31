@@ -1,11 +1,14 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-import { Effect, Redacted } from 'effect'
+import { BunFileSystem } from '@effect/platform-bun'
+import { Effect, Layer, Redacted } from 'effect'
 
+import { authLayer } from './chatgpt-auth.fixture.ts'
+import { CredentialLock } from './credential-lock.ts'
 import { CredentialStore, legacyEntry } from './credential-store.ts'
 
-export const fileStore = (path: string) => {
+const fileStore = (path: string) => {
   const file = (name: string) =>
     name === legacyEntry ? path : `${path}.${encodeURIComponent(name)}`
 
@@ -18,6 +21,19 @@ export const fileStore = (path: string) => {
     delete: (name) => Effect.sync(() => rmSync(file(name), { force: true })),
   })
 }
+
+export const fileAuthLayer = (
+  respond: Parameters<typeof authLayer>[0],
+  credentialFile: string,
+  lockFile: string,
+  wait?: number,
+) =>
+  authLayer(
+    respond,
+    fileStore(credentialFile),
+    0,
+    CredentialLock.layerFile(lockFile, wait).pipe(Layer.provide(BunFileSystem.layer)),
+  )
 
 type ChildCommand = 'refresh' | 'sign-out'
 

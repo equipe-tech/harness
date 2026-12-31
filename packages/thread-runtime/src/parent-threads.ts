@@ -11,6 +11,7 @@ import { SqlClient } from 'effect/sql'
 
 import { onDemand } from './run-storage.ts'
 import { findStoredThread } from './saved-thread.ts'
+import { waitsForAnswer } from './thread-completion.ts'
 import { storedThreadSettings } from './thread-settings.ts'
 
 const readLastRun = Effect.fnUntraced(function* (
@@ -53,15 +54,7 @@ const readStatus = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, parent
     return status(completedSequence === undefined ? 'Idle' : 'Done')
   }
 
-  const [question] = yield* sql<{ readonly tag: string }>`
-    SELECT json_extract(payload, '$._tag') AS tag FROM thread_events
-    WHERE thread_id = ${parent} AND ${lifecycleEvent(sql)}
-      AND json_extract(payload, '$.runId') = ${runId}
-      AND json_extract(payload, '$._tag') IN ('QuestionAsked', 'QuestionAnswered')
-    ORDER BY sequence DESC LIMIT 1
-  `
-
-  return status(question?.tag === 'QuestionAsked' ? 'Waiting' : 'Running')
+  return status((yield* waitsForAnswer(sql, parent, runId)) ? 'Waiting' : 'Running')
 })
 
 const storeError = (cause: unknown) => new ThreadStoreError({ operation: 'read', cause })

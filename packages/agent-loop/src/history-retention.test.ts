@@ -31,6 +31,16 @@ const queued = (text: string) => {
   }
 }
 
+const packedEntry = (histories: ReturnType<typeof makeHistoryRetention>, id: ThreadId) => {
+  const entry = histories.get(id)
+
+  if (!entry || !('packed' in entry)) {
+    throw new Error(`Expected a compressed history of ${id}`)
+  }
+
+  return entry
+}
+
 test('subscribed histories only use space left by agents and release the oldest detail first', () => {
   const agent = ThreadId.make('agent')
   const histories = makeHistoryRetention(10_000)
@@ -92,11 +102,7 @@ test('restores queued input and its sequence after collection and rejects unread
 
   histories.retain(second, queued('another '.repeat(700)))
 
-  const prior = histories.get(first)
-
-  if (!prior || !('packed' in prior)) {
-    throw new Error('The first history was not retained under pressure')
-  }
+  const prior = packedEntry(histories, first)
 
   const packed = { ...prior.packed, active: collected }
 
@@ -220,11 +226,7 @@ test('only equal replies share space and a packed history must fit again after r
 
   histories.retain(second, queued('b'.repeat(1800)))
 
-  const held = histories.get(first)
-
-  if (!held || !('packed' in held)) {
-    throw new Error('Expected a compressed history')
-  }
+  const held = packedEntry(histories, first)
 
   const restored = restoreHistory({ ...held, packed: { ...held.packed, active: collected } })
 
@@ -348,11 +350,7 @@ test('restores appended events from the reserve and charges the tail to its budg
 
   histories.retain(second, queued('b'.repeat(6000)))
 
-  const prior = histories.get(first)
-
-  if (!prior || !('packed' in prior)) {
-    throw new Error('Expected a compressed history')
-  }
+  const prior = packedEntry(histories, first)
 
   const runId = RunId.make('run')
   const accepted = { _tag: 'InputAccepted', inputId, runId, sequence: 2, recordedAt: null } as const
@@ -367,21 +365,11 @@ test('restores appended events from the reserve and charges the tail to its budg
 
   expect(histories.extendPacked(first, prior, next)).toBe(true)
 
-  const updated = histories.get(first)
-
-  if (!updated || !('packed' in updated)) {
-    throw new Error('Expected the appended history in the reserve')
-  }
+  const updated = packedEntry(histories, first)
 
   expect(updated.packed.bytes).toBe(prior.packed.bytes)
 
-  const restored = restoreHistory({
-    ...updated,
-    packed: {
-      ...updated.packed,
-      active: { deref: () => undefined, [Symbol.toStringTag]: 'WeakRef' },
-    },
-  })
+  const restored = restoreHistory({ ...updated, packed: { ...updated.packed, active: collected } })
 
   expect(restored?.events.at(-1)).toEqual(accepted)
   expect(restored && operationalState(restored.events)?.queued.size).toBe(0)
@@ -401,11 +389,7 @@ test('restores appended events from the reserve and charges the tail to its budg
 
   expect(histories.extendPacked(first, updated, once)).toBe(true)
 
-  const held = histories.get(first)
-
-  if (!held || !('packed' in held)) {
-    throw new Error('Expected the first small append to fit')
-  }
+  const held = packedEntry(histories, first)
 
   expect(histories.extendPacked(first, held, append(once, 'd'))).toBe(false)
   expect(histories.get(first)).toBe(held)

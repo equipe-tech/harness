@@ -271,19 +271,12 @@ const readWorkspace = (
 
 const readLookups = (
   db: Database,
-  readonly: boolean,
   request: Extract<WorkerRequest, { readonly _tag: 'Lookups' }>,
-): WorkerResponse => {
-  if (!readonly) {
-    throw new Error('Lookups require a read-only connection')
-  }
-
-  return {
-    id: request.id,
-    _tag: 'Lookups',
-    value: request.group.map((member) => lookup(db, member)),
-  }
-}
+): WorkerResponse => ({
+  id: request.id,
+  _tag: 'Lookups',
+  value: request.group.map((member) => lookup(db, member)),
+})
 
 const dispatchRequest = async (request: WorkerRequest): Promise<WorkerResponse> => {
   if (openError !== null) {
@@ -310,7 +303,7 @@ const dispatchRequest = async (request: WorkerRequest): Promise<WorkerResponse> 
 
       return { id: request.id, _tag: 'Closed' }
     case 'Lookups':
-      return readLookups(db, init.readonly, request)
+      return readLookups(db, request)
     case 'Query':
       return {
         id: request.id,

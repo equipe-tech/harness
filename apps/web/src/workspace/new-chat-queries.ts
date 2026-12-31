@@ -16,6 +16,12 @@ import {
 } from './new-chat-state.ts'
 import type { NewChatLoaded, NewChatModel } from './new-chat-state.ts'
 
+type Scope = {
+  readonly model: NewChatModel
+  readonly props: { readonly project: string | null; readonly skillsInSlashMenu: boolean }
+  readonly queries: NewChatLoaded
+}
+
 export const newChatQueries = {
   newChat: { query: GetNewChat, args: () => ({}) },
   workspace: {
@@ -63,27 +69,12 @@ export const newChatQueries = {
     query: SearchFiles,
     dropPrevious: true as const,
     debounce: fileSearchDebounce,
-    args: ({
-      model,
-      props,
-      queries: loaded,
-    }: {
-      readonly model: NewChatModel
-      readonly props: { readonly project: string | null }
-      readonly queries: NewChatLoaded
-    }) => newChatFileSearch(model, loaded, props.project),
+    args: ({ model, props, queries: loaded }: Scope) =>
+      newChatFileSearch(model, loaded, props.project),
   },
   skills: {
     query: ListSkills,
     dropPrevious: true as const,
-    args: ({
-      model,
-      props,
-      queries: loaded,
-    }: {
-      readonly model: NewChatModel
-      readonly props: { readonly project: string | null; readonly skillsInSlashMenu: boolean }
-      readonly queries: NewChatLoaded
-    }) => newChatSkillList(model, loaded, props),
+    args: ({ model, props, queries: loaded }: Scope) => newChatSkillList(model, loaded, props),
   },
 }

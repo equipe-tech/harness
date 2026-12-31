@@ -31,14 +31,17 @@ import {
 const cell = (id: string, input: string) =>
   item({ type: 'custom_tool_call', name: 'exec', call_id: id, input, status: 'completed' })
 
-const lookupTools = (run: () => Effect.Effect<null>) =>
+const lookupTools = <A>(
+  inputSchema: Parameters<typeof defineTool<A, Schema.Json>>[0]['inputSchema'],
+  run: (args: A) => Effect.Effect<Schema.Json>,
+) =>
   ToolRegistry.layer(
     request.tools.map(({ name, description }) =>
       defineTool({
         name,
         description,
         outputSchema: Schema.Json,
-        inputSchema: Schema.Struct({}),
+        inputSchema,
         lockMode: 'shared',
         run,
       }),
@@ -53,7 +56,6 @@ test('runs a tool before the Codex response ends and replays the committed resul
   const history = await execute(
     Effect.gen(function* () {
       const called = yield* Deferred.make<void>()
-      const encoder = new TextEncoder()
 
       const codex = backendLayer(
         Effect.fnUntraced(function* (input) {
@@ -67,7 +69,7 @@ test('runs a tool before the Codex response ends and replays the committed resul
 
           const stream = Stream.make(cell('call_color', lookup)).pipe(
             Stream.concat(Stream.fromEffect(Deferred.await(called).pipe(Effect.as(terminal)))),
-            Stream.map((frame) => encoder.encode(frame)),
+            Stream.encodeText,
             Stream.toReadableStream(),
           )
 
@@ -77,17 +79,8 @@ test('runs a tool before the Codex response ends and replays the committed resul
 
       const router = modelRouterLayer([codex])
 
-      const tool = ToolRegistry.layer(
-        request.tools.map(({ name, description }) =>
-          defineTool({
-            name,
-            description,
-            outputSchema: Schema.Json,
-            inputSchema: Schema.Struct({ color: Schema.String }),
-            lockMode: 'shared',
-            run: (args) => Deferred.succeed(called, undefined).pipe(Effect.as({ seen: args })),
-          }),
-        ),
+      const tool = lookupTools(Schema.Struct({ color: Schema.String }), (args) =>
+        Deferred.succeed(called, undefined).pipe(Effect.as({ seen: args })),
       )
 
       const layer = agentLoopLayer({ provider: router, registry: tool, settings: request })
@@ -218,7 +211,7 @@ test('advertises a grammar and replays a multiline Codex call with its custom ou
 const accountLoop = (
   accounts: Array<string | null>,
   toolRun: () => Effect.Effect<null>,
-  store: string | Layer.Layer<ThreadStore, ThreadStoreError> = ':memory:',
+  store: Layer.Layer<ThreadStore, ThreadStoreError>,
   bodies: Array<string> = [],
 ) => {
   const codex = backendLayer((input) =>
@@ -235,7 +228,7 @@ const accountLoop = (
 
   return agentLoopLayer({
     provider: modelRouterLayer([codex]),
-    registry: lookupTools(toolRun),
+    registry: lookupTools(Schema.Struct({}), toolRun),
     settings: request,
     store,
   }).pipe(Layer.provideMerge(codex))
@@ -566,7 +559,7 @@ test('replays a committed tool result to the next account after the usage limit 
     Layer.provideMerge(
       agentLoopLayer({
         provider: modelRouterLayer([codex]),
-        registry: lookupTools(() =>
+        registry: lookupTools(Schema.Struct({}), () =>
           Effect.sync(() => {
             toolRuns += 1
 
@@ -578,15 +571,7 @@ test('replays a committed tool result to the next account after the usage limit 
     ),
   )
 
-  const result = await execute(
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
-
-      yield* loop.submit(request.threadId, 'Run the tool.', 'Interrupt')
-
-      return yield* Effect.result(loop.run(request.threadId))
-    }).pipe(Effect.provide(layer)),
-  )
+  const { result } = await runOnce(layer)
 
   expect(result._tag).toBe('Success')
   expect(accounts).toEqual(['acct-fixture', 'acct-other'])

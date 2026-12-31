@@ -7,10 +7,13 @@ import { Deferred, Effect, Stream } from 'effect'
 
 import { responseEnded, toolCall } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { pollUntil, reply, run, tagged } from './scenario.test-utils.ts'
-import { projectPair, requestServer, scripted } from './thread-requests.fixture.ts'
-
-const notes = (request: ModelRequest | undefined) =>
-  request?.messages.flatMap((message) => (message._tag === 'RunNote' ? [message.text] : []))
+import {
+  notes,
+  projectPair,
+  requestServer,
+  runsEnded,
+  scripted,
+} from './thread-requests.fixture.ts'
 
 const saved = (source: ThreadId) =>
   ({ _tag: 'ThreadNoticeQueued', notice: NoticeId.make('hold'), source, text: 'hold' }) as const
@@ -29,10 +32,7 @@ test('a run started while collaboration is off leaves the notice for the first r
       const turn = (id: string, ended: number) =>
         Effect.andThen(
           execution.submit({ id: target, inputId: InputId.make(id), text: 'Go on.' }),
-          pollUntil(
-            store.read(target),
-            (events) => tagged(events, 'RunEnded').length === ended && !execution.agentBusy(target),
-          ),
+          runsEnded({ store, execution }, target, ended),
         )
 
       yield* allow(false)

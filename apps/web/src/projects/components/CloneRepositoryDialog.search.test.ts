@@ -1,18 +1,37 @@
 import { expect, test } from 'bun:test'
 
-import type { CloneRepository, GitHubRepositoryQuery } from '@harness/contracts/github-repositories'
+import type {
+  CloneRepository,
+  GitHubRepositoryList,
+  GitHubRepositoryQuery,
+} from '@harness/contracts/github-repositories'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
+import { button } from '../../button-locator.fixture.ts'
 import { dialog, repositories, repository } from './CloneRepositoryDialog.test-utils.ts'
-import { button, run } from './project-dialog-play.test-utils.ts'
+import { run } from './project-dialog-play.test-utils.ts'
 
 const search = HtmlLocator.role('textbox', { name: 'Search repositories' })
 const ledger = repository('ana', 'ledger')
 const atlas = repository('team', 'atlas')
+
+const recordedDialog = (
+  reads: Array<GitHubRepositoryQuery>,
+  reply: (query: GitHubRepositoryQuery) => Omit<GitHubRepositoryList, 'listedAt'>,
+) =>
+  dialog(
+    () => Stream.never,
+    [],
+    (query) => {
+      reads.push(query)
+
+      return Effect.succeed({ listedAt: 123, ...reply(query) })
+    },
+  )
 
 test('keeps the selected destination across overlapping pages and stops at the last page', async () => {
   const reads: Array<GitHubRepositoryQuery> = []
@@ -20,19 +39,10 @@ test('keeps the selected destination across overlapping pages and stops at the l
   await run(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(
-        dialog(
-          () => Stream.never,
-          [],
-          (query) => {
-            reads.push(query)
-
-            return Effect.succeed({
-              listedAt: 123,
-              repositories: query.page === 1 ? [ledger] : [ledger, atlas],
-              hasMore: query.page === 1,
-            })
-          },
-        ),
+        recordedDialog(reads, ({ page }) => ({
+          repositories: page === 1 ? [ledger] : [ledger, atlas],
+          hasMore: page === 1,
+        })),
         {},
       )
 
@@ -131,19 +141,9 @@ test('searches within an organization that has no recent repositories', async ()
   await run(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(
-        dialog(
-          () => Stream.never,
-          [],
-          (query) => {
-            reads.push(query)
-
-            return Effect.succeed({
-              listedAt: 123,
-              repositories:
-                query.owner === undefined ? [ledger] : [repository('beyond-page-one', 'archive')],
-            })
-          },
-        ),
+        recordedDialog(reads, ({ owner }) => ({
+          repositories: owner === undefined ? [ledger] : [repository('beyond-page-one', 'archive')],
+        })),
         {},
       )
 

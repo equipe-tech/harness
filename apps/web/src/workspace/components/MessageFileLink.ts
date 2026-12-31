@@ -140,7 +140,6 @@ const MessageFileDialog = Html.component({
   queries: {
     thumbnail: {
       query: GetMessageFile,
-      restore: false,
       dropPrevious: true,
       args: ({ props, model }) =>
         props.image && model.revealed
@@ -149,7 +148,6 @@ const MessageFileDialog = Html.component({
     },
     file: {
       query: GetMessageFile,
-      restore: false,
       dropPrevious: true,
       args: ({ props, model }) =>
         model.open ? { id: props.thread, path: props.path, attempt: model.attempt } : undefined,
@@ -208,7 +206,7 @@ const MessageFileDialog = Html.component({
                 h.div.class('message-file-header').children(
                   icon(h, 'file'),
                   dialog
-                    .title(h.h2.class('message-file-title'))
+                    .title(h.h2.class('message-file-title truncate'))
                     .attr('title', location)
                     .children(location),
                   dialog

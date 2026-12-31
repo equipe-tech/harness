@@ -123,11 +123,6 @@ const copyLocation = (action: 'CopyPath' | 'CopyBranch') =>
     return AppMessage.PickedThreadAction({ id, action, location: loaded.place })
   })
 
-const chooseModel = onThread(
-  ({ detail, model }) =>
-    detail && commandMessage(threadCommands, threadCommandContext(detail, model), 'model'),
-)
-
 const commands: ReadonlyArray<PaletteCommand> = [
   {
     label: 'New chat',
@@ -148,14 +143,13 @@ const commands: ReadonlyArray<PaletteCommand> = [
   {
     label: 'Choose model',
     icon: 'sliders',
-    run: (context) => {
-      const { detail, model } = context
-
-      return detail?.pendingQuestion === undefined &&
-        !coversCoordinator(model.workerPanel, model.overlaidPanel)
-        ? chooseModel(context)
-        : undefined
-    },
+    run: onThread(({ detail, model }) =>
+      detail &&
+      detail.pendingQuestion === undefined &&
+      !coversCoordinator(model.workerPanel, model.overlaidPanel)
+        ? commandMessage(threadCommands, threadCommandContext(detail, model), 'model')
+        : undefined,
+    ),
   },
   { label: 'Complete thread', icon: 'circleCheck', run: lifecycleCommand('Complete') },
   { label: 'Reopen thread', icon: 'retry', run: lifecycleCommand('Reopen') },

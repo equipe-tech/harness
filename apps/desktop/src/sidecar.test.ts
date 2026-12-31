@@ -1,5 +1,5 @@
 import { beforeAll, expect, test } from 'bun:test'
-import { existsSync, watch } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path'
 import { Schema } from 'effect'
 
 import { desktopMessages, desktopPath } from './packaged-runtime.ts'
+import { published } from './published-state.fixture.ts'
 
 const readReply = Schema.decodeUnknownSync(
   Schema.fromJsonString(
@@ -236,21 +237,7 @@ const launchWith = async (args: (alias: string) => ReadonlyArray<string>) => {
       await child.exited
     })
 
-    const published = Promise.withResolvers<boolean>()
-
-    const check = () => {
-      if (existsSync(state)) {
-        published.resolve(true)
-      }
-    }
-
-    const watcher = watch(home, check)
-
-    check()
-
-    const served = await Promise.race([published.promise, child.exited.then(() => false)])
-
-    watcher.close()
+    const served = await published(state, child)
 
     child.kill('SIGTERM')
 

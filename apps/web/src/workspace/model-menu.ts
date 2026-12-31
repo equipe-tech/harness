@@ -6,17 +6,12 @@ import { RadioGroup, Switch } from 'effect/ui/kit'
 import { icon, providerIcon } from '#components/Icon'
 
 import { quotaResetTitle, quotaWindowName } from '../settings/quota-window.ts'
-import { usageLevel, usageRing } from './components/UsageMeter.ts'
+import { compact, usageLevel, usageRing } from './components/UsageMeter.ts'
 import { accountSummary, availabilitySummary } from './model-accounts.ts'
 import type { PickerAccount } from './model-accounts.ts'
 import { shortModelName } from './model-name.ts'
 import { modelPicker } from './model-picker.ts'
 import type { ChosenModel, ModelSettings, ModelSummary } from './model-settings.ts'
-
-const speedNames = new Map([
-  ['fast', 'Fast mode'],
-  ['ultrafast', 'Ultrafast'],
-])
 
 const thinkingNames = new Map([
   ['off', 'Off'],
@@ -56,7 +51,9 @@ const modelChip = <M>(h: Html.H<M>, model: ChipModel, quota: Quota | undefined) 
       .class('model-speed')
       .children(
         icon(h, 'bolt'),
-        h.span.class('visually-hidden').children(speedNames.get(model.speed) ?? model.speed),
+        h.span
+          .class('visually-hidden')
+          .children(speedOptions.find(({ speed }) => speed === model.speed)?.label ?? model.speed),
       ),
   quota && modelQuota(h, quota),
 ]
@@ -73,8 +70,6 @@ const speedOptions = [
   { speed: 'fast', off: 'standard', label: 'Fast mode', cost: '1.5x speed · 2x usage' },
   { speed: 'ultrafast', off: 'fast', label: 'Ultrafast', cost: 'Up to 4.5x speed · 6x usage' },
 ]
-
-const contextSize = new Intl.NumberFormat('en-US', { notation: 'compact' })
 
 type Picked<M> = (change: Partial<ModelSettings>) => M
 
@@ -248,7 +243,7 @@ const modelDetails = <M>(
         .class('model-facts')
         .children(
           choice.contextWindow !== undefined &&
-            modelFact(h, 'Context window', contextSize.format(choice.contextWindow)),
+            modelFact(h, 'Context window', compact.format(choice.contextWindow)),
           modelFact(h, 'Image input', choice.imageInput ? 'Yes' : 'No'),
           summary && modelFact(h, 'Quota', summary),
         ),
@@ -277,7 +272,6 @@ type ModelMenu<M> = {
   readonly requestedClose: () => M
   readonly editedSearch: (text: string) => M
   readonly side?: 'top' | 'bottom'
-  readonly align?: 'start' | 'end'
 }
 
 export const modelMenu = <M>(h: Html.H<M>, menu: ModelMenu<M>) => {
@@ -294,7 +288,6 @@ export const modelMenu = <M>(h: Html.H<M>, menu: ModelMenu<M>) => {
     search: menu.search,
     disabled: menu.disabled,
     side: menu.side ?? 'top',
-    align: menu.align ?? 'start',
     picked: (model) => pick(model === null ? {} : { model }),
     requestedOpen: menu.requestedOpen,
     requestedClose: menu.requestedClose,

@@ -1,12 +1,11 @@
 import type { ITheme } from '@xterm/xterm'
 import { Record } from 'effect'
+import { Hex } from 'effect/encoding'
 
 import type { TerminalTheme } from '../settings/terminal-preferences.ts'
 import { darkAppearance } from '../settings/window-appearance.ts'
 import { terminalPalette, terminalTokens } from './terminal-palette.ts'
 import { presetPalette } from './terminal-presets.ts'
-
-const hex = (channel: number) => channel.toString(16).padStart(2, '0')
 
 const pixelReader = () => {
   const canvas = document.createElement('canvas')
@@ -30,7 +29,7 @@ const pixelReader = () => {
 
     const [red = 0, green = 0, blue = 0] = context.getImageData(0, 0, 1, 1).data
 
-    return `#${hex(red)}${hex(green)}${hex(blue)}`
+    return `#${Hex.encode(new Uint8Array([red, green, blue]))}`
   }
 }
 

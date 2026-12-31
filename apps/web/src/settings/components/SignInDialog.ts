@@ -4,6 +4,8 @@ import type { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { dialogFrame } from '#components/DialogFrame'
 
+import { outbound } from '../../workspace/components/ExternalLink.ts'
+
 export const SignInPrompt = Schema.Struct({
   url: Schema.NullOr(Schema.String),
   code: Schema.NullOr(Schema.String),
@@ -14,7 +16,7 @@ export type SignInPrompt = typeof SignInPrompt.Type
 
 const progressed =
   ({ url, code }: Pick<SignInPrompt, 'url' | 'code'>) =>
-  (prompt: SignInPrompt | null) =>
+  <Prompt extends SignInPrompt>(prompt: Prompt | null) =>
     prompt === null ? prompt : { ...prompt, url, code }
 
 const failed = <Prompt extends SignInPrompt>(prompt: Prompt | null) =>
@@ -50,7 +52,7 @@ const instructions = <M>(h: Html.H<M>, { url, code, failed }: SignInPrompt, note
     code !== null && h.p.class('sign-in-code').attr('aria-label', `Code ${code}`).children(code),
     h.a
       .class(buttonClass({}), 'sign-in-link')
-      .attrs({ href: url, target: '_blank', rel: 'noopener noreferrer' })
+      .attrs({ ...outbound, href: url })
       .children('Open sign-in page'),
   ]
 }
@@ -65,7 +67,7 @@ export const signInDialog = <M>(
     closed,
     popup: (dialog) =>
       prompt !== null &&
-      dialog.popup(h.div.class('dialog sign-in-dialog')).children(
+      dialog.popup(h.div.class('dialog')).children(
         h.div
           .class('dialog-header')
           .children(dialog.title(h.h2.class('dialog-title')).children(title)),

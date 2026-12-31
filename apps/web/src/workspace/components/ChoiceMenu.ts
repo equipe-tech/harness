@@ -2,6 +2,7 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { Menu } from 'effect/ui/kit'
 
+import { badgeClass } from '#components/Badge'
 import { describedHint, namedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
@@ -23,6 +24,7 @@ export type Choice<M> = {
   readonly disabled?: boolean | undefined
   readonly danger?: boolean
   readonly divided?: boolean
+  readonly shortcut?: string
   readonly submenu?: Submenu<M>
 }
 
@@ -63,10 +65,25 @@ const choiceEvents = <M>(
 const itemElement = <M>(h: Html.H<M>, { danger = false }: Choice<M>) =>
   h.div.class('menu-item', danger && 'menu-item-danger')
 
+const shortcutBadge = badgeClass({ variant: 'outline', size: 'sm', glyph: true })
+
 const itemContent = <M>(h: Html.H<M>, choice: Choice<M>) => [
   choice.icon !== undefined && icon(h, choice.icon),
   h.span.class('truncate').children(choice.label),
+  choice.shortcut !== undefined &&
+    h.kbd
+      .class(shortcutBadge, 'menu-shortcut')
+      .attr('aria-hidden', 'true')
+      .children(choice.shortcut),
 ]
+
+const pressedShortcut =
+  <M>(choices: ReadonlyArray<Choice<M>>) =>
+  ({ key, ctrl, meta, alt }: Html.KeyPayload) =>
+    ctrl || meta || alt
+      ? undefined
+      : choices.find(({ shortcut, disabled }) => !disabled && shortcut === key.toUpperCase())
+          ?.message
 
 export type MenuOwner<M> = {
   readonly wrap: (children: View.Children<M, never>) => View.Content<M, never>
@@ -193,7 +210,7 @@ export const choiceMenu = <M>(
           .positioner(h.div.class('menu-positioner'))
           .children(
             menu
-              .popup(h.div.class('menu', menuClass))
+              .popup(h.div.class('menu', menuClass).on('keydown', pressedShortcut(choices)))
               .children(
                 choices.flatMap((choice) => [
                   choice.divided === true &&

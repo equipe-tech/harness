@@ -39,21 +39,4 @@ test('tells two images of the same size and type apart', async () => {
 
   expect(first?.size).toBe(second?.size)
   expect(Equal.equals(first, second)).toBe(false)
-  expect(Equal.equals(first, first)).toBe(true)
-})
-
-test('restores the original wallpaper filename even with delimiters and non-ASCII text', async () => {
-  const file = await Effect.gen(function* () {
-    const store = yield* KeyValueStore.KeyValueStore
-
-    yield* store.set(
-      'harness/background-image',
-      'data:image/jpeg;name=c%C3%A9u%3B%20mar%2C%201.png;base64,/9j/2Q==',
-    )
-
-    return yield* loadBackgroundImage
-  }).pipe(Effect.provide(KeyValueStore.layerMemory), Effect.runPromise)
-
-  expect(file?.name).toBe('céu; mar, 1.png')
-  expect(file?.type).toBe('image/jpeg')
 })

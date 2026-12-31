@@ -2,7 +2,6 @@ import { InputId, ThreadId } from '@harness/contracts/ids'
 import {
   MergeMethod,
   MergeOutcome,
-  MergePullRequest,
   PullRequestBadge,
   ThreadEnvironment,
 } from '@harness/contracts/pull-request'
@@ -49,7 +48,7 @@ export const pullRequestMessages = {
     error: Schema.NullOr(Schema.String),
   },
   OpenedMergeDialog: { ...subject, method: Schema.optionalKey(MergeMethod) },
-  PickedMergeMethod: { method: MergePullRequest.fields.method.schema },
+  PickedMergeMethod: { method: MergeMethod },
   ReviewedMergeChange: {},
   ConfirmedMerge: {},
   ClosedMergeDialog: {},

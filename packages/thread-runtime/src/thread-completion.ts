@@ -2,7 +2,7 @@ import { holdsThread } from '@harness/agent-loop/background-waits'
 import { wakesOnOutcome } from '@harness/agent-loop/outcome-wakes'
 import { owesOutcome, tracksRequestWaits } from '@harness/agent-loop/request-waits'
 import { lifecycleEvent, requestedEvent, settlementEvents } from '@harness/agent-loop/thread-store'
-import type { ThreadId } from '@harness/contracts/ids'
+import type { RunId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
@@ -12,13 +12,11 @@ import { storedThreadSettings } from './thread-settings.ts'
 
 const openRun = () => new WorkspaceError({ reason: 'OpenRun' })
 
-export const checkSnooze = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, id: ThreadId) {
-  const { runId } = yield* storedThreadSettings(sql).readRun(id)
-
-  if (runId === undefined) {
-    return
-  }
-
+export const waitsForAnswer = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  id: ThreadId,
+  runId: RunId,
+) {
   const [question] = yield* sql`
     SELECT json_extract(payload, '$._tag') AS tag FROM thread_events
     WHERE thread_id = ${id} AND ${lifecycleEvent(sql)}
@@ -27,7 +25,13 @@ export const checkSnooze = Effect.fnUntraced(function* (sql: SqlClient.SqlClient
     ORDER BY sequence DESC LIMIT 1
   `
 
-  if (question?.tag === 'QuestionAsked') {
+  return question?.tag === 'QuestionAsked'
+})
+
+export const checkSnooze = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, id: ThreadId) {
+  const { runId } = yield* storedThreadSettings(sql).readRun(id)
+
+  if (runId !== undefined && (yield* waitsForAnswer(sql, id, runId))) {
     return yield* openRun()
   }
 })

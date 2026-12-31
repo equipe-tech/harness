@@ -45,9 +45,6 @@ export const planRetry = ({
     : Option.some({ attempt, reason, wait: retryAfter })
 }
 
-export const retriesAfter = (ended: Option.Option<unknown>, retries: number) =>
-  Option.isSome(ended) ? 0 : retries
-
 export const scheduleRetry = Effect.fnUntraced(function* (
   store: typeof ThreadStore.Service,
   { run, request, retries }: Streaming,

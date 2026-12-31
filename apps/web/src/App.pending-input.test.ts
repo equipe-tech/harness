@@ -12,11 +12,10 @@ import {
   imageAttachment,
   imageUpload,
 } from '../../../packages/agent-loop/src/attachment.fixture.ts'
-import { sent, threadDetail, threadScene } from './app-scene.test-utils.ts'
+import { sent, threadDetail, threadScene, typed } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
-import type { FieldChange } from './workspace/components/ChipEditor.ts'
 import { SendThreadInput } from './workspace/components/Composer.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { PreviewImage } from './workspace/components/PreviewImage.ts'
@@ -40,18 +39,13 @@ const other = { ...first, id: ThreadId.make('other-thread'), title: 'Review taxe
 const scene = threadScene({ threads: [first, other], preview: false })
 const thread = threadDetail(first)
 const text = 'Check the total.'
+const file = new File([imageUpload.bytes], imageUpload.name, { type: imageUpload.mediaType })
 const draft = HtmlLocator.role('textbox', { name: 'Message draft' })
 const send = HtmlLocator.role('button', { name: 'Send message' })
 const pending = HtmlLocator.role('status', { name: 'Pending user message' })
 
 const emptyEditor = (acceptsImages: boolean) =>
   ChipEditor({ value: { text: '', mentions: [] }, readOnly: false, acceptsImages, autofocus: true })
-
-const typed = (value: string): FieldChange => ({
-  _tag: 'Edited',
-  message: { text: value, mentions: [] },
-  caret: null,
-})
 
 const echoed = (inputId: InputId): ThreadDetail => ({
   ...thread,
@@ -282,8 +276,6 @@ test('a continuation waits for no user message and leaves the next draft sendabl
 })
 
 test('keeps an attachment-only send identifiable without an empty bubble', () => {
-  const file = new File([imageUpload.bytes], imageUpload.name, { type: imageUpload.mediaType })
-
   const view = scene({ ...thread, imageInput: true })
     .expectMount(emptyEditor(true))
     .change(HtmlLocator.label('Add attachment'), { files: [file] })
@@ -399,8 +391,6 @@ test('a late cancellation failure cannot mark a new send of the same input as ca
 })
 
 test('removing a pending attachment cancels its retry and sends the edited text with a new ID', () => {
-  const file = new File([imageUpload.bytes], imageUpload.name, { type: imageUpload.mediaType })
-
   const view = scene({ ...thread, imageInput: true })
     .mounted(ChipEditor, typed(text))
     .change(HtmlLocator.label('Add attachment'), { files: [file] })
