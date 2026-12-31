@@ -5,14 +5,10 @@ import { Deferred, Effect, Exit, Fiber, Scope } from 'effect'
 
 import { makeThreadAuthority } from './thread-runtime.ts'
 import type { ThreadAuthority, ThreadOwner } from './thread-runtime.ts'
+import { runScenario } from './thread-starts.fixture.ts'
 
 const id = ThreadId.make('thread')
 const other = ThreadId.make('other')
-
-const run = <A, E>(scenario: Effect.Effect<A, E, Scope.Scope>) =>
-  scenario.pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
-
-const refusal = <A, E, R>(attempt: Effect.Effect<A, E, R>) => Effect.flip(attempt)
 
 const claim = (authority: ThreadAuthority, thread = id) =>
   authority.withOwnership(thread, () => Effect.void)
@@ -35,16 +31,21 @@ const holdRun = Effect.fnUntraced(function* (owner: ThreadOwner) {
 })
 
 test('refuses a second owner of a held thread at once and leaves other threads available', () =>
-  run(
+  runScenario(
     Effect.gen(function* () {
       const authority = yield* makeThreadAuthority
 
       yield* authority.withOwnership(id, () =>
         Effect.gen(function* () {
-          const contender = yield* Effect.forkChild(refusal(claim(authority)))
+          const contender = yield* Effect.forkChild(Effect.flip(claim(authority)))
 
           expect(yield* Fiber.join(contender)).toMatchObject({ threadId: id, reason: 'Busy' })
-          expect(yield* refusal(claim(authority))).toMatchObject({ threadId: id, reason: 'Busy' })
+
+          expect(yield* Effect.flip(claim(authority))).toMatchObject({
+            threadId: id,
+            reason: 'Busy',
+          })
+
           expect(yield* authority.withOwnership(other, () => Effect.succeed('free'))).toBe('free')
         }),
       )
@@ -54,7 +55,7 @@ test('refuses a second owner of a held thread at once and leaves other threads a
   ))
 
 test('publishes activity only during a tracked run and advances the revision on each change', () =>
-  run(
+  runScenario(
     Effect.gen(function* () {
       const authority = yield* makeThreadAuthority
 
@@ -87,14 +88,14 @@ test('publishes activity only during a tracked run and advances the revision on 
   ))
 
 test('refuses a nested run without ending the activity of the first run', () =>
-  run(
+  runScenario(
     Effect.gen(function* () {
       const authority = yield* makeThreadAuthority
 
       yield* authority.withOwnership(id, (owner) =>
         owner.trackRun(
           Effect.gen(function* () {
-            expect(yield* refusal(owner.trackRun(Effect.void))).toMatchObject({
+            expect(yield* Effect.flip(owner.trackRun(Effect.void))).toMatchObject({
               threadId: id,
               reason: 'Busy',
             })
@@ -108,7 +109,7 @@ test('refuses a nested run without ending the activity of the first run', () =>
   ))
 
 test('releases only the thread that fails, throws or is interrupted', () =>
-  run(
+  runScenario(
     Effect.gen(function* () {
       const authority = yield* makeThreadAuthority
 
@@ -138,7 +139,7 @@ test('releases only the thread that fails, throws or is interrupted', () =>
             yield* Deferred.await(started)
 
             expect([...authority.running]).toEqual([id, other])
-            expect(yield* refusal(claim(authority, other))).toMatchObject({ reason: 'Busy' })
+            expect(yield* Effect.flip(claim(authority, other))).toMatchObject({ reason: 'Busy' })
 
             yield* Fiber.interrupt(holder)
 
@@ -146,7 +147,7 @@ test('releases only the thread that fails, throws or is interrupted', () =>
 
             yield* claim(authority, other)
 
-            expect(yield* refusal(claim(authority))).toMatchObject({ reason: 'Busy' })
+            expect(yield* Effect.flip(claim(authority))).toMatchObject({ reason: 'Busy' })
           }),
         ),
       )
@@ -156,22 +157,22 @@ test('releases only the thread that fails, throws or is interrupted', () =>
   ))
 
 test('refuses a late run on a released lease and keeps the activity of the next owner', () =>
-  run(
+  runScenario(
     Effect.gen(function* () {
       const authority = yield* makeThreadAuthority
       const stale = yield* authority.withOwnership(id, Effect.succeed)
       const executed: Array<string> = []
       const late = stale.trackRun(Effect.sync(() => executed.push('late')))
 
-      expect(yield* refusal(late)).toMatchObject({ threadId: id, reason: 'Unavailable' })
+      expect(yield* Effect.flip(late)).toMatchObject({ threadId: id, reason: 'Unavailable' })
 
       yield* authority.withOwnership(id, (owner) =>
         Effect.gen(function* () {
-          expect(yield* refusal(late)).toMatchObject({ reason: 'Unavailable' })
+          expect(yield* Effect.flip(late)).toMatchObject({ reason: 'Unavailable' })
 
           yield* owner.trackRun(
             Effect.gen(function* () {
-              expect(yield* refusal(late)).toMatchObject({ reason: 'Unavailable' })
+              expect(yield* Effect.flip(late)).toMatchObject({ reason: 'Unavailable' })
               expect(yield* authority.isLive(id)).toBe(true)
               expect(authority.revision).toBe(1)
             }),
@@ -184,7 +185,7 @@ test('refuses a late run on a released lease and keeps the activity of the next 
   ))
 
 test('a detached fiber cannot use the lease or close the authority from a tracked run', () =>
-  run(
+  runScenario(
     Effect.gen(function* () {
       const scope = yield* Scope.make()
       const authority = yield* Scope.provide(makeThreadAuthority, scope)
@@ -212,7 +213,7 @@ test('a detached fiber cannot use the lease or close the authority from a tracke
   ))
 
 test('closing the scope stops owners after their cleanup and refuses later work', () =>
-  run(
+  runScenario(
     Effect.gen(function* () {
       const scope = yield* Scope.make()
       const authority = yield* Scope.provide(makeThreadAuthority, scope)
@@ -244,7 +245,7 @@ test('closing the scope stops owners after their cleanup and refuses later work'
 
       expect(closing.pollUnsafe()).toBeUndefined()
       expect(yield* authority.isLive(id)).toBe(true)
-      expect(yield* refusal(claim(authority, other))).toMatchObject({ reason: 'Unavailable' })
+      expect(yield* Effect.flip(claim(authority, other))).toMatchObject({ reason: 'Unavailable' })
 
       yield* Deferred.succeed(cleaned, undefined)
 
@@ -256,21 +257,26 @@ test('closing the scope stops owners after their cleanup and refuses later work'
 
       const stale = yield* Deferred.await(lease)
 
-      expect(yield* refusal(stale.trackRun(Effect.void))).toMatchObject({ reason: 'Unavailable' })
-      expect(yield* refusal(claim(authority))).toMatchObject({ reason: 'Unavailable' })
+      expect(yield* Effect.flip(stale.trackRun(Effect.void))).toMatchObject({
+        reason: 'Unavailable',
+      })
+
+      expect(yield* Effect.flip(claim(authority))).toMatchObject({ reason: 'Unavailable' })
 
       yield* claim(survivor)
     }),
   ))
 
 test('an owner can close the scope and lose the right to start runs', () =>
-  run(
+  runScenario(
     Effect.gen(function* () {
       const scope = yield* Scope.make()
       const authority = yield* Scope.provide(makeThreadAuthority, scope)
 
       const refused = yield* authority.withOwnership(id, (owner) =>
-        Scope.close(scope, Exit.void).pipe(Effect.andThen(refusal(owner.trackRun(Effect.void)))),
+        Scope.close(scope, Exit.void).pipe(
+          Effect.andThen(Effect.flip(owner.trackRun(Effect.void))),
+        ),
       )
 
       expect(refused).toMatchObject({ threadId: id, reason: 'Unavailable' })
@@ -278,7 +284,7 @@ test('an owner can close the scope and lose the right to start runs', () =>
   ))
 
 test('separate authorities own the same thread independently', () =>
-  run(
+  runScenario(
     Effect.gen(function* () {
       const first = yield* makeThreadAuthority
       const second = yield* makeThreadAuthority

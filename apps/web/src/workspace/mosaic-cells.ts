@@ -25,4 +25,4 @@ const revealCells = [16, 8, 4, 2]
 const revealTime = 480
 
 export const revealCell = (elapsed: number) =>
-  revealCells[Math.floor((Math.max(0, elapsed) / revealTime) * revealCells.length)]
+  revealCells[Math.floor((elapsed / revealTime) * revealCells.length)]

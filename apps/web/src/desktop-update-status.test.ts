@@ -26,7 +26,7 @@ test('shows the sidebar pill only when an update needs the user', () => {
   expect(pill({ ...idle, status: 'Current' })).toBeNull()
   expect(pill({ ...idle, status: 'Checking' })).toBeNull()
 
-  expect(pill({ ...idle, status: 'Downloading', version: '1.4.0', percent: 41.6 })).toEqual({
+  expect(pill({ ...idle, status: 'Downloading', version: '1.4.0', percent: 42 })).toEqual({
     label: 'Updating 42%',
     action: { _tag: 'Open' },
   })

@@ -93,10 +93,7 @@ export const GitHubPageNoDeps = Html.component({
     SignInProgressed: ($, { event }) =>
       event._tag === 'SignedIn'
         ? $.evolve({ signIn: null })
-        : $.evolve({
-            signIn: (prompt) =>
-              prompt === null ? prompt : { ...prompt, url: event.url, code: event.code },
-          }),
+        : $.evolve({ signIn: signInPrompt.progressed(event) }),
     FailedSignIn: ($) => $.evolve({ signIn: signInPrompt.failed }),
     ClosedSignIn: ($) =>
       $.evolve({ signIn: null }).run(

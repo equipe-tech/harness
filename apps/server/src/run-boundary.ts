@@ -1,18 +1,13 @@
-import { CellId } from '@harness/contracts/ids'
-import type { RunId } from '@harness/contracts/ids'
+import { waitedCell } from '@harness/agent-loop/cell-collection'
+import type { CellId, RunId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { Option, Schema } from 'effect'
+import { Option } from 'effect'
 
 export type RunBoundary = {
   readonly index: number
   readonly runs: ReadonlySet<RunId>
   readonly cells: ReadonlySet<CellId>
 }
-
-const decodeWait = Schema.decodeUnknownOption(Schema.Struct({ cell_id: CellId }))
-
-export const waitedCell = (args: Schema.Json) =>
-  Option.getOrUndefined(decodeWait(args, { onExcessProperty: 'ignore' }))?.cell_id
 
 const independentTags = new Set<ThreadEvent['_tag']>([
   'CommandSessionOpened',
@@ -27,17 +22,13 @@ const toolCallOf = (event: ThreadEvent) => {
   return event._tag === 'ToolCallStarted' ? event.nested : undefined
 }
 
-const noCells: ReadonlyArray<CellId> = []
-
 const cellsOf = (event: ThreadEvent) => {
   const call = toolCallOf(event)
   const own = 'cellId' in event ? event.cellId : undefined
   const nested = 'nested' in event ? event.nested?.cellId : undefined
-  const waited = call?.name === 'wait' ? waitedCell(call.arguments) : undefined
+  const waited = call && Option.getOrUndefined(waitedCell(call))
 
-  return own || nested || waited
-    ? [own, nested, waited].filter((cell) => cell !== undefined)
-    : noCells
+  return [own, nested, waited].filter((cell) => cell !== undefined)
 }
 
 const firstUse = <Id>(uses: Map<Id, number>, id: Id, index: number) => {

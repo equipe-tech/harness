@@ -68,16 +68,16 @@ const writePixel = (
 export const ditherPixels = (
   pixels: Uint8ClampedArray,
   width: number,
-  { strength, contrast }: Omit<typeof DitherRequest.Type.settings, 'size'>,
+  { strength, contrast }: Omit<DitherRequest['settings'], 'size'>,
 ) => {
   const dithered = new Uint8ClampedArray(pixels.length)
-  const height = width > 0 ? Math.ceil(pixels.length / (4 * width)) : 0
+  const height = pixels.length / (4 * width)
   let index = 0
 
-  for (let y = 0; y < height && index < pixels.length; y += 1) {
+  for (let y = 0; y < height; y += 1) {
     const rowOffset = (y & 7) << 3
 
-    for (let x = 0; x < width && index < pixels.length; x += 1, index += 4) {
+    for (let x = 0; x < width; x += 1, index += 4) {
       writePixel(pixels, dithered, index, lutAt(bayerLut, rowOffset | (x & 7)), strength, contrast)
     }
   }
@@ -85,7 +85,7 @@ export const ditherPixels = (
   return dithered
 }
 
-export const renderDither = async ({ image, settings }: typeof DitherRequest.Type) => {
+export const renderDither = async ({ image, settings }: DitherRequest) => {
   const bitmap = await createImageBitmap(image)
 
   try {

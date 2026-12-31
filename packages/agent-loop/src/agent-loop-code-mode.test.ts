@@ -6,8 +6,10 @@ import { join } from 'node:path'
 import { Deferred, Duration, Effect, Fiber, Stream } from 'effect'
 
 import {
+  crashChild,
   handle,
   responseEnded,
+  runAndRead,
   runWithLoop,
   scriptedProvider,
   signal,
@@ -19,7 +21,7 @@ import {
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
 import type { HostMessage } from './cell-protocol.ts'
-import { CellWorkerFactory } from './cell-runtime.ts'
+import { CellWorkerFactory } from './cell-worker-pool.ts'
 import { ProviderError } from './model-provider.ts'
 import { ThreadStore } from './thread-store.ts'
 
@@ -619,13 +621,7 @@ const recoverCrashedCell = async () => {
   const database = join(directory.path, 'thread.sqlite')
   const marker = join(directory.path, 'marker')
 
-  const fixture = new URL('./agent-loop-crash.fixture.ts', import.meta.url)
-
-  const child = Bun.spawn([process.execPath, fixture.pathname, database, marker], {
-    stderr: 'inherit',
-  })
-
-  await child.exited
+  await Effect.runPromise(crashChild(database, marker))
 
   let original = ''
 
@@ -685,16 +681,7 @@ const recoverCrashedCell = async () => {
   const events = await runWithLoop(
     provider.layer,
     [nestedTool, historical],
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
-
-      yield* loop.run(thread)
-
-      yield* loop.run(thread)
-
-      return yield* store.read(thread)
-    }),
+    Effect.andThen(runAndRead, runAndRead),
     database,
   )
 

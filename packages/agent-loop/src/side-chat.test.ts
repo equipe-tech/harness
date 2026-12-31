@@ -26,19 +26,6 @@ import { sequenced } from './thread-events.test-utils.ts'
 import { projectOpenTasks, projectPendingQuestion, projectThreadStatus } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
 
-const roleNote = [
-  '# Side chat',
-  'You are in a side chat. The user opened it beside thread "thread", the parent, to ask about its work. The parent goes on without you and does not see this conversation.',
-  'Everything above this note belongs to the parent: every message, every compacted history and every sequence number. "This thread" above means the parent. You see it through sequence 17.',
-  [
-    'Recall reads the parent only when you pass log.thread, also for events after that sequence:',
-    'text(await tools.recall({ log: { thread: "thread" }, sequence: NUMBER }))',
-    'text(await tools.recall({ log: { thread: "thread", search: "subject" } }))',
-    'If a note above names another thread, pass the ID of that thread for what the note covers.',
-  ].join('\n'),
-  'Plain recall, such as tools.recall("subject") or tools.recall({ sequence: NUMBER }), reads only this side chat. Use it for sequence numbers and compacted history below this note, unless the line is about the parent.',
-]
-
 const observed = 'The parent thread is running. Its history ends at sequence 42.'
 
 const user = (text: string) => ({ _tag: 'UserMessage', attachments: [], mentions: [], text })
@@ -175,7 +162,12 @@ test('a side chat repeats the parent request and owns none of its open work', as
           'This tool call was still running when the side chat opened. It has no result here.',
       },
     },
-    { _tag: 'RunNote', text: expect.stringContaining(roleNote.join('\n\n')) },
+    {
+      _tag: 'RunNote',
+      text: expect.stringMatching(
+        /^# Side chat[^]*thread "thread", the parent[^]*through sequence 17\.[^]*log: \{ thread: "thread" \}/u,
+      ),
+    },
     user('What is it doing?'),
     { _tag: 'RunNote', text: observed },
   ])

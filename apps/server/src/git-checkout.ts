@@ -286,11 +286,6 @@ export const worktreeRegistrations = (project: string) =>
 const registeredPath = ([line]: ReadonlyArray<string>) =>
   line?.startsWith('worktree ') ? [line.slice('worktree '.length)] : []
 
-const linkedWorktrees = (project: string) =>
-  worktreeRegistrations(project).pipe(
-    Effect.map((entries) => entries.flatMap(registeredPath).slice(1)),
-  )
-
 export const branchHolder = (project: string, branch: string) =>
   worktreeRegistrations(project).pipe(
     Effect.map((entries) =>
@@ -306,8 +301,8 @@ export const checkoutRoot = (directory: string) =>
   git(directory, ['rev-parse', '--path-format=absolute', '--show-toplevel'])
 
 export const isLinkedWorktree = (project: string, path: string) =>
-  linkedWorktrees(project).pipe(
-    Effect.map((linked) => linked.includes(path)),
+  worktreeRegistrations(project).pipe(
+    Effect.map((entries) => entries.flatMap(registeredPath).slice(1).includes(path)),
     Effect.orElseSucceed(() => false),
   )
 

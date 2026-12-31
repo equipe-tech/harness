@@ -13,12 +13,7 @@ import { buttonClass } from '#components/Button'
 import { confirmButton, confirmDialog } from '#components/ConfirmDialog'
 import { inputClass } from '#components/Input'
 
-import {
-  accountGuidance,
-  checkoutCopy,
-  checkoutFailureText,
-  repairableFailure,
-} from '../checkout-failure.ts'
+import { checkoutCopy, checkoutFailureText, repairableFailure } from '../checkout-failure.ts'
 import { WorkspaceClient, workspaceCall } from '../services/WorkspaceClient.ts'
 
 export class CheckCheckout extends Command.Service<CheckCheckout>()('workspace/CheckCheckout', {
@@ -192,15 +187,12 @@ const confirmation = (h: H, model: Review) => {
 }
 
 const failureCopy = new Map<WorkspaceError['reason'], string>([
-  ['InvalidAccount', accountGuidance],
   ['NotFound', 'The thread or checkout could not be found.'],
   ['InvalidInput', 'Check the path and confirm it belongs to the same repository.'],
   ['Unauthorized', 'Unlock Harness again to check the checkout.'],
   ['ReadOnly', 'This workspace is read-only.'],
   ['Busy', 'The checkout is busy or has changed. Check again before retrying.'],
   ['OpenRun', 'Stop the active run before changing the checkout.'],
-  ['UncommittedChanges', 'Review uncommitted changes before changing the checkout.'],
-  ['BranchNameConflict', 'That branch name conflicts with an existing branch.'],
 ])
 
 const status = (model: Model, failure: CheckoutFailure) => {

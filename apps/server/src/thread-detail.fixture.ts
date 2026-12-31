@@ -1,8 +1,19 @@
-import { ThreadId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 
 import { emptyRevision } from './workspace-thread-revision.ts'
 import type { ThreadRevision } from './workspace-thread-revision.ts'
+
+export const runId = RunId.make('run')
+
+export const accepted = {
+  _tag: 'InputAccepted',
+  inputId: InputId.make('input'),
+  runId,
+  sequence: 1,
+  recordedAt: null,
+} as const satisfies ThreadEvent
 
 export const threadDetail: ThreadDetail = {
   id: ThreadId.make('thread'),

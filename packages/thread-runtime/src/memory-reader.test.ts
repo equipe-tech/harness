@@ -11,7 +11,7 @@ import {
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { privateMemory } from '@harness/contracts/memory'
-import type { MemoryNote, MemoryPolicy, MemoryScope } from '@harness/contracts/memory'
+import type { MemoryPolicy, MemoryScope } from '@harness/contracts/memory'
 import { Context, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -23,6 +23,37 @@ const project = '/project'
 const source = ThreadId.make('source')
 const worker = ThreadId.make('worker')
 
+const memoryChanges = (memory: ThreadCatalog['Service']['memory']) => ({
+  configure: (scope: MemoryScope, policy: MemoryPolicy) =>
+    Effect.flatMap(memory.read(scope), ({ version }) =>
+      memory.update({ project: scope, version, change: { _tag: 'Configure', policy } }),
+    ),
+  save: (scope: MemoryScope, topic: string) =>
+    Effect.flatMap(memory.read(scope), ({ version }) =>
+      memory.update({
+        project: scope,
+        version,
+        change: {
+          _tag: 'Save',
+          id: null,
+          note: { kind: 'Preference', topic, text: `${topic} text`, source: null },
+        },
+      }),
+    ),
+})
+
+const tracedDatabaseWorker = (requests: Array<string>) => {
+  class Reader extends Worker {
+    override postMessage(message: { readonly _tag: string }) {
+      requests.push(message._tag)
+
+      super.postMessage(message)
+    }
+  }
+
+  return (url: URL, reader: boolean) => (reader ? new Reader(url) : new Worker(url))
+}
+
 const setup = Effect.gen(function* () {
   const { catalog, filename, thread } = yield* startProject
   const caller = yield* catalog.create(thread)
@@ -32,25 +63,6 @@ const setup = Effect.gen(function* () {
   yield* catalog.prepareWorker(worker, caller)
 
   const sql = Context.get(yield* Layer.build(threadDatabaseReader(filename)), SqlClient.SqlClient)
-  const { memory } = catalog
-
-  const configure = (scope: MemoryScope, policy: MemoryPolicy) =>
-    Effect.flatMap(memory.read(scope), ({ version }) =>
-      memory.update({ project: scope, version, change: { _tag: 'Configure', policy } }),
-    )
-
-  const save = (scope: MemoryScope, topic: string, link: MemoryNote['source'] = null) =>
-    Effect.flatMap(memory.read(scope), ({ version }) =>
-      memory.update({
-        project: scope,
-        version,
-        change: {
-          _tag: 'Save',
-          id: null,
-          note: { kind: 'Preference', topic, text: `${topic} text`, source: link },
-        },
-      }),
-    )
 
   const edit = (statement: string) =>
     Effect.sync(() => {
@@ -65,7 +77,7 @@ const setup = Effect.gen(function* () {
     saved?.entries.map(({ scope, topic }) => `${scope} ${topic}`),
   )
 
-  return { caller, catalog, filename, configure, save, edit, read, topics }
+  return { caller, catalog, filename, ...memoryChanges(catalog.memory), edit, read, topics }
 })
 
 test('each model lookup checks permission and notes in one reader request, without a transaction', () =>
@@ -74,23 +86,11 @@ test('each model lookup checks permission and notes in one reader request, witho
       const { caller, filename, save, configure } = yield* setup
       const requests: Array<string> = []
 
-      class Reader extends Worker {
-        override postMessage(message: { readonly _tag: string }) {
-          requests.push(message._tag)
-
-          super.postMessage(message)
-        }
-      }
-
       yield* Effect.void.pipe(Effect.provide(ThreadStore.sqlite(filename)))
 
       const context = yield* Layer.build(
         threadDatabaseReader(filename).pipe(
-          Layer.provide(
-            threadDatabaseWorkers(filename, (url, reader) =>
-              reader ? new Reader(url) : new Worker(url),
-            ),
-          ),
+          Layer.provide(threadDatabaseWorkers(filename, tracedDatabaseWorker(requests))),
         ),
       )
 
@@ -232,18 +232,8 @@ test('resident memoryReader serves warm hits without SQL, invalidates on writes,
       const { caller, filename } = yield* setup
       const requests: Array<string> = []
 
-      class Reader extends Worker {
-        override postMessage(message: { readonly _tag: string }) {
-          requests.push(message._tag)
-
-          super.postMessage(message)
-        }
-      }
-
       const workers = yield* Layer.build(
-        residentDatabaseWorkers(filename, (url, reader) =>
-          reader ? new Reader(url) : new Worker(url),
-        ),
+        residentDatabaseWorkers(filename, tracedDatabaseWorker(requests)),
       )
 
       const catalog = Context.get(
@@ -253,23 +243,7 @@ test('resident memoryReader serves warm hits without SQL, invalidates on writes,
         ThreadCatalog,
       )
 
-      const configure = (scope: MemoryScope, policy: MemoryPolicy) =>
-        Effect.flatMap(catalog.memory.read(scope), ({ version }) =>
-          catalog.memory.update({ project: scope, version, change: { _tag: 'Configure', policy } }),
-        )
-
-      const save = (scope: MemoryScope, topic: string) =>
-        Effect.flatMap(catalog.memory.read(scope), ({ version }) =>
-          catalog.memory.update({
-            project: scope,
-            version,
-            change: {
-              _tag: 'Save',
-              id: null,
-              note: { kind: 'Preference', topic, text: `${topic} text`, source: null },
-            },
-          }),
-        )
+      const { configure, save } = memoryChanges(catalog.memory)
 
       const store = Context.get(
         yield* Layer.build(ThreadStore.sqlite(filename)).pipe(Effect.provideContext(workers)),

@@ -15,8 +15,6 @@ type FoundSkill = SkillSummary & { readonly entry: string; readonly modelInvocat
 
 const skillsFolder = join('.agents', 'skills')
 
-const current: Checkout = { _tag: 'Current' }
-
 const FrontMatter = Schema.Struct({
   name: SkillName,
   description: Schema.NonEmptyString,
@@ -84,9 +82,7 @@ const firstByName = (
     { concurrency: 8 },
   ).pipe(
     Effect.map((found) =>
-      Arr.getSomes(found).filter(
-        (skill, index, all) => all.findIndex(({ name }) => name === skill.name) === index,
-      ),
+      Arr.dedupeWith(Arr.getSomes(found), (left, right) => left.name === right.name),
     ),
   )
 
@@ -165,7 +161,7 @@ export const listSkills = (
   fs: FileSystem.FileSystem,
   directory: string,
   home: string,
-  checkout: Checkout = current,
+  checkout: Checkout = { _tag: 'Current' },
 ) =>
   Effect.flatMap(committedRef(fs, directory, checkout), (ref) =>
     skillsFrom(fs, directory, home, ref),

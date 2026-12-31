@@ -141,33 +141,27 @@ const findPreparedBase = (prefix: ModelRequest['messages'], model: string) => {
       return { current, base: undefined, trail }
     }
 
-    trail.push(current)
+    trail.push(batches.recent)
 
     current = batches.earlier
   }
 }
 
 const earlierInput = (prefix: ModelRequest['messages'], model: string, images: RequestImages) => {
-  const hit = prepared.get(prefix)
+  const { current, base, trail } = findPreparedBase(prefix, model)
 
-  if (hit?.model === model) {
-    return hit.items
+  if (base && trail.length === 0) {
+    return base
   }
 
-  const { current, base, trail } = findPreparedBase(prefix, model)
   const items: Array<Schema.Json> = base ? [...base] : []
 
   if (base === undefined) {
     appendMessages(items, current, model, images)
   }
 
-  for (let index = trail.length - 1; index >= 0; index -= 1) {
-    const node = trail[index]
-    const batches = node && requestMessageBatches(node)
-
-    if (node && batches) {
-      appendMessages(items, batches.recent, model, images)
-    }
+  for (const recent of trail.toReversed()) {
+    appendMessages(items, recent, model, images)
   }
 
   if (!hasRequestImages(prefix)) {

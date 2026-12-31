@@ -9,7 +9,7 @@ import type { Schema } from 'effect'
 import { makeClaudeLayers } from '../src/provider-claude.ts'
 import { loopbackClaude, sharedMessages } from './claude-loopback.ts'
 import type { Wire } from './claude-loopback.ts'
-import { streamReply } from './stream-reply.ts'
+import { textReply } from './stream-reply.ts'
 
 const [mode = 'loopback', model = 'claude-haiku-5-5'] = process.argv.slice(2)
 
@@ -110,26 +110,7 @@ const converse = Effect.fnUntraced(function* (onlyOwnScope: boolean) {
   return rows([first, followUp, shared, separate])
 })
 
-const reply = (index: number) =>
-  streamReply(
-    [
-      { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
-      {
-        type: 'content_block_delta',
-        index: 0,
-        delta: { type: 'text_delta', text: `Answer ${index}.` },
-      },
-      { type: 'content_block_stop', index: 0 },
-      {
-        type: 'message_delta',
-        delta: { stop_reason: 'end_turn', stop_sequence: null },
-        usage: { output_tokens: 1 },
-      },
-      { type: 'message_stop' },
-    ],
-    model,
-    `msg_probe_${index}`,
-  )
+const reply = (index: number) => textReply(`Answer ${index}.`, model, `msg_probe_${index}`)
 
 const checkPrefix = Effect.gen(function* () {
   const { requests, layer } = yield* loopbackClaude(reply)

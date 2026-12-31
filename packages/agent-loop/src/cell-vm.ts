@@ -30,13 +30,8 @@ type BoundCellVm = {
   readonly bind: (callbacks: CellVmCallbacks) => void
 }
 
-const inactiveHost =
-  (vm: QuickJS): HostFunction =>
-  () =>
-    vm.undefined
-
 const idleCallbacks = (vm: QuickJS): CellVmCallbacks => {
-  const noop = inactiveHost(vm)
+  const noop = () => vm.undefined
 
   return {
     interrupted: () => false,
@@ -67,11 +62,6 @@ const warmSingletons = (vm: QuickJS) => {
   return handles.length
 }
 
-const delegate = (get: () => HostFunction): HostFunction =>
-  function (this, ...args) {
-    return get().apply(this, args)
-  }
-
 type ReusableVm = {
   readonly wasm: WebAssembly.Module
   readonly names: string
@@ -98,9 +88,7 @@ const createReusableVm = async (
       return undefined
     }
 
-    const elapsed = cellStartNs === undefined ? 0n : clock.monotonicTimeNanosUnsafe() - cellStartNs
-
-    return elapsed > 0n ? elapsed : 0n
+    return cellStartNs === undefined ? 0n : clock.monotonicTimeNanosUnsafe() - cellStartNs
   }
 
   const vm = await QuickJS.create({
@@ -128,27 +116,20 @@ const createReusableVm = async (
 
   warmSingletons(vm)
 
+  const hostFunction = (name: Exclude<keyof CellVmCallbacks, 'interrupted'>) =>
+    vm.newFunction(name, function (this, ...args) {
+      return (current ?? idle)[name].apply(this, args)
+    })
+
   const { render, flush } = vm.withScope((scope) => {
     const bridge = vm.callFunction(
       vm.evalBytecode(compiledPrelude),
       vm.undefined,
-      vm.newFunction(
-        'invoke',
-        delegate(() => (current ?? idle).invoke),
-      ),
-      vm.newFunction(
-        'print',
-        delegate(() => (current ?? idle).print),
-      ),
+      hostFunction('invoke'),
+      hostFunction('print'),
       vm.newString(names),
-      vm.newFunction(
-        'lookup',
-        delegate(() => (current ?? idle).lookup),
-      ),
-      vm.newFunction(
-        'access',
-        delegate(() => (current ?? idle).access),
-      ),
+      hostFunction('lookup'),
+      hostFunction('access'),
       vm.undefined,
       vm.newFunction('seed', seedCallback(vm)),
     )
@@ -204,9 +185,7 @@ const createReusableVm = async (
 
     memory.set(snapshot.memory)
 
-    if (memory.byteLength > snapshot.memory.byteLength) {
-      memory.fill(0, snapshot.memory.byteLength)
-    }
+    memory.fill(0, snapshot.memory.byteLength)
 
     exports.qjs_set_runtime_and_context(snapshot.runtimePtr, snapshot.contextPtr)
 

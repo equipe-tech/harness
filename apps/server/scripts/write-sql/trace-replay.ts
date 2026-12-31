@@ -9,7 +9,7 @@ import { makeMeasures } from './measures.ts'
 import { observeDatabase } from './observed-database.ts'
 import type { Record, WatchStatements } from './observed-database.ts'
 import { probeRollbacks } from './rollback-probe.ts'
-import { applyArm, armSchema, readCensus } from './thread-event-schema.ts'
+import { applyArm, armSchemas, readCensus } from './thread-event-schema.ts'
 import type { Arm } from './thread-event-schema.ts'
 import { describeWorkload, splitPhases } from './trace-phases.ts'
 import { observeWal } from './wal-checkpoints.ts'
@@ -162,7 +162,7 @@ const verify = (
     (name) => manifest.tables[name] !== tables[name],
   )
 
-  const lossy = !armSchema(arm).triggers
+  const lossy = !armSchemas[arm].triggers
 
   if (
     outcomes > 0 ||
@@ -188,7 +188,7 @@ export const replayTrace = async (trace: WriterTrace, path: string, options: Rep
   const { counts } = readCensus(db)
   const layout = { pages: pragma(db, 'page_count'), free_pages: pragma(db, 'freelist_count') }
   const settle = observeWal(db, path, options.checkpoint)
-  const watch = observeDatabase(db, armSchema(options.arm).hints)
+  const watch = observeDatabase(db, armSchemas[options.arm].hints)
 
   const checkInserts = () => (options.probe === 'statements' ? makeInsertCheck() : undefined)
 

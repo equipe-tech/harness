@@ -89,24 +89,18 @@ const selectedLine = AppMessage.SelectedDiffLine({
   extend: false,
 })
 
-const page = () => {
-  const view = Story.start(AppNoDeps, { selected: id })
+const page = () =>
+  Story.start(AppNoDeps, { selected: id })
     .loaded('workspace', workspace)
     .loaded('thread', thread)
+    .send(AppMessage.OpenedPullRequestView({ view: 'PullRequest' }))
+    .send(received())
+    .loaded('pullRequestDetail', detailOf())
 
-  view.send(AppMessage.OpenedPullRequestView({ view: 'PullRequest' })).send(received())
-
-  view.loaded('pullRequestDetail', detailOf())
-
-  return view
-}
-
-const changes = (value = environment()) => {
-  const view = Story.start(AppNoDeps, { selected: id })
+const changes = (value = environment()) =>
+  Story.start(AppNoDeps, { selected: id })
     .loaded('workspace', workspace)
     .loaded('thread', thread)
-
-  view
     .send(AppMessage.OpenedPullRequestView({ view: 'Changes' }))
     .send(received(value))
     .loaded('pullRequestDetail', detailOf())
@@ -114,14 +108,15 @@ const changes = (value = environment()) => {
     .send(selectedLine)
     .resolve(HtmlCommand.Focus, { found: true })
 
-  return view
-}
-
 const panel = HtmlLocator.role('complementary', { name: 'Environment' })
 const dockStatus = Locator.inside(panel, HtmlLocator.role('status'))
+const activityRegion = Locator.inside(panel, HtmlLocator.role('region', { name: 'Activity' }))
 
-const idleDock = (value: ReturnType<typeof environment>) =>
-  threadScene(workspace)(threadDetail(summary))
+const inActivity = (role: 'button' | 'textbox', name: string | RegExp) =>
+  Locator.inside(activityRegion, HtmlLocator.role(role, { name }))
+
+const idleDock = (value: ReturnType<typeof environment>, shown = threadDetail(summary)) =>
+  threadScene(workspace)(shown)
     .expectMount(blankEditor)
     .click(HtmlLocator.role('button', { name: 'Open the environment panel' }))
     .expectMount(PanelWidth({ width: 420 }))
@@ -178,11 +173,7 @@ test('groups a stack in the pull request list and opens an entry from it', () =>
     linked({ number: 90, state: 'Merged' }, { source: 'Manual', current: false }),
   ]
 
-  threadScene(workspace)(thread)
-    .expectMount(blankEditor)
-    .click(HtmlLocator.role('button', { name: 'Open the environment panel' }))
-    .expectMount(PanelWidth({ width: 420 }))
-    .subscription('thread-environment:"alpha",0,0', received(environment({ pullRequests })))
+  idleDock(environment({ pullRequests }), thread)
     .click(pulls)
     .expect(Locator.inside(list, HtmlLocator.role('listitem')))
     .toHaveCount(4)
@@ -208,11 +199,7 @@ test('marks the checked out layer that another pull request brings into the list
 
   const current = Locator.and(HtmlLocator.role('listitem'), Locator.attr('aria-current', 'true'))
 
-  threadScene(workspace)(thread)
-    .expectMount(blankEditor)
-    .click(HtmlLocator.role('button', { name: 'Open the environment panel' }))
-    .expectMount(PanelWidth({ width: 420 }))
-    .subscription('thread-environment:"alpha",0,0', received(environment({ pullRequests })))
+  idleDock(environment({ pullRequests }), thread)
     .click(Locator.inside(panel, HtmlLocator.role('button', { name: 'Pulls, 2' })))
     .expect(Locator.inside(panel, current))
     .toHaveCount(1)
@@ -225,11 +212,7 @@ test('keeps the last pull requests with a retry when their updates fail', () => 
   const list = Locator.inside(panel, HtmlLocator.role('region', { name: 'Pull requests' }))
   const alert = Locator.inside(list, HtmlLocator.role('alert'))
 
-  threadScene(workspace)(thread)
-    .expectMount(blankEditor)
-    .click(HtmlLocator.role('button', { name: 'Open the environment panel' }))
-    .expectMount(PanelWidth({ width: 420 }))
-    .subscription('thread-environment:"alpha",0,0', received(environment({ pullRequests })))
+  idleDock(environment({ pullRequests }), thread)
     .click(Locator.inside(panel, HtmlLocator.role('button', { name: 'Pulls, 2' })))
     .expect(alert)
     .toBeAbsent()
@@ -248,11 +231,7 @@ test('keeps the last pull requests with a retry when their updates fail', () => 
 test('names the layer opened from the list in Changes before and after its detail loads', () => {
   const changesTab = Locator.inside(panel, HtmlLocator.role('button', { name: /^Changes/u }))
 
-  threadScene(workspace)(thread)
-    .expectMount(blankEditor)
-    .click(HtmlLocator.role('button', { name: 'Open the environment panel' }))
-    .expectMount(PanelWidth({ width: 420 }))
-    .subscription('thread-environment:"alpha",0,0', received())
+  idleDock(environment({ pullRequests: [linked({ stack })] }), thread)
     .click(Locator.inside(panel, HtmlLocator.role('button', { name: 'Pulls, 2' })))
     .click(Locator.inside(panel, Locator.text('Layer 227')))
     .expect(changesTab)
@@ -290,14 +269,7 @@ test('opens the remaining pull request when the selected one is unlinked', () =>
   const other = linked({ number: 90 }, { source: 'Manual', current: false })
   const back = HtmlLocator.role('button', { name: 'All pull requests' })
 
-  threadScene(workspace)(thread)
-    .expectMount(blankEditor)
-    .click(HtmlLocator.role('button', { name: 'Open the environment panel' }))
-    .expectMount(PanelWidth({ width: 420 }))
-    .subscription(
-      'thread-environment:"alpha",0,0',
-      received(environment({ pullRequests: [linked(), other] })),
-    )
+  idleDock(environment({ pullRequests: [linked(), other] }), thread)
     .click(Locator.inside(panel, HtmlLocator.role('button', { name: 'Pulls, 2' })))
     .click(Locator.inside(panel, Locator.text('Layer 90')))
     .loaded('pullRequestDetail', detailOf({ number: 90 }))
@@ -401,8 +373,7 @@ test.each(['```\nexpected result: 42\n```', '---'])('opens a review without pros
     at: 0,
   }
 
-  const activity = Locator.inside(panel, HtmlLocator.role('region', { name: 'Activity' }))
-  const entry = Locator.inside(activity, HtmlLocator.role('button', { name: /requested changes/u }))
+  const entry = inActivity('button', /requested changes/u)
 
   pageScene()
     .loaded('pullRequestDetail', { ...detailOf(), activity: [review] })
@@ -411,7 +382,7 @@ test.each(['```\nexpected result: 42\n```', '---'])('opens a review without pros
     .click(entry)
     .expect(entry)
     .toHaveAttribute('aria-expanded', 'true')
-    .expect(Locator.inside(activity, Locator.className('markdown')))
+    .expect(Locator.inside(activityRegion, Locator.className('markdown')))
     .toExist()
 })
 
@@ -442,10 +413,8 @@ test('keeps an open run of commits open when a push drops its oldest commit from
 })
 
 test('keeps a newer reply open when a folded one finishes posting', () => {
-  const activity = Locator.inside(panel, HtmlLocator.role('region', { name: 'Activity' }))
-  const entry = (name: RegExp) => Locator.inside(activity, HtmlLocator.role('button', { name }))
-  const reply = Locator.inside(activity, HtmlLocator.role('button', { name: 'Reply' }))
-  const editor = Locator.inside(activity, HtmlLocator.role('textbox', { name: 'Reply' }))
+  const reply = inActivity('button', 'Reply')
+  const editor = inActivity('textbox', 'Reply')
 
   const conversations = [
     conversation('PRRT_1', 'ayla', 'round before?'),
@@ -454,23 +423,23 @@ test('keeps a newer reply open when a folded one finishes posting', () => {
 
   pageScene()
     .loaded('pullRequestDetail', { ...detailOf(), activity: conversations })
-    .click(entry(/ayla/u))
+    .click(inActivity('button', /ayla/u))
     .click(reply)
     .resolve(HtmlCommand.Focus, { found: true })
     .type(editor, 'First')
     .click(reply)
     .keepPending(SendPullRequestChange)
-    .click(entry(/ayla/u))
+    .click(inActivity('button', /ayla/u))
     .expect(editor)
     .toBeAbsent()
-    .click(entry(/bruno/u))
+    .click(inActivity('button', /bruno/u))
     .click(reply)
     .resolve(HtmlCommand.Focus, { found: true })
     .type(editor, 'Second')
     .resolve(SendPullRequestChange, Component.noop)
-    .expect(entry(/ayla/u))
+    .expect(inActivity('button', /ayla/u))
     .toHaveAttribute('aria-expanded', 'false')
-    .expect(entry(/bruno/u))
+    .expect(inActivity('button', /bruno/u))
     .toHaveAttribute('aria-expanded', 'true')
     .expect(editor)
     .toHaveValue('Second')
@@ -579,11 +548,6 @@ test('turns off auto-merge from the maximized changes', () => {
     .expectExact(autoMergeWrite(null))
 })
 
-const activityRegion = Locator.inside(panel, HtmlLocator.role('region', { name: 'Activity' }))
-
-const inActivity = (role: 'button' | 'textbox', name: string | RegExp) =>
-  Locator.inside(activityRegion, HtmlLocator.role(role, { name }))
-
 test('replies from the merge panel to a conversation that the commits filter hides', () => {
   const reviewed = linked({ review: 'ChangesRequested', unresolved: 1 })
   const entry = inActivity('button', /ayla/u)
@@ -642,23 +606,6 @@ test('keeps the focused entry on the page when a newer one arrives', () => {
     .fire(inActivity('button', /Remark 13\D/u), 'focusin')
     .expect(oldest)
     .toBeAbsent()
-})
-
-test('turns off auto-merge from its switch', () => {
-  const autoMerge = { method: 'Squash' as const }
-
-  pageScene()
-    .loaded('pullRequestDetail', { ...detailOf(), autoMerge })
-    .click(Locator.inside(panel, HtmlLocator.role('switch', { name: 'Auto-merge' })))
-    .expectExact(
-      issued(
-        SendPullRequestChange.make({
-          id,
-          target,
-          change: { _tag: 'AutoMerge', method: null, head: commit('a') },
-        }),
-      ),
-    )
 })
 
 const sameNamed = [
@@ -1149,19 +1096,19 @@ test('comments only on GitHub for a layer that is not checked out here', () => {
   expect(view.model.pullRequests.page.selection).toBeNull()
 })
 
-test('folds a file marked as viewed that was opened by hand and opens it again when picked', () => {
-  const path = 'src/totals.ts'
+const path = 'src/totals.ts'
 
+const mark = AppMessage.RequestedPullRequestChange({
+  id,
+  target,
+  slot: viewedSlot(key, path),
+  change: { _tag: 'View', path, viewed: true },
+})
+
+test('folds a file marked as viewed that was opened by hand and opens it again when picked', () => {
   const view = changes()
     .send(AppMessage.FoldedDiffFiles({ paths: [path], open: true }))
-    .send(
-      AppMessage.RequestedPullRequestChange({
-        id,
-        target,
-        slot: viewedSlot(key, path),
-        change: { _tag: 'View', path, viewed: true },
-      }),
-    )
+    .send(mark)
     .resolve(SendPullRequestChange, Component.noop)
 
   const shown = () => [...openFiles(files.files, view.model.pullRequests.page, key)]
@@ -1174,15 +1121,6 @@ test('folds a file marked as viewed that was opened by hand and opens it again w
 })
 
 test('restores a file opened by hand when GitHub refuses the viewed mark, unless it was folded since', () => {
-  const path = 'src/totals.ts'
-
-  const mark = AppMessage.RequestedPullRequestChange({
-    id,
-    target,
-    slot: viewedSlot(key, path),
-    change: { _tag: 'View', path, viewed: true },
-  })
-
   const refused = new PullRequestError({ reason: 'Refused', detail: 'Locked.' })
 
   const view = changes()

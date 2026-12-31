@@ -1,4 +1,4 @@
-import { dirname, isAbsolute, join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import type { FileSystem } from 'effect'
 import { ByteSize, Data, Effect, Equal, Option, Stream } from 'effect'
@@ -6,13 +6,14 @@ import { ByteSize, Data, Effect, Equal, Option, Stream } from 'effect'
 import { inspectWorktree } from './git-checkout.ts'
 import type { WorktreeInspection } from './git-checkout.ts'
 import { optionalInfo } from './optional-path.ts'
+import { ordinaryPath } from './worktree-backup-files.ts'
 
 class UnverifiedWorktree extends Data.TaggedError('UnverifiedWorktree') {}
 
 const maxFiles = 4096
 const maxBytes = ByteSize.mebibytes(128)
 
-const changedPaths = (status: string) =>
+const changedPaths = (real: string, status: string) =>
   Effect.gen(function* () {
     const paths = new Set<string>()
 
@@ -23,13 +24,7 @@ const changedPaths = (status: string) =>
 
       const path = entry.slice(3)
 
-      if (
-        entry[2] !== ' ' ||
-        !path ||
-        isAbsolute(path) ||
-        path.split('/').includes('..') ||
-        path.includes('�')
-      ) {
+      if (entry[2] !== ' ' || !ordinaryPath(real, path)) {
         return yield* new UnverifiedWorktree()
       }
 
@@ -136,7 +131,7 @@ export const worktreeSnapshot = Effect.fn('Worktree.snapshot')(function* (
   inspection: Extract<WorktreeInspection, { _tag: 'Inspected' }>,
 ) {
   const directory = yield* fs.stat(real)
-  const paths = yield* changedPaths(inspection.status)
+  const paths = yield* changedPaths(real, inspection.status)
   const inode = yield* Effect.fromOption(directory.ino)
   const hash = new Bun.CryptoHasher('sha256')
 

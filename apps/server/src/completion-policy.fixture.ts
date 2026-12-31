@@ -13,7 +13,9 @@ import { TestClock } from 'effect/testing'
 
 import { makeCheckoutAccess } from './checkout-access.ts'
 import { makeCompletionPolicies } from './completion-policy.ts'
-import { fakeGitHub, gate, server, start } from './pull-request.fixture.ts'
+import { git } from './git-checkout.ts'
+import { makePullRequestStore } from './pull-request-store.ts'
+import { fakeGitHub, follow, gate, pullRequest, server, start } from './pull-request.fixture.ts'
 import { ThreadExecution } from './thread-execution.ts'
 
 const inputId = InputId.make('input')
@@ -134,4 +136,26 @@ export const fixture = Effect.gen(function* () {
     saved,
     reopen,
   }
+})
+
+export const mergedWithoutTime = Effect.fnUntraced(function* (number: number, now: number) {
+  const { project, database, authority, github, execution, finished } = yield* fixture
+  const id = yield* finished()
+  const head = yield* git(project, ['rev-parse', 'HEAD'])
+  const target = pullRequest(number, 'change', head, { state: 'Merged', observedAt: 400 })
+  const store = yield* makePullRequestStore(database)
+
+  yield* store.observe(target)
+
+  yield* store.save({ ...target, thread: id, source: 'Manual', dismissed: 0, linkedAt: 200 })
+
+  yield* TestClock.setTime(now)
+
+  const { service } = yield* start(database, github, authority)
+  const policies = makeCompletionPolicies(database, authority, execution, service)
+  const panel = yield* TestClock.withLive(follow(service.watch(id)))
+
+  yield* panel.until(({ checked }) => checked)
+
+  return { id, github, target, service, policies, panel }
 })

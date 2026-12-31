@@ -9,7 +9,7 @@ import type {
 import type { PullRequestDetail } from '@harness/contracts/pull-request-detail'
 
 import { pullRequestVerdict } from './pull-request-verdict.ts'
-import { layer, linked, pullRequestDetail } from './pull-request.test-utils.ts'
+import { layer, linked, pullRequestDetail, verdictOf } from './pull-request.test-utils.ts'
 
 const now = 10_000_000
 const minute = 60_000
@@ -147,7 +147,7 @@ test.each([
       checkRuns: [
         ...passed,
         { ...check('deploy', 'Failing'), reason: 'ActionRequired' },
-        { ...check('lint', 'Failing'), url: 'https://ci.test/lint' },
+        check('lint', 'Failing'),
       ],
     }),
     ['2 of 5 checks failing', 'deploy, lint', ['Fix CI', 'View logs']],
@@ -276,16 +276,7 @@ test('sends an approval to the pull request instead of the address that a check 
     ],
   })
 
-  const { steps } = pullRequestVerdict({
-    linked: subject,
-    owned: true,
-    detail: null,
-    hold: null,
-    repository: null,
-    merging: false,
-    now,
-    time: () => '14:02',
-  })
+  const { steps } = verdictOf(subject)
 
   expect(steps.map(({ step }) => step)).toEqual([
     { _tag: 'Logs', url: 'https://github.com/acme/app/pull/236' },

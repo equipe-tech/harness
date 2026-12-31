@@ -71,7 +71,6 @@ export const sidebarHeading = <M>(
         label,
         icon: value === view ? 'check' : glyph,
         message: actions.switchedView(value),
-        disabled: false,
       })),
       changed: actions.changedViewMenu,
     }),

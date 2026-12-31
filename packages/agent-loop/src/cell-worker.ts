@@ -365,9 +365,6 @@ const guestError = (error: unknown) =>
     ? formatError(error.message, error.stack)
     : formatError(error instanceof Error ? error.message : 'JavaScript cell failed.')
 
-const canReuse = (terminal: WorkerMessage, pending: number, interrupted: boolean) =>
-  terminal._tag === 'Done' && pending === 0 && !interrupted
-
 const runPooledCell = async (
   { wasm, interrupt, source, tools, snapshot = [] }: ResolvedStart,
   { send, listen }: CellLink,
@@ -403,7 +400,7 @@ const runPooledCell = async (
 
   vm.callFunction(flush, vm.undefined, vm.true).dispose()
 
-  const clean = canReuse(terminal, port.pending.size, interrupted())
+  const clean = terminal._tag === 'Done' && port.pending.size === 0 && !interrupted()
 
   return {
     terminal,

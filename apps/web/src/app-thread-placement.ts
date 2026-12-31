@@ -3,6 +3,7 @@ import type { PlaceThreads as Placement } from '@harness/contracts/thread-placem
 import { Command } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
+import type { AppUpdate } from './app-definition.ts'
 import { selectedId } from './app-queries.ts'
 import { finishedRoomLoss, roomLossUpdates, startedRoomLoss } from './app-room-loss.ts'
 import {
@@ -21,8 +22,6 @@ import { placedThreads } from './workspace/thread-arrangement.ts'
 import { placementOrigin, startedThreadChange, supersedesMove } from './workspace/thread-changes.ts'
 import { PlaceThreads, threadNeighbors } from './workspace/thread-placement.ts'
 
-type Update = Parameters<typeof visibleWorkspace>[0]
-
 type Workspace = NonNullable<ReturnType<typeof visibleWorkspace>>
 
 type Request = typeof Placement.Type
@@ -37,7 +36,7 @@ const destination = (workspace: Workspace, { project, group }: Request) => {
   return found && { group: found }
 }
 
-const accepted = ($: Update, workspace: Workspace, request: Request) => {
+const accepted = ($: AppUpdate, workspace: Workspace, request: Request) => {
   const { project, expectedMemberships, anchor } = request
 
   return (
@@ -59,7 +58,7 @@ const unchanged = ({ threads }: Workspace, request: Request) => {
 }
 
 export const submitPlacement = (
-  $: Update,
+  $: AppUpdate,
   workspace: Workspace,
   request: Request,
   confirmed?: RoomLoss,
@@ -132,7 +131,7 @@ export const submitPlacement = (
   )
 }
 
-const shownSections = ($: Update, workspace: Workspace) => {
+const shownSections = ($: AppUpdate, workspace: Workspace) => {
   const { model, props, queries } = $
   const selected = selectedId(queries.workspace, model, props.selected) ?? null
   const { live } = sidebarLists(workspace, model.archives)
@@ -140,7 +139,7 @@ const shownSections = ($: Update, workspace: Workspace) => {
   return projectGroups(live, false, model.collapsed, sidebarSelected({ ...model, selected }, false))
 }
 
-type Changes = Update['model']['threadChanges']
+type Changes = AppUpdate['model']['threadChanges']
 
 const placedBy = ({ edit }: Changes[number], operation: number) =>
   edit._tag === 'Place' && edit.operation === operation

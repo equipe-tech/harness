@@ -10,7 +10,7 @@ import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
 
-import { threadDetail } from './app-scene.test-utils.ts'
+import { threadDetail, threadSummary } from './app-scene.test-utils.ts'
 import { App } from './App.ts'
 import { button } from './button-locator.fixture.ts'
 import {
@@ -25,15 +25,7 @@ import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 
 const id = ThreadId.make('alpha')
 
-const detail = threadDetail({
-  id,
-  title: 'Ship the parser',
-  project: '/work/app',
-  projectName: 'app',
-  status: 'Idle',
-  provider: 'Codex',
-  lastActivityAt: null,
-})
+const detail = threadDetail(threadSummary({ id }))
 
 const requests = workspaceRequests(
   'MarkThreadRead',
@@ -87,18 +79,19 @@ const mount = Effect.gen(function* () {
         watches,
         RememberThread.toLayer(() => Effect.void),
         KeyValueStore.layerMemory,
-      ).pipe(
-        Layer.merge(
-          Layer.succeed(TerminalWatch, {
-            list: () => Stream.fromQueue(lists),
-            screen: () => Stream.never,
-          }),
-        ),
+        Layer.succeed(TerminalWatch, {
+          list: () => Stream.fromQueue(lists),
+          screen: () => Stream.never,
+        }),
       ),
     ),
   )
 
   const play = yield* HtmlPlay.make(app, { selected: id })
+
+  yield* play.click(button('Open the environment panel'))
+
+  yield* play.click(button('Terminal'))
 
   const listed = (terminals: ReadonlyArray<UserTerminal>) =>
     Queue.offer(lists, terminals).pipe(Effect.andThen(TestHost.settle))
@@ -124,10 +117,6 @@ test('opens one shell in an empty thread and none when the thread already has on
   run(
     Effect.gen(function* () {
       const { play, listed, calls, opened } = yield* mount
-
-      yield* play.click(button('Open the environment panel'))
-
-      yield* play.click(button('Terminal'))
 
       expect(calls).toEqual([])
 
@@ -155,10 +144,6 @@ test('asks before it closes a running shell, closes a finished one at once and l
       const { play, listed, calls } = yield* mount
       const failed: UserTerminal = { id: 'second', number: 2, status: 'Exited', exitCode: 3 }
 
-      yield* play.click(button('Open the environment panel'))
-
-      yield* play.click(button('Terminal'))
-
       yield* listed([first, failed])
 
       yield* play.expect(Locator.text('The shell exited with code 3.', { exact: false })).toExist()
@@ -181,7 +166,7 @@ test('asks before it closes a running shell, closes a finished one at once and l
 
       yield* play.expect(button('Overview')).toHaveAttribute('aria-pressed', 'true')
 
-      expect(calls).not.toContain('open')
+      expect(calls).toEqual(['close second', 'close first'])
     }),
   ))
 
@@ -191,10 +176,6 @@ const third: UserTerminal = { id: 'third', number: 3, status: 'Running' }
 const twoTerminals = Effect.gen(function* () {
   const mounted = yield* mount
   const { play, listed } = mounted
-
-  yield* play.click(button('Open the environment panel'))
-
-  yield* play.click(button('Terminal'))
 
   yield* listed([first, second])
 
@@ -241,10 +222,6 @@ test('keeps New terminal disabled when a close fails before the open answers', (
   run(
     Effect.gen(function* () {
       const { play, listed, refusedClose } = yield* mount
-
-      yield* play.click(button('Open the environment panel'))
-
-      yield* play.click(button('Terminal'))
 
       yield* listed([first, { ...second, status: 'Exited', exitCode: 1 }])
 

@@ -62,9 +62,7 @@ const parseMarkdown = (text: string, islands: Markdown.IslandDefinitions) => {
     value.split(formulaTokens).map((part) => formulas.get(part) ?? part)
 
   const restore = (value: string) =>
-    formulas.size === 0
-      ? value
-      : value.replaceAll(formulaTokens, (key) => formulas.get(key)?.source ?? key)
+    value.replaceAll(formulaTokens, (key) => formulas.get(key)?.source ?? key)
 
   const drawn = withFigures(document, restore)
 

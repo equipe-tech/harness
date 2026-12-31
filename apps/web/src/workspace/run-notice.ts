@@ -35,15 +35,10 @@ const draftError: Record<NonNullable<ThreadDraft['error']>, string> = {
 }
 
 const stopError: Partial<Record<Reason, string>> = {
-  ...attachmentFailureCopy,
-  ...checkoutCopy,
   NotFound: 'This thread no longer exists.',
   Unauthorized: 'Unlock Harness again to stop the run.',
   Busy: 'Another process is changing this run. Try again in a moment.',
-  InvalidSettings: 'Check this thread’s settings before retrying.',
-  InvalidAccount: accountGuidance,
   ReadOnly: 'This workspace is read-only.',
-  ServerOutdated: 'The Harness server is older than this page. Update it, then try again.',
 }
 
 type DraftState = Pick<ThreadDraft, 'message' | 'error' | 'uploadErrors' | 'images'>

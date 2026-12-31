@@ -56,12 +56,6 @@ const held = (data: ReadonlyArray<ThreadEventData>) => {
   return events
 }
 
-const sequencedAfter = (
-  offset: number,
-  data: ReadonlyArray<ThreadEventData>,
-): ReadonlyArray<ThreadEvent> =>
-  data.map((event, index) => ({ ...event, sequence: offset + index, recordedAt: null }))
-
 const accountOf = ({ account }: PendingInput) => account
 
 const trackEventReads = (events: ReadonlyArray<ThreadEvent>) => {
@@ -362,7 +356,8 @@ test('incremental operational state isolates waits, notices and lifecycle transi
     { _tag: 'RunEnded', runId },
   ])
 
-  const branchAEvents = sequencedAfter(trunk.length + 1, [
+  const branchAEvents = sequenced([
+    ...trunk,
     { _tag: 'ThreadNoticeQueued', notice: noticeId, source: peer, text: 'Peer update' },
     { _tag: 'InputAccepted', runId: branchARun, inputId: InputId.make('in-a') },
     {
@@ -393,12 +388,13 @@ test('incremental operational state isolates waits, notices and lifecycle transi
       outcome: { _tag: 'Completed', content: 'ready' },
     },
     { _tag: 'RunPaused', runId: branchARun, reason: 'RateLimited', message: 'slow down' },
-  ])
+  ]).slice(trunk.length)
 
-  const branchBEvents = sequencedAfter(trunk.length + 1, [
+  const branchBEvents = sequenced([
+    ...trunk,
     { _tag: 'InputAccepted', runId: branchBRun, inputId: InputId.make('in-b') },
     { _tag: 'RunCancelled', runId: branchBRun },
-  ])
+  ]).slice(trunk.length)
 
   const branchAOpen = appendHistory(trunk, branchAEvents.slice(0, 4))
   const branchAReady = appendHistory(branchAOpen, branchAEvents.slice(4, 6))
@@ -449,7 +445,8 @@ test('incremental operational state preserves recovery transitions for a paused 
 
   let tracked = held([{ _tag: 'ThreadNoticeQueued', ...notice }])
 
-  const events = sequencedAfter(2, [
+  const events = sequenced([
+    ...tracked,
     { _tag: 'InputAccepted', runId, inputId },
     { _tag: 'ThreadNoticeRead', runId, ...notice, sentAt: 1 },
     {
@@ -467,7 +464,7 @@ test('incremental operational state preserves recovery transitions for a paused 
       nested: { cellId, line: 1, name: 'read', arguments: { path: 'a.ts' } },
     },
     { _tag: 'RunPaused', runId, reason: 'StreamFailed', message: 'drop' },
-  ])
+  ]).slice(1)
 
   for (const event of events) {
     tracked = appendHistory(tracked, [event])

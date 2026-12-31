@@ -4,6 +4,8 @@ import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
 
+import { rowText } from './RowText.ts'
+
 type AccountRow<M> = {
   readonly live: boolean
   readonly checking: boolean
@@ -64,26 +66,21 @@ const permissionsRow = <M>(
   { live, granted }: AccountRow<M>,
 ) =>
   missingScopes !== undefined &&
-  h.div
-    .class('settings-row')
-    .children(
-      h.div
-        .class('settings-row-text')
-        .children(
-          h.span.class('settings-row-title').children('Permissions'),
-          h.span
-            .class('settings-row-detail')
-            .children(
-              missingScopes.includes('workflow')
-                ? `Missing ${missingScopes.join(', ')}. GitHub can reject pushes that change workflow files.`
-                : `Missing ${missingScopes.join(', ')}. Some repositories may not load.`,
-              tokenVariable !== undefined && ` Add it to the token in ${tokenVariable}.`,
-            ),
-        ),
-      live &&
-        tokenVariable === undefined &&
-        rowButton(h, 'Grant access', 'Grant GitHub access', granted(login)),
-    )
+  h.div.class('settings-row').children(
+    rowText(h, {
+      title: 'Permissions',
+      detail: [
+        `Missing ${missingScopes.join(', ')}.`,
+        missingScopes.includes('workflow')
+          ? 'GitHub can reject pushes that change workflow files.'
+          : 'Some repositories may not load.',
+        ...(tokenVariable === undefined ? [] : [`Add it to the token in ${tokenVariable}.`]),
+      ].join(' '),
+    }),
+    live &&
+      tokenVariable === undefined &&
+      rowButton(h, 'Grant access', 'Grant GitHub access', granted(login)),
+  )
 
 const accountState = <M>(
   h: Html.H<M>,

@@ -231,6 +231,12 @@ export const makeResidentHistory = Effect.fnUntraced(function* (capacity: number
     }
   })
 
+  const forgetWaits = (id: ThreadId) => {
+    emptyWaits.delete(id)
+
+    waitsGeneration++
+  }
+
   const append = (
     input: AppendInput,
     submit: (input: AppendInput, returnRows: boolean) => Effect.Effect<AppendSettlement, SqlError>,
@@ -242,9 +248,7 @@ export const makeResidentHistory = Effect.fnUntraced(function* (capacity: number
         loading.delete(id)
 
         if (opensBackgroundWait(input.events)) {
-          emptyWaits.delete(id)
-
-          waitsGeneration++
+          forgetWaits(id)
         }
 
         inFlight.set(id, (inFlight.get(id) ?? 0) + 1)
@@ -258,11 +262,7 @@ export const makeResidentHistory = Effect.fnUntraced(function* (capacity: number
           return submit(sent, returnRows).pipe(
             Effect.tap((result) =>
               result._tag === 'Superseded'
-                ? Effect.sync(() => {
-                    emptyWaits.delete(id)
-
-                    waitsGeneration++
-                  })
+                ? Effect.sync(() => forgetWaits(id))
                 : advance(id, sent.events, result).pipe(
                     Effect.catch(() => Effect.sync(() => invalidate(id))),
                   ),
@@ -280,9 +280,7 @@ export const makeResidentHistory = Effect.fnUntraced(function* (capacity: number
           }
 
           if (Exit.isFailure(exit)) {
-            emptyWaits.delete(id)
-
-            waitsGeneration++
+            forgetWaits(id)
 
             invalidate(id)
           }

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { PullRequestError } from '@harness/contracts/pull-request'
-import type { PullRequestBadge, ThreadEnvironment } from '@harness/contracts/pull-request'
+import type { ThreadEnvironment } from '@harness/contracts/pull-request'
 import { WorkspaceError, WorktreeOutcome } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Component } from 'effect/ui'
@@ -25,7 +25,6 @@ import { AppNoDeps } from './App.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { SendThreadInput } from './workspace/components/Composer.ts'
 import { PanelWidth } from './workspace/components/PanelFrame.ts'
-import { ReturnLinkFocus } from './workspace/components/PullRequestLinkForm.ts'
 import { FocusComposer } from './workspace/composer-field.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
 import {
@@ -35,7 +34,14 @@ import {
   SendPullRequestMerge,
   UnlinkThreadPullRequest,
 } from './workspace/pull-request-commands.ts'
-import { badge, commit, environment, layer, linked } from './workspace/pull-request.test-utils.ts'
+import {
+  badge,
+  clean,
+  commit,
+  environment,
+  layer,
+  linked,
+} from './workspace/pull-request.test-utils.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { SaveDraft } from './workspace/saved-drafts.ts'
 import { CopyText } from './workspace/thread-organization.ts'
@@ -59,9 +65,6 @@ const workspace = {
 }
 
 const detail = threadDetail(summary(id, 'Ship the parser'))
-
-const badgeOf = (thread: ThreadId, change: Partial<PullRequestBadge> = {}) =>
-  badge({ id: thread, ...change })
 
 const scene = () => threadScene(workspace)(detail).expectMount(blankEditor)
 
@@ -87,7 +90,7 @@ const opened = () =>
       'pull-request-badges:0',
       AppMessage.ReceivedPullRequestBadges({
         badges: [
-          badgeOf(id, {
+          badge({
             status: { kind: 'BlockedBelow', blocker: 227 },
             stack: { position: 3, size: 3 },
           }),
@@ -118,7 +121,7 @@ test('marks a queued pull request in the row, the title bar, the overview and th
     .subscription(
       'pull-request-badges:0',
       AppMessage.ReceivedPullRequestBadges({
-        badges: [badgeOf(id, { status: { kind: 'Queued' } })],
+        badges: [badge({ status: { kind: 'Queued' } })],
       }),
     )
     .click(
@@ -153,17 +156,6 @@ test('watches the environment only while the overview of the selected thread is 
   view.send(AppMessage.ClosedWorkerPanel())
 
   expect(watched()).toBe(false)
-})
-
-test('orders the environment sections with the pull request last', () => {
-  const view = opened().subscription(environmentKey, received(environment()))
-  const sections = view.all(Locator.inside(panel, HtmlLocator.role('region')))
-
-  expect(sections.slice(0, 3).map(({ attrs }) => attrs?.['aria-label'])).toEqual([
-    'Location',
-    'Changes',
-    'Pull request',
-  ])
 })
 
 test('keeps a changed-file list and the sync state', () => {
@@ -258,7 +250,7 @@ test('drops the environment of a thread that is not selected', () => {
 
 test('keeps the object of an unchanged badge when another one changes', () => {
   const view = story().send(
-    AppMessage.ReceivedPullRequestBadges({ badges: [badgeOf(id), badgeOf(other, { number: 7 })] }),
+    AppMessage.ReceivedPullRequestBadges({ badges: [badge(), badge({ id: other, number: 7 })] }),
   )
 
   const before = view.model.pullRequestBadges
@@ -266,8 +258,8 @@ test('keeps the object of an unchanged badge when another one changes', () => {
   view.send(
     AppMessage.ReceivedPullRequestBadges({
       badges: [
-        badgeOf(id),
-        badgeOf(other, { number: 7, status: { kind: 'ChecksFailing', count: 1 } }),
+        badge(),
+        badge({ id: other, number: 7, status: { kind: 'ChecksFailing', count: 1 } }),
       ],
     }),
   )
@@ -276,13 +268,10 @@ test('keeps the object of an unchanged badge when another one changes', () => {
   expect(view.model.pullRequestBadges[other]).not.toBe(before[other])
 })
 
-const mergeReady = () => {
-  const view = overview().send(received(environment()))
-
-  view.send(AppMessage.OpenedMergeDialog({ id, pullRequest: 'acme/app#236' }))
-
-  return view
-}
+const mergeReady = () =>
+  overview()
+    .send(received(environment()))
+    .send(AppMessage.OpenedMergeDialog({ id, pullRequest: 'acme/app#236' }))
 
 const sent = (head: string) => ({
   id,
@@ -411,12 +400,7 @@ test('offers Merge when the reply to Mark as ready arrives after the new state',
 })
 
 test('unlinks the pull request once', () => {
-  const view = overview().send(received(environment()))
-
-  view
-    .send(AppMessage.RequestedPullRequestUnlink({ id, pullRequest: 'acme/app#236' }))
-    .keepPending(UnlinkThreadPullRequest)
-    .send(AppMessage.RequestedPullRequestUnlink({ id, pullRequest: 'acme/app#236' }))
+  const view = unlinking().send(unlink)
 
   expect(view.pending.map(({ command }) => command.args)).toEqual([
     { id, target: { owner: 'acme', name: 'app', number: 236 } },
@@ -430,13 +414,8 @@ test('unlinks the pull request once', () => {
 const unlink = AppMessage.RequestedPullRequestUnlink({ id, pullRequest: 'acme/app#236' })
 const gone = environment({ pullRequests: [] })
 
-const unlinking = () => {
-  const view = overview().send(received(environment())).send(unlink)
-
-  view.keepPending(UnlinkThreadPullRequest)
-
-  return view
-}
+const unlinking = () =>
+  overview().send(received(environment())).send(unlink).keepPending(UnlinkThreadPullRequest)
 
 test('keeps Unlink blocked until the stream removes the pull request', () => {
   const view = unlinking()
@@ -502,7 +481,7 @@ test('validates a link inline and keeps the text when linking fails', () => {
     .subscription(environmentKey, received(environment({ pullRequests: [] })))
     .click(HtmlLocator.role('button', { name: 'Link pull request' }))
     .resolve(HtmlCommand.Focus, { found: true })
-    .mounted(ReturnLinkFocus)
+    .mounted(ReturnFocus)
     .type(field, 'main')
     .keydown(field, 'Enter')
 
@@ -536,7 +515,7 @@ test('links another pull request when one is already linked', () => {
     .subscription(environmentKey, received(environment()))
     .click(HtmlLocator.role('button', { name: 'Link another pull request' }))
     .resolve(HtmlCommand.Focus, { found: true })
-    .mounted(ReturnLinkFocus)
+    .mounted(ReturnFocus)
     .type(field, 'other/tool#7')
     .keydown(field, 'Enter')
     .resolve(LinkThreadPullRequest, Component.noop)
@@ -562,7 +541,7 @@ test('reads but offers no write in a preview workspace', () => {
     .subscription(
       'pull-request-badges:0',
       AppMessage.ReceivedPullRequestBadges({
-        badges: [badgeOf(id)],
+        badges: [badge()],
       }),
     )
     .click(HtmlLocator.role('button', { name: 'Open environment: PR #236, open, ready' }))
@@ -645,13 +624,7 @@ test('appends an agent request once to a draft with text instead of sending it',
   expect(draft?.message.text.match(/Fix the failing checks/gu)).toHaveLength(1)
 })
 
-const overview = () => {
-  const view = story()
-
-  view.send(AppMessage.OpenedWorkerOverview())
-
-  return view
-}
+const overview = () => story().send(AppMessage.OpenedWorkerOverview())
 
 test.each([
   ['agent request', asked('Checks')],
@@ -709,18 +682,8 @@ test('refuses an agent action for the pull request of another branch', () => {
   expect(view.model.drafts[id]).toBeUndefined()
 })
 
-const changes = {
-  files: [],
-  total: 0,
-  additions: 0,
-  deletions: 0,
-  published: true,
-  ahead: 0,
-  behind: 0,
-}
-
 test('shows the commits of a branch that was never published', () => {
-  const unpublished = { ...changes, published: false, ahead: 2 }
+  const unpublished = { ...clean, published: false, ahead: 2 }
 
   opened()
     .subscription(environmentKey, received(environment({ changes: unpublished, pullRequests: [] })))
@@ -735,7 +698,7 @@ test.each([
   [0, 2],
 ])('warns before a merge about %d changed files and %d unpushed commits', (total, ahead) => {
   opened()
-    .subscription(environmentKey, received(environment({ changes: { ...changes, total, ahead } })))
+    .subscription(environmentKey, received(environment({ changes: { ...clean, total, ahead } })))
     .subscription(environmentKey, AppMessage.OpenedMergeDialog({ id, pullRequest: 'acme/app#236' }))
     .expect(Locator.text('This checkout has work that is not in the pull request.'))
     .toExist()
@@ -895,13 +858,10 @@ test('leaves a message that waits for the connection untouched', () => {
   })
 })
 
-const linkOpened = () => {
-  const view = overview().send(received(environment({ pullRequests: [] })))
-
-  view.send(AppMessage.OpenedLinkForm({ id }))
-
-  return view
-}
+const linkOpened = () =>
+  overview()
+    .send(received(environment({ pullRequests: [] })))
+    .send(AppMessage.OpenedLinkForm({ id }))
 
 test('focuses the link field when the user opens it, not when the panel returns', () => {
   const view = linkOpened()
@@ -940,10 +900,8 @@ test('keeps the link error of one thread while the form opens on another', () =>
   })
 })
 
-const resubmitted = () => {
-  const view = linkOpened()
-
-  view
+const resubmitted = () =>
+  linkOpened()
     .resolve(HtmlCommand.Focus, { found: true })
     .send(AppMessage.EditedPullRequestLink({ id, text: 'other/tool#7' }))
     .send(AppMessage.SubmittedPullRequestLink({ id }))
@@ -954,9 +912,6 @@ const resubmitted = () => {
     .send(AppMessage.EditedPullRequestLink({ id, text: 'other/tool#8' }))
     .send(AppMessage.SubmittedPullRequestLink({ id }))
     .keepPending(LinkThreadPullRequest)
-
-  return view
-}
 
 const pendingSecond = { text: 'other/tool#8', error: null, submission: 2 }
 

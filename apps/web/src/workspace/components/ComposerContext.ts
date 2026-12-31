@@ -37,7 +37,7 @@ export const composerContext = <M, R = never>(h: Html.H<M>, { place, run }: Cont
       h.div.class('composer-run').children(...run),
     )
 
-const fact = <M>(h: Html.H<M>, name: IconName, label: string, title = label) =>
+export const contextFact = <M>(h: Html.H<M>, name: IconName, label: string, title = label) =>
   h.span
     .class('context-fact')
     .attr('title', title)
@@ -53,10 +53,10 @@ export const placeContext = <M, R = never>(
 ) =>
   composerContext(h, {
     place: [
-      fact(h, 'folder', projectName, `${projectName} (${project})`).class('project-context'),
-      branch !== undefined && fact(h, 'branch', branch),
+      contextFact(h, 'folder', projectName, `${projectName} (${project})`).class('project-context'),
+      branch !== undefined && contextFact(h, 'branch', branch),
     ],
-    run: [model, host !== undefined && fact(h, 'screen', host).class('host-context')],
+    run: [model, host !== undefined && contextFact(h, 'screen', host).class('host-context')],
   })
 
 export const threadContext = <M, R = never>(

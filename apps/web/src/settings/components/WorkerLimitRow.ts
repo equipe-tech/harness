@@ -1,6 +1,6 @@
 import { maxWorkerLimit, WorkerLimit } from '@harness/contracts/worker-limit'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Option, Schema } from 'effect'
+import { Option, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -9,7 +9,7 @@ import { buttonClass } from '#components/Button'
 import { fieldKeys, inputClass } from '#components/Input'
 
 import { GetWorkerLimit } from '../../queries/GetWorkerLimit.ts'
-import { requireServerSupport, WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
+import { requireServerSupport, workspaceCall } from '../../workspace/services/WorkspaceClient.ts'
 import { canEditSetting, settingFeedback, SettingSave, unloadedSettings } from './SettingSave.ts'
 
 export class SetWorkerLimit extends Command.Service<SetWorkerLimit>()('settings/SetWorkerLimit', {
@@ -20,10 +20,7 @@ export class SetWorkerLimit extends Command.Service<SetWorkerLimit>()('settings/
   writes: (limit) => [GetWorkerLimit.set({}, limit)],
 }) {
   static readonly layer = this.toLayer(
-    Effect.map(
-      WorkspaceClient,
-      (client) => (request) => requireServerSupport(client.SetWorkerLimit(request)),
-    ),
+    workspaceCall((client) => (request) => requireServerSupport(client.SetWorkerLimit(request))),
   )
 }
 

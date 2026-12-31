@@ -18,3 +18,9 @@ export const imageAttachment = {
   size: 68,
   sha256: imageSha256,
 } as const
+
+export const namedImage = (name: string, hex: string) => ({
+  ...imageAttachment,
+  id: AttachmentId.make(hex.repeat(64)),
+  name,
+})

@@ -34,11 +34,7 @@ export const unavailable = () => Effect.fail(new WorkspaceError({ reason: 'Unava
 
 export const interruptibleWatch = <A>(queue: Queue.Dequeue<A | null>) =>
   Stream.fromQueue(queue).pipe(
-    Stream.mapEffect((value) =>
-      value === null
-        ? Effect.fail(new WorkspaceError({ reason: 'Unavailable' }))
-        : Effect.succeed(value),
-    ),
+    Stream.mapEffect((value) => (value === null ? unavailable() : Effect.succeed(value))),
   )
 
 export const requestProtocol = (

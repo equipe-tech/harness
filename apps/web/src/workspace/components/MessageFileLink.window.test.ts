@@ -1,23 +1,18 @@
-import { beforeAll, expect, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 
-import { browserFixture, sharedBrowserPage, waitFor } from '../../browser.test-utils.ts'
+import { serveBrowserFixture, waitFor } from '../../browser.test-utils.ts'
 
-let fixture: string
-const openPage = sharedBrowserPage()
-
-beforeAll(async () => {
-  fixture = await browserFixture(import.meta.resolve('./MessageFileLink.window.fixture.ts'), [
-    'tokens',
-    'styles',
-    'message-file',
-  ])
+const openPage = serveBrowserFixture(import.meta.resolve('./MessageFileLink.window.fixture.ts'), {
+  stylesheets: ['tokens', 'styles', 'message-file'],
 })
 
-const pageUrl =
-  'data:text/html,<meta http-equiv="Content-Security-Policy" content="default-src %27none%27; frame-src blob:; img-src blob:; connect-src blob:"><body>'
+const policy =
+  "default-src 'none'; script-src 'self'; style-src 'self'; frame-src blob:; img-src blob:; connect-src blob:"
 
-const mount = async (page: Bun.WebView) => {
-  await page.navigate(pageUrl)
+const mount = async () => {
+  const page = await openPage({
+    head: `<meta http-equiv="Content-Security-Policy" content="${policy}">`,
+  })
 
   await page.cdp('Emulation.setDeviceMetricsOverride', {
     width: 360,
@@ -26,13 +21,11 @@ const mount = async (page: Bun.WebView) => {
     mobile: false,
   })
 
-  await page.evaluate(fixture)
+  return page
 }
 
 test('isolates HTML in an opaque scriptless frame and strips navigation and network sources', async () => {
-  const page = await openPage(360, 640)
-
-  await mount(page)
+  const page = await mount()
 
   await page.click('[title="report.html"]')
 
@@ -49,9 +42,7 @@ test('isolates HTML in an opaque scriptless frame and strips navigation and netw
 })
 
 test('brings a distant line into view and returns keyboard focus on Escape', async () => {
-  const page = await openPage(360, 640)
-
-  await mount(page)
+  const page = await mount()
 
   await page.evaluate(`document.querySelector('[title$=":101:3"]').focus()`)
 
@@ -75,9 +66,7 @@ test('brings a distant line into view and returns keyboard focus on Escape', asy
 })
 
 test('loads raster images inline and in the dialog and releases the PDF URL on close', async () => {
-  const page = await openPage(360, 640)
-
-  await mount(page)
+  const page = await mount()
 
   expect(
     await waitFor(page, `document.querySelector('button img[alt="Plot"]')?.naturalWidth > 0`),

@@ -21,6 +21,7 @@ import type { ModelPreferences } from '../model-preferences.ts'
 import { Preferences } from '../preferences.ts'
 import { NamingSection } from './NamingSection.ts'
 import { reorderStatus } from './ReorderStatus.ts'
+import { settingsSection } from './SettingsSection.ts'
 
 export const ModelsPageEvents = UiSchema.TaggedEnum({
   RequestedPreferences: { preferences: Preferences },
@@ -35,9 +36,7 @@ export const ModelsPageMessage = UiSchema.TaggedEnum({
   Added: { ids: Schema.Array(Schema.String), id: Schema.String },
 })
 
-type Message = typeof ModelsPageMessage.Type
-
-type H = Html.H<Message>
+type H = Html.H<typeof ModelsPageMessage.Type>
 
 const withModels = (preferences: Preferences, models: Partial<ModelPreferences>) =>
   ModelsPageEvents.RequestedPreferences({
@@ -53,40 +52,37 @@ const defaultSection = (
   const preferred = preferredNewChat(data, preferences.models)
   const chosen = chosenModel(preferred.models, preferred, null)
 
-  return h.section
-    .class('settings-section')
-    .attr('aria-labelledby', 'models-default')
-    .children(
-      h.h2.class('settings-section-title').attr('id', 'models-default').children('Default model'),
-      h.div.class('settings-rows').children(
-        h.div.class('settings-row default-model-row').children(
-          h.span
-            .class('settings-row-title')
-            .attr('id', 'default-model-title')
-            .children('Default model'),
-          modelMenu(h, {
-            key: 'default-model',
-            models: preferred.models,
-            accounts: [],
-            chosen,
-            summary: modelSummary(chosen, 'Codex'),
-            open: menu.open,
-            search: menu.search,
-            disabled: false,
-            side: 'bottom',
-            align: 'end',
-            picked: (settings: ModelSettings) => {
-              const { model, thinking, speed } = chosenModel(preferred.models, preferred, settings)
+  return settingsSection(
+    h,
+    { id: 'models-default', title: 'Default model' },
+    h.div.class('settings-rows').children(
+      h.div.class('settings-row default-model-row').children(
+        h.span
+          .class('settings-row-title')
+          .attr('id', 'default-model-title')
+          .children('Default model'),
+        modelMenu(h, {
+          key: 'default-model',
+          models: preferred.models,
+          accounts: [],
+          chosen,
+          summary: modelSummary(chosen, 'Codex'),
+          open: menu.open,
+          search: menu.search,
+          disabled: false,
+          side: 'bottom',
+          picked: (settings: ModelSettings) => {
+            const { model, thinking, speed } = chosenModel(preferred.models, preferred, settings)
 
-              return ModelsPageMessage.PickedDefault({ model, thinking, speed })
-            },
-            requestedOpen: () => ModelsPageMessage.ChangedMenu({ open: true }),
-            requestedClose: () => ModelsPageMessage.ChangedMenu({ open: false }),
-            editedSearch: (text) => ModelsPageMessage.EditedSearch({ text }),
-          }),
-        ),
+            return ModelsPageMessage.PickedDefault({ model, thinking, speed })
+          },
+          requestedOpen: () => ModelsPageMessage.ChangedMenu({ open: true }),
+          requestedClose: () => ModelsPageMessage.ChangedMenu({ open: false }),
+          editedSearch: (text) => ModelsPageMessage.EditedSearch({ text }),
+        }),
       ),
-    )
+    ),
+  )
 }
 
 const pickerRow = (
@@ -123,56 +119,49 @@ const pickerSection = (h: H, data: NewChat, preferences: Preferences) => {
   const missing = missingModels(data.models, preferences.models.picker)
   const defaultModel = chosenModel(shown, preferred, null).model
 
-  return h.section
-    .class('settings-section')
-    .attr('aria-labelledby', 'models-picker')
-    .children(
-      h.h2
-        .class('settings-section-title')
-        .attr('id', 'models-picker')
-        .children('Your model picker'),
-      h.div.class('settings-rows picker').children(
-        SortableList(h, {
-          key: 'model-picker',
-          props: { items: ids },
-          onEmit: ({ from, to }) => ModelsPageMessage.Reordered({ ids, from, to }),
-          view: (list) =>
-            h.div.children(
-              list
-                .list(h.ul.class('picker-list').attr('aria-label', 'Models in your picker'))
-                .children(
-                  shown.map((model) =>
-                    pickerRow(h, list, model, { ids, isDefault: model.id === defaultModel }),
-                  ),
+  return settingsSection(
+    h,
+    { id: 'models-picker', title: 'Your model picker' },
+    h.div.class('settings-rows picker').children(
+      SortableList(h, {
+        key: 'model-picker',
+        props: { items: ids },
+        onEmit: ({ from, to }) => ModelsPageMessage.Reordered({ ids, from, to }),
+        view: (list) =>
+          h.div.children(
+            list
+              .list(h.ul.class('picker-list').attr('aria-label', 'Models in your picker'))
+              .children(
+                shown.map((model) =>
+                  pickerRow(h, list, model, { ids, isDefault: model.id === defaultModel }),
                 ),
-              list
-                .status(h.div.class('visually-hidden'))
-                .children(reorderStatus(list.announcement, data.models)),
-            ),
-        }),
-        missing.length > 0 &&
-          h.div.class('picker-add').children(
-            h.p.class('picker-add-title').children('Add to your picker'),
-            h.div.class('picker-chips').children(
-              missing.map((model) =>
-                h.button
-                  .key(model.id)
-                  .class('picker-chip')
-                  .attrs({ type: 'button', 'aria-label': `Add ${model.name}` })
-                  .on('click', ModelsPageMessage.Added({ ids, id: model.id }))
-                  .children(
-                    providerIcon(h, model.provider),
-                    h.span.children(model.name),
-                    icon(h, 'plus'),
-                  ),
               ),
+            list
+              .status(h.div.class('visually-hidden'))
+              .children(reorderStatus(list.announcement, data.models)),
+          ),
+      }),
+      missing.length > 0 &&
+        h.div.class('picker-add').children(
+          h.p.class('picker-add-title').children('Add to your picker'),
+          h.div.class('picker-chips').children(
+            missing.map((model) =>
+              h.button
+                .key(model.id)
+                .class('picker-chip')
+                .attrs({ type: 'button', 'aria-label': `Add ${model.name}` })
+                .on('click', ModelsPageMessage.Added({ ids, id: model.id }))
+                .children(
+                  providerIcon(h, model.provider),
+                  h.span.children(model.name),
+                  icon(h, 'plus'),
+                ),
             ),
           ),
-      ),
-    )
+        ),
+    ),
+  )
 }
-
-const queries = { newChat: { query: GetNewChat, args: () => ({}) } }
 
 export const ModelsPageNoDeps = Html.component({
   name: 'ModelsPage',
@@ -180,7 +169,7 @@ export const ModelsPageNoDeps = Html.component({
   model: Schema.Struct({ open: Schema.Boolean, search: Schema.String }),
   message: ModelsPageMessage,
   events: ModelsPageEvents,
-  queries,
+  queries: { newChat: { query: GetNewChat, args: () => ({}) } },
 }).make({
   init: () => ({ open: false, search: '' }),
   update: {

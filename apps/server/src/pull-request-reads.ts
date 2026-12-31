@@ -60,7 +60,7 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
   const scope = yield* Effect.scope
   const readAt = new Map<string, number>()
   const answered = new Map<string, boolean>()
-  const requests = new Map<string, 'Auto'>()
+  const requests = new Set<string>()
   const mergeTimes = new Set<string>()
   const floors = new Map<string, number>()
   const partial = new Set<string>()
@@ -107,7 +107,7 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
 
   const readState = ({ key }: ReadTarget, asked: ReadonlySet<string>): ReadState => ({
     readAt: readAt.get(key),
-    request: asked.has(key) ? 'Manual' : requests.get(key),
+    request: asked.has(key) ? 'Manual' : requests.has(key) ? 'Auto' : undefined,
     mergeTime: mergeTimes.has(key),
   })
 
@@ -171,7 +171,7 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
         partial.add(key)
 
         if (!unchanged) {
-          requests.getOrInsert(key, 'Auto')
+          requests.add(key)
         }
       }
     },
@@ -212,7 +212,7 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
     })
 
     for (const { key } of differing) {
-      requests.getOrInsert(key, 'Auto')
+      requests.add(key)
     }
 
     if (differing.length > 0) {
@@ -445,7 +445,7 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
     noticed,
     want: (checkout: ThreadCheckout, reach: RemoteCommand['reach']) => {
       for (const key of commandKeys(checkout, store, awaited(), reach)) {
-        requests.getOrInsert(key, 'Auto')
+        requests.add(key)
       }
     },
     requestMergeTime: (id: ThreadId) => {

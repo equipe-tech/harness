@@ -1,19 +1,17 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { join } from 'node:path'
 
-import { BunServices } from '@effect/platform-bun'
 import {
   WorkspaceError,
   WorkspaceRpc,
   workspaceRpcPath,
   workspaceSocketPath,
 } from '@harness/contracts/workspace-rpc'
-import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
-import { Effect, Exit, FileSystem, Layer, Option, Redacted, Scope, Stream } from 'effect'
+import { Effect, Exit, Layer, Option, Redacted, Scope, Stream } from 'effect'
 import type { Mac, SecureRandom } from 'effect/crypto'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 
+import { serveForFile } from './attachments.fixture.ts'
 import {
   mintSession,
   pairingCodes,
@@ -22,10 +20,7 @@ import {
   verifySession,
   workspaceScope,
 } from './browser-session.ts'
-import { previewProjectFolders } from './preview-workspace.ts'
-import { serveWorkspace } from './server.ts'
 import { workspaceStream } from './workspace-rpc.fixture.ts'
-import { localWorkspace } from './workspace.ts'
 
 const minted = Date.UTC(2026, 0, 1)
 const minute = 60_000
@@ -51,33 +46,16 @@ const replaceExpiry = (credential: string, expiresAt: number) =>
 let url: URL
 
 beforeAll(async () => {
-  url = await Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-browser-session-' })
-
-    const server = yield* serveWorkspace({
-      port: 0,
-      token: bearer,
-      sessionKey: keyBytes,
-      workspace: localWorkspace(join(directory, 'threads.sqlite'), yield* makeThreadAuthority),
-      folders: previewProjectFolders,
-    })
-
-    return server.url
-  }).pipe(
-    Effect.provideService(Scope.Scope, scope),
-    Effect.provide(BunServices.layer),
-    Effect.runPromise,
-  )
+  url = await serveForFile(scope, 'harness-browser-session-', {
+    token: bearer,
+    sessionKey: keyBytes,
+  })
 })
 
 afterAll(() => Effect.runPromise(Scope.close(scope, Exit.void)))
 
 const pairingToken = async () => {
-  const response = await fetch(new URL('/pairing', url), {
-    method: 'POST',
-    headers: { Origin: url.origin, Authorization: `Bearer ${Redacted.value(bearer)}` },
-  })
+  const response = await requestPairingLink({ Authorization: `Bearer ${Redacted.value(bearer)}` })
 
   return new URLSearchParams(new URL(await response.text()).hash.slice(1)).get('token') ?? ''
 }

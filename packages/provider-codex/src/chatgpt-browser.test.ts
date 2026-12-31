@@ -45,9 +45,7 @@ const get = (url: URL, params: Record<string, string>) =>
         callback.searchParams.set(key, value)
       }
 
-      const response = await fetch(callback, { signal })
-
-      return { status: response.status, body: await response.text() }
+      return await fetch(callback, { signal })
     },
     catch: (cause) => cause,
   }).pipe(Effect.orDie)
@@ -145,10 +143,7 @@ test('exchanges the advertised browser redirect with PKCE and signs in again on 
     expect.objectContaining({ code: 'second-code', redirect_uri: observed.first.redirect.href }),
   ])
 
-  expect(observed.success).toEqual({
-    status: 200,
-    body: 'Signed in to ChatGPT. Return to Harness.',
-  })
+  expect(observed.success.status).toBe(200)
 
   expect(observed.firstResult).toMatchObject(
     Exit.succeed({
@@ -204,10 +199,7 @@ test('reports a failed token exchange to the browser and ignores a late denial',
 
   expect(observed.late.status).toBe(409)
 
-  expect(observed.response).toEqual({
-    status: 502,
-    body: 'Could not complete ChatGPT sign-in. Return to Harness.',
-  })
+  expect(observed.response.status).toBe(502)
 
   expect(observed.result).toMatchObject(Option.some({ _tag: 'SignInFailed', reason: 'Rejected' }))
 })

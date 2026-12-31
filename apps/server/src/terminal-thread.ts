@@ -1,32 +1,18 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { isWorker, ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
+import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Option } from 'effect'
 
-import { unavailable } from './workspace-unavailable.ts'
-
-const refusal = (thread: SavedThread | undefined) => {
-  if (thread === undefined) {
-    return 'NotFound'
-  }
-
-  if (isWorker(thread)) {
-    return 'WorkerThread'
-  }
-
-  return thread.archivedAt === null ? undefined : 'Archived'
-}
+import { catalogThread } from './project-folders.ts'
+import { clientInputRejection } from './thread-attempt.ts'
 
 export const terminalThread = (id: ThreadId) =>
   Effect.gen(function* () {
-    const catalog = yield* ThreadCatalog
-    const found = yield* catalog.find(id).pipe(Effect.mapError(unavailable))
-    const reason = refusal(Option.getOrUndefined(found))
+    const thread = yield* catalogThread(yield* ThreadCatalog, id)
+    const rejection = clientInputRejection(Option.some(thread))
 
-    if (reason !== undefined) {
-      return yield* new WorkspaceError({ reason })
+    if (rejection !== undefined) {
+      return yield* rejection
     }
 
-    return Option.getOrThrow(found)
+    return thread
   })

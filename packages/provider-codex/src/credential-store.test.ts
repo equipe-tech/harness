@@ -22,13 +22,9 @@ const first = credential('store-account', 'store-access-fixture')
 const second = credential('second-account', 'second-access-fixture')
 
 test('keeps an earlier single credential in place as the first account', async () => {
-  const legacy = Redacted.make(
-    `{"_tag":"ChatGptCredential","accessToken":"store-access-fixture","refreshToken":"store-access-fixture-refresh","accountId":"store-account","expiresAt":1800000000000}`,
-  )
-
   const observed = await Effect.runPromise(
     Effect.gen(function* () {
-      const vault = yield* memoryVault(legacy)
+      const vault = yield* memoryVault(raw('store-account'))
       const store = yield* Effect.provide(CredentialStore, CredentialStore.layerVault(vault))
 
       yield* store.set(second)

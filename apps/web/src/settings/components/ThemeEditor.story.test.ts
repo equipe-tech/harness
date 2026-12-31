@@ -135,7 +135,7 @@ test('a simple accent edit preserves the imported action pair in each T3 variant
     throw new Error('Expected a T3 theme')
   }
 
-  const story = Story.start(ThemeEditor, { seed: file.theme, mode: 'dark', taken: [] })
+  const story = Story.start(ThemeEditor, { seed: file, mode: 'dark', taken: [] })
 
   story
     .send(Message.EditedColor({ mode: 'dark', role: 'accent', value: '#aaff55' }))
@@ -166,7 +166,7 @@ test('a marker-free Harness import retains independent actions but still derives
     throw new Error('Expected the Harness theme to load')
   }
 
-  const story = Story.start(ThemeEditor, { seed: imported.theme, mode: 'dark', taken: [] })
+  const story = Story.start(ThemeEditor, { seed: imported, mode: 'dark', taken: [] })
 
   story
     .send(Message.EditedColor({ mode: 'dark', role: 'accent', value: '#ff8800' }))

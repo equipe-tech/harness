@@ -6,11 +6,11 @@ import type { DiffFiles } from '@harness/contracts/pull-request-detail'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Layer, Queue, Stream } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
-import { TestClock } from 'effect/testing'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
 
+import { run } from './app-play.test-utils.ts'
 import { threadDetail } from './app-scene.test-utils.ts'
 import { App } from './App.ts'
 import {
@@ -42,7 +42,6 @@ const requests = workspaceRequests(
   'GetCheckoutFiles',
 )
 
-const host = TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))
 const panel = HtmlLocator.role('complementary', { name: 'Environment' })
 const fixChecks = Locator.inside(panel, HtmlLocator.role('button', { name: 'Fix' }))
 
@@ -119,7 +118,7 @@ test('holds checkout actions of a reopened panel until its new watch answers', a
     yield* play.expect(fixChecks).toBeDisabled(false)
 
     expect(play.root.model()?.pullRequests.snapshot?.current).toBe(true)
-  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+  }).pipe(run)
 })
 
 const local = (diffRevision: string | null, path: string) =>
@@ -233,5 +232,5 @@ test('refreshes only the open local diff and keeps the line draft through supers
     yield* play.click(HtmlLocator.role('button', { name: 'Overview' }))
 
     expect(yield* Queue.take(interests)).toBe(false)
-  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+  }).pipe(run)
 })

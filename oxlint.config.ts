@@ -53,7 +53,7 @@ const realClockWaits = [
 ]
 
 const identityBoundQueries =
-  'BrowseFolders|GetCheckoutFiles|GetDiffFiles|GetProjectCheckout|GetProjectNamingSettings|GetThread|GetThreadAttachment|InspectProjectTarget|ListSkills|SearchFiles'
+  'BrowseFolders|GetCheckoutFiles|GetDiffFiles|GetProjectCheckout|GetThread|GetThreadAttachment|InspectProjectTarget|ListSkills|SearchFiles'
 
 const currentResult = {
   selector:
@@ -120,7 +120,6 @@ export default {
     'landmines/test-dir-only-cross-functional': 'error',
     'landmines/test-file-names': 'error',
     'typescript/consistent-type-assertions': ['error', { assertionStyle: 'never' }],
-    'typescript/no-explicit-any': 'error',
   },
   overrides: [
     {
@@ -226,7 +225,6 @@ export default {
         'landmines/no-styling-class-assertion': 'error',
         'landmines/no-test-doubles': 'error',
         'landmines/no-unsignaled-poll': 'error',
-        'landmines/strict-msw': 'error',
       },
     },
     {

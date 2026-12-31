@@ -57,6 +57,14 @@ const openers = (filename: string) =>
     ),
   )
 
+const legacyTable = `CREATE TABLE thread_events (
+  thread_id TEXT NOT NULL,
+  sequence INTEGER NOT NULL CHECK (sequence > 0),
+  payload TEXT NOT NULL,
+  recorded_at INTEGER,
+  PRIMARY KEY (thread_id, sequence)
+) WITHOUT ROWID`
+
 const scenario = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-thread-store-' })
@@ -64,13 +72,7 @@ const scenario = Effect.gen(function* () {
 
   using db = new Database(filename)
 
-  db.run(`CREATE TABLE thread_events (
-    thread_id TEXT NOT NULL,
-    sequence INTEGER NOT NULL CHECK (sequence > 0),
-    payload TEXT NOT NULL,
-    recorded_at INTEGER,
-    PRIMARY KEY (thread_id, sequence)
-  ) WITHOUT ROWID`)
+  db.run(legacyTable)
 
   db.run('INSERT INTO thread_events VALUES (?, ?, ?, NULL)', [
     id,
@@ -116,13 +118,7 @@ test('four concurrent processes open an old thread and read an unknown event tim
 })
 
 const createLegacyEvents = (db: Database) => {
-  db.run(`CREATE TABLE thread_events (
-      thread_id TEXT NOT NULL,
-      sequence INTEGER NOT NULL CHECK (sequence > 0),
-      payload TEXT NOT NULL,
-      recorded_at INTEGER,
-      PRIMARY KEY (thread_id, sequence)
-    ) WITHOUT ROWID`)
+  db.run(legacyTable)
 
   db.run(`CREATE INDEX thread_events_account_binding ON thread_events (thread_id, sequence)
       WHERE CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'ProviderAccountBound'

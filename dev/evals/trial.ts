@@ -242,7 +242,6 @@ const run = await Effect.runPromise(
 const { transcript, checks } = await grade(evalCase, project, run.events)
 
 const result: TrialResult = {
-  name: input.name,
   checks,
   seconds: run.seconds,
   responses: transcript.responses,

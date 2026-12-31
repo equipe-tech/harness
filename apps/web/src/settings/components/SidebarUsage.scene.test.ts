@@ -25,12 +25,12 @@ const account = 'sidebar-account-Codex:lab'
 
 const hover = PopoverEvents.RequestedOpen({ reason: 'trigger-hover', triggerId: account })
 
-const summary = (sidebarPercentages: boolean) =>
+const summary = (sidebarPercentages: boolean, percentages = defaultUsage.percentages) =>
   HtmlScene.start(UsagePage, {
     surface: 'Summary',
     view: 'Limits',
     sidebarVisible: true,
-    preferences: { ...defaultUsage, sidebarPercentages },
+    preferences: { ...defaultUsage, sidebarPercentages, percentages },
     saved: true,
     now: 200,
   }).loaded('usage', usage)
@@ -95,14 +95,7 @@ test.each([
 ] as const)('%i percent used is a %s ring while showing what remains', (used, level, text) => {
   const button = HtmlLocator.role('button', { name: /^Usage: Codex/u })
 
-  HtmlScene.start(UsagePage, {
-    surface: 'Summary',
-    view: 'Limits',
-    sidebarVisible: true,
-    preferences: { ...defaultUsage, sidebarPercentages: true, percentages: 'Remaining' },
-    saved: true,
-    now: 200,
-  })
+  summary(true, 'Remaining')
     .loaded('usage', { accounts: [codex('lab', used)] })
     .expect(button)
     .toHaveText(text)

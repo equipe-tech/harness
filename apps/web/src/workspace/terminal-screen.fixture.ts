@@ -34,9 +34,7 @@ const start = async () => {
 
       body.dataset['resizes'] = String(Number(body.dataset['resizes'] ?? 0) + 1)
     },
-    searched: () => {
-      body.dataset['searched'] = 'true'
-    },
+    searched: () => undefined,
     matched: ({ index, count }) => {
       body.dataset['matches'] = `${index}/${count}`
     },

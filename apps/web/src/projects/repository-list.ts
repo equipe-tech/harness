@@ -1,4 +1,4 @@
-import type { GitHubRepository } from '@harness/contracts/github-repositories'
+import type { CloneProgress, GitHubRepository } from '@harness/contracts/github-repositories'
 
 const minute = 60_000
 
@@ -67,12 +67,7 @@ export const pushedLabel = (pushedAt: number | null, now: number) => {
     : pushed.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
-export const progressDetail = (step: {
-  readonly phase: string
-  readonly percent: number
-  readonly done: number
-  readonly total: number
-}) =>
+export const progressDetail = (step: typeof CloneProgress.cases.Cloning.Type) =>
   `${step.phase} ${step.percent}% (${step.done.toLocaleString('en-US')}/${step.total.toLocaleString('en-US')})`
 
 export const sentence = (text: string) => (/[.!?]$/u.test(text) ? text : `${text}.`)

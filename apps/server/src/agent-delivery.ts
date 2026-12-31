@@ -82,7 +82,7 @@ export type AgentAttempt = {
 export const makeAgentSubmissions = (
   busy: (id: ThreadId) => boolean,
   schedule: (attempt: AgentAttempt) => Effect.Effect<void>,
-): Required<Pick<AgentDelivery, 'submitAgent' | 'resumeAcceptedAgent'>> => {
+): Pick<AgentDelivery, 'submitAgent' | 'resumeAcceptedAgent'> => {
   const start = (
     id: ThreadId,
     inputId: InputId,

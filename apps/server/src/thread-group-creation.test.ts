@@ -8,7 +8,7 @@ import { Context, Deferred, Effect, Fiber, Layer, Option, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { git, localBranches } from './git-checkout.ts'
-import { archivedAndCleaned, run } from './scenario.test-utils.ts'
+import { archivedAndCleaned, createThread, run } from './scenario.test-utils.ts'
 import { watchThread } from './thread-watch.ts'
 import { makeTimelineBases } from './timeline-bases.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
@@ -359,15 +359,10 @@ test('a failed placement cannot qualify a group but can resume when a member ret
 test('rejects a foreign group before reserving a chat or switching branches', () =>
   run(
     Effect.gen(function* () {
-      const { project, creation, coordination, threads, input, provider } = yield* groupedProject()
+      const { database, project, creation, coordination, threads, input, provider } =
+        yield* groupedProject()
 
-      const other = yield* threads.create({
-        cwd: '/other',
-        model: 'stub',
-        speed: 'standard',
-        thinking: 'low',
-        systemPrompt: '',
-      })
+      const other = yield* createThread(database, '/other')
 
       const foreign = yield* coordination.group({
         project: '/other',

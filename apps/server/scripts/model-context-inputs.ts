@@ -3,7 +3,7 @@ import type { codeModeCatalog } from '@harness/agent-loop/code-mode-tools'
 import type { ModelCapability } from '@harness/agent-loop/model-provider'
 import type { ThreadStore } from '@harness/agent-loop/thread-store'
 import type {
-  registryFileOperations,
+  FileOperations,
   Tool,
   ToolDefinition,
   ToolRegistry,
@@ -23,7 +23,7 @@ export type HistorySource = 'snapshot' | 'saved' | 'synthetic'
 
 export type ToolSet = {
   readonly tools: ReadonlyArray<ToolDefinition>
-  readonly fileOperations: ReturnType<typeof registryFileOperations>
+  readonly fileOperations: FileOperations
 }
 
 export type StoredRow = {
@@ -66,13 +66,11 @@ const loadTools = (root: string) =>
       'packages/tools/src/work-tools.ts',
       ['makeWorkToolsLayer'],
     ),
-    rootModule<{
-      readonly ToolRegistry: typeof ToolRegistry
-      readonly registryFileOperations: typeof registryFileOperations
-    }>(root, 'packages/agent-loop/src/tool-registry.ts', [
-      'ToolRegistry',
-      'registryFileOperations',
-    ]),
+    rootModule<{ readonly ToolRegistry: typeof ToolRegistry }>(
+      root,
+      'packages/agent-loop/src/tool-registry.ts',
+      ['ToolRegistry'],
+    ),
     rootModule<{ readonly codeModeCatalog: typeof codeModeCatalog }>(
       root,
       'packages/agent-loop/src/code-mode-tools.ts',
@@ -123,9 +121,7 @@ const loadRegistry = async (root: string) => {
   ).pipe(Layer.provide(platform.BunServices.layer))
 
   const workTools = await Effect.runPromise(
-    Effect.gen(function* () {
-      return yield* registry.ToolRegistry
-    }).pipe(
+    Effect.service(registry.ToolRegistry).pipe(
       Effect.provide(
         work
           .makeWorkToolsLayer(renameBranch)
@@ -134,11 +130,11 @@ const loadRegistry = async (root: string) => {
     ),
   )
 
-  return { effect, workTools, registry, codeMode, renamed: renameBranch.definition.name }
+  return { effect, workTools, codeMode, renamed: renameBranch.definition.name }
 }
 
 export const loadInputs = async (root: string) => {
-  const [{ effect, workTools, registry, codeMode, renamed }, [saved, claude, codex, workload]] =
+  const [{ effect, workTools, codeMode, renamed }, [saved, claude, codex, workload]] =
     await Promise.all([loadRegistry(root), loadData(root)])
 
   const toolSets = (models: ReadonlyArray<ModelCapability>) => {
@@ -149,11 +145,11 @@ export const loadInputs = async (root: string) => {
     return {
       coordinator: {
         tools: coordinator.coordinator,
-        fileOperations: registry.registryFileOperations(coordinator.workTools(workTools)),
+        fileOperations: coordinator.workTools(workTools).fileOperations,
       },
       worker: {
         tools: worker.worker,
-        fileOperations: registry.registryFileOperations(worker.workTools(workTools)),
+        fileOperations: worker.workTools(workTools).fileOperations,
       },
     }
   }

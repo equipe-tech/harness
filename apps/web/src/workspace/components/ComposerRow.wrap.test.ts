@@ -20,6 +20,16 @@ const layout = `(() => {
 const inline = { fullWidth: false, buttonsBelow: false, buttonsAligned: true }
 const wrapped = { fullWidth: true, buttonsBelow: true, buttonsAligned: true }
 
+const change = async (page: Bun.WebView, script: string) => {
+  await page.evaluate(script)
+
+  await page.evaluate(
+    'new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))',
+  )
+
+  return await page.evaluate(layout)
+}
+
 test('gives wrapped text the full row and moves the buttons below it', async () => {
   const page = await openPage({ width: 480, height: 600 })
 
@@ -27,18 +37,14 @@ test('gives wrapped text the full row and moves the buttons below it', async () 
 
   await page.evaluate("document.querySelector('.message-field').focus()")
 
-  const type = async (text: string) => {
-    await page.evaluate(`(() => {
-      document.execCommand('selectAll')
-      document.execCommand(${JSON.stringify(text)} === '' ? 'delete' : 'insertText', false, ${JSON.stringify(text)})
-    })()`)
-
-    await page.evaluate(
-      'new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))',
+  const type = (text: string) =>
+    change(
+      page,
+      `(() => {
+        document.execCommand('selectAll')
+        document.execCommand(${JSON.stringify(text)} === '' ? 'delete' : 'insertText', false, ${JSON.stringify(text)})
+      })()`,
     )
-
-    return await page.evaluate(layout)
-  }
 
   expect(await type('Short reply')).toEqual(inline)
 
@@ -54,32 +60,23 @@ test('lays out an unchanged draft again when the row or its buttons change width
 
   expect(await waitFor(page, "document.querySelector('.message-field') !== null")).toBe(true)
 
-  const change = async (script: string) => {
-    await page.evaluate(script)
-
-    await page.evaluate(
-      'new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))',
-    )
-
-    return await page.evaluate(layout)
-  }
-
   const form = "document.querySelector('.composer').style.width"
   const actions = "document.querySelector('.composer-actions').style.width"
 
   expect(
     await change(
+      page,
       "document.querySelector('.message-field').focus() ?? document.execCommand('insertText', false, 'A reply of medium length here')",
     ),
   ).toEqual(inline)
 
-  expect(await change(`${form} = '240px'`)).toEqual(wrapped)
+  expect(await change(page, `${form} = '240px'`)).toEqual(wrapped)
 
-  expect(await change(`${form} = ''`)).toEqual(inline)
+  expect(await change(page, `${form} = ''`)).toEqual(inline)
 
-  expect(await change(`${actions} = '300px'`)).toMatchObject({ fullWidth: true })
+  expect(await change(page, `${actions} = '300px'`)).toMatchObject({ fullWidth: true })
 
-  expect(await change(`${actions} = ''`)).toEqual(inline)
+  expect(await change(page, `${actions} = ''`)).toEqual(inline)
 })
 
 test('reaches the attachment control after the draft and before Send', async () => {

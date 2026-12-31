@@ -164,7 +164,7 @@ const backfillSql = (sql: SqlClient.SqlClient) => sql`
             AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'InputAccepted' END
           ORDER BY sequence LIMIT 1) AS first_accepted_seq
       FROM distinct_threads dt
-      WHERE dt.thread_id IS NOT NULL OR EXISTS (SELECT 1 FROM thread_events WHERE thread_id IS NULL)
+      WHERE dt.thread_id IS NOT NULL
     ),
     enriched AS (
       SELECT
@@ -188,14 +188,13 @@ const backfillSql = (sql: SqlClient.SqlClient) => sql`
     run_checked AS (
       SELECT
         en.*,
-        CASE WHEN en.last_lifecycle_seq IS NULL THEN 1
-        ELSE NOT EXISTS (
+        NOT EXISTS (
           SELECT 1 FROM thread_events INDEXED BY thread_events_lifecycle
           WHERE thread_id = en.thread_id
             AND sequence > COALESCE(en.prev_end_seq, 0)
             AND ${isLifecycle(sql, sql`payload`)}
             AND ${isCleanLifecycle(sql, sql`payload`, sql`recorded_at`)} IS NOT 1
-        ) END AS run_clean,
+        ) AS run_clean,
         CASE WHEN en.last_lifecycle_seq IS NOT NULL AND json_valid(en.last_payload) THEN
           json_extract(en.last_payload, '$.runId')
         END AS last_run_id
@@ -221,16 +220,13 @@ const backfillSql = (sql: SqlClient.SqlClient) => sql`
         WHEN rc.run_clean = 1 AND ${isCleanRunEnded(sql, sql`rc.last_payload`, sql`rc.last_recorded_at`)} THEN rc.last_lifecycle_seq
         ELSE NULL
       END,
-      CASE
-        WHEN rc.last_run_id IS NOT NULL THEN (
-          SELECT ${safeTime(sql, sql`recorded_at`)} FROM thread_events INDEXED BY thread_events_lifecycle
-          WHERE thread_id = rc.thread_id AND sequence > COALESCE(rc.prev_end_seq, 0)
-            AND ${isLifecycle(sql, sql`payload`)}
-            AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'InputAccepted' AND json_extract(payload, '$.runId') = rc.last_run_id END
-          ORDER BY sequence LIMIT 1
-        )
-        ELSE NULL
-      END,
+      (
+        SELECT ${safeTime(sql, sql`recorded_at`)} FROM thread_events INDEXED BY thread_events_lifecycle
+        WHERE thread_id = rc.thread_id AND sequence > COALESCE(rc.prev_end_seq, 0)
+          AND ${isLifecycle(sql, sql`payload`)}
+          AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'InputAccepted' AND json_extract(payload, '$.runId') = rc.last_run_id END
+        ORDER BY sequence LIMIT 1
+      ),
       rc.last_run_id,
       rc.run_clean,
       CASE WHEN rc.last_lifecycle_seq IS NULL THEN 1 ELSE ${isTerminal(sql, sql`rc.last_payload`)} END

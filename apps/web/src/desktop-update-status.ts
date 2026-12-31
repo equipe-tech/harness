@@ -23,9 +23,6 @@ type UpdateButton = { readonly label: string; readonly action: UpdateAction | nu
 
 type UpdateStatus = { readonly line: string; readonly button: UpdateButton | null }
 
-const progress = (percent: number | null) =>
-  percent === null ? null : Math.min(100, Math.max(0, Math.round(percent)))
-
 const named = (version: string | null) => (version === null ? 'Harness' : `Harness ${version}`)
 
 const retriesInstall = ({ failure, notApplied, version }: DesktopUpdateState) =>
@@ -60,7 +57,7 @@ const pendingPill = ({ state, pending }: DesktopUpdate): UpdatePill | null => {
 }
 
 const downloadingPill = (state: DesktopUpdateState): UpdatePill => {
-  const percent = progress(state.percent)
+  const { percent } = state
 
   return {
     label: percent === null ? 'Updating…' : `Updating ${percent}%`,
@@ -182,7 +179,7 @@ export const updateStatus = (update: DesktopUpdate): UpdateStatus => {
 }
 
 export const updateProgress = ({ status, percent }: DesktopUpdateState) =>
-  status === 'Downloading' ? (progress(percent) ?? 0) : null
+  status === 'Downloading' ? (percent ?? 0) : null
 
 type ReleaseNoteBlock =
   | { readonly kind: 'Paragraph'; readonly text: string }

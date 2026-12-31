@@ -40,16 +40,9 @@ test.each([
   'https://github.com/team/atlas/branches',
   'https://github.com/team/atlas?tab=readme-ov-file#setup',
   'https://github.com/team/atlas/#readme',
+  'https://github.com/team/atlas/security/advisories/new',
 ])('uses only the repository from a GitHub page: %s', (page) => {
   expect(searchText(page)).toBe('team/atlas')
-})
-
-test('looks up the repository from its advisory page', () => {
-  const search = 'https://github.com/equipe-tech/harness/security/advisories/new'
-
-  expect(matchArgs({ model: { ...initialClone, search }, queries })).toEqual([
-    { login: 'ana', page: 1, search: 'equipe-tech/harness' },
-  ])
 })
 
 test('skips pull request links without a valid number', () => {

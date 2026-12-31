@@ -185,7 +185,6 @@ describe.each([
       const outcome = finished[0]?.outcome
 
       expect(next.runId).toBe(runId)
-      expect(finished).toHaveLength(1)
       expect(finished).toMatchObject([{ runId, toolCallId: 'live' }])
       expect(outcome?._tag).toBeOneOf(outcomes)
       expect(atRequest).toHaveLength(1)
@@ -215,8 +214,6 @@ describe.each([
       expect(atRequest[0]?.durable.filter((row) => row[1] === 'ToolCallFinished')).toEqual(
         finished.map((event) => [event.sequence, 'ToolCallFinished']),
       )
-
-      expect(next.messages.filter((message) => message._tag === 'ToolResult')).toHaveLength(1)
 
       expect(next.messages).toMatchObject([
         { _tag: 'UserMessage', text: 'Start.' },

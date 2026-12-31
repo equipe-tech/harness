@@ -1,15 +1,14 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import type { ThreadDetail, TimelineEntry } from '@harness/contracts/workspace-rpc'
+import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import type { Html } from 'effect/ui/html'
 
 import { isWorker } from '../thread-summary.ts'
+import type { Message } from '../turns.ts'
 import { CopyButton } from './CopyButton.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
 import { messageTime } from './MessageTime.ts'
 import type { PickThread } from './ThreadLink.ts'
 import { usageSummary } from './UsageMeter.ts'
-
-type Message = Extract<TimelineEntry, { _tag: 'Message' }>
 
 export const replyOrigin = (thread: Pick<ThreadDetail, 'coordinator' | 'sideChat'>) =>
   isWorker(thread) ? 'Worker' : 'Thread'

@@ -80,18 +80,17 @@ test('enlarges the sent image that the user clicks once the browser loads it', a
   ])
 })
 
-test('names a sent image that cannot be read or decoded and offers no enlargement', async () => {
-  const images = SentImagesNoDeps.pipe(
-    Component.provide(
-      GetThreadAttachment.toLayer(
-        Effect.succeed(({ attachmentId }) =>
-          attachmentId === imageAttachment.id
-            ? Effect.fail(new WorkspaceError({ reason: 'NotFound' }))
-            : Effect.succeed(bytes.get(attachmentId) ?? new Blob()),
-        ),
-      ),
+const served = (failing: ReadonlySet<AttachmentId>) =>
+  GetThreadAttachment.toLayer(
+    Effect.succeed(({ attachmentId }) =>
+      failing.has(attachmentId)
+        ? Effect.fail(new WorkspaceError({ reason: 'NotFound' }))
+        : Effect.succeed(bytes.get(attachmentId) ?? new Blob()),
     ),
   )
+
+test('names a sent image that cannot be read or decoded and offers no enlargement', async () => {
+  const images = SentImagesNoDeps.pipe(Component.provide(served(new Set([imageAttachment.id]))))
 
   await Effect.gen(function* () {
     const play = yield* HtmlPlay.make(images, { thread, attachments: [imageAttachment, second] })
@@ -109,17 +108,7 @@ test('names a sent image that cannot be read or decoded and offers no enlargemen
 })
 
 const chip = (failing: ReadonlySet<AttachmentId>) =>
-  SentImageMentionNoDeps.pipe(
-    Component.provide(
-      GetThreadAttachment.toLayer(
-        Effect.succeed(({ attachmentId }) =>
-          failing.has(attachmentId)
-            ? Effect.fail(new WorkspaceError({ reason: 'NotFound' }))
-            : Effect.succeed(bytes.get(attachmentId) ?? new Blob()),
-        ),
-      ),
-    ),
-  )
+  SentImageMentionNoDeps.pipe(Component.provide(served(failing)))
 
 test('shows the sent image inside its chip and keeps the name when the image cannot be shown', async () => {
   const image = Locator.tag('img')

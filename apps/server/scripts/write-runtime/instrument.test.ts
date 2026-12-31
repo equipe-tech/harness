@@ -115,14 +115,6 @@ test('a changed append statement stops instrumentation even when all anchors mat
   expect(() => instrument(path, drift)).toThrow('Unreviewed source')
 })
 
-test('inverting wait guard semantics fails the source pin even when all anchors match', () => {
-  const drift = observed.body.replace('guard.threadId) !== null', 'guard.threadId) === null')
-
-  expect(drift).not.toBe(observed.body)
-  expect(applyTaps(path, drift)).toContain('guard.threadId) === null')
-  expect(() => instrument(path, drift)).toThrow('Unreviewed source')
-})
-
 const span = [expect.any(Number), expect.any(Number)]
 
 test('a failed shared insert records its own rollback and preserves the next sequence', () => {

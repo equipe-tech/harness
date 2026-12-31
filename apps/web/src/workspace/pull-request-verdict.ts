@@ -14,13 +14,14 @@ import type { IconName } from '#components/Icon'
 
 import { counted, listed } from './count-label.ts'
 import { fileName } from './file-mentions.ts'
-import { actionLabel, elsewhere, mergeable, mergeLanding } from './pull-request-action.ts'
+import { actionLabel, elsewhere, merge, mergeable, mergeLanding } from './pull-request-action.ts'
 import type { AgentAction, PullRequestAction } from './pull-request-action.ts'
 import { groupedActivity } from './pull-request-activity.ts'
 import type { ActivityGroup } from './pull-request-activity.ts'
 import { checksLabel, passedNote, pendingNote } from './pull-request-checks.ts'
 import { holdText, restackLook, statusIcons, statusLook } from './pull-request-label.ts'
 import type { Tone } from './pull-request-label.ts'
+import { landingOf } from './pull-request-state.ts'
 import { activityAge } from './thread-summary.ts'
 
 export type Step =
@@ -319,19 +320,11 @@ const landing = (scope: VerdictScope): Holding => {
           }),
         ]
       : owned && mergeable(linked)
-        ? [
-            act(pullRequest.usesQueue ? 'Add to queue' : 'Merge', {
-              _tag: 'Merge',
-              queue: pullRequest.usesQueue,
-            }),
-          ]
+        ? [act(pullRequest.usesQueue ? 'Add to queue' : 'Merge', merge(pullRequest))]
         : []
 
   return {
-    note:
-      numbers.length > 1
-        ? `Lands ${listed(numbers)}`
-        : `Lands in ${pullRequest.stack?.source === 'Native' ? pullRequest.stack.base : pullRequest.base}`,
+    note: numbers.length > 1 ? `Lands ${listed(numbers)}` : `Lands in ${landingOf(linked).base}`,
     steps,
   }
 }

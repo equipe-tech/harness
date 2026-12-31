@@ -5,7 +5,7 @@ import { serveBrowserFixture, waitFor } from '../../browser.test-utils.ts'
 const openPage = serveBrowserFixture(import.meta.resolve('./JumpToLatest.follow.fixture.ts'))
 
 test('follows the sheet timeline from inside the composer and resumes after a jump', async () => {
-  const page = await openPage({ width: 360, head: '<title>Jump to latest</title>' })
+  const page = await openPage({ width: 360 })
 
   const control = "document.querySelector('.jump-latest')"
   const timeline = "document.querySelector('.timeline')"
@@ -28,7 +28,6 @@ test('follows the sheet timeline from inside the composer and resumes after a ju
 test('reaches the remeasured bottom at the first scrollend of a virtualized jump', async () => {
   const page = await openPage({
     width: 360,
-    head: '<title>Virtualized jump</title>',
     body: '<body data-windowed>',
     reducedMotion: 'no-preference',
   })

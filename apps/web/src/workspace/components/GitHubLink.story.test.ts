@@ -63,12 +63,7 @@ test('shows the record of a followed pull request without a separate read', () =
 })
 
 test('records the newer state that a hover reads for every link to the item', () => {
-  const link = Story.start(GitHubLinkNoDeps, {
-    thread: ThreadId.make('alpha'),
-    text: 'the totals fix',
-    source: { _tag: 'Url', url },
-    followed: followedRecords([]),
-  })
+  const link = Story.start(GitHubLinkNoDeps, propsWith([]))
     .loaded('status', target, status)
     .send(GitHubLinkMessage.RequestedOpenCard())
     .loaded('preview', { _tag: 'Item', ...target }, preview)

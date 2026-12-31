@@ -1,4 +1,4 @@
-import { mean, percentile, round } from '../agent-loop-turn-metrics.ts'
+import { percentile, round } from '../agent-loop-turn-metrics.ts'
 import type { Record } from './observed-database.ts'
 
 const nanosecondsPerMicrosecond = 1000
@@ -29,7 +29,6 @@ export const makeMeasures = () => {
               values.reduce((sum, value) => sum + value, 0) / nanosecondsPerMillisecond,
               4,
             ),
-            mean_us: round(mean(values) / nanosecondsPerMicrosecond),
             p50_us: round(percentile(values, 0.5) / nanosecondsPerMicrosecond),
             p95_us: round(percentile(values, 0.95) / nanosecondsPerMicrosecond),
             p99_us: round(percentile(values, 0.99) / nanosecondsPerMicrosecond),

@@ -23,7 +23,7 @@ import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { ThreadOrganization, threadOrganizationLayer } from './thread-organization.ts'
-import { ended, fromPeer, sent } from './thread-requests.events.fixture.ts'
+import { ended, fromPeer, sent, startedTests } from './thread-requests.events.fixture.ts'
 import { setCollaboration } from './thread-requests.fixture.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
@@ -180,15 +180,7 @@ test('reports only caller request progress, never questions, notifications or la
         origin: { thread, request: InputId.make('request-' + id), kind },
       })
 
-      const asked = (id: string) => ({
-        _tag: 'ThreadRequested' as const,
-        runId: RunId.make('sender'),
-        toolCallId: ToolCallId.make('send-' + id),
-        request: InputId.make('request-' + id),
-        target,
-        text: 'Private prompt',
-        notify: false,
-      })
+      const asked = (id: string) => sent(RunId.make('sender'), target, 'request-' + id, false)
 
       yield* store.appendBatch(source, [asked('job'), asked('next')])
 
@@ -385,25 +377,16 @@ test('the sidebar, the thread and thread_status agree on what a sender waits for
 
       yield* store.appendBatch(target, [
         { _tag: 'InputAccepted', inputId: InputId.make('start'), runId },
-        {
-          _tag: 'ThreadRequested',
-          runId,
-          toolCallId: ToolCallId.make('send'),
-          target: recipient,
-          request,
-          text: 'Review.',
-          title: 'API review',
-          notify: true,
-        },
+        { ...sent(runId, recipient, 'review'), title: 'API review' },
         { _tag: 'RunEnded', runId },
       ])
 
       const views = viewsOf(context)
 
-      const sent = yield* views
+      const initial = yield* views
 
-      expect(sent).toMatchObject(waiting('API review', recipient))
-      expect(sent.detail).not.toHaveProperty('runId')
+      expect(initial).toMatchObject(waiting('API review', recipient))
+      expect(initial.detail).not.toHaveProperty('runId')
 
       yield* threads.organization.rename(recipient, 'Client')
 
@@ -432,7 +415,7 @@ test('other threads see only the saved titles of the recipients that they can re
   run(
     Effect.gen(function* () {
       const context = yield* fixture
-      const { call, create, source, store, threads } = context
+      const { call, create, store, threads } = context
       const runId = RunId.make('sending')
       const titled = ThreadId.make('titled')
       const untitled = ThreadId.make('untitled')
@@ -474,7 +457,6 @@ test('other threads see only the saved titles of the recipients that they can re
       const { sidebar } = yield* viewsOf(context)
 
       expect(sidebar?.waitingFor).toEqual(['Client', 'Secret plan', 'Start'])
-      expect(source).not.toBe(target)
     }),
   ))
 
@@ -559,18 +541,10 @@ test('reports a request that is sent and delivered while its target is being rea
     Effect.gen(function* () {
       const { source, call, store } = yield* fixture
       const request = InputId.make('late')
-      let sent = false
+      let delivered = false
 
       const deliver = Effect.gen(function* () {
-        yield* store.append(source, {
-          _tag: 'ThreadRequested',
-          runId: RunId.make('sender'),
-          toolCallId: ToolCallId.make('send'),
-          request,
-          target,
-          text: 'Private task',
-          notify: false,
-        })
+        yield* store.append(source, sent(RunId.make('sender'), target, 'late', false))
 
         yield* store.append(target, {
           _tag: 'InputQueued',
@@ -584,11 +558,11 @@ test('reports a request that is sent and delivered while its target is being rea
       })
 
       const deliverDuringRead: Statement.Transformer = (statement) => {
-        if (sent || !statement.compile()[0].includes("'InputWithdrawn'")) {
+        if (delivered || !statement.compile()[0].includes("'InputWithdrawn'")) {
           return Effect.succeed(statement)
         }
 
-        sent = true
+        delivered = true
 
         return deliver.pipe(
           Effect.provideService(Statement.CurrentTransformer, undefined),
@@ -603,7 +577,7 @@ test('reports a request that is sent and delivered while its target is being rea
         ),
       ).toMatchObject({ threads: [{ requests: [{ request: 'late', status: 'queued' }] }] })
 
-      expect(sent).toBe(true)
+      expect(delivered).toBe(true)
     }),
   ))
 
@@ -614,31 +588,18 @@ test('merges undelivered and closed sender requests with live progress without d
       const request = InputId.make('pending')
       const closed = InputId.make('closed')
 
-      const intent = {
-        _tag: 'ThreadRequested',
-        runId: RunId.make('sender'),
-        toolCallId: ToolCallId.make('send'),
-        request,
-        target,
-        text: 'Private task',
-        notify: false,
-      } as const
+      const sender = RunId.make('sender')
 
       yield* store.appendBatch(source, [
-        intent,
-        { ...intent, request: closed, toolCallId: ToolCallId.make('prior') },
+        sent(sender, target, 'pending', false),
+        sent(sender, target, 'closed', false),
         {
           _tag: 'ThreadRequestClosed',
           request: closed,
           status: 'completed',
           answer: 'Private answer',
         },
-        {
-          ...intent,
-          target: peer,
-          request: InputId.make('other'),
-          toolCallId: ToolCallId.make('other'),
-        },
+        sent(sender, peer, 'other', false),
       ])
 
       const status = call('thread_status', { threads: [target] })
@@ -663,18 +624,7 @@ test('merges undelivered and closed sender requests with live progress without d
 
       const runId = RunId.make('recipient')
 
-      yield* store.appendBatch(target, [
-        {
-          _tag: 'InputQueued',
-          inputId: request,
-          text: 'Private task',
-          origin: { thread: source, request, kind: 'Request' },
-          delivery: 'FollowUp',
-          attachments: [],
-          mentions: [],
-        },
-        { _tag: 'InputAccepted', inputId: request, runId },
-      ])
+      yield* store.appendBatch(target, fromPeer(request, runId, source))
 
       expect(yield* authority.withOwnership(target, (owner) => owner.trackRun(status))).toEqual(
         expected('Running', 'running'),
@@ -686,22 +636,6 @@ test('merges undelivered and closed sender requests with live progress without d
     }),
   ))
 
-const opened = (sessionId: number, name: string, run: RunId) =>
-  ({
-    _tag: 'CommandSessionOpened',
-    runId: run,
-    sessionId,
-    background: {
-      id: sessionId,
-      name,
-      command: 'true',
-      completion: 'resume',
-      status: 'running',
-      startedAt: 1,
-      lastLine: '',
-    },
-  }) as const
-
 test('reports a request that a background wait holds open as running and names its own wait', () =>
   run(
     Effect.gen(function* () {
@@ -711,26 +645,12 @@ test('reports a request that a background wait holds open as running and names i
       const followUp = InputId.make('follow-up')
       const input = { delivery: 'FollowUp', attachments: [], mentions: [], text: '' } as const
 
-      yield* store.append(source, {
-        _tag: 'ThreadRequested',
-        runId: RunId.make('sender'),
-        toolCallId: ToolCallId.make('send'),
-        request,
-        target,
-        text: 'Private task',
-        notify: false,
-      })
+      yield* store.append(source, sent(RunId.make('sender'), target, 'pending', false))
 
       yield* store.appendBatch(target, [
-        {
-          ...input,
-          _tag: 'InputQueued',
-          inputId: request,
-          origin: { thread: source, request, kind: 'Request' },
-        },
-        { _tag: 'InputAccepted', inputId: request, runId },
-        opened(1, 'Deploy', runId),
-        opened(2, 'Private job', RunId.make('earlier')),
+        ...fromPeer(request, runId, source),
+        startedTests(runId, 1, 'Deploy'),
+        startedTests(RunId.make('earlier'), 2, 'Private job'),
         { _tag: 'RunEnded', runId, waits: [{ id: 1, runId }] },
       ])
 
@@ -776,13 +696,7 @@ test('reports a thread that is placed during the read once, from its own row', (
       let placing = true
 
       yield* store.append(source, {
-        _tag: 'ThreadRequested',
-        runId: RunId.make('sender'),
-        toolCallId: ToolCallId.make('start'),
-        request,
-        target: late,
-        text: 'Private task',
-        notify: false,
+        ...sent(RunId.make('sender'), late, 'start', false),
         title: 'Late',
       })
 

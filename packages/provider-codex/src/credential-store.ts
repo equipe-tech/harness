@@ -25,7 +25,7 @@ interface CredentialStoreService {
     accountId: ChatGptAccountId,
   ) => Effect.Effect<Option.Option<ChatGptCredential>, StoreUnavailable>
   readonly set: (credential: ChatGptCredential) => Effect.Effect<void, StoreUnavailable>
-  readonly delete: (accountId: ChatGptAccountId) => Effect.Effect<void, StoreUnavailable>
+  readonly delete: (accountId: ChatGptAccountId) => Effect.Effect<boolean, StoreUnavailable>
   readonly clear: Effect.Effect<void, StoreUnavailable>
   readonly setDefault: (accountId: ChatGptAccountId) => Effect.Effect<boolean, StoreUnavailable>
 }
@@ -58,10 +58,7 @@ const encodeList = Schema.encodeEffect(encodedList)
 const invalid = () => new StoreUnavailable({ reason: 'InvalidCredential' })
 
 const readCredential = (value: Redacted.Redacted<string>) =>
-  Option.match(decodeCredential(Redacted.value(value)), {
-    onNone: () => Effect.fail(invalid()),
-    onSome: Effect.succeed,
-  })
+  Effect.fromOption(decodeCredential(Redacted.value(value)), invalid)
 
 const reconcileLegacy = (
   list: ReadonlyArray<AccountEntry>,
@@ -93,12 +90,7 @@ const credentialStore = (vault: SecretVault): CredentialStoreService => {
     }
 
     const indexed =
-      list === null
-        ? []
-        : yield* Option.match(decodeList(Redacted.value(list)), {
-            onNone: () => Effect.fail(invalid()),
-            onSome: Effect.succeed,
-          })
+      list === null ? [] : yield* Effect.fromOption(decodeList(Redacted.value(list)), invalid)
 
     return {
       list: reconcileLegacy(indexed, Option.getOrUndefined(credential)?.accountId),
@@ -178,7 +170,7 @@ const credentialStore = (vault: SecretVault): CredentialStoreService => {
         const found = list.find(({ account }) => account === accountId)
 
         if (!found) {
-          return
+          return false
         }
 
         yield* vault.delete(found.entry)
@@ -186,6 +178,8 @@ const credentialStore = (vault: SecretVault): CredentialStoreService => {
         if ((yield* vault.get(listEntry)) !== null) {
           yield* writeList(list.filter((entry) => entry !== found))
         }
+
+        return true
       }),
     clear: Effect.gen(function* () {
       for (const { entry } of yield* entries) {

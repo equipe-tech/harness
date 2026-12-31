@@ -147,14 +147,14 @@ const activeSummary = (
     ? toProjectedSummary(sources, row, { status: 'Failed', alert: null, runStartedAt: null })
     : toProjectedSummary(sources, { ...row, ...activity }, activity, activity.derivedTitle)
 
-type ResolveActive<R> = (
+type ResolveActive = (
   targets: ReadonlyArray<ActiveThreadTarget>,
-) => Effect.Effect<ReadonlyMap<ThreadId, ActiveThreadActivity>, WorkspaceError, R>
+) => Effect.Effect<ReadonlyMap<ThreadId, ActiveThreadActivity>, WorkspaceError>
 
-const projectRows = Effect.fnUntraced(function* <R>(
+const projectRows = Effect.fnUntraced(function* (
   sources: MeterSources,
   saved: ReadonlyArray<WorkspaceThreadRow>,
-  resolveActive: ResolveActive<R>,
+  resolveActive: ResolveActive,
 ) {
   const rows = yield* decodeProjectedRows(saved).pipe(Effect.mapError(unavailable))
   const activeTargets = rows.filter((row) => !isSettled(row))
@@ -178,24 +178,20 @@ const projectRows = Effect.fnUntraced(function* <R>(
   )
 })
 
-export const projectWorkspaceSnapshot = Effect.fnUntraced(function* <R>(
+export const projectWorkspaceSnapshot = Effect.fnUntraced(function* (
   sources: MeterSources,
   snapshot: WorkspaceSnapshotData,
-  resolveActive: ResolveActive<R>,
-  summarize = makeRowSummaries(),
+  resolveActive: ResolveActive,
+  summarize: ReturnType<typeof makeRowSummaries> = makeRowSummaries(),
 ): Effect.fn.Return<
   { readonly workspace: Workspace; readonly cacheable: boolean },
-  WorkspaceError,
-  R
+  WorkspaceError
 > {
   const saved = yield* summarize(snapshot.rows, (rows) => projectRows(sources, rows, resolveActive))
 
-  const starts =
-    snapshot.starts.length === 0
-      ? []
-      : (yield* decodeStarts(snapshot.starts).pipe(Effect.mapError(unavailable))).map((start) =>
-          startingSummary(sources, start),
-        )
+  const starts = (yield* decodeStarts(snapshot.starts).pipe(Effect.mapError(unavailable))).map(
+    (start) => startingSummary(sources, start),
+  )
 
   const workspace: Workspace = {
     threads: starts.length === 0 ? saved : [...saved, ...starts].sort(threadOrder),

@@ -48,13 +48,11 @@ export const observeRun = Layer.effectContext(
     const committed = (threadId: ThreadId, event: ThreadEvent) =>
       Effect.sync(() => observe({ _tag: 'EventAppended', threadId, event }))
 
+    const publish = <A, E>(write: Effect.Effect<A, E>, saved: (value: A) => Effect.Effect<void>) =>
+      appends.withPermit(write.pipe(Effect.tap(saved), Effect.uninterruptible))
+
     const append = <A extends ThreadEvent, E>(threadId: ThreadId, write: Effect.Effect<A, E>) =>
-      appends.withPermit(
-        write.pipe(
-          Effect.tap((event) => committed(threadId, event)),
-          Effect.uninterruptible,
-        ),
-      )
+      publish(write, (event) => committed(threadId, event))
 
     const withHandoff = (request: ModelRequest) => {
       const stream = provider.stream(request)
@@ -116,22 +114,13 @@ export const observeRun = Layer.effectContext(
       stoppedSince: store.stoppedSince,
       append: (threadId, data, output) => append(threadId, store.append(threadId, data, output)),
       startCell: (threadId, data) =>
-        appends.withPermit(
-          store.startCell(threadId, data).pipe(
-            Effect.tap(({ event }) => committed(threadId, event)),
-            Effect.uninterruptible,
-          ),
-        ),
+        publish(store.startCell(threadId, data), ({ event }) => committed(threadId, event)),
       commitCell: (threadId, data, writes, stopped) =>
         append(threadId, store.commitCell(threadId, data, writes, stopped)),
       appendBatch: (threadId, events, lastOutput, unless) =>
-        appends.withPermit(
-          store
-            .appendBatch(threadId, events, lastOutput, unless)
-            .pipe(
-              Effect.tap(Effect.forEach((event) => committed(threadId, event), { discard: true })),
-              Effect.uninterruptible,
-            ),
+        publish(
+          store.appendBatch(threadId, events, lastOutput, unless),
+          Effect.forEach((event) => committed(threadId, event), { discard: true }),
         ),
     }).pipe(
       Context.add(ModelProvider, {

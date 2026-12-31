@@ -14,7 +14,6 @@ const interruptGlide = async (interrupt: string) => {
   const page = await openPage({
     width: 1060,
     height: 720,
-    head: '<title>Retarget</title>',
     body: '<body data-completed data-tall>',
     reducedMotion: 'no-preference',
   })
@@ -77,7 +76,6 @@ test('marks the historical Zen continuation current after its first page unmount
   const page = await openPage({
     width: 1060,
     height: 720,
-    head: '<title>Zen</title>',
     body: '<body data-zen>',
   })
 
@@ -147,7 +145,6 @@ test('keeps a long rail whole and marks every turn in view', async () => {
   const page = await openPage({
     width: 1060,
     height: 720,
-    head: '<title>Rail</title>',
     body: '<body data-completed>',
     reducedMotion: 'reduce',
   })
@@ -183,7 +180,6 @@ const openShortRail = async () => {
   const page = await openPage({
     width: 1060,
     height: 720,
-    head: '<title>Visible turns</title>',
     body: '<body data-short data-reading data-completed>',
     reducedMotion: 'reduce',
   })
@@ -258,7 +254,6 @@ test('jumps with Enter pressed right after the arrow keys', async () => {
   const page = await openPage({
     width: 1060,
     height: 720,
-    head: '<title>Rail keys</title>',
     body: '<body data-completed>',
     reducedMotion: 'reduce',
   })

@@ -5,12 +5,10 @@ import { InputId, ThreadId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { fixture } from './completion-policy.fixture.ts'
-import { makeCompletionPolicies } from './completion-policy.ts'
+import { fixture, mergedWithoutTime } from './completion-policy.fixture.ts'
 import { git } from './git-checkout.ts'
 import { PullRequestHostFailure } from './github-pull-requests.ts'
-import { makePullRequestStore } from './pull-request-store.ts'
-import { follow, pullRequest, scenario, start } from './pull-request.fixture.ts'
+import { follow, pullRequest, scenario } from './pull-request.fixture.ts'
 
 test('ages a thread with an undated input but never completes it from the merge alone', () =>
   scenario(
@@ -75,23 +73,7 @@ test('completes a merged thread that only another agent has ever given input', (
 test('later sweeps recover a merge time after a failed read and an answer without it', () =>
   scenario(
     Effect.gen(function* () {
-      const { project, database, authority, github, execution, finished } = yield* fixture
-      const id = yield* finished()
-      const head = yield* git(project, ['rev-parse', 'HEAD'])
-      const target = pullRequest(8, 'change', head, { state: 'Merged', observedAt: 400 })
-      const store = yield* makePullRequestStore(database)
-
-      yield* store.observe(target)
-
-      yield* store.save({ ...target, thread: id, source: 'Manual', dismissed: 0, linkedAt: 200 })
-
-      yield* TestClock.setTime(1000)
-
-      const { service } = yield* start(database, github, authority)
-      const policies = makeCompletionPolicies(database, authority, execution, service)
-      const panel = yield* TestClock.withLive(follow(service.watch(id)))
-
-      yield* panel.until(({ checked }) => checked)
+      const { id, github, target, service, policies, panel } = yield* mergedWithoutTime(8, 1000)
 
       yield* policies.update({ field: 'merged', value: true })
 

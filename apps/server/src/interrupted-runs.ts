@@ -135,7 +135,7 @@ export const makeInterruptedRuns = Effect.fnUntraced(function* (
     ),
   )
 
-  yield* Effect.addFinalizer(() => Effect.suspend(() => (quitting() ? hold : Effect.void)))
+  yield* Effect.addFinalizer(() => (quitting() ? hold : Effect.void))
 
   const held = (id: ThreadId) =>
     Effect.gen(function* () {

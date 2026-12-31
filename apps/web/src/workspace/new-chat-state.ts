@@ -39,15 +39,15 @@ import { chosenModel, ModelSettings, modelSummary, pickedModel } from './model-s
 import type { ChosenModel } from './model-settings.ts'
 import { checkoutChoice, currentCheckout } from './new-chat-checkout.ts'
 import { NewChatDraft, WorktreeName } from './new-chat-draft.ts'
-import type { WatchedWorkspace } from './services/WorkspaceClient.ts'
 import { currentGroup } from './sidebar-groups.ts'
 import { listsSkills, skillDrawer, slashDrawer } from './skill-mentions.ts'
 import type { SkillList } from './skill-mentions.ts'
 import { StartingChat } from './starting-chat.ts'
 import { mentionDrawer } from './worker-mentions.ts'
 import { currentWorkspace } from './workspace-connection.ts'
+import type { WorkspaceResult } from './workspace-connection.ts'
 
-const Menu = Schema.Literals(['Project', 'Branch', 'Machine', 'Model'])
+const Menu = Schema.Literals(['Project', 'Branch', 'Model'])
 
 type Menu = typeof Menu.Type
 
@@ -218,8 +218,6 @@ export const chosenProject = (
   return target === null ? paths[0] : paths.find((path) => path === target)
 }
 
-type WorkspaceResult = AsyncResult.AsyncResult<typeof WatchedWorkspace.Type, WorkspaceError>
-
 export const confirmedThreads = (workspace: WorkspaceResult) =>
   currentWorkspace(workspace)?.value.threads
 
@@ -307,9 +305,7 @@ export const newChatSkillList = (
 
 export const closedMenu = { open: null, search: '' }
 
-type MenuState = { readonly open: boolean; readonly search: string }
-
-export const menuState = (model: NewChatModel, menu: Menu): MenuState => ({
+export const menuState = (model: NewChatModel, menu: Menu) => ({
   open: model.open === menu,
   search: model.open === menu ? model.search : '',
 })

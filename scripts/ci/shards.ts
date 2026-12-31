@@ -3,41 +3,19 @@ import { existsSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { Schema } from 'effect'
+
 const root = join(import.meta.dirname, '../..')
 const durationsPath = join(import.meta.dirname, 'test-durations.json')
 
 type Durations = ReadonlyMap<string, number>
 
-const parseJsonEntries = (
-  text: string,
-  expected: string,
-): ReadonlyArray<readonly [string, unknown]> => {
-  const parsed: unknown = JSON.parse(text)
+const decodeDurations = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Natural)),
+)
 
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    throw new Error(`Expected a JSON object of ${expected}`)
-  }
-
-  return Object.entries(parsed)
-}
-
-export const parseDurations = (text: string): Durations => {
-  const durations = new Map<string, number>()
-
-  for (const [file, value] of parseJsonEntries(text, 'file durations')) {
-    if (file.length === 0) {
-      throw new Error('Duration key must be a non-empty string')
-    }
-
-    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
-      throw new Error(`Duration for ${file} must be a non-negative integer`)
-    }
-
-    durations.set(file, value)
-  }
-
-  return durations
-}
+export const parseDurations = (text: string): Durations =>
+  new Map(Object.entries(decodeDurations(text)))
 
 export const readDurations = async () => parseDurations(await readFile(durationsPath, 'utf8'))
 
@@ -68,14 +46,6 @@ export const assignShards = (
 
   for (const { file, weight } of weighted) {
     const target = shards.reduce((lightest, shard) => {
-      if (lightest.files.length === 0 && shard.files.length > 0) {
-        return lightest
-      }
-
-      if (shard.files.length === 0 && lightest.files.length > 0) {
-        return shard
-      }
-
       if (shard.load !== lightest.load) {
         return shard.load < lightest.load ? shard : lightest
       }

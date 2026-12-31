@@ -15,7 +15,7 @@ const pieces = fieldPieces(value)
 
 test('maps each caret stop to a field point and back', () => {
   const stops = [0, 5, 6, 11, 16]
-  const points = stops.map((offset) => pointAt(pieces, offset, 'after'))
+  const points = stops.map((offset) => pointAt(pieces, offset))
 
   expect(points).toEqual([
     { _tag: 'InText', piece: 0, offset: 1 },
@@ -32,10 +32,6 @@ test('maps each caret stop to a field point and back', () => {
         : offsetBeforeChild(pieces, point.child, value.text.length),
     ),
   ).toEqual(stops)
-})
-
-test('puts a caret before the spacer when it should stay before a chip', () => {
-  expect(pointAt(pieces, 11, 'before')).toEqual({ _tag: 'InText', piece: 4, offset: 0 })
 })
 
 test('reads a point inside a chip as the chip edge it is nearest', () => {

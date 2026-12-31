@@ -2,7 +2,7 @@ import type { ModelProvider, ModelRequest } from '@harness/agent-loop/model-prov
 import { ResponseId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
 
-import { millis, report } from './probe-responses.ts'
+import { millis, report, user } from './probe-responses.ts'
 import { measureSpeed } from './probe-speed-sample.ts'
 import type { RateLimitHeaders, SpeedSample } from './probe-speed-sample.ts'
 
@@ -69,14 +69,7 @@ export const runSpeeds = Effect.fnUntraced(function* (
   const request: ModelRequest = {
     ...baseRequest,
     systemPrompt: 'Copy the text verbatim. Do not use Markdown or add an introduction.',
-    messages: [
-      {
-        _tag: 'UserMessage',
-        attachments: [],
-        mentions: [],
-        text: `Copy all 40 lines exactly, with no extra text:\n${answer}`,
-      },
-    ],
+    messages: [user(`Copy all 40 lines exactly, with no extra text:\n${answer}`)],
   }
 
   const samples = new Map<(typeof speedSchedule)[number], Array<SpeedSample>>(

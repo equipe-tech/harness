@@ -6,7 +6,7 @@ const minute = 60 * second
 export type ReadFacts = {
   readonly watched: boolean
   readonly urgent: boolean
-  readonly activeAt: number | null
+  readonly activeAt: number
   readonly ended: boolean
   readonly awaited?: true
 }
@@ -44,7 +44,7 @@ const interval = (facts: ReadFacts, connected: boolean, now: number) => {
     return 30 * second
   }
 
-  return facts.activeAt !== null && now - facts.activeAt < 30 * minute ? 2 * minute : 10 * minute
+  return now - facts.activeAt < 30 * minute ? 2 * minute : 10 * minute
 }
 
 export const readDue = (

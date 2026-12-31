@@ -1,7 +1,6 @@
 import { printRun, readRun, spawnMeasured } from './ci/test-run.ts'
 import type { RunReport, TestRun } from './ci/test-run.ts'
 import { waitingMessage } from './ci/test-slot.ts'
-import { saveSample, takeSampleDirectory } from './ci/validation-sample.ts'
 
 type CheckResult = {
   readonly label: string
@@ -90,10 +89,6 @@ type Step = {
   readonly report: RunReport | null
 }
 
-export type CommandSample = Omit<ReturnType<Validation['summary']>, 'stages'> & {
-  readonly stages: ReadonlyArray<Step>
-}
-
 const coveredMs = (steps: ReadonlyArray<Step>) => {
   let end = 0
   let elapsed = 0
@@ -112,7 +107,6 @@ const coveredMs = (steps: ReadonlyArray<Step>) => {
 export class Validation {
   private readonly start: number
   private readonly steps: Array<Step> = []
-  reuse: 'tree-hit' | 'tree-absent' | 'tree-changed' | 'tree-invalid' | 'no-cache' | undefined
 
   constructor(
     readonly source: 'pre-push' | 'check:changed',
@@ -158,7 +152,6 @@ export class Validation {
 
     return {
       source: this.source,
-      reuse: this.reuse,
       outcome,
       totalMs,
       residualMs: totalMs - coveredMs(this.steps),
@@ -167,18 +160,13 @@ export class Validation {
   }
 
   async run(checks: () => Promise<boolean>) {
-    const directory = takeSampleDirectory()
     let outcome: 'passed' | 'failed' | 'error' = 'error'
 
     try {
       outcome = (await checks()) ? 'passed' : 'failed'
     } finally {
       if (!process.env.CI) {
-        const summary = this.summary(outcome)
-
-        console.error('validation-run ' + JSON.stringify(summary))
-
-        saveSample(directory, this.start, { ...summary, stages: this.steps })
+        console.error('validation-run ' + JSON.stringify(this.summary(outcome)))
       }
     }
 

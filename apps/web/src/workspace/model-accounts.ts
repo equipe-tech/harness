@@ -161,9 +161,7 @@ export const availabilitySummary = (
     return accountSummary(current, model.id)
   }
 
-  const active = accounts.filter(
-    (account) => account.provider === model.provider && account.health?.status !== 'SignedOut',
-  )
+  const active = accounts.filter(({ health }) => health?.status !== 'SignedOut')
 
   const earliest = Math.min(
     ...active.map((account) => modelQuota(account, model.id)?.resetsAt ?? Infinity),

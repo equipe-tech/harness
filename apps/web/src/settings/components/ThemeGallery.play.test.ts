@@ -55,7 +55,7 @@ const importFoam = async (appearance: 'light' | 'dark', base = defaultPreference
   const colors = { ...base.colors, custom: [existing] }
   const preferences = { ...base, colors }
 
-  const events = await Effect.gen(function* () {
+  return Effect.gen(function* () {
     const play = yield* HtmlPlay.make(ThemeGallery, { preferences })
 
     yield* play.click(HtmlLocator.role('button', { name: 'Import' }))
@@ -73,8 +73,6 @@ const importFoam = async (appearance: 'light' | 'dark', base = defaultPreference
 
     return play.root.emitted
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
-
-  return events
 }
 
 test('reviewing a replacement does not apply it until saved and switches to its appearance', async () => {

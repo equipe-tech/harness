@@ -29,9 +29,11 @@ export const upstreamSettings = (project: string, branch: string, remote: string
   )
 
 export const writeUpstream = (project: string, settings: ReadonlyArray<UpstreamSetting>) =>
-  Effect.forEach(settings, ({ key, written }) => git(project, ['config', key, written]), {
-    discard: true,
-  })
+  Effect.forEach(
+    settings,
+    ({ key, written }) => git(project, ['config', '--replace-all', key, written]),
+    { discard: true },
+  )
 
 const restoreSetting = (project: string, { key, written, previous }: UpstreamSetting) =>
   Effect.gen(function* () {
@@ -41,7 +43,7 @@ const restoreSetting = (project: string, { key, written, previous }: UpstreamSet
       return
     }
 
-    yield* git(project, ['config', '--unset-all', key])
+    yield* git(project, ['config', '--fixed-value', '--unset-all', key, written])
 
     yield* Effect.forEach(previous, (value) => git(project, ['config', '--add', key, value]), {
       discard: true,

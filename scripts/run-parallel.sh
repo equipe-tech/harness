@@ -13,9 +13,8 @@ stop() {
 trap 'rm -rf "$logs"' EXIT
 trap stop INT TERM
 
-for index in $(seq 0 $(($# - 1))); do
-  command=${*:$((index + 1)):1}
-  bash -c "$command" >"$logs/$index" 2>&1 &
+for command in "$@"; do
+  bash -c "$command" >"$logs/${#pids[@]}" 2>&1 &
   pids+=("$!")
 done
 

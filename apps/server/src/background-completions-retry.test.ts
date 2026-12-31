@@ -6,16 +6,12 @@ import { RunId, ToolCallId } from '@harness/contracts/ids'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { CommandSessions } from '@harness/tools/command-sessions'
-import { Array as Arr, Context, Deferred, Effect, Layer, Queue, Stream } from 'effect'
+import { Array as Arr, Context, Deferred, Effect, Layer, Queue } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import {
-  assistantText,
-  responseEnded,
-  scriptedProvider,
-} from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { makeBackgroundCompletions } from './background-completions.ts'
-import { createThread, pollUntil, run, serve, threadProject } from './scenario.test-utils.ts'
+import { createThread, pollUntil, reply, run, serve, threadProject } from './scenario.test-utils.ts'
 import { storedThread } from './thread-attempt.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 
@@ -34,6 +30,28 @@ const nextRetry = TestClock.testClockWith((clock) =>
   ),
 )
 
+const starter =
+  (
+    { startBackground }: CommandSessions['Service'],
+    store: ThreadStore['Service'],
+    workingDirectory: string,
+  ) =>
+  (threadId: ThreadId, completion: 'notify' | 'resume' = 'resume') => {
+    const runId = RunId.make(threadId)
+
+    return startBackground(
+      { command: 'true', completion },
+      { threadId, runId, toolCallId: ToolCallId.make('start'), workingDirectory },
+      (background) =>
+        store
+          .appendBatch(threadId, [
+            { _tag: 'CommandSessionOpened', sessionId: background.id, runId, background },
+            { _tag: 'RunEnded', runId },
+          ])
+          .pipe(Effect.orDie, Effect.asVoid),
+    )
+  }
+
 test('delivers an exit and follow-up once after four failed writes without delaying another thread', () =>
   run(
     Effect.gen(function* () {
@@ -43,6 +61,7 @@ test('delivers an exit and follow-up once after four failed writes without delay
       const other = yield* createThread(database, cwd)
 
       const sessions = yield* CommandSessions
+      const start = starter(sessions, store, cwd)
       const resumed = yield* Queue.unbounded<ThreadId>()
       const release = yield* Deferred.make<void>()
       const secondExit = yield* Deferred.make<number>()
@@ -64,22 +83,6 @@ test('delivers an exit and follow-up once after four failed writes without delay
           Deferred.doneUnsafe(secondExit, Effect.succeed(key))
         }
       })
-
-      const start = (threadId: ThreadId, completion: 'notify' | 'resume' = 'resume') => {
-        const runId = RunId.make(threadId)
-
-        return sessions.startBackground(
-          { command: 'true', completion },
-          { threadId, runId, toolCallId: ToolCallId.make('start'), workingDirectory: cwd },
-          (background) =>
-            store
-              .appendBatch(threadId, [
-                { _tag: 'CommandSessionOpened', sessionId: background.id, runId, background },
-                { _tag: 'RunEnded', runId },
-              ])
-              .pipe(Effect.orDie, Effect.asVoid),
-        )
-      }
 
       using db = new Database(database)
 
@@ -161,9 +164,7 @@ test('retries a busy start with the saved input until the loop accepts it exactl
       const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
       const sessions = yield* CommandSessions
 
-      const provider = scriptedProvider([
-        () => Stream.make(assistantText('Done.'), responseEnded()),
-      ])
+      const provider = scriptedProvider([reply('Done.')])
 
       using db = new Database(database)
 
@@ -180,7 +181,6 @@ test('retries a busy start with the saved input until the loop accepts it exactl
         ),
       )
 
-      const runId = RunId.make('origin')
       const tries: Array<InputId> = []
       const accepted = yield* Deferred.make<InputId>()
       const blocked = yield* Deferred.make<string>()
@@ -217,17 +217,7 @@ test('retries a busy start with the saved input until the loop accepts it exactl
           }),
       })
 
-      const command = yield* sessions.startBackground(
-        { command: 'true', completion: 'resume' },
-        { threadId: id, runId, toolCallId: ToolCallId.make('start'), workingDirectory: cwd },
-        (background) =>
-          store
-            .appendBatch(id, [
-              { _tag: 'CommandSessionOpened', sessionId: background.id, runId, background },
-              { _tag: 'RunEnded', runId },
-            ])
-            .pipe(Effect.orDie, Effect.asVoid),
-      )
+      const command = yield* starter(sessions, store, cwd)(id)
 
       const retry = yield* nextRetry
       const queued = (yield* store.read(id)).find((event) => event._tag === 'InputQueued')

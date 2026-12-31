@@ -4,8 +4,7 @@ import { basename, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { InputId, RunId, ThreadId as ThreadIds } from '@harness/contracts/ids'
-import type { ThreadId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { Checkout } from '@harness/contracts/workspace-rpc'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import {
@@ -320,7 +319,7 @@ test('a busy worker lock prevents archive from settling a pause and reclaiming t
         const fs = yield* FileSystem.FileSystem
         const id = yield* create('Delegate work', { _tag: 'NewWorktree', base: 'main' })
         const cwd = yield* cwdOf(id)
-        const worker = ThreadIds.make('paused-worker')
+        const worker = ThreadId.make('paused-worker')
         const runId = RunId.make('paused-run')
 
         yield* catalog.prepareWorker(worker, id)
@@ -359,6 +358,11 @@ const servedScenario = <A, E>(
     readonly rpc: Effect.Success<ReturnType<typeof workspaceClient>>
     readonly url: URL
     readonly project: string
+    readonly create: (
+      inputId: string,
+      text: string,
+      checkout: Checkout,
+    ) => Effect.Effect<ThreadId, unknown>
   }) => Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope | ThreadCatalog | WorktreeReclaim>,
   cleanupDelay = 0,
 ) =>
@@ -402,9 +406,22 @@ const servedScenario = <A, E>(
       deletion: threadDeletionLayer(authority).pipe(Layer.provide(commands)),
     })
 
-    return yield* use({ rpc: yield* workspaceClient(url), url, project }).pipe(
-      Effect.provide([catalog, reclaim]),
-    )
+    const rpc = yield* workspaceClient(url)
+
+    const create = (inputId: string, text: string, checkout: Checkout) =>
+      rpc
+        .CreateThread({
+          inputId: InputId.make(inputId),
+          text,
+          project,
+          checkout,
+          model: 'stub',
+          thinking: 'low',
+          speed: 'standard',
+        })
+        .pipe(Effect.tap((id) => settled(url, id)))
+
+    return yield* use({ rpc, url, project, create }).pipe(Effect.provide([catalog, reclaim]))
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds'))
 
 const settled = (url: URL, id: ThreadId) =>
@@ -417,22 +434,15 @@ test.each(['first archive', 'archive after Undo'] as const)(
   'a managed checkout keeps its ignored files for the full grace period: %s',
   async (order) => {
     await servedScenario(
-      ({ rpc, url, project }) =>
+      ({ rpc, project, create }) =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem
           const reclaim = yield* WorktreeReclaim
 
-          const id = yield* rpc.CreateThread({
-            inputId: InputId.make('grace-period'),
-            text: 'Keep dependencies while Undo is available',
-            project,
-            checkout: { _tag: 'NewWorktree', base: 'main' },
-            model: 'stub',
-            thinking: 'low',
-            speed: 'standard',
+          const id = yield* create('grace-period', 'Keep dependencies while Undo is available', {
+            _tag: 'NewWorktree',
+            base: 'main',
           })
-
-          yield* settled(url, id)
 
           const cwd = yield* cwdOf(id)
           const marker = join(cwd, 'node_modules', 'marker')
@@ -475,19 +485,9 @@ test.each(['first archive', 'archive after Undo'] as const)(
 
 test('orders archive and Undo receipts against the live workspace even when both finish before watching', async () => {
   const result = await Effect.runPromise(
-    servedScenario(({ rpc, url, project }) =>
+    servedScenario(({ rpc, url, create }) =>
       Effect.gen(function* () {
-        const id = yield* rpc.CreateThread({
-          inputId: InputId.make('archive-receipt'),
-          text: 'Archive later',
-          project,
-          checkout: { _tag: 'Current' },
-          model: 'stub',
-          thinking: 'low',
-          speed: 'standard',
-        })
-
-        yield* settled(url, id)
+        const id = yield* create('archive-receipt', 'Archive later', { _tag: 'Current' })
 
         const archived = yield* rpc.ArchiveThread({ id, withRevision: true })
         const undone = yield* rpc.UnarchiveThread({ id, withRevision: true })
@@ -511,19 +511,12 @@ test('orders archive and Undo receipts against the live workspace even when both
 
 test('ArchiveCompletedThread rejects a completion that no longer matches and leaves the thread in place', async () => {
   const result = await Effect.runPromise(
-    servedScenario(({ rpc, url, project }) =>
+    servedScenario(({ rpc, create }) =>
       Effect.gen(function* () {
-        const id = yield* rpc.CreateThread({
-          inputId: InputId.make('archive-completed'),
-          text: 'Keep working',
-          project,
-          checkout: { _tag: 'NewWorktree', base: 'main' },
-          model: 'stub',
-          thinking: 'low',
-          speed: 'standard',
+        const id = yield* create('archive-completed', 'Keep working', {
+          _tag: 'NewWorktree',
+          base: 'main',
         })
-
-        yield* settled(url, id)
 
         const refused = yield* Effect.flip(
           rpc.ArchiveCompletedThread({ id, completedRevision: 'reviewed' }),
@@ -546,22 +539,12 @@ test('ArchiveCompletedThread rejects a completion that no longer matches and lea
 
 test('a reply over SubmitThreadInput reopens an archived thread, and a retry of saved input does not', async () => {
   const observed = await Effect.runPromise(
-    servedScenario(({ rpc, url, project }) =>
+    servedScenario(({ rpc, url, project, create }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem
         const first = InputId.make('first')
 
-        const id = yield* rpc.CreateThread({
-          inputId: first,
-          text: 'Resume later',
-          project,
-          checkout: { _tag: 'NewWorktree', base: 'main' },
-          model: 'stub',
-          thinking: 'low',
-          speed: 'standard',
-        })
-
-        yield* settled(url, id)
+        const id = yield* create(first, 'Resume later', { _tag: 'NewWorktree', base: 'main' })
 
         const cwd = yield* cwdOf(id)
         const archived = yield* rpc.ArchiveThread({ id })
@@ -709,7 +692,7 @@ test('deleting a coordinator erases its workers and history and forces out its l
         const first = yield* create('Shared work', { _tag: 'NewWorktree', base: 'main' })
         const cwd = yield* cwdOf(first)
         const second = yield* create('Second pass', { _tag: 'Worktree', path: cwd })
-        const worker = ThreadIds.make('worker-of-second')
+        const worker = ThreadId.make('worker-of-second')
 
         yield* catalog.prepareWorker(worker, second)
 

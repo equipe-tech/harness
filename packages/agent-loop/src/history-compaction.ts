@@ -272,7 +272,7 @@ export const planCompaction = (
 
   const retained = retainedTokens(input, window, tokens, trigger)
 
-  const previous = latestCompaction(events)
+  const previous = Option.getOrUndefined(latestCompaction(events))
   const before = contextCharacters(projected)
 
   const projectedCut = (cut: Parameters<typeof modelContext>[1]) =>
@@ -301,14 +301,11 @@ export const planCompaction = (
     const compiled = compileSummary({
       heldBy: runId,
       events,
-      from: Option.match(previous, { onNone: () => 1, onSome: (event) => event.firstKept }),
+      from: previous?.firstKept ?? 1,
       until: firstKept,
       fileOperations,
-      ...Option.match(previous, {
-        onNone: () => ({}),
-        onSome: (event) => ({ releasedFrom: event.runId }),
-      }),
-      stored: Option.getOrElse(previous, () => ({ excerpts: [], dropped: 0 })),
+      ...(previous && { releasedFrom: previous.runId }),
+      stored: previous ?? { excerpts: [], dropped: 0 },
       budget,
     })
 

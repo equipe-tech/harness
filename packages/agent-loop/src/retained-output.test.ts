@@ -50,14 +50,20 @@ const run = (filename: string, code = command) => {
   )
 }
 
+const savedRun = Effect.fnUntraced(function* (code?: string) {
+  const fs = yield* FileSystem.FileSystem
+  const path = join(yield* fs.makeTempDirectoryScoped(), 'results.sqlite')
+
+  yield* fs.writeFile(path, new Uint8Array())
+
+  yield* run(path, code)
+
+  return path
+})
+
 test('a restart preserves the middle of both results without the files or a second stored copy', () =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const path = join(yield* fs.makeTempDirectoryScoped(), 'results.sqlite')
-
-    yield* fs.writeFile(path, new Uint8Array())
-
-    yield* run(path)
+    const path = yield* savedRun()
 
     yield* ToolOutputSpill.pipe(
       Effect.flatMap((spill) => spill.purge(thread)),
@@ -114,10 +120,7 @@ test('a restart preserves the middle of both results without the files or a seco
 
 test('a failed link rolls back the event and the blob, and clipped failures stay marked', () =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const path = join(yield* fs.makeTempDirectoryScoped(), 'failure.sqlite')
-    const context = yield* Layer.build(ThreadStore.sqlite(path))
-    const store = yield* ThreadStore.pipe(Effect.provide(context))
+    const { path, store } = yield* storage
 
     const failed = {
       _tag: 'ToolCallFinished',
@@ -251,12 +254,9 @@ test('the output of a cell that called recall does not use the read budget', () 
 
 test('recovers a result saved before retention from its file when the preview has an ellipsis', () =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const path = join(yield* fs.makeTempDirectoryScoped(), 'legacy.sqlite')
-
-    yield* fs.writeFile(path, new Uint8Array())
-
-    yield* run(path, 'text("Wait… " + "a".repeat(40000) + " Quartz " + "b".repeat(40000))')
+    const path = yield* savedRun(
+      'text("Wait… " + "a".repeat(40000) + " Quartz " + "b".repeat(40000))',
+    )
 
     using db = new Database(path)
 
@@ -272,12 +272,7 @@ test('recovers a result saved before retention from its file when the preview ha
 
 test('a damaged retained body keeps its preview instead of reading the file beside it', () =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const path = join(yield* fs.makeTempDirectoryScoped(), 'damaged.sqlite')
-
-    yield* fs.writeFile(path, new Uint8Array())
-
-    yield* run(path)
+    const path = yield* savedRun()
 
     using db = new Database(path)
 

@@ -8,7 +8,7 @@ import { Statement } from 'effect/sql'
 
 import { distribution, round } from '../../apps/server/scripts/thread-history-measures.ts'
 import { threadDatabaseWorkers } from '../../packages/agent-loop/src/thread-database.ts'
-import { makeThreadLog } from '../../packages/agent-loop/src/thread-log.ts'
+import { makeLogSearch } from '../../packages/agent-loop/src/thread-log.ts'
 import { searchEvents } from '../../packages/agent-loop/src/thread-recall.ts'
 import { ThreadStore } from '../../packages/agent-loop/src/thread-store.ts'
 import { InputId, RunId, ThreadId } from '../../packages/contracts/src/ids.ts'
@@ -292,7 +292,7 @@ const evaluate = Effect.fnUntraced(function* (
   const storage = yield* open(filename, seed(filename, thread, source))
   const tasks = yield* loadTasks(root, persona, source)
   const results = counters()
-  const memory = yield* makeThreadLog
+  const { query: memory } = yield* makeLogSearch
 
   yield* open(
     filename,
@@ -353,6 +353,4 @@ const run = Effect.gen(function* () {
   yield* Console.log(JSON.stringify({ top: 5, ...report(totals) }))
 })
 
-if (import.meta.main) {
-  await Effect.runPromise(run)
-}
+await Effect.runPromise(run)

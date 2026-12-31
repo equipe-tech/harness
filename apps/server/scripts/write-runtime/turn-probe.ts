@@ -10,16 +10,12 @@ type Plan = {
   responseId?: string
   events: number
   start: number
-  current?: number
   currentSpan?: Span
   planStart?: number
   planEnd?: number
-  measurement?: number
   measurementSpans: Array<Span>
   cutSpans: Array<Span>
-  refresh?: number
   refreshSpan?: Span
-  messages?: number
   messagesSpan?: Span
   end?: number
 }
@@ -156,10 +152,8 @@ export const makeTurnProbe = () => {
   const project = <A>(record: Plan, name: 'current' | 'refresh' | 'messages', run: () => A) => {
     const start = now()
     const result = run()
-    const end = now()
 
-    record[name] = end - start
-    record[`${name}Span`] = [start, end]
+    record[`${name}Span`] = [start, now()]
 
     return result
   }
@@ -185,10 +179,6 @@ export const makeTurnProbe = () => {
 
     if (planning) {
       planning[name].push([start, end])
-
-      if (name === 'measurementSpans') {
-        planning.measurement = (planning.measurement ?? 0) + (end - start)
-      }
     }
 
     return result

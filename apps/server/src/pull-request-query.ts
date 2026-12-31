@@ -136,7 +136,7 @@ export const RepositoryNode = Schema.Struct({
 export const CheckContextNode = Schema.Union([
   Schema.Struct({
     __typename: Schema.Literal('CheckRun'),
-    id: Schema.optionalKey(Schema.String),
+    id: Schema.String,
     name: Schema.NonEmptyString,
     title: Schema.optionalKey(Schema.NullOr(Schema.String)),
     status: Schema.String,
@@ -158,7 +158,7 @@ export const CheckContextNode = Schema.Union([
   }),
   Schema.Struct({
     __typename: Schema.Literal('StatusContext'),
-    id: Schema.optionalKey(Schema.String),
+    id: Schema.String,
     context: Schema.NonEmptyString,
     state: Schema.String,
     targetUrl: Schema.NullOr(Schema.String),
@@ -222,11 +222,9 @@ export const PullRequestNode = Schema.Struct({
   isInMergeQueue: Schema.Boolean,
   isMergeQueueEnabled: Schema.Boolean,
   mergeQueueEntry: Schema.NullOr(Schema.Struct({ position: Schema.NullOr(Schema.Natural) })),
-  timelineItems: Schema.optionalKey(
-    Schema.Struct({
-      nodes: Schema.Array(Schema.Struct({ createdAt: Schema.DateTimeUtcFromString })),
-    }),
-  ),
+  timelineItems: Schema.Struct({
+    nodes: Schema.Array(Schema.Struct({ createdAt: Schema.DateTimeUtcFromString })),
+  }),
   reviewThreads: Schema.Struct({
     nodes: Schema.Array(Schema.Struct({ isResolved: Schema.Boolean })),
   }),
@@ -234,7 +232,7 @@ export const PullRequestNode = Schema.Struct({
     nodes: Schema.Array(
       Schema.Struct({
         commit: Schema.Struct({
-          oid: Schema.optionalKey(Schema.String),
+          oid: Schema.String,
           statusCheckRollup: Schema.NullOr(Rollup),
         }),
       }),

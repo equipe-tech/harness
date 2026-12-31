@@ -100,7 +100,9 @@ export const idleProcess: ClaudeProcess = {
 
 type Child = ChildProcessSpawner.ChildProcessHandle
 
-export const streamPlatform = (stdout: (child: Child) => Effect.Effect<Child['stdout']>) =>
+export const streamPlatform = (
+  stdout: (child: Child, command: ChildProcess.StandardCommand) => Effect.Effect<Child['stdout']>,
+) =>
   Layer.effect(
     ChildProcessSpawner.ChildProcessSpawner,
     Effect.map(ChildProcessSpawner.ChildProcessSpawner, (spawner) =>
@@ -110,7 +112,7 @@ export const streamPlatform = (stdout: (child: Child) => Effect.Effect<Child['st
           .pipe(
             Effect.flatMap((child) =>
               ChildProcess.isStandardCommand(command) && command.args.includes('stream-json')
-                ? Effect.map(stdout(child), (replaced) =>
+                ? Effect.map(stdout(child, command), (replaced) =>
                     ChildProcessSpawner.makeHandle({ ...child, stdout: replaced }),
                   )
                 : Effect.succeed(child),

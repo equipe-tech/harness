@@ -1,6 +1,7 @@
-import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
-import { Context, Effect, Layer } from 'effect'
+import { Context, Layer } from 'effect'
+
+import { readOnly } from './workspace-unavailable.ts'
 
 export class ThreadGroupStore extends Context.Service<
   ThreadGroupStore,
@@ -10,7 +11,7 @@ export class ThreadGroupStore extends Context.Service<
     Layer.succeed(ThreadGroupStore, makeCoordination(database))
 
   static readonly readOnly = Layer.succeed(ThreadGroupStore, {
-    group: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-    place: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    group: readOnly,
+    place: readOnly,
   })
 }

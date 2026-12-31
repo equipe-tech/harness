@@ -329,10 +329,7 @@ test('distinguishes lost output from an interrupted execution and shows a failed
   const replay = CellId.make('historical')
 
   const events: ReadonlyArray<ThreadEventData> = [
-    ...input,
-    call('script', 'exec', '42'),
-    started('script'),
-    { _tag: 'CellStarted', runId, cellId, toolCallId: ToolCallId.make('script') },
+    ...openedCell,
     { _tag: 'CellEnded', runId, cellId, status: 'Completed' },
     finished('script', { _tag: 'Completed', content: 'partial' }),
     { _tag: 'CellOutputLost', runId, cellId, status: 'Completed' },

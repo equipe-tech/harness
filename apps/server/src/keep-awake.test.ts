@@ -16,27 +16,26 @@ const until = (done: () => boolean) =>
 const pendingSleeps = (count: number) =>
   TestClock.testClockWith((clock) => until(() => clock.stateUnsafe().sleeps.length === count))
 
+const recordedHold = (events: Array<string>) => {
+  const record = (event: string) =>
+    Effect.map(Clock.currentTimeMillis, (at) => {
+      events.push(`${event} at ${at / 1000}s`)
+    })
+
+  return record('start').pipe(
+    Effect.andThen(Effect.never),
+    Effect.onInterrupt(() => record('release')),
+  )
+}
+
 test('holds once per busy period and releases only after the grace', async () => {
   const events = await Effect.gen(function* () {
     const working = yield* Queue.unbounded<boolean>()
     const events: Array<string> = []
 
-    const record = (event: string) =>
-      Effect.flatMap(Clock.currentTimeMillis, (at) =>
-        Effect.sync(() => events.push(`${event} at ${at / 1000}s`)),
-      )
-
     const send = (busy: boolean) => Queue.offer(working, busy)
 
-    yield* Effect.forkScoped(
-      holdWhileWorking(
-        Stream.fromQueue(working),
-        record('start').pipe(
-          Effect.andThen(Effect.never),
-          Effect.onInterrupt(() => record('release')),
-        ),
-      ),
-    )
+    yield* Effect.forkScoped(holdWhileWorking(Stream.fromQueue(working), recordedHold(events)))
 
     yield* send(false)
 
@@ -85,11 +84,6 @@ test('keeps one hold from a run to its wait and releases only after a fresh read
     const events: Array<string> = []
     let reads = 0
 
-    const record = (event: string) =>
-      Effect.map(Clock.currentTimeMillis, (at) => {
-        events.push(`${event} at ${at / 1000}s`)
-      })
-
     const waits = Effect.suspend(() => {
       reads++
 
@@ -99,10 +93,7 @@ test('keeps one hold from a run to its wait and releases only after a fresh read
     yield* Effect.forkScoped(
       holdWhileWorking(
         activeWork(Stream.fromQueue(working), waits, makeThreadChanges()),
-        record('start').pipe(
-          Effect.andThen(Effect.never),
-          Effect.onInterrupt(() => record('release')),
-        ),
+        recordedHold(events),
       ),
     )
 

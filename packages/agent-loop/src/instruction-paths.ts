@@ -10,10 +10,7 @@ import type { FileOperations } from './tool-registry.ts'
 type History = ReadonlyArray<ThreadEvent>
 
 const contextStart = (events: History) =>
-  Option.match(latestCompaction(events), {
-    onNone: () => 0,
-    onSome: ({ firstKept }) => firstKept,
-  })
+  Option.getOrUndefined(latestCompaction(events))?.firstKept ?? 0
 
 type CallDefinition = Parameters<FileOperations>[0]
 

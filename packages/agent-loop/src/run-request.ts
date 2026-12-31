@@ -30,8 +30,7 @@ import {
   runAccount,
   withAcceptedInput,
 } from './thread-projections.ts'
-import type { PendingInput } from './thread-projections.ts'
-import type { ModelContext } from './thread-projections.ts'
+import type { ModelContext, PendingInput } from './thread-projections.ts'
 import type { ThreadStore } from './thread-store.ts'
 
 const acceptedSequence = (batch: ReadonlyArray<ThreadEvent>) =>
@@ -100,7 +99,6 @@ const requestConfiguration = ({
   thinking,
   speed,
   systemPrompt,
-  readOnlyTools,
   inherited,
   sideChat,
 }: ModelSettings['Service']) => ({
@@ -108,7 +106,6 @@ const requestConfiguration = ({
   thinking,
   speed,
   systemPrompt,
-  ...(readOnlyTools !== undefined && { readOnlyTools }),
   ...(sideChat && inherited && { cacheThread: inherited.from }),
 })
 

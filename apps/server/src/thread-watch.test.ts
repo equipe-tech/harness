@@ -9,23 +9,14 @@ import { TestClock } from 'effect/testing'
 
 import { runTimed } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
-import { threadDetail, threadRevision } from './thread-detail.fixture.ts'
+import { accepted, runId, threadDetail, threadRevision } from './thread-detail.fixture.ts'
 import { makeThreadOutputs } from './thread-outputs.ts'
 import { watchThread } from './thread-watch.ts'
 import { makeTimelineBases } from './timeline-bases.ts'
 import { projectWork } from './timeline.ts'
 
 const { id } = threadDetail
-const runId = RunId.make('run')
 const responseId = ResponseId.make('response')
-
-const accepted: ThreadEvent = {
-  _tag: 'InputAccepted',
-  inputId: InputId.make('input'),
-  runId,
-  sequence: 1,
-  recordedAt: null,
-}
 
 const completed: ThreadEvent = {
   _tag: 'ItemCompleted',
@@ -50,6 +41,14 @@ const paused: ThreadEvent = {
   sequence: 2,
   recordedAt: null,
 }
+
+const nextPaced = Effect.fnUntraced(function* <A, E>(pull: Effect.Effect<A, E>) {
+  const next = yield* Effect.forkChild(pull, { startImmediately: true })
+
+  yield* TestClock.adjust('250 millis')
+
+  return yield* Fiber.join(next)
+})
 
 const fixture = (afterRead: Effect.Effect<void> = Effect.void) => {
   const changes = makeThreadChanges()
@@ -460,11 +459,7 @@ test('does not repeat a message saved before the observer sees the commit', asyn
 
     thread.durable()
 
-    const committed = yield* Effect.forkChild(pull, { startImmediately: true })
-
-    yield* TestClock.adjust('250 millis')
-
-    const detail = yield* Fiber.join(committed)
+    const detail = yield* nextPaced(pull)
 
     thread.delta('wor')
 
@@ -474,11 +469,7 @@ test('does not repeat a message saved before the observer sees the commit', asyn
 
     thread.delta('ld')
 
-    const continued = yield* Effect.forkChild(pull, { startImmediately: true })
-
-    yield* TestClock.adjust('250 millis')
-
-    return [...first, ...detail, ...partial, ...(yield* Fiber.join(continued))]
+    return [...first, ...detail, ...partial, ...(yield* nextPaced(pull))]
   }).pipe(runTimed, Effect.runPromise)
 
   expect(frames).toEqual([
@@ -500,10 +491,7 @@ test('does not repeat a message saved before the observer sees the commit', asyn
 })
 
 test('keeps the open item text when a later item of the response commits first', async () => {
-  const second: ThreadEvent = {
-    ...completed,
-    item: { _tag: 'AssistantText', text: 'Second.' },
-  }
+  const second = committed(2, 'Second.')
 
   const frames = await Effect.gen(function* () {
     const thread = fixture()
@@ -525,21 +513,13 @@ test('keeps the open item text when a later item of the response commits first',
 
     thread.durable()
 
-    const saved = yield* Effect.forkChild(pull, { startImmediately: true })
-
-    yield* TestClock.adjust('250 millis')
-
-    const detail = yield* Fiber.join(saved)
+    const detail = yield* nextPaced(pull)
 
     thread.observe(second)
 
     thread.delta('draft.', responseId, 0)
 
-    const continued = yield* Effect.forkChild(pull, { startImmediately: true })
-
-    yield* TestClock.adjust('250 millis')
-
-    return [...first, ...detail, ...(yield* Fiber.join(continued))]
+    return [...first, ...detail, ...(yield* nextPaced(pull))]
   }).pipe(runTimed, Effect.runPromise)
 
   expect(frames).toEqual([
@@ -633,11 +613,7 @@ test('removes only the draft whose index matches each committed item', async () 
 
     thread.durable()
 
-    const saved = yield* Effect.forkChild(pull, { startImmediately: true })
-
-    yield* TestClock.adjust('250 millis')
-
-    const unstreamed = yield* Fiber.join(saved)
+    const unstreamed = yield* nextPaced(pull)
 
     thread.observe(committed(2, 'Second'))
 
@@ -647,11 +623,7 @@ test('removes only the draft whose index matches each committed item', async () 
 
     thread.observe(committed(3, 'Second'))
 
-    const next = yield* Effect.forkChild(pull, { startImmediately: true })
-
-    yield* TestClock.adjust('250 millis')
-
-    return [...first, ...unstreamed, ...(yield* Fiber.join(next))]
+    return [...first, ...unstreamed, ...(yield* nextPaced(pull))]
   }).pipe(runTimed, Effect.runPromise)
 
   expect(frames).toEqual([
@@ -691,11 +663,7 @@ test('shows the first delta when a paused run resumes without a new observed eve
 
     thread.delta('Resumed text.', ResponseId.make('resumed'))
 
-    const next = yield* Effect.forkChild(pull, { startImmediately: true })
-
-    yield* TestClock.adjust('250 millis')
-
-    return yield* Fiber.join(next)
+    return yield* nextPaced(pull)
   }).pipe(runTimed, Effect.runPromise)
 
   expect(resumed).toEqual([
@@ -732,11 +700,7 @@ test('omits a failed draft when a saved retry reaches the watcher before the obs
 
     thread.durable()
 
-    const next = yield* Effect.forkChild(pull, { startImmediately: true })
-
-    yield* TestClock.adjust('250 millis')
-
-    return [...first, ...(yield* Fiber.join(next))]
+    return [...first, ...(yield* nextPaced(pull))]
   }).pipe(runTimed, Effect.runPromise)
 
   expect(frames).toEqual([

@@ -11,6 +11,7 @@ import { Command, Subscription } from 'effect/ui'
 import { chatThread } from './app-chat-thread.ts'
 import { activeComposer } from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
+import type { AppUpdate } from './app-definition.ts'
 import { listedThread } from './app-queries.ts'
 import { composerThread } from './app-sheet.ts'
 import type { WorkspaceResult } from './app-sheet.ts'
@@ -29,10 +30,8 @@ import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { hasOpenRun, isArchived, isWorker } from './workspace/thread-summary.ts'
 import { isReconnecting } from './workspace/workspace-connection.ts'
 
-type Update = Parameters<typeof activeComposer>[0]
-
 export const submissionOutbox = (
-  { model, queries }: Update,
+  { model, queries }: AppUpdate,
   detail: ThreadDetail | undefined,
   input: SubmitThreadInput,
 ): ThreadDraft['outbox'] =>
@@ -102,7 +101,7 @@ export const activeOutbox = (model: AppModel, id: ThreadId) => {
     : undefined
 }
 
-type Connection = Pick<Update['queries'], 'workspace' | 'thread'>
+type Connection = Pick<AppUpdate['queries'], 'workspace' | 'thread'>
 
 const freshConnection = ({ workspace, thread }: Connection, id: ThreadId) =>
   AsyncResult.isSuccess(workspace) &&
@@ -201,7 +200,7 @@ export const sendInput = (input: SubmitThreadInput, side: SideStart | null) => {
 const canResume = (row: ThreadSummary) =>
   !row.starting && !isWorker(row) && !isArchived(row) && !hasOpenRun(row)
 
-const resumeTarget = ({ queries, model }: Update, id: ThreadId, sequence: number) => {
+const resumeTarget = ({ queries, model }: AppUpdate, id: ThreadId, sequence: number) => {
   const { workspace } = queries
   const thread = chatThread({ model, queries }, id)
   const detail = composerThread(workspace, thread, { ...model, selected: id })
@@ -217,7 +216,7 @@ const resumeTarget = ({ queries, model }: Update, id: ThreadId, sequence: number
     : undefined
 }
 
-export const retryOutbox = ($: Update, draft: ThreadDraft, input: SubmitThreadInput) =>
+export const retryOutbox = ($: AppUpdate, draft: ThreadDraft, input: SubmitThreadInput) =>
   unchangedDraft(draft, input)
     ? $.evolve({
         drafts: (drafts) => ({
@@ -227,7 +226,7 @@ export const retryOutbox = ($: Update, draft: ThreadDraft, input: SubmitThreadIn
       }).run(sendInput(input, draft.side))
     : $.model
 
-const resumeInput = ($: Update, draft: ThreadDraft, id: ThreadId) => {
+const resumeInput = ($: AppUpdate, draft: ThreadDraft, id: ThreadId) => {
   const outbox = automatic(draft.outbox)
 
   if (outbox?.navigation !== $.model.manualNavigation || !activeComposer($, id)) {
@@ -261,7 +260,7 @@ const reconnectedDraft = AppDef.update('ReconnectedDraft', ($, { id, inputId }) 
       })
 })
 
-export const deliveryTarget = ($: Update, draft: ThreadDraft, id: ThreadId) => {
+export const deliveryTarget = ($: AppUpdate, draft: ThreadDraft, id: ThreadId) => {
   if (!activeComposer($, id) || changingThread($.model, id)) {
     return false
   }
@@ -284,7 +283,7 @@ export const deliveryTarget = ($: Update, draft: ThreadDraft, id: ThreadId) => {
 }
 
 const heldAfterSave = (
-  $: Update,
+  $: AppUpdate,
   draft: ThreadDraft,
   input: SubmitThreadInput,
   pending: boolean,

@@ -2,6 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Equal } from 'effect'
 
+import { foldText } from './palette-ranking.ts'
 import { selectableThread } from './sidebar-selection.ts'
 
 export type MentionScope = {
@@ -28,12 +29,6 @@ type MentionCatalog = {
 }
 
 const sectionLimit = 5
-
-export const foldedName = (name: string) =>
-  name
-    .normalize('NFD')
-    .replaceAll(/\p{M}+/gu, '')
-    .toLowerCase()
 
 const isNamed = ({ name }: Named) => name.trim() !== ''
 
@@ -77,7 +72,7 @@ const threadEntry = (thread: ThreadSummary, previous: NamedThread | undefined): 
 
   return {
     thread,
-    name: previous?.thread.title === thread.title ? previous.name : foldedName(thread.title),
+    name: previous?.thread.title === thread.title ? previous.name : foldText(thread.title),
     activity: thread.lastActivityAt ?? 0,
   }
 }
@@ -91,7 +86,7 @@ const withMember = (
   current === undefined
     ? {
         group,
-        name: previous?.group.name === group.name ? previous.name : foldedName(group.name),
+        name: previous?.group.name === group.name ? previous.name : foldText(group.name),
         activity,
         count: 1,
       }

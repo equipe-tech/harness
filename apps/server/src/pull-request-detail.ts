@@ -1,4 +1,4 @@
-import { CommitId, PullRequestError } from '@harness/contracts/pull-request'
+import { CommitId } from '@harness/contracts/pull-request'
 import type { PullRequest, PullRequestTarget } from '@harness/contracts/pull-request'
 import type { PullRequestActivity, PullRequestDetail } from '@harness/contracts/pull-request-detail'
 import { Effect, Schema } from 'effect'
@@ -8,6 +8,7 @@ import { gitHubActor } from './github-actor.ts'
 import type { GitHubTransport } from './github-graphql.ts'
 import { decodedReply } from './github-graphql.ts'
 import type { PullRequestReader } from './pull-request-lookup.ts'
+import { refused } from './pull-request-merge.ts'
 
 const actorFields = 'login avatarUrl(size: 40)'
 
@@ -320,10 +321,7 @@ export const pullRequestDetails =
       const pullRequest = observed.pullRequests.get(number)
 
       if (pullRequest === undefined) {
-        return yield* new PullRequestError({
-          reason: 'Refused',
-          detail: 'GitHub did not return this pull request.',
-        })
+        return yield* refused('GitHub did not return this pull request.')
       }
 
       const { repository } = yield* decodedReply(

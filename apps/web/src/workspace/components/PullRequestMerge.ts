@@ -12,6 +12,7 @@ import {
 import type { PageActions, PageView } from '../pull-request-page-view.ts'
 import { actionSlot } from '../pull-request-page.ts'
 import { verdictControls } from './PullRequestControls.ts'
+import { noticeLine } from './PullRequestSection.ts'
 
 const verdictText = <M>(h: Html.H<M>, { verdict }: PageView) => {
   const { icon: name, tone, title, note } = verdict
@@ -35,11 +36,7 @@ const messages = <M>(h: Html.H<M>, view: PageView) => {
   return [
     failed !== undefined &&
       h.p.key('failed').class('environment-alert').attr('role', 'alert').children(failed),
-    h.p
-      .key('notice')
-      .class('environment-note')
-      .attr('role', 'status')
-      .children(view.notice ?? ''),
+    noticeLine(h, view.notice),
   ]
 }
 

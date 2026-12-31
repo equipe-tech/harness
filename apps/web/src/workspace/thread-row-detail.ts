@@ -33,7 +33,7 @@ const failedDetail = ({ alert }: ThreadSummary) =>
     ? `${alert.paused ? 'Paused' : 'Failed'} · ${Str.noCase(alert.reason)}`
     : 'Failed'
 
-const lastActive = ({ lastActivityAt }: ThreadSummary, now: number | null) =>
+export const lastActive = ({ lastActivityAt }: ThreadSummary, now: number | null) =>
   lastActivityAt === null || now === null ? undefined : activityAge(lastActivityAt, now)
 
 export const threadRowDetail = (thread: ThreadSummary, now: number | null) => {

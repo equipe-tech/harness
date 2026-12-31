@@ -9,7 +9,8 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
-import { liveSidebar, selectedId, startingThread } from './app-queries.ts'
+import type { AppUpdate } from './app-definition.ts'
+import { listedThread, liveSidebar, selectedId, startingThread } from './app-queries.ts'
 import { AppMessage } from './app-state.ts'
 import { editedRename, renamedTo, startedRename } from './workspace/inline-rename.ts'
 import { startedThreadChange, unreadTarget } from './workspace/thread-changes.ts'
@@ -70,9 +71,7 @@ const loadedThreadLocation = AppDef.update('LoadedThreadLocation', ($, { id, ope
   }),
 )
 
-type Update = Parameters<typeof loadedThreadLocation>[0]
-
-const sidebarThread = ($: Update, id: string) => {
+const sidebarThread = ($: AppUpdate, id: string) => {
   const { workspace, thread } = $.queries
 
   if (!AsyncResult.isSuccess(workspace) || workspace.value.preview) {
@@ -97,7 +96,7 @@ const reported = (id: ThreadId, action: ThreadAction) => ({
 const closed = { threadMenu: null, threadActionFailure: null }
 
 const copyLocation = (
-  $: Update,
+  $: AppUpdate,
   id: ThreadId,
   action: 'CopyPath' | 'CopyBranch',
   known: typeof ThreadLocation.Type | undefined,
@@ -122,7 +121,7 @@ const changeResult = (sequence: number) => ({
     AppMessage.SettledThreadChange({ sequence, error: reason }),
 })
 
-const markUnread = ($: Update, row: ThreadSummary) => {
+const markUnread = ($: AppUpdate, row: ThreadSummary) => {
   if (!canMarkUnread(row)) {
     return $.evolve(closed)
   }
@@ -145,7 +144,7 @@ const markUnread = ($: Update, row: ThreadSummary) => {
 }
 
 const changePin = (
-  $: Update,
+  $: AppUpdate,
   id: ThreadId,
   edit: Extract<ThreadChange['edit'], { _tag: 'Pin' | 'Unpin' }>,
 ) => {
@@ -158,10 +157,8 @@ const changePin = (
   )
 }
 
-const savedPin = ({ queries: { workspace } }: Update, id: ThreadId) =>
-  AsyncResult.isSuccess(workspace)
-    ? (workspace.value.threads.find((entry) => entry.id === id)?.pinnedAt ?? null)
-    : null
+const savedPin = ({ queries: { workspace } }: AppUpdate, id: ThreadId) =>
+  listedThread(workspace, id)?.pinnedAt ?? null
 
 const pickedThreadAction = AppDef.update('PickedThreadAction', ($, { id, action, location }) => {
   const row = sidebarThread($, id)
@@ -200,7 +197,7 @@ const editedThreadTitle = AppDef.update('EditedThreadTitle', ($, { title }) =>
 const submittedThreadTitle = AppDef.update('SubmittedThreadTitle', ($) => {
   const rename = $.model.threadRename
 
-  if (rename === null || rename.saving) {
+  if (rename === null) {
     return $.model
   }
 
@@ -240,6 +237,6 @@ export const threadOrganizationUpdates = {
   EditedThreadTitle: editedThreadTitle,
   SubmittedThreadTitle: submittedThreadTitle,
   CancelledThreadRename: AppDef.update('CancelledThreadRename', ($) =>
-    $.model.threadRename?.saving === true ? $.model : $.evolve({ threadRename: null }),
+    $.evolve({ threadRename: null }),
   ),
 }

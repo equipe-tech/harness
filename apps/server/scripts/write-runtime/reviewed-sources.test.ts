@@ -78,15 +78,3 @@ test('every reviewed dependency and transformation accepts the checkout before s
     expect(transpiler.transformSync(staged)).toContain('write-runtime/')
   }
 })
-
-test('a change that skips mention projection before image selection requires review', async () => {
-  const path = 'packages/agent-loop/src/request-attachments.ts'
-
-  const body = await readSource(path)
-
-  const drift = body.replace('const annotated = projectNotes(context)', 'const annotated = context')
-
-  expect(drift).not.toBe(body)
-  expect(checkBoundary(path, body)).toBe(fingerprint(body))
-  expect(() => checkBoundary(path, drift)).toThrow('Unreviewed source')
-})

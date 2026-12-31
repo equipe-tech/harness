@@ -9,6 +9,7 @@ import { threadStatus } from '#components/ThreadStatus'
 
 import { requestOutcome } from '../request-outcome.ts'
 import { waitText } from '../thread-summary.ts'
+import type { Message } from '../turns.ts'
 import { CopyButton } from './CopyButton.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
 import { messageTime } from './MessageTime.ts'
@@ -17,8 +18,6 @@ import type { ThreadLinks } from './ThreadLink.ts'
 import { PromptFold } from './UserMessage.ts'
 
 type Request = Extract<TimelineEntry, { _tag: 'ThreadRequest' }>
-
-type Message = Extract<TimelineEntry, { _tag: 'Message' }>
 
 type Notice = Extract<TimelineEntry, { _tag: 'ThreadNotice' }>
 

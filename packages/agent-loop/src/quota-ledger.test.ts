@@ -70,13 +70,25 @@ test('a quota lookup preserves warm runs and an observation revalidates both bef
     ),
   ))
 
-const compareWindows = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem
-  const directory = yield* fs.makeTempDirectoryScoped()
-  const filename = join(directory, 'threads.sqlite')
-  const ledger = yield* Layer.build(QuotaLedger.sqlite(filename))
-  const { observe } = yield* Effect.provide(QuotaLedger, ledger)
+const withLedger = <A, E>(
+  use: (ledger: QuotaLedger['Service'], filename: string) => Effect.Effect<A, E>,
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
+    const context = yield* Layer.build(QuotaLedger.sqlite(filename))
 
+    return yield* use(yield* Effect.provide(QuotaLedger, context), filename)
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([BunFileSystem.layer, TestClock.layer()]),
+    Effect.runPromise,
+  )
+
+const compareWindows = Effect.fnUntraced(function* (
+  { observe }: QuotaLedger['Service'],
+  filename: string,
+) {
   yield* observe({ ...first, window: 300, usedPercent: 25, resetsAt: 300_000, observedAt: 10 })
 
   yield* observe({ ...first, window: 300, usedPercent: 60, resetsAt: 300_000, observedAt: 20 })
@@ -95,7 +107,7 @@ const compareWindows = Effect.gen(function* () {
     observedAt: 21,
   })
 
-  const results = yield* Effect.gen(function* () {
+  return yield* Effect.gen(function* () {
     const find = readQuota(yield* SqlClient.SqlClient)
 
     yield* TestClock.setTime(20)
@@ -118,16 +130,10 @@ const compareWindows = Effect.gen(function* () {
 
     return { fresh, separate, unnamed, afterReset, afterFifteenMinutes, afterExpiry }
   }).pipe(Effect.provide(SqliteClient.layer({ filename, readonly: true })))
-
-  return results
 })
 
 test('selects the highest unexpired window for one account and keeps its observation time', async () => {
-  const results = await compareWindows.pipe(
-    Effect.scoped,
-    Effect.provide([BunFileSystem.layer, TestClock.layer()]),
-    Effect.runPromise,
-  )
+  const results = await withLedger(compareWindows)
 
   expect(results).toEqual({
     fresh: { window: 300, usedPercent: 60, resetsAt: 300_000, observedAt: 20 },
@@ -159,36 +165,30 @@ test('concurrent quota openers converge and a current schema opens under a write
 })
 
 test('reports an account at its limit for one provider only until that window resets', async () => {
-  const observed = await Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const directory = yield* fs.makeTempDirectoryScoped()
-    const ledger = yield* Layer.build(QuotaLedger.sqlite(join(directory, 'threads.sqlite')))
-    const { observe, limited } = yield* Effect.provide(QuotaLedger, ledger)
-    const shared = { account: 'shared', window: 300, usedPercent: 100, observedAt: 10 }
+  const observed = await withLedger(
+    Effect.fnUntraced(function* ({ observe, limited }) {
+      const shared = { account: 'shared', window: 300, usedPercent: 100, observedAt: 10 }
 
-    yield* observe({ ...shared, provider: 'Codex', resetsAt: 1000 })
+      yield* observe({ ...shared, provider: 'Codex', resetsAt: 1000 })
 
-    yield* observe({ ...shared, provider: 'Claude', resetsAt: 2000 })
+      yield* observe({ ...shared, provider: 'Claude', resetsAt: 2000 })
 
-    yield* observe({
-      ...shared,
-      provider: 'Codex',
-      account: 'spare',
-      usedPercent: 99,
-      resetsAt: 9000,
-    })
+      yield* observe({
+        ...shared,
+        provider: 'Codex',
+        account: 'spare',
+        usedPercent: 99,
+        resetsAt: 9000,
+      })
 
-    const at = (time: number) =>
-      TestClock.setTime(time).pipe(
-        Effect.andThen(Effect.all([limited('Codex', 'gpt-6-luna'), limited('Claude', 'opus')])),
-        Effect.map(([codex, claude]) => ({ codex: [...codex], claude: [...claude] })),
-      )
+      const at = (time: number) =>
+        TestClock.setTime(time).pipe(
+          Effect.andThen(Effect.all([limited('Codex', 'gpt-6-luna'), limited('Claude', 'opus')])),
+          Effect.map(([codex, claude]) => ({ codex: [...codex], claude: [...claude] })),
+        )
 
-    return [yield* at(999), yield* at(1000), yield* at(2000)]
-  }).pipe(
-    Effect.scoped,
-    Effect.provide([BunFileSystem.layer, TestClock.layer()]),
-    Effect.runPromise,
+      return [yield* at(999), yield* at(1000), yield* at(2000)]
+    }),
   )
 
   expect(observed).toEqual([
@@ -199,38 +199,32 @@ test('reports an account at its limit for one provider only until that window re
 })
 
 test('meters the highest applicable window without hiding other families from usage', async () => {
-  const reads = await Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
-    const ledger = yield* Layer.build(QuotaLedger.sqlite(filename))
-    const { observe } = yield* Effect.provide(QuotaLedger, ledger)
-    const account = { provider: 'Claude', account: 'work' }
-    const shared = { ...account, observedAt: 0, resetsAt: 1000 }
+  const reads = await withLedger(
+    Effect.fnUntraced(function* ({ observe }, filename) {
+      const account = { provider: 'Claude', account: 'work' }
+      const shared = { ...account, observedAt: 0, resetsAt: 1000 }
 
-    yield* observe({ ...shared, window: 'seven_day_opus', usedPercent: 100 })
+      yield* observe({ ...shared, window: 'seven_day_opus', usedPercent: 100 })
 
-    yield* observe({ ...shared, window: 'seven_day_sonnet', usedPercent: 75 })
+      yield* observe({ ...shared, window: 'seven_day_sonnet', usedPercent: 75 })
 
-    yield* observe({ ...shared, window: 'five_hour', usedPercent: 40, resetsAt: 500 })
+      yield* observe({ ...shared, window: 'five_hour', usedPercent: 40, resetsAt: 500 })
 
-    return yield* Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient
-      const read = readQuota(sql)
-      const sonnet = yield* read({ ...account, model: 'claude-sonnet-5-5' })
-      const fable = yield* read({ ...account, model: 'fable' })
-      const overall = yield* read(account)
-      const usage = yield* readQuotaWindows(sql)(account)
+      return yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const read = readQuota(sql)
+        const sonnet = yield* read({ ...account, model: 'claude-sonnet-5-5' })
+        const fable = yield* read({ ...account, model: 'fable' })
+        const overall = yield* read(account)
+        const usage = yield* readQuotaWindows(sql)(account)
 
-      yield* TestClock.setTime(500)
+        yield* TestClock.setTime(500)
 
-      const expired = yield* read({ ...account, model: 'fable' })
+        const expired = yield* read({ ...account, model: 'fable' })
 
-      return { sonnet, fable, overall, expired, usage: usage.map(({ window }) => window) }
-    }).pipe(Effect.provide(SqliteClient.layer({ filename, readonly: true })))
-  }).pipe(
-    Effect.scoped,
-    Effect.provide([BunFileSystem.layer, TestClock.layer()]),
-    Effect.runPromise,
+        return { sonnet, fable, overall, expired, usage: usage.map(({ window }) => window) }
+      }).pipe(Effect.provide(SqliteClient.layer({ filename, readonly: true })))
+    }),
   )
 
   expect(reads).toEqual({
@@ -243,31 +237,24 @@ test('meters the highest applicable window without hiding other families from us
 })
 
 test('lists an account quota window until its exact reset time', async () => {
-  const reads = await Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
-    const ledger = yield* Layer.build(QuotaLedger.sqlite(filename))
-    const { observe } = yield* Effect.provide(QuotaLedger, ledger)
+  const reads = await withLedger(
+    Effect.fnUntraced(function* ({ observe }, filename) {
+      yield* observe({ ...first, window: 300, usedPercent: 100, resetsAt: 5000, observedAt: 10 })
 
-    yield* observe({ ...first, window: 300, usedPercent: 100, resetsAt: 5000, observedAt: 10 })
+      return yield* Effect.gen(function* () {
+        const read = readQuotaWindows(yield* SqlClient.SqlClient)
 
-    return yield* Effect.gen(function* () {
-      const read = readQuotaWindows(yield* SqlClient.SqlClient)
+        yield* TestClock.setTime(4999)
 
-      yield* TestClock.setTime(4999)
+        const before = yield* read(first)
 
-      const before = yield* read(first)
+        yield* TestClock.setTime(5000)
 
-      yield* TestClock.setTime(5000)
+        const atReset = yield* read(first)
 
-      const atReset = yield* read(first)
-
-      return { before, atReset }
-    }).pipe(Effect.provide(SqliteClient.layer({ filename, readonly: true })))
-  }).pipe(
-    Effect.scoped,
-    Effect.provide([BunFileSystem.layer, TestClock.layer()]),
-    Effect.runPromise,
+        return { before, atReset }
+      }).pipe(Effect.provide(SqliteClient.layer({ filename, readonly: true })))
+    }),
   )
 
   expect(reads).toEqual({

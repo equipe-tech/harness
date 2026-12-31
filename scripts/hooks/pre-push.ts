@@ -11,18 +11,14 @@ const readOption = (prefix: string): string => {
   return match === undefined ? '' : match.slice(prefix.length).trim()
 }
 
-const fromRefArg = readOption('--from-ref=') || (process.env.HK_FROM_REF ?? '').trim()
-const toRefArg = readOption('--to-ref=') || (process.env.HK_TO_REF ?? '').trim()
+const fromRefArg = readOption('--from-ref=')
+const toRefArg = readOption('--to-ref=')
 
 if (toRefArg === zeroOid) {
   process.exit(0)
 }
 
 const resolveCommit = async (ref: string): Promise<string> => {
-  if (ref === '' || ref === zeroOid) {
-    return ''
-  }
-
   const result = await $`git rev-parse --verify ${`${ref}^{commit}`}`.quiet().nothrow()
 
   return result.exitCode === 0 ? result.text().trim() : ''

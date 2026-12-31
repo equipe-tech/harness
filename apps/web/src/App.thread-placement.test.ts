@@ -44,17 +44,18 @@ const story = (...threads: ReadonlyArray<ThreadSummary>) =>
     .loaded('workspace', listed(...threads))
     .loaded('thread', threadDetail(a))
 
-const order = ({ model, queries }: ReturnType<typeof story>) => {
+const shown = ({ model, queries }: ReturnType<typeof story>) => {
   if (queries.workspace._tag !== 'Success') {
     throw new Error('Workspace is not loaded')
   }
 
-  const shown = liveSidebar(queries.workspace.value, queries.thread, a.id, model.threadChanges)
+  return liveSidebar(queries.workspace.value, queries.thread, a.id, model.threadChanges)
+}
 
-  return projectGroups(sidebarLists(shown, model.archives).live, false, [])
+const order = (view: ReturnType<typeof story>) =>
+  projectGroups(sidebarLists(shown(view), view.model.archives).live, false, [])
     .flatMap(({ threads }) => threads)
     .map(({ id }) => String(id))
-}
 
 const drop = (
   moved: ThreadSummary,
@@ -188,18 +189,8 @@ test('drops an earlier move once the list has the later one', () => {
 
 const inGroup = (id: string, position: number) => thread(id, position, { group: api })
 
-const groupOf = ({ model, queries }: ReturnType<typeof story>, id: ThreadId) => {
-  if (queries.workspace._tag !== 'Success') {
-    throw new Error('Workspace is not loaded')
-  }
-
-  return liveSidebar(
-    queries.workspace.value,
-    queries.thread,
-    a.id,
-    model.threadChanges,
-  ).threads.find((row) => row.id === id)?.group
-}
+const groupOf = (view: ReturnType<typeof story>, id: ThreadId) =>
+  shown(view).threads.find((row) => row.id === id)?.group
 
 test('keeps a pending group through a menu move and after a refused queued drop out of it', () => {
   const x = inGroup('x', 60)

@@ -19,7 +19,6 @@ export const checkPages = (transport: GitHubTransport) => {
 
   return (repository: GitHubRemote, record: PullRequestRecord) =>
     Effect.gen(function* () {
-      const commit = record.commits.nodes[0]?.commit
       const first = contextsOf(record)
 
       if (first === undefined) {
@@ -47,7 +46,9 @@ export const checkPages = (transport: GitHubTransport) => {
 
       return {
         ...record,
-        commits: { nodes: [{ commit: { ...commit, statusCheckRollup: { contexts } } }] },
+        commits: {
+          nodes: [{ commit: { oid: record.headRefOid, statusCheckRollup: { contexts } } }],
+        },
       }
     })
 }

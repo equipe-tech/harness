@@ -8,6 +8,7 @@ import {
   confirmWorkspaceFrame,
   threadDelta,
   WireWorkspace,
+  workspaceProof,
 } from './workspace-sync.ts'
 import type { ThreadSummary } from './workspace-sync.ts'
 
@@ -230,3 +231,42 @@ test('a resume proof distinguishes a changed alert even when the row status stay
     expect(yield* confirmWorkspaceFrame(previous(2), frame, true)).toEqual(previous(2))
     expect(yield* confirmWorkspaceFrame(previous(1), frame, true)).toBeUndefined()
   }).pipe(Effect.runPromise))
+
+test.each<[string, Partial<ThreadSummary>, Partial<ThreadSummary>]>([
+  ['side chat access', { sideChat: { access: 'ReadOnly' } }, { sideChat: { access: 'Edits' } }],
+  [
+    'side chat finish time',
+    { sideChat: { access: 'Edits', finishedAt: 1 } },
+    { sideChat: { access: 'Edits' } },
+  ],
+  [
+    'group glyph',
+    { group: { id: 'g', name: 'Group', look: { glyph: 'star' } } },
+    { group: { id: 'g', name: 'Group', look: { glyph: 'moon' } } },
+  ],
+  [
+    'group color',
+    { group: { id: 'g', name: 'Group', look: { glyph: 'star', color: 'red' } } },
+    { group: { id: 'g', name: 'Group', look: { glyph: 'star', color: 'blue' } } },
+  ],
+])('a resume proof distinguishes a changed %s', (_name, current, stale) =>
+  Effect.gen(function* () {
+    const stateOf = (change: Partial<ThreadSummary>) => ({
+      cursor: from,
+      workspace: { preview: false, threads: [{ ...a, ...change }] },
+    })
+
+    const frame = {
+      threads: [],
+      preview: false,
+      sync: {
+        _tag: 'Synchronized',
+        cursor: from,
+        proof: yield* workspaceProof(stateOf(current).workspace),
+      },
+    } as const
+
+    expect(yield* confirmWorkspaceFrame(stateOf(current), frame, true)).toEqual(stateOf(current))
+    expect(yield* confirmWorkspaceFrame(stateOf(stale), frame, true)).toBeUndefined()
+  }).pipe(Effect.runPromise),
+)

@@ -1,10 +1,10 @@
 import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Stream } from 'effect'
-import { KeyValueStore } from 'effect/persistence'
 import { Component } from 'effect/ui'
 import { BrowserHost } from 'effect/ui/html'
 
+import { appServices } from './app-mount.test-utils.ts'
 import { threadDetail } from './app-scene.test-utils.ts'
 import { App } from './App.ts'
 import {
@@ -13,8 +13,6 @@ import {
   workspaceProtocol,
   workspaceRequests,
 } from './workspace-rpc.test-utils.ts'
-import { RememberThread } from './workspace/remember-thread.ts'
-import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 
 const threads = Array.from(
   { length: Number(document.body.dataset.threads ?? 3) },
@@ -80,13 +78,10 @@ const http = workspaceHttp(requests).pipe(
   ),
 )
 
-const watches = workspaceWatches(
-  workspaceProtocol(live({ preview: false, threads }), (id) =>
-    Stream.fromIterable(threads.filter((thread) => thread.id === id)).pipe(
-      Stream.concat(Stream.never),
-    ),
+const protocol = workspaceProtocol(live({ preview: false, threads }), (id) =>
+  Stream.fromIterable(threads.filter((thread) => thread.id === id)).pipe(
+    Stream.concat(Stream.never),
   ),
-  { token: () => undefined, lock: () => undefined },
 )
 
 const root = document.createElement('div')
@@ -96,16 +91,7 @@ root.id = 'app'
 document.body.append(root)
 
 BrowserHost.mount(
-  App.pipe(
-    Component.provide(
-      Layer.mergeAll(
-        http,
-        watches,
-        RememberThread.toLayer(() => Effect.void),
-        KeyValueStore.layerMemory,
-      ),
-    ),
-  ),
+  App.pipe(Component.provide(appServices(http, protocol))),
   { selected: first?.id ?? null },
   root,
 ).pipe(Layer.launch, Effect.runFork)

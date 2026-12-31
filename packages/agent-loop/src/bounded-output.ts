@@ -81,7 +81,7 @@ export class OutputTail {
 }
 
 export class BoundedOutput {
-  private head = Buffer.alloc(0)
+  private readonly head = new OutputTail(half)
   private readonly tail = new OutputTail(half)
   private unread = 0
 
@@ -90,17 +90,7 @@ export class BoundedOutput {
     const headLength = Math.min(bytes.length, Math.max(half - this.unread, 0))
 
     if (headLength > 0) {
-      const end = this.unread + headLength
-
-      if (end > this.head.length) {
-        const grown = Buffer.allocUnsafe(Math.min(half, Math.max(end, this.head.length * 2)))
-
-        this.head.copy(grown, 0, 0, this.unread)
-
-        this.head = grown
-      }
-
-      bytes.copy(this.head, this.unread, 0, headLength)
+      this.head.append(bytes.subarray(0, headLength))
     }
 
     if (headLength < bytes.length) {
@@ -111,7 +101,7 @@ export class BoundedOutput {
   }
 
   private slice(start: number, end: number) {
-    const head = this.head.subarray(Math.min(start, half), Math.min(end, half))
+    const head = this.head.read().subarray(Math.min(start, half), Math.min(end, half))
     const tailLength = end - start - head.length
 
     if (tailLength <= 0) {
@@ -129,18 +119,19 @@ export class BoundedOutput {
 
   take(limit: number, gap: string): string {
     const length = this.unread
-    const bytes = Math.min(limit, outputCapacity)
 
     try {
-      if (length <= bytes) {
+      if (length <= limit) {
         return this.slice(0, length).toString('utf8')
       }
 
-      const tail = Math.floor(bytes / 2)
+      const tail = Math.floor(limit / 2)
 
-      return joinedEnds(this.slice(0, bytes - tail), this.slice(length - tail, length), gap)
+      return joinedEnds(this.slice(0, limit - tail), this.slice(length - tail, length), gap)
     } finally {
       this.unread = 0
+
+      this.head.reset()
 
       this.tail.reset()
     }

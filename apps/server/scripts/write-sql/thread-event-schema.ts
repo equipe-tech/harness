@@ -123,7 +123,7 @@ export const arms = [
 
 export type Arm = (typeof arms)[number]
 
-const armSchemas = {
+export const armSchemas = {
   product: { hints: true, indexes: true, triggers: true },
   'product-repeat': { hints: true, indexes: true, triggers: true },
   unhinted: { hints: false, indexes: true, triggers: true },
@@ -131,8 +131,6 @@ const armSchemas = {
   'no-triggers': { hints: false, indexes: true, triggers: false },
   neither: { hints: false, indexes: false, triggers: false },
 }
-
-export const armSchema = (arm: Arm) => armSchemas[arm]
 
 const replaceTriggers = (db: Database, triggers: ReadonlyArray<SchemaObject>, keep: boolean) => {
   for (const { name } of triggers) {

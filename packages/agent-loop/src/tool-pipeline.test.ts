@@ -1,25 +1,13 @@
 import { expect, test } from 'bun:test'
 
-import { BunServices } from '@effect/platform-bun'
 import { ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import {
-  Deferred,
-  Effect,
-  Fiber,
-  FileSystem,
-  Option,
-  Schema,
-  Semaphore,
-  Stream,
-  TxReentrantLock,
-} from 'effect'
+import { Deferred, Effect, Fiber, Option, Schema, Semaphore, Stream, TxReentrantLock } from 'effect'
 import type { Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { toolCall } from './agent-loop.fixture.ts'
 import { makeResponseRunner } from './run-response.ts'
 import { ThreadStore, ThreadStoreError } from './thread-store.ts'
-import { ToolOutputSpill } from './tool-output.ts'
 import { makeToolPipeline } from './tool-pipeline.ts'
 import { defineTool, ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
 import type { ToolOutput, ToolStop, ToolStopped } from './tool-registry.ts'
@@ -59,27 +47,19 @@ const runPipelineTest = <A, E>(effect: Effect.Effect<A, E, ThreadStore | Scope.S
     ),
   )
 
-test('returns an oversized result unchanged and writes no file when the call has no projection', async () => {
+test('returns an oversized result unchanged when the call has no projection', async () => {
   const content = 'complete\n'.repeat(10_000)
 
-  const saved = await runPipelineTest(
+  const result = await runPipelineTest(
     Effect.gen(function* () {
       const { store, run, directories } = yield* setup
-      const fs = yield* FileSystem.FileSystem
-      const directory = yield* fs.makeTempDirectoryScoped()
       const registry = ToolRegistry.make([yielding(() => Effect.succeed(content))])
 
-      const result = yield* makeToolPipeline(store, registry, directories)(
-        thread,
-        run,
-        invocation,
-      ).pipe(Effect.provide(ToolOutputSpill.layer(directory)))
-
-      return { result, files: yield* fs.readDirectory(directory) }
-    }).pipe(Effect.provide(BunServices.layer)),
+      return yield* makeToolPipeline(store, registry, directories)(thread, run, invocation)
+    }),
   )
 
-  expect(saved).toEqual({ result: { _tag: 'Completed', content }, files: [] })
+  expect(result).toEqual({ _tag: 'Completed', content })
 })
 
 test('cancels a queued yield-enabled call while the exclusive lock stays held', async () => {

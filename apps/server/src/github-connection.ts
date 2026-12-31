@@ -154,16 +154,11 @@ export class GitHubConnection extends Context.Service<
             : yield* unavailable()
         }).pipe(
           Effect.scoped,
-          Effect.catchTag('PlatformError', (error) =>
-            error.reason._tag === 'NotFound'
-              ? Effect.succeed(GitHubStatus.cases.Missing.make({}))
-              : Effect.fail(unavailable()),
+          Effect.catchReason('PlatformError', 'NotFound', () =>
+            Effect.succeed(GitHubStatus.cases.Missing.make({})),
           ),
-          Effect.catchTag('NoSuchElementError', () => Effect.fail(unavailable())),
-          Effect.timeoutOrElse({
-            duration: '15 seconds',
-            orElse: () => Effect.fail(unavailable()),
-          }),
+          Effect.timeout('15 seconds'),
+          Effect.mapError(unavailable),
         )
 
         const authorize = (

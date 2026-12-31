@@ -5,8 +5,7 @@ import { Deferred, Effect, Layer } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import type { HostMessage, WorkerMessage } from './cell-protocol.ts'
-import { CellWorkerFactory } from './cell-runtime.ts'
-import { CellWorkerPool } from './cell-worker-pool.ts'
+import { CellWorkerFactory, CellWorkerPool } from './cell-worker-pool.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
 import { ThreadStore } from './thread-store.ts'
 

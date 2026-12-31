@@ -3,15 +3,11 @@ import { expect, test } from 'bun:test'
 import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
-import { Deferred, Effect, Fiber, Queue, Stream } from 'effect'
+import { Deferred, Effect, Fiber, Queue } from 'effect'
 import { Statement } from 'effect/sql'
 
-import {
-  assistantText,
-  responseEnded,
-  scriptedProvider,
-} from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { run, serve, threadProject } from './scenario.test-utils.ts'
+import { answer, scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { run, serve, startedInput, threadProject } from './scenario.test-utils.ts'
 
 test('cancellation is saved while every submission permit is held by a reply', () =>
   run(
@@ -24,17 +20,7 @@ test('cancellation is saved while every submission permit is held by a reply', (
         const inputId = InputId.make('first')
         const runId = RunId.make('running')
 
-        yield* store.appendBatch(id, [
-          {
-            _tag: 'InputQueued',
-            inputId,
-            text: 'First',
-            delivery: 'Interrupt',
-            attachments: [],
-            mentions: [],
-          },
-          { _tag: 'InputAccepted', inputId, runId },
-        ])
+        yield* store.appendBatch(id, startedInput(inputId, runId))
 
         const start = Effect.forkChild({ startImmediately: true })
         const entered = yield* Queue.unbounded<void>()
@@ -96,9 +82,7 @@ test('an open thread can start a submission while 64 replies wait for worktree r
           SELECT ${archived}, cwd, system_prompt, model, thinking, speed, 1 FROM threads WHERE id = ${id}
         `
 
-        const provider = scriptedProvider([
-          () => Stream.make(assistantText('Done.'), responseEnded()),
-        ])
+        const provider = scriptedProvider([answer('Done.')])
 
         const execution = yield* serve(database, provider)
         const entered = yield* Queue.unbounded<void>()

@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import { Effect, FileSystem } from 'effect'
+import { Effect, Exit, FileSystem } from 'effect'
 
 import { publishStaged, tableDigests } from './writer-trace.ts'
 
@@ -24,7 +24,9 @@ const published = (complete: boolean, existing?: string) =>
 
           yield* fs.chmod(staged, 0o644)
 
-          return complete
+          if (!complete) {
+            return yield* Effect.fail('benchmark failed')
+          }
         }),
       ),
     )
@@ -45,7 +47,7 @@ const published = (complete: boolean, existing?: string) =>
 test('a benchmark that fails after its trace was staged leaves no file', async () => {
   const { result, saved } = await published(false)
 
-  expect(result).toMatchObject({ _tag: 'Success', value: false })
+  expect(result).toEqual(Exit.fail('benchmark failed'))
 
   expect(saved).toEqual([])
 })
@@ -118,7 +120,7 @@ test('a private staging directory under a replaceable parent is rejected before 
         publishStaged(join(parent, 'writer.trace'), (staged) => {
           writes.push(staged)
 
-          return Effect.succeed(false)
+          return Effect.void
         }),
       ),
     )

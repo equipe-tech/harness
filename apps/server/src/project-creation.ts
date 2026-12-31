@@ -172,7 +172,7 @@ export class ProjectCreation extends Context.Service<
               yield* Queue.offer(queue, CreationEvent.cases.Added.make({ project }))
 
               yield* Queue.end(queue)
-            }).pipe(Effect.catch((error) => Queue.fail(queue, error))),
+            }),
           )
 
         return { create }

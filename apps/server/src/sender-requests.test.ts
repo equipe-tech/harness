@@ -5,18 +5,11 @@ import type { ThreadEventData } from '@harness/contracts/thread-event'
 
 import { sequenced } from '../../../packages/agent-loop/src/thread-events.test-utils.ts'
 import { unsettledRequests } from './sender-requests.ts'
+import { sent as sentTo } from './thread-requests.events.fixture.ts'
 
 const runId = RunId.make('sender')
 
-const sent = (id: string, notify = true): ThreadEventData => ({
-  _tag: 'ThreadRequested',
-  runId,
-  toolCallId: ToolCallId.make('send-' + id),
-  target: ThreadId.make('recipient'),
-  request: InputId.make(id),
-  text: id,
-  notify,
-})
+const sent = (id: string, notify = true) => sentTo(runId, ThreadId.make('recipient'), id, notify)
 
 const closed = (id: string): ThreadEventData => ({
   _tag: 'ThreadRequestClosed',

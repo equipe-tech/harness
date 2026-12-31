@@ -57,6 +57,18 @@ export const sent = (view: ReturnType<ReturnType<typeof threadScene>>) =>
 export const issued = <A, E, R>(command: Command.Unmatched<A, E, R, 'Effect'>) =>
   command.pipe(Command.match({ onSuccess: () => Component.noop, onFailure: () => Component.noop }))
 
+export const threadSummary = (
+  changes: Pick<ThreadSummary, 'id'> & Partial<ThreadSummary>,
+): ThreadSummary => ({
+  project: '/work/harness',
+  projectName: 'harness',
+  title: 'Thread',
+  provider: 'Codex',
+  status: 'Idle',
+  lastActivityAt: null,
+  ...changes,
+})
+
 export const threadDetail = (thread: ThreadSummary): ThreadDetail => ({
   ...thread,
   sequence: 0,
@@ -65,6 +77,15 @@ export const threadDetail = (thread: ThreadSummary): ThreadDetail => ({
   model: 'gpt-6.2-sol',
   thinking: 'medium',
   speed: 'standard',
+})
+
+export const userMessage = (sequence: number, text: string) =>
+  ({ _tag: 'Message', sequence, role: 'User', text, sentAt: null }) as const
+
+export const typed = (text: string): FieldChange => ({
+  _tag: 'Edited',
+  message: { text, mentions: [] },
+  caret: null,
 })
 
 export const edited = (text: string): FieldChange => ({
@@ -81,16 +102,6 @@ export const blankEditor = ChipEditor({
 })
 
 export const workspaceOf = (thread: ThreadSummary): Workspace => ({
-  threads: [
-    {
-      id: thread.id,
-      project: thread.project,
-      projectName: thread.projectName,
-      title: thread.title,
-      provider: thread.provider,
-      status: thread.status,
-      lastActivityAt: thread.lastActivityAt,
-    },
-  ],
+  threads: [thread],
   preview: false,
 })

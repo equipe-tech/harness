@@ -200,11 +200,7 @@ test('returns to the overview after the last item', () => {
 
   expect([answered.model.inboxOpen, answered.model.view]).toEqual([true, 'Threads'])
 
-  const story = triaging([result], result)
-
-  story
-    .send(AppMessage.RequestedLifecycle({ ids: [result.id], action: 'CompleteNext' }))
-    .resolve(ChangeThreadLifecycle, { state: 'Completed', at: 9, revision: 'done' })
+  const story = completing([result], result).resolve(ChangeThreadLifecycle, receipt)
 
   expect([story.model.inboxOpen, story.model.view]).toEqual([true, 'Threads'])
 })

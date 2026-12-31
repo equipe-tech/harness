@@ -30,25 +30,15 @@ export const branchCandidates = ({
     return Effect.fail(new BranchNameConflict())
   }
 
-  function* candidates() {
-    for (let attempt = 1; attempt <= 50; attempt++) {
-      const suffix = attempt === 1 ? '' : `-${attempt}`
+  const free = Array.from({ length: 50 }, (_, index) => {
+    const suffix = index === 0 ? '' : `-${index + 1}`
 
-      const base = suffix
-        ? automaticName.slice(0, suggestedBranchLimit - suffix.length).replace(/-$/u, '')
-        : automaticName
+    const base = suffix
+      ? automaticName.slice(0, suggestedBranchLimit - suffix.length).replace(/-$/u, '')
+      : automaticName
 
-      const branch = name ?? `${base}${suffix}`
+    return { branch: name ?? `${base}${suffix}`, suffix }
+  }).filter(({ branch }) => !refTaken(branch))
 
-      if (!refTaken(branch)) {
-        yield { branch, suffix }
-      }
-    }
-  }
-
-  return Effect.suspend(() => {
-    const free = Array.from(candidates())
-
-    return free.length === 0 ? Effect.fail(new BranchNameConflict()) : Effect.succeed(free)
-  })
+  return free.length === 0 ? Effect.fail(new BranchNameConflict()) : Effect.succeed(free)
 }

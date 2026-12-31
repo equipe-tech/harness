@@ -246,23 +246,22 @@ test('records fast history commits and a batch that rolls back as one span each'
   ])
 })
 
+const writeOne = (file: string, limit: number, record: TraceRecord) =>
+  Effect.gen(function* () {
+    const { write } = yield* makeServerTrace(file, limit)
+
+    write(record)
+  }).pipe(Effect.scoped)
+
 test('rotates to one previous file when the trace passes its size limit', async () => {
   await using directory = await mkdtempDisposable(join(tmpdir(), 'harness-trace-'))
 
   const file = join(directory.path, 'threads.sqlite.trace.ndjson')
 
-  const writeOne = (at: number) =>
-    Effect.gen(function* () {
-      const { write } = yield* makeServerTrace(file, 200)
-
-      write(vitals(at))
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
-
-  await writeOne(1)
-
-  await writeOne(2)
-
-  await writeOne(3)
+  await Effect.forEach([1, 2, 3], (at) => writeOne(file, 200, vitals(at))).pipe(
+    Effect.provide(BunServices.layer),
+    Effect.runPromise,
+  )
 
   expect(await readTrace(file)).toEqual([vitals(3)])
 
@@ -369,19 +368,12 @@ test('removes the records of forgotten threads from both trace files and drops t
 
   const file = join(directory.path, 'threads.sqlite.trace.ndjson')
 
-  const writeOne = (record: TraceRecord) =>
-    Effect.gen(function* () {
-      const { write } = yield* makeServerTrace(file, 300)
-
-      write(record)
-    }).pipe(Effect.scoped)
-
   await Effect.gen(function* () {
-    yield* writeOne(call('deleted', 1))
+    yield* writeOne(file, 300, call('deleted', 1))
 
-    yield* writeOne(call('kept', 2))
+    yield* writeOne(file, 300, call('kept', 2))
 
-    yield* writeOne(call('deleted', 3))
+    yield* writeOne(file, 300, call('deleted', 3))
 
     const { write, forgetThreads } = yield* makeServerTrace(file, 300)
 

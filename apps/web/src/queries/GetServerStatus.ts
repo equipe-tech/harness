@@ -3,7 +3,7 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect } from 'effect'
 import { Query } from 'effect/ui'
 
-import { WorkspaceClient, workspaceFailure } from '../workspace/services/WorkspaceClient.ts'
+import { workspaceCall } from '../workspace/services/WorkspaceClient.ts'
 
 export class GetServerStatus extends Query.Service<GetServerStatus>()('settings/GetServerStatus', {
   args: {},
@@ -14,13 +14,6 @@ export class GetServerStatus extends Query.Service<GetServerStatus>()('settings/
   refetchInterval: '5 seconds',
 }) {
   static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return () =>
-        client
-          .GetServerStatus()
-          .pipe(Effect.timeout('5 seconds'), Effect.mapError(workspaceFailure))
-    }),
+    workspaceCall((client) => () => client.GetServerStatus().pipe(Effect.timeout('5 seconds'))),
   )
 }

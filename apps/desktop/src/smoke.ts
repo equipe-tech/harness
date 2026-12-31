@@ -2,6 +2,9 @@ import { Config, Effect, Schema } from 'effect'
 import { app } from 'electron'
 import type { BrowserWindow } from 'electron'
 
+export const smokeFlag = (name: string) =>
+  Effect.runSync(Config.String(name).pipe(Config.withDefault('0'))) === '1'
+
 const waitFor = (window: BrowserWindow, selector: string) =>
   window.webContents.executeJavaScript(`new Promise(resolve => {
   const check = () => {
@@ -73,11 +76,7 @@ const checkWorkspace = async (window: BrowserWindow) => {
   process.stderr.write('Desktop smoke: sidebar and editor ready\n')
 
   if (process.platform === 'darwin') {
-    const thread = Effect.runSync(
-      Config.String('HARNESS_SMOKE_THREAD').pipe(Config.withDefault('0')),
-    )
-
-    if (thread === '1') {
+    if (smokeFlag('HARNESS_SMOKE_THREAD')) {
       await checkWorkers(window)
     } else {
       await clickRail(window)
@@ -185,9 +184,7 @@ const diagnose = (window: BrowserWindow) => {
 export const watchWorkspace = (window: BrowserWindow, passed: () => void, failed: () => void) => {
   const contents = window.webContents
 
-  if (
-    Effect.runSync(Config.String('HARNESS_SMOKE_DIAGNOSTICS').pipe(Config.withDefault('0'))) === '1'
-  ) {
+  if (smokeFlag('HARNESS_SMOKE_DIAGNOSTICS')) {
     diagnose(window)
   }
 

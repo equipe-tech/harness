@@ -215,10 +215,10 @@ test('an event that another writer saved fills its place between observed events
   expect(labels).toEqual([1, 2, 3])
 })
 
-const followDuringRead = (append: (thread: ReturnType<typeof scenario>) => void) => {
+test('a follower reads history again when ownership changes during its read', async () => {
   const thread = scenario(0)
 
-  return Effect.runPromise(
+  const labels = await Effect.runPromise(
     Effect.gen(function* () {
       const reading = yield* Deferred.make<void>()
       const release = yield* Deferred.make<void>()
@@ -238,7 +238,7 @@ const followDuringRead = (append: (thread: ReturnType<typeof scenario>) => void)
 
       yield* Deferred.await(reading)
 
-      append(thread)
+      thread.saved.push(ended(2))
 
       thread.end()
 
@@ -247,10 +247,6 @@ const followDuringRead = (append: (thread: ReturnType<typeof scenario>) => void)
       return yield* following
     }),
   )
-}
-
-test('a follower reads history again when ownership changes during its read', async () => {
-  const labels = await followDuringRead((thread) => thread.saved.push(ended(2)))
 
   expect(labels).toEqual([1, 2])
 })

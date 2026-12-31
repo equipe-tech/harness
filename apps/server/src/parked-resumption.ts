@@ -28,10 +28,7 @@ export const parkedResumption = (
   }
 }
 
-export const makeCanResume = (
-  database: string,
-  held: (id: ThreadId) => Effect.Effect<boolean> = () => Effect.succeed(false),
-) => {
+export const makeCanResume = (database: string, held: (id: ThreadId) => Effect.Effect<boolean>) => {
   const { access } = makeCoordination(database)
   const reader = threadDatabaseReader(database)
 

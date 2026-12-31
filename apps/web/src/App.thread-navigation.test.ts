@@ -8,7 +8,13 @@ import { Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator, Story } from 'effect/ui/testing'
 
 import { DeleteBackgroundCommand } from './app-background.ts'
-import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test-utils.ts'
+import {
+  blankEditor,
+  issued,
+  threadDetail,
+  threadScene,
+  threadSummary,
+} from './app-scene.test-utils.ts'
 import { AppMessage, commandListFor } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
@@ -18,21 +24,8 @@ import { GetThreadDeletion } from './workspace/components/ThreadDeletion.ts'
 import { PromptFolds } from './workspace/components/UserMessage.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 
-const first: ThreadSummary = {
-  id: ThreadId.make('thread-first'),
-  project: '/work/harness',
-  projectName: 'harness',
-  title: 'Fix the composer',
-  provider: 'Codex',
-  status: 'Idle',
-  lastActivityAt: null,
-}
-
-const second: ThreadSummary = {
-  ...first,
-  id: ThreadId.make('thread-second'),
-  title: 'Draft release notes',
-}
+const first = threadSummary({ id: ThreadId.make('thread-first'), title: 'Fix the composer' })
+const second = threadSummary({ id: ThreadId.make('thread-second'), title: 'Draft release notes' })
 
 const firstDetail = threadDetail(first)
 const secondDetail = threadDetail(second)

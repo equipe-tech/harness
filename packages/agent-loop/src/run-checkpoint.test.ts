@@ -2,15 +2,14 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect, Fiber, FileSystem } from 'effect'
-import { SqlClient, Statement } from 'effect/sql'
+import { Statement } from 'effect/sql'
 
-import { installHistoryRevisions } from './history-revisions.ts'
 import { serverDatabase, residentDatabaseWorkers } from './thread-database.ts'
 import { makeThreadHistoryCache } from './thread-history-cache.ts'
+import { historyTable, memory } from './thread-history.fixture.ts'
 import { pendingInput, submittedInput } from './thread-projections.ts'
 import { recallEvents } from './thread-recall.ts'
 import { ThreadStore } from './thread-store.ts'
@@ -31,6 +30,16 @@ const input = (inputId: InputId, text: string): ThreadEventData => ({
   mentions: [],
 })
 
+const compacted = (runId: RunId, firstKept: number, summary: string): ThreadEventData => ({
+  _tag: 'HistoryCompacted',
+  runId,
+  firstKept,
+  reason: 'Trigger',
+  summary,
+  dropped: 0,
+  excerpts: [],
+})
+
 const history: ReadonlyArray<ThreadEventData> = [
   input(pending, 'Keep'),
   input(accepted, 'Original request'),
@@ -44,15 +53,7 @@ const history: ReadonlyArray<ThreadEventData> = [
   { _tag: 'RunEnded', runId: previous },
   input(InputId.make('later'), 'Continue'),
   { _tag: 'InputAccepted', runId: current, inputId: InputId.make('later') },
-  {
-    _tag: 'HistoryCompacted',
-    runId: current,
-    firstKept: 6,
-    reason: 'Trigger',
-    summary: 'Done',
-    dropped: 0,
-    excerpts: [],
-  },
+  compacted(current, 6, 'Done'),
   { _tag: 'RunEnded', runId: current },
 ]
 
@@ -103,15 +104,7 @@ const archivedCalls: ReadonlyArray<ThreadEventData> = [
     outcome: { _tag: 'Completed', content: 'Result' },
   },
   ...history.slice(3, 7),
-  {
-    _tag: 'HistoryCompacted',
-    runId: current,
-    firstKept: 14,
-    reason: 'Trigger',
-    summary: 'Notes',
-    dropped: 0,
-    excerpts: [],
-  },
+  compacted(current, 14, 'Notes'),
   { _tag: 'RunEnded', runId: current },
 ]
 
@@ -225,17 +218,8 @@ test('the interrupt receipt is available while another transaction holds the che
     )
   }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
 
-const memory = SqliteClient.layer({ filename: ':memory:' })
-
 const prepareHistory = Effect.fnUntraced(function* (events: ReadonlyArray<ThreadEventData>) {
-  const sql = yield* SqlClient.SqlClient
-
-  yield* sql`CREATE TABLE thread_events (
-    thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, output_zstd BLOB,
-    PRIMARY KEY(thread_id, sequence)
-  ) WITHOUT ROWID`
-
-  yield* installHistoryRevisions(sql)
+  const sql = yield* historyTable
 
   yield* sql`INSERT INTO thread_history_revisions (thread_id, revision) VALUES (${thread}, 7)`
 
@@ -250,7 +234,7 @@ const prepareHistory = Effect.fnUntraced(function* (events: ReadonlyArray<Thread
 
   yield* cache.checkpoint(sql, thread)
 
-  return { sql, insert, open: makeThreadHistoryCache(sql), cache }
+  return { sql, insert, open: makeThreadHistoryCache(sql) }
 })
 
 const prepare = prepareHistory(history)
@@ -340,15 +324,7 @@ test('a wait in a later run still hides nested recall across a group boundary', 
         outcome: { _tag: 'Completed', content: 'echo' },
       },
       { _tag: 'RunEnded', runId: current },
-      {
-        _tag: 'HistoryCompacted',
-        runId: next,
-        firstKept: 48,
-        reason: 'Trigger',
-        summary: 'Collected',
-        dropped: 0,
-        excerpts: [],
-      },
+      compacted(next, 48, 'Collected'),
     ])
 
     const reader = yield* open
@@ -436,15 +412,7 @@ test('a cold retry after a second checkpoint recovers the first input receipt', 
 
     yield* insert(11, { _tag: 'InputAccepted', runId, inputId })
 
-    yield* insert(12, {
-      _tag: 'HistoryCompacted',
-      runId,
-      firstKept: 10,
-      reason: 'Trigger',
-      summary: 'Earlier work',
-      dropped: 0,
-      excerpts: [],
-    })
+    yield* insert(12, compacted(runId, 10, 'Earlier work'))
 
     yield* insert(13, { _tag: 'RunEnded', runId })
 

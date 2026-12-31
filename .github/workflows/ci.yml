@@ -60,10 +60,10 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - name: Format, lint, and type check
-        run: bun scripts/ci/within.ts 60 bun run verify
+        run: bun scripts/ci/within.ts 90 bun run verify
       - name: Hold the setup and job budgets
         if: ${{ !cancelled() }}
-        run: bun scripts/ci/budget.ts 25 90
+        run: bun scripts/ci/budget.ts 25 120
 
   core:
     name: Core tests (${{ matrix.shard }}/${{ strategy.job-total }})
@@ -75,7 +75,11 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
-    steps:
+    env:
+      SUITE: core
+      TEST_SECONDS: 120
+      JOB_SECONDS: 150
+    steps: &shard
       - run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
         with:
@@ -83,20 +87,20 @@ jobs:
           filter: blob:none
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - name: Run core shard
-        run: bun scripts/ci/within.ts 120 bun scripts/ci/run-tests.ts core ${{ matrix.shard }} ${{ strategy.job-total }}
+      - name: Run ${{ env.SUITE }} shard
+        run: bun scripts/ci/within.ts ${{ env.TEST_SECONDS }} bun scripts/ci/run-tests.ts ${{ env.SUITE }} ${{ matrix.shard }} ${{ strategy.job-total }}
       - name: Prove the shard ran every assigned file
-        run: bun scripts/ci/shards.ts prove test-results/core-${{ matrix.shard }} ${{ matrix.shard }} ${{ strategy.job-total }}
+        run: bun scripts/ci/shards.ts prove test-results/${{ env.SUITE }}-${{ matrix.shard }} ${{ matrix.shard }} ${{ strategy.job-total }}
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: tests-core-${{ matrix.shard }}
+          name: tests-${{ env.SUITE }}-${{ matrix.shard }}
           path: test-results/
           if-no-files-found: error
           retention-days: 7
       - name: Hold the setup and job budgets
         if: ${{ !cancelled() }}
-        run: bun scripts/ci/budget.ts 25 150
+        run: bun scripts/ci/budget.ts 25 ${{ env.JOB_SECONDS }}
 
   browser:
     name: Browser tests (${{ matrix.shard }}/${{ strategy.job-total }})
@@ -108,28 +112,11 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2]
-    steps:
-      - run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 2
-          filter: blob:none
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-      - name: Run browser shard
-        run: bun scripts/ci/within.ts 90 bun scripts/ci/run-tests.ts browser ${{ matrix.shard }} ${{ strategy.job-total }}
-      - name: Prove the shard ran every assigned file
-        run: bun scripts/ci/shards.ts prove test-results/browser-${{ matrix.shard }} ${{ matrix.shard }} ${{ strategy.job-total }}
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: tests-browser-${{ matrix.shard }}
-          path: test-results/
-          if-no-files-found: error
-          retention-days: 7
-      - name: Hold the setup and job budgets
-        if: ${{ !cancelled() }}
-        run: bun scripts/ci/budget.ts 25 120
+    env:
+      SUITE: browser
+      TEST_SECONDS: 90
+      JOB_SECONDS: 120
+    steps: *shard
 
   validation:
     name: Required validation

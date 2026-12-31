@@ -8,7 +8,7 @@ import { mergedBranches, retireMergedBranches } from './retired-branch.ts'
 import { backupRef } from './worktree-backup.ts'
 import type { StorageContext } from './worktree-storage-inspection.ts'
 
-type Exclusive = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
+export type Exclusive = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
 
 const hasSavedCommit = (project: string, heads: ReadonlyArray<string>) =>
   git(

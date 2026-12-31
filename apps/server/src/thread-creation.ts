@@ -111,8 +111,8 @@ export const threadCreationLayer = <E>(
   worktrees: (project: string) => string = worktreeRoot,
   home = homedir(),
   suggest?: NameSuggestion,
-) => {
-  return Layer.effect(
+) =>
+  Layer.effect(
     ThreadCreation,
     Effect.gen(function* () {
       const scope = yield* Effect.scope
@@ -486,4 +486,3 @@ export const threadCreationLayer = <E>(
       }
     }),
   )
-}

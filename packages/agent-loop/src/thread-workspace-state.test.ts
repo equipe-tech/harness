@@ -40,57 +40,15 @@ test('workspace state projection tracks backfill, live appends, external writes,
         CREATE TABLE thread_events (
           thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence)
         ) WITHOUT ROWID;
+        INSERT INTO threads (id, cwd, model, thinking) VALUES
+          ('t1', '/proj', 'gpt-6.2-sol', 'medium'), ('t2', '/proj', 'gpt-6.2-sol', 'medium');
+        INSERT INTO thread_events VALUES
+          ('t2', 1, '{"_tag":"InputAccepted","runId":"run-bad"}', 100),
+          ('t2', 2, '{"_tag":"RunEnded","runId":"run-bad"}', 110),
+          ('t1', 1, '{"_tag":"InputQueued","inputId":"in-1","text":"Initial prompt","delivery":"Interrupt","attachments":[],"mentions":[]}', 100),
+          ('t1', 2, '{"_tag":"InputAccepted","inputId":"in-1","runId":"run-1"}', 110),
+          ('t1', 3, '{"_tag":"RunEnded","runId":"run-1"}', 120);
       `)
-
-      seed.run(
-        "INSERT INTO threads (id, cwd, model, thinking) VALUES ('t1', '/proj', 'gpt-6.2-sol', 'medium')",
-      )
-
-      seed.run(
-        "INSERT INTO threads (id, cwd, model, thinking) VALUES ('t2', '/proj', 'gpt-6.2-sol', 'medium')",
-      )
-
-      seed.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
-        't2',
-        1,
-        JSON.stringify({ _tag: 'InputAccepted', runId: 'run-bad' }),
-        100,
-      ])
-
-      seed.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
-        't2',
-        2,
-        JSON.stringify({ _tag: 'RunEnded', runId: 'run-bad' }),
-        110,
-      ])
-
-      seed.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
-        't1',
-        1,
-        JSON.stringify({
-          _tag: 'InputQueued',
-          inputId: 'in-1',
-          text: 'Initial prompt',
-          delivery: 'Interrupt',
-          attachments: [],
-          mentions: [],
-        }),
-        100,
-      ])
-
-      seed.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
-        't1',
-        2,
-        JSON.stringify({ _tag: 'InputAccepted', inputId: 'in-1', runId: 'run-1' }),
-        110,
-      ])
-
-      seed.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
-        't1',
-        3,
-        JSON.stringify({ _tag: 'RunEnded', runId: 'run-1' }),
-        120,
-      ])
     }
 
     return yield* Effect.gen(function* () {

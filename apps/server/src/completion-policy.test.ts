@@ -8,20 +8,11 @@ import { makeThreadLifecycle } from '@harness/thread-runtime/thread-lifecycle'
 import { Effect, FileSystem } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { fixture, queued, runId } from './completion-policy.fixture.ts'
+import { fixture, mergedWithoutTime, queued, runId } from './completion-policy.fixture.ts'
 import { makeCompletionPolicies } from './completion-policy.ts'
 import { git } from './git-checkout.ts'
 import { PullRequestHostFailure } from './github-pull-requests.ts'
-import { makePullRequestStore } from './pull-request-store.ts'
-import {
-  commit,
-  follow,
-  pullRequest,
-  push,
-  scenario,
-  start,
-  worktree,
-} from './pull-request.fixture.ts'
+import { commit, pullRequest, push, scenario, worktree } from './pull-request.fixture.ts'
 
 const age = { field: 'inactivityDays', value: 1 } as const
 const merged = { field: 'merged', value: true } as const
@@ -428,25 +419,9 @@ test('shares a dirty checkout hold only within one sweep and inspects again befo
 test('recovers a missing merge time once through the synchronizer only for a saved merge rule', () =>
   scenario(
     Effect.gen(function* () {
-      const { project, database, authority, github, execution, finished } = yield* fixture
-      const id = yield* finished()
-      const head = yield* git(project, ['rev-parse', 'HEAD'])
-      const target = pullRequest(6, 'change', head, { state: 'Merged', observedAt: 400 })
-      const saved = yield* makePullRequestStore(database)
-
-      yield* saved.observe(target)
-
-      yield* saved.save({ ...target, thread: id, source: 'Manual', dismissed: 0, linkedAt: 200 })
+      const { id, github, target, policies, panel } = yield* mergedWithoutTime(6, 86_400_200)
 
       github.world.set(6, { ...target, mergedAt: 300 })
-
-      yield* TestClock.setTime(86_400_200)
-
-      const { service } = yield* start(database, github, authority)
-      const policies = makeCompletionPolicies(database, authority, execution, service)
-      const panel = yield* TestClock.withLive(follow(service.watch(id)))
-
-      yield* panel.until((value) => value.checked)
 
       expect(yield* policies.sweep()).toEqual([])
       expect(github.queries).toEqual([])

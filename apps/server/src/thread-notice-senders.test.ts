@@ -24,6 +24,7 @@ import {
   tagged,
 } from './scenario.test-utils.ts'
 import { makeNoticeSender } from './thread-notices.ts'
+import { fromPeer } from './thread-requests.events.fixture.ts'
 import { projectPair, requestServer, setCollaboration } from './thread-requests.fixture.ts'
 
 const runId = RunId.make('sending')
@@ -51,21 +52,6 @@ const call = (id: string): ThreadEventData => ({
   responseId: ResponseId.make('response'),
   item: { _tag: 'ToolCall', toolCallId: ToolCallId.make(id), name: 'send_notice', arguments: {} },
 })
-
-const requested = (source: ThreadId): ReadonlyArray<ThreadEventData> => {
-  const [queued, accepted] = startedInput(InputId.make('incoming'), runId)
-
-  return queued._tag === 'InputQueued'
-    ? [
-        {
-          ...queued,
-          delivery: 'FollowUp',
-          origin: { thread: source, request: InputId.make('incoming'), kind: 'Request' },
-        },
-        accepted,
-      ]
-    : []
-}
 
 test('one call reports each thread, saves only for those that may read it and repeats nothing', () =>
   run(
@@ -284,7 +270,7 @@ test('the server refuses every other thread tool to a requested run and all of t
 
       yield* catalog.prepareWorker(worker, source)
 
-      yield* appendEvents(database, source, requested(target))
+      yield* appendEvents(database, source, fromPeer(InputId.make('incoming'), runId, target))
 
       yield* appendEvents(database, worker, startedInput(InputId.make('task'), runId))
 

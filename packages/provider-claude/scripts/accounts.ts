@@ -12,15 +12,7 @@ import {
 } from '../src/claude-accounts.ts'
 import type { ClaudeAccount, ClaudeAccounts } from '../src/claude-accounts.ts'
 import { unavailable } from '../src/claude-process.ts'
-import type { ClaudeLaunch } from '../src/claude-process.ts'
-
-const command: ClaudeLaunch = {
-  command: 'claude',
-  args: [],
-  cwd: process.cwd(),
-  env: {},
-  cacheTtl: '1h',
-}
+import { command } from './claude-command.ts'
 
 const usage = 'Usage: bun packages/provider-claude/scripts/accounts.ts list|add|remove <account>'
 
@@ -40,11 +32,7 @@ const runClaude = (args: ReadonlyArray<string>, directory: string) =>
   Effect.tryPromise({
     try: () =>
       Bun.spawn(['claude', ...args], {
-        env: Object.fromEntries(
-          Object.entries({ ...process.env, ...accountEnvironment(command, directory) }).filter(
-            (entry): entry is [string, string] => entry[1] !== undefined,
-          ),
-        ),
+        env: { ...process.env, ...accountEnvironment(command, directory) },
         stdio: ['inherit', 'inherit', 'inherit'],
       }).exited,
     catch: (cause) =>
@@ -113,9 +101,7 @@ const remove = (accounts: ClaudeAccounts, target: string) =>
     )
   })
 
-const showUsage = Effect.sync(() => {
-  process.exitCode = 1
-}).pipe(Effect.andThen(Console.error(usage)))
+const showUsage = failWith(usage)
 
 const action = (accounts: ClaudeAccounts, [name, target, ...extra]: ReadonlyArray<string>) => {
   if (extra.length > 0) {

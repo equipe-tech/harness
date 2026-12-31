@@ -114,6 +114,8 @@ test('restores the 50 most recently saved drafts and removes the older entries',
   ])
 })
 
+const draftStore = SaveNewChatDraft.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory))
+
 const message = (text: string) => ({ text, mentions: [] })
 
 test('replacing saved New chat text with only an image chip removes the stored draft', async () => {
@@ -134,10 +136,7 @@ test('replacing saved New chat text with only an image chip removes the stored d
     }).effect
 
     return [before?.message.text, yield* loadNewChatDraft]
-  }).pipe(
-    Effect.provide(SaveNewChatDraft.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory))),
-    Effect.runPromise,
-  )
+  }).pipe(Effect.provide(draftStore), Effect.runPromise)
 
   expect(saved).toEqual(['Earlier text', null])
 })
@@ -205,10 +204,7 @@ test('restores and clears only the matching project and group while retaining th
 
     expect(kept.map(({ message }) => message.text).toSorted()).toEqual(['Other', 'Second'])
     expect(yield* loadNewChatDraft).toEqual(normal)
-  }).pipe(
-    Effect.provide(SaveNewChatDraft.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory))),
-    Effect.runPromise,
-  )
+  }).pipe(Effect.provide(draftStore), Effect.runPromise)
 })
 
 test('restores a group without text whose only choice is a local start', async () => {
@@ -224,10 +220,7 @@ test('restores a group without text whose only choice is a local start', async (
     yield* saveNewChatDraft(localStart).effect
 
     expect(yield* loadGroupDrafts).toEqual([localStart])
-  }).pipe(
-    Effect.provide(SaveNewChatDraft.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory))),
-    Effect.runPromise,
-  )
+  }).pipe(Effect.provide(draftStore), Effect.runPromise)
 })
 
 test('keeps the Start from remote choice of a group without text until it is turned off', async () => {
@@ -242,8 +235,5 @@ test('keeps the Start from remote choice of a group without text until it is tur
     yield* saveNewChatDraft(blank).effect
 
     expect(yield* loadGroupDrafts).toEqual([])
-  }).pipe(
-    Effect.provide(SaveNewChatDraft.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory))),
-    Effect.runPromise,
-  )
+  }).pipe(Effect.provide(draftStore), Effect.runPromise)
 })

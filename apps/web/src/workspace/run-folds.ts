@@ -17,7 +17,6 @@ export type RunFold = {
   readonly expanded: boolean
   readonly title: string
   readonly detail: string | undefined
-  readonly reply?: true
   readonly replacedBy?: number
 }
 
@@ -98,9 +97,9 @@ const settledTurns = (turns: ReadonlyArray<Timeline>, running: Timeline | undefi
   return settled
 }
 
-const knownStart = (entry: TimelineEntry) => {
+const knownTime = (entry: TimelineEntry, edge: 'startedAt' | 'finishedAt') => {
   if (entry._tag === 'Work') {
-    return entry.startedAt
+    return entry[edge]
   }
 
   return entry._tag === 'Message' ? entry.sentAt : null
@@ -115,15 +114,7 @@ const startTime = (before: TimelineEntry | undefined, first: TimelineEntry) => {
     return before.at
   }
 
-  return knownStart(first)
-}
-
-const knownEnd = (entry: TimelineEntry) => {
-  if (entry._tag === 'Work') {
-    return entry.finishedAt
-  }
-
-  return entry._tag === 'Message' ? entry.sentAt : null
+  return knownTime(first, 'startedAt')
 }
 
 const endTime = (segment: Timeline, after: TimelineEntry | undefined) => {
@@ -141,7 +132,9 @@ const endTime = (segment: Timeline, after: TimelineEntry | undefined) => {
     }
   }
 
-  return segment.map(knownEnd).findLast((time) => time !== null) ?? null
+  return (
+    segment.map((entry) => knownTime(entry, 'finishedAt')).findLast((time) => time !== null) ?? null
+  )
 }
 
 const foldDetail = (segment: Timeline, { shownSteps, live }: FoldView) => {
@@ -247,7 +240,6 @@ const replyBlocks = (
     through: folded.at(-1)?.sequence ?? first.sequence,
     title: replyHeadline(replyText(folded)) || 'Earlier reply',
     detail: foldDetail(folded, view),
-    reply: true,
     replacedBy,
   } as const
 

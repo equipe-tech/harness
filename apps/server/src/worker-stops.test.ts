@@ -10,7 +10,6 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Stream } from 'effect'
 
 import {
-  assistantText,
   delegatePair,
   hold,
   loopLayer,
@@ -20,20 +19,17 @@ import {
 import {
   capture,
   pollUntil,
+  reply,
   resultOf,
   run,
   serve,
   submitWhenParked,
+  tagged,
   teamProvider,
   threadProject,
 } from './scenario.test-utils.ts'
 import { savedEvents } from './thread-attempt.ts'
 import { makeWorkerStops } from './worker-stops.ts'
-
-const tags = (history: ReadonlyArray<ThreadEvent>, tag: ThreadEvent['_tag']) =>
-  history.filter(({ _tag }) => _tag === tag)
-
-const finished = (text: string) => () => Stream.make(assistantText(text), responseEnded())
 
 test('stops only the named worker and runs its new task while the sibling keeps working', async () => {
   const files = Deferred.makeUnsafe<void>()
@@ -57,7 +53,7 @@ test('stops only the named worker and runs its new task while the sibling keeps 
     {
       'Count the files.': [() => hold(files)],
       'Count the tests.': [() => hold(tests)],
-      'Count the lines.': [finished('Nine lines.')],
+      'Count the lines.': [reply('Nine lines.')],
     },
   )
 
@@ -100,9 +96,9 @@ test('stops only the named worker and runs its new task while the sibling keeps 
     outcome: { content: expect.stringContaining('is still working.') },
   })
 
-  expect(tags(result.files, 'RunCancelled')).toHaveLength(1)
+  expect(tagged(result.files, 'RunCancelled')).toHaveLength(1)
   expect(result.files.at(-1)).toMatchObject({ _tag: 'RunEnded' })
-  expect(tags(result.tests, 'RunCancelled')).toEqual([])
+  expect(tagged(result.tests, 'RunCancelled')).toEqual([])
 })
 
 test('cancels the run of a stopped worker that waits for an answer', async () => {
@@ -116,7 +112,7 @@ test('cancels the run of a stopped worker that waits for an answer', async () =>
           toolCall('stop_worker', 'stop', { worker: provider.worker('Count the files.') }),
           responseEnded('ToolUse'),
         ),
-      finished('Waiting for the tests.'),
+      reply('Waiting for the tests.'),
     ],
     {
       'Count the files.': [
@@ -146,8 +142,8 @@ test('cancels the run of a stopped worker that waits for an answer', async () =>
     }),
   )
 
-  expect(tags(history, 'RunCancelled')).toHaveLength(1)
-  expect(tags(history, 'QuestionAsked')).toHaveLength(1)
+  expect(tagged(history, 'RunCancelled')).toHaveLength(1)
+  expect(tagged(history, 'QuestionAsked')).toHaveLength(1)
 })
 
 test('resumes a parked coordinator with input that was queued before a restart', async () => {

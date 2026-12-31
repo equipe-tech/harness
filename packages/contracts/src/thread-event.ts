@@ -1,4 +1,4 @@
-import { Schema, SchemaTransformation, Tuple } from 'effect'
+import { Schema, SchemaGetter, Tuple } from 'effect'
 
 import { BackgroundCommand } from './background-command.ts'
 import { cellImageByteLimit, CheckpointDigest, ScriptCall } from './cell-script.ts'
@@ -388,28 +388,15 @@ const QuestionEvent = Schema.Union([
 export const StoredThreadEventData = Schema.Union([
   ThreadEventData,
   LegacyQuestionEvent.pipe(
-    Schema.decodeTo(
-      QuestionEvent,
-      SchemaTransformation.transform<typeof QuestionEvent.Type, typeof LegacyQuestionEvent.Type>({
-        decode: ({ _tag, runId, toolCallId, question, options }) => ({
-          _tag,
-          runId,
-          toolCallId,
-          questions: [legacyQuestion(question, options)],
-        }),
-        encode: (event) => {
-          const [first] = event.questions
-
-          return {
-            _tag: event._tag,
-            runId: event.runId,
-            toolCallId: event.toolCallId,
-            question: first?.question ?? '',
-            options: first?.options.map(({ label }) => label) ?? [],
-          }
-        },
-      }),
-    ),
+    Schema.decodeTo(QuestionEvent, {
+      decode: SchemaGetter.transform(({ _tag, runId, toolCallId, question, options }) => ({
+        _tag,
+        runId,
+        toolCallId,
+        questions: [legacyQuestion(question, options)],
+      })),
+      encode: SchemaGetter.forbiddenEncoding,
+    }),
   ),
 ])
 

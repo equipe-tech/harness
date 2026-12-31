@@ -18,7 +18,7 @@ import { historyOf, turnCommits } from './thread-history-workload.ts'
 
 type InterfaceRead = 'none' | 'peek' | 'admit'
 
-const scenarios: ReadonlyArray<{
+export const saturationScenarios: ReadonlyArray<{
   readonly name: string
   readonly agents: number
   readonly reader: InterfaceRead
@@ -28,8 +28,6 @@ const scenarios: ReadonlyArray<{
   { name: 'at-budget-admitting', agents: 8, reader: 'admit' },
   { name: 'above-budget-agents', agents: 9, reader: 'none' },
 ]
-
-export const saturationScenarioNames = scenarios.map(({ name }) => name)
 
 const interfaceThread = 'saturation-interface'
 
@@ -51,16 +49,15 @@ const characters = (threads: ReadonlyArray<{ readonly payloads: ReadonlyArray<st
 
 export const measureSaturation = Effect.fnUntraced(function* (
   filename: string,
-  name: string,
+  scenario: (typeof saturationScenarios)[number],
   seeded: ReturnType<typeof saturationThreads>,
   rounds: number,
   flushProbe: ThreadId,
 ) {
-  const scenario = scenarios.find((candidate) => candidate.name === name)
   const database = yield* serverDatabase(filename)
 
-  if (scenario === undefined || database === undefined) {
-    return yield* Effect.die(`Missing saturation scenario ${name} or server database`)
+  if (database === undefined) {
+    return yield* Effect.die('Missing server database')
   }
 
   const store = yield* ThreadStore
@@ -107,7 +104,7 @@ export const measureSaturation = Effect.fnUntraced(function* (
   let reused = 0
   const usage = processUsage()
 
-  const measured = Effect.gen(function* () {
+  yield* Effect.gen(function* () {
     for (let round = 0; round < rounds; round++) {
       if (interfaceRead !== undefined) {
         interfaceMs.push(yield* elapsed(interfaceRead(interfaceId)))
@@ -128,8 +125,6 @@ export const measureSaturation = Effect.fnUntraced(function* (
       }
     }
   }).pipe(Effect.provideService(Statement.CurrentTransformer, counter.transformer))
-
-  yield* measured
 
   const { wallMs, cpuMs } = usage()
   const after = yield* retainedMemory(flush)

@@ -1,6 +1,6 @@
 import { Effect, Result, Schema, Stream } from 'effect'
 
-import { makeThreadLog } from '../../packages/agent-loop/src/thread-log.ts'
+import { makeLogSearch } from '../../packages/agent-loop/src/thread-log.ts'
 import { searchEvents } from '../../packages/agent-loop/src/thread-recall.ts'
 import { InputId, ResponseId, RunId, ThreadId } from '../../packages/contracts/src/ids.ts'
 import type { ThreadEvent, ThreadEventData } from '../../packages/contracts/src/thread-event.ts'
@@ -82,7 +82,7 @@ export const searchTerms = (question: string) => {
     .join(' ')
 }
 
-const makeRetrievalMeasurement = Effect.map(makeThreadLog, (read) =>
+const makeRetrievalMeasurement = Effect.map(makeLogSearch, ({ query: read }) =>
   Effect.fnUntraced(function* (input: string, index: number) {
     const item = decode(input)
     const { question, question_id: id, question_type: type, answer_session_ids: sources } = item

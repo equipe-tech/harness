@@ -21,7 +21,7 @@ const group = (
     readonly count: number
     readonly saved: boolean
   }>,
-): TraceStep => ({
+): Extract<TraceStep, { _tag: 'Append' }> => ({
   _tag: 'Append',
   group: members.map(({ thread, count }) => ({
     threadId: ThreadId.make(thread),
@@ -79,17 +79,14 @@ test('a committed member with a waits guard is not repeated', async () => {
     { thread: 'short', count: 1, saved: true },
   ])
 
-  const guarded: TraceStep =
-    step._tag === 'Append'
-      ? {
-          ...step,
-          group: step.group.map((write) =>
-            write.threadId === 'guarded'
-              ? { ...write, unless: { threadId: write.threadId, waits: [2] } }
-              : write,
-          ),
-        }
-      : step
+  const guarded: TraceStep = {
+    ...step,
+    group: step.group.map((write) =>
+      write.threadId === 'guarded'
+        ? { ...write, unless: { threadId: write.threadId, waits: [2] } }
+        : write,
+    ),
+  }
 
   expect(await probe(db, guarded)).toMatchObject({ groups: 1, members: 2, events: 4 })
 })

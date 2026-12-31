@@ -12,7 +12,7 @@ import type { WorkerActions } from './workspace/components/Workers.ts'
 import { isActiveWorker, showsPullRequest } from './workspace/worker-panel.ts'
 
 export const workerActions: WorkerActions<typeof AppMessage.Type> = {
-  toggledTray: AppMessage.ToggledWorkerTray(),
+  toggledTray: AppMessage.ToggledTray({ tray: 'Workers' }),
   openedWorker: (id) => AppMessage.OpenedWorker({ id }),
   openedOverview: AppMessage.OpenedWorkerOverview(),
   toggledFinished: (list) => AppMessage.ToggledFinished({ list }),
@@ -23,7 +23,7 @@ export const workerActions: WorkerActions<typeof AppMessage.Type> = {
   closedPreview: AppMessage.ClosedPreview(),
   deletedCommand: (id, target) => AppMessage.RequestedCommandDeletion({ id, target }),
   retriedCommands: AppMessage.RetriedCommands(),
-  toggledCommands: AppMessage.ToggledCommandTray(),
+  toggledCommands: AppMessage.ToggledTray({ tray: 'Commands' }),
   closedTab: AppMessage.ClosedWorkerTab(),
   closedPanel: AppMessage.ClosedWorkerPanel(),
   toggledMaximized: AppMessage.ToggledWorkerPanelSize(),

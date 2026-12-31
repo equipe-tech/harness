@@ -5,6 +5,7 @@ import { Command } from 'effect/ui'
 
 import { requestedArchive } from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
+import type { AppUpdate } from './app-definition.ts'
 import { liveSidebar, selectedId, startingThread } from './app-queries.ts'
 import { AppMessage } from './app-state.ts'
 import { archiveUndoTarget, threadArchiveUpdates } from './app-thread-archive.ts'
@@ -24,11 +25,9 @@ import type { BulkPlan, BulkRun } from './workspace/bulk-threads.ts'
 import type { ArchiveNotice } from './workspace/components/ThreadArchive.ts'
 import { MarkThreadRead } from './workspace/thread-organization.ts'
 
-type Update = Parameters<typeof requestedArchive>[0]
-
 type Item = BulkPlan['items'][number]
 
-const currentPlan = ($: Update, plan: BulkPlan) => {
+const currentPlan = ($: AppUpdate, plan: BulkPlan) => {
   const { workspace, thread } = $.queries
   const selection = $.model.selection
 
@@ -51,7 +50,7 @@ const currentPlan = ($: Update, plan: BulkPlan) => {
   return Equal.equals(plan, fresh) && !plan.items.some(({ id }) => startingThread($.queries, id))
 }
 
-const read = ($: Update, id: ThreadId, sequence: number, request: number) =>
+const read = ($: AppUpdate, id: ThreadId, sequence: number, request: number) =>
   $.run(
     MarkThreadRead.make({ id, sequence }).pipe(
       Command.match({
@@ -63,7 +62,7 @@ const read = ($: Update, id: ThreadId, sequence: number, request: number) =>
 
 const applyItem =
   ({ action, completedOnly }: BulkPlan, item: Item, request: number) =>
-  ($: Update) => {
+  ($: AppUpdate) => {
     const { id, readSequence, lifecycleRevision } = item
 
     switch (action) {
@@ -94,7 +93,7 @@ const refusedItems = ({ action, items }: BulkPlan) =>
       )
     : []
 
-const submit = ($: Update, plan: BulkPlan) => {
+const submit = ($: AppUpdate, plan: BulkPlan) => {
   if (!currentPlan($, plan)) {
     return $.evolve({
       groupError: 'SelectionChanged',
@@ -135,7 +134,7 @@ const submit = ($: Update, plan: BulkPlan) => {
   })
 }
 
-const settledArchive = ($: Update, run: BulkRun | undefined, notice: ArchiveNotice | null) => {
+const settledArchive = ($: AppUpdate, run: BulkRun | undefined, notice: ArchiveNotice | null) => {
   if (!run) {
     return $.model
   }

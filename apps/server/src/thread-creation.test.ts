@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { beforeAll, expect, test } from 'bun:test'
 import { basename, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
@@ -162,9 +162,13 @@ const scenario = Effect.gen(function* () {
   }).pipe(Effect.provide(services))
 }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds'))
 
-test('creates a thread in a new worktree and keeps the project checkout', async () => {
-  const observed = await Effect.runPromise(scenario)
+let observed: Effect.Success<typeof scenario>
 
+beforeAll(async () => {
+  observed = await Effect.runPromise(scenario)
+})
+
+test('creates a thread in a new worktree and keeps the project checkout', () => {
   const directory = basename(observed.stored.cwd)
   const worktree = join(observed.root, directory)
   const name = basename(observed.project)
@@ -220,9 +224,7 @@ test('creates a thread in a new worktree and keeps the project checkout', async 
   expect(observed.projectCheckout).toEqual({ git: true, branch: 'main' })
 })
 
-test('rejects an unreadable personal instructions file before it switches the branch', async () => {
-  const observed = await Effect.runPromise(scenario)
-
+test('rejects an unreadable personal instructions file before it switches the branch', () => {
   expect(observed.unreadablePersonal).toMatchObject({
     _tag: 'WorkspaceError',
     reason: 'InvalidSettings',

@@ -172,7 +172,6 @@ export const imageControls = (
     add: (files) => AppMessage.AddedImages({ id, images: pickedImages(files) }),
     remove: (key) => AppMessage.RemovedImage({ id, key }),
     draggedIn: AppMessage.DraggedFilesIn({ id }),
-    draggedOut: AppMessage.DraggedFilesOut(),
   }
 }
 
@@ -391,7 +390,6 @@ export const chatDrop = (
 ) => ({
   images,
   dragging: draggingFiles !== null && draggingFiles === id,
-  draggedIn: images?.draggedIn ?? AppMessage.DraggedFilesOut(),
   draggedOut: AppMessage.DraggedFilesOut(),
 })
 

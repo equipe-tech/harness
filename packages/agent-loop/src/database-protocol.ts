@@ -160,20 +160,8 @@ export type LookupResult =
 export type WorkerRequest =
   | { readonly _tag: 'Close'; readonly id: number }
   | { readonly _tag: 'Lookups'; readonly id: number; readonly group: ReadonlyArray<Lookup> }
-  | {
-      readonly _tag: 'Query'
-      readonly id: number
-      readonly text: string
-      readonly params: ReadonlyArray<unknown>
-      readonly safeIntegers: boolean
-    }
-  | {
-      readonly _tag: 'Values'
-      readonly id: number
-      readonly text: string
-      readonly params: ReadonlyArray<unknown>
-      readonly safeIntegers: boolean
-    }
+  | ({ readonly _tag: 'Query'; readonly id: number } & Lookup)
+  | ({ readonly _tag: 'Values'; readonly id: number } & Lookup)
   | {
       readonly _tag: 'TaskProgress'
       readonly stamp: string | null

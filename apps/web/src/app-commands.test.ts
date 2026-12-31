@@ -31,55 +31,34 @@ const nothing = {
   skills: AsyncResult.initial(),
 }
 
-const typed = (query: string) => ({
+const draft = {
   ...blankDraft,
-  trigger: Trigger.Open({ character: '/', start: 0, query, active: null }),
-})
+  trigger: Trigger.Open({ character: '/', start: 0, query: '', active: null }),
+}
 
 const shown = (
   detail: ThreadDetail,
-  query = '',
   model: Parameters<typeof threadCommandContext>[1] = { stops: {}, archives: {}, drafts: {} },
 ) =>
-  threadDrawer(typed(query), threadCommandContext(detail, model), nothing, true)
+  threadDrawer(draft, threadCommandContext(detail, model), nothing, true)
     ?.groups.filter(({ rows }) => rows.length > 0)
-    .map(({ label, rows }) => [label, rows.map((row) => `${row.label} ${row.description}`)])
+    .map(({ label, rows }) => [label, rows.map((row) => row.label)])
 
 test('lists the commands that apply to the thread under Commands', () => {
   expect([
     shown(thread),
     shown({ ...thread, status: 'Running', runId }),
-    shown({ ...thread, status: 'Failed', runId }, '', {
-      stops: { [id]: { ...idleStop, runId, sending: true } },
-      archives: {},
-      drafts: {},
-    }),
+    shown(
+      { ...thread, status: 'Failed', runId },
+      { stops: { [id]: { ...idleStop, runId, sending: true } }, archives: {}, drafts: {} },
+    ),
     shown({ ...thread, archivedAt: 1 }),
     shown({ ...thread, coordinator: ThreadId.make('coordinator') }),
   ]).toEqual([
-    [
-      [
-        'Commands',
-        [
-          '/model Switch the model of this thread',
-          '/archive Archive this thread',
-          '/new Start a new chat in this project',
-        ],
-      ],
-    ],
-    [['Commands', ['/stop Stop the current run', '/new Start a new chat in this project']]],
-    [['Commands', ['/new Start a new chat in this project']]],
-    [
-      [
-        'Commands',
-        ['/model Switch the model of this thread', '/new Start a new chat in this project'],
-      ],
-    ],
-    [
-      [
-        'Commands',
-        ['/model Switch the model of this thread', '/new Start a new chat in this project'],
-      ],
-    ],
+    [['Commands', ['/model', '/archive', '/new']]],
+    [['Commands', ['/stop', '/new']]],
+    [['Commands', ['/new']]],
+    [['Commands', ['/model', '/new']]],
+    [['Commands', ['/model', '/new']]],
   ])
 })

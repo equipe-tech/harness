@@ -14,21 +14,7 @@ import {
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { createThread, pollUntil, reply, resultOf, run, tagged } from './scenario.test-utils.ts'
-import { projectPair, requestServer } from './thread-requests.fixture.ts'
-
-const decodeReceipt = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Struct({ request: InputId })),
-)
-
-const sentRequest = (request: ModelRequest, call: string) => {
-  const outcome = resultOf(request, call)?.outcome
-
-  if (outcome?._tag !== 'Completed' || typeof outcome.content !== 'string') {
-    throw new Error(JSON.stringify(outcome))
-  }
-
-  return decodeReceipt(outcome.content).request
-}
+import { projectPair, requestServer, sentRequest } from './thread-requests.fixture.ts'
 
 const answerAfter = (release: Deferred.Deferred<void>, text: string) =>
   Stream.fromEffect(Deferred.await(release)).pipe(Stream.drain, Stream.concat(reply(text)()))

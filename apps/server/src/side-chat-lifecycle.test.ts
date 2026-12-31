@@ -1,4 +1,4 @@
-import { expect, setDefaultTimeout, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import { ThreadId } from '@harness/contracts/ids'
@@ -6,8 +6,6 @@ import { Deferred, Effect, Fiber, Option, Stream } from 'effect'
 
 import { pollUntil, reply, run, tagged } from './scenario.test-utils.ts'
 import { ask, reasonOf, sideProject, sideServer, working } from './side-chats.fixture.ts'
-
-setDefaultTimeout(30_000)
 
 const side = ThreadId.make('side')
 

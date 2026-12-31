@@ -16,7 +16,7 @@ import { InspectProjectTarget } from '../../queries/InspectProjectTarget.ts'
 import { ListGitHubOrganizations } from '../../queries/ListGitHubOrganizations.ts'
 import { ListGitHubRepositories } from '../../queries/ListGitHubRepositories.ts'
 import { ConnectGitHub } from '../../settings/github-connection.ts'
-import { CheckProjectOrigin, RefreshGitHub, StartClone } from '../clone-commands.ts'
+import { CheckProjectOrigin, StartClone } from '../clone-commands.ts'
 import { CloneRepositoryDialogNoDeps } from './CloneRepositoryDialog.ts'
 
 const listedAt = Date.UTC(2026, 11, 9, 12)
@@ -82,7 +82,7 @@ export const dialog = (
         InspectProjectTarget.toLayer(({ path }) => {
           inspected.push(path)
 
-          const result = path.endsWith('/pending') ? Effect.never : exists(path)
+          const result = exists(path)
 
           return Effect.isEffect(result)
             ? Effect.map(result, (taken) => ({ shown: path, exists: taken }))
@@ -91,7 +91,6 @@ export const dialog = (
         ConnectGitHub.toLayer(() => Stream.never),
         CheckProjectOrigin.toLayer(() => checkOrigin),
         StartClone.toLayer(clone),
-        RefreshGitHub.layer,
       ),
     ),
   )

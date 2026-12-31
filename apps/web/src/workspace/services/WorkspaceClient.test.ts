@@ -10,6 +10,7 @@ import type {
 } from '@harness/contracts/workspace-rpc'
 import { WireWorkspace } from '@harness/contracts/workspace-sync'
 import { Deferred, Effect, Fiber, Layer, Logger, Queue, Redacted, Schema, Stream } from 'effect'
+import type { Scope } from 'effect'
 import {
   FetchHttpClient,
   HttpClient,
@@ -136,6 +137,16 @@ const afterWatchRetry = <A, E>(pull: Effect.Effect<A, E>, publish: Effect.Effect
     return yield* Fiber.join(next)
   })
 
+const runClocked =
+  (...layers: ReadonlyArray<Layer.Layer<never>>) =>
+  <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) =>
+    effect.pipe(
+      Effect.scoped,
+      Effect.provide([TestClock.layer(), ...layers]),
+      Effect.timeout('30 seconds'),
+      Effect.runPromise,
+    )
+
 test('a healthy list update separates a detail-only recovery from a later outage', async () => {
   await Effect.gen(function* () {
     const rows = yield* Queue.unbounded<Workspace | null>()
@@ -189,12 +200,7 @@ test('a healthy list update separates a detail-only recovery from a later outage
 
       expect(fresh.reconnectGeneration).toBe(recovered.reconnectGeneration)
     }).pipe(Effect.provide(watches))
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(TestClock.layer()),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+  }).pipe(runClocked())
 })
 
 test('a patch that commits the streamed text replaces the draft with the saved message', () => {
@@ -231,6 +237,15 @@ test('a patch keeps the held worker profiles until it carries new ones', () => {
   expect(applyThreadFrame(held, { ...frame, workerProfiles: [] })?.workerProfiles).toEqual([])
 })
 
+const watchedThread = Effect.gen(function* () {
+  const frames = yield* Queue.unbounded<ThreadDetail | ThreadFrame | ThreadPart | null>()
+  const protocol = workspaceProtocol(Stream.never, () => interruptibleWatch(frames))
+  const watches = workspaceWatches(protocol, { token: () => undefined, lock: () => undefined })
+  const watchThread = yield* ThreadWatch.pipe(Effect.provide(yield* Layer.build(watches)))
+
+  return { frames, detail: yield* Stream.toPull(watchThread(thread.id)) }
+})
+
 test('a patch from another base reconnects and shows the fresh detail instead of a broken timeline', async () => {
   const reply = {
     _tag: 'Message',
@@ -250,35 +265,23 @@ test('a patch from another base reconnects and shows the fresh detail instead of
   })
 
   await Effect.gen(function* () {
-    const rows = yield* Queue.unbounded<Workspace | null>()
-    const frames = yield* Queue.unbounded<ThreadDetail | ThreadFrame | null>()
-    const protocol = workspaceProtocol(interruptibleWatch(rows), () => interruptibleWatch(frames))
-    const watches = workspaceWatches(protocol, { token: () => undefined, lock: () => undefined })
+    const { frames, detail } = yield* watchedThread
 
-    yield* Effect.gen(function* () {
-      const detail = yield* Stream.toPull((yield* ThreadWatch)(thread.id))
+    yield* Queue.offer(frames, thread)
 
-      yield* Queue.offer(frames, thread)
+    yield* detail
 
-      yield* detail
+    yield* Queue.offer(frames, patch(1))
 
-      yield* Queue.offer(frames, patch(1))
+    expect(yield* detail).toEqual([{ ...next, timeline: [reply] }])
 
-      expect(yield* detail).toEqual([{ ...next, timeline: [reply] }])
+    yield* Queue.offer(frames, patch(1))
 
-      yield* Queue.offer(frames, patch(1))
+    const fresh = { ...thread, sequence: 3, timeline: [reply] }
+    const [restored] = yield* afterWatchRetry(detail, Queue.offer(frames, fresh))
 
-      const fresh = { ...thread, sequence: 3, timeline: [reply] }
-      const [restored] = yield* afterWatchRetry(detail, Queue.offer(frames, fresh))
-
-      expect(restored).toMatchObject(fresh)
-    }).pipe(Effect.provide(watches))
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(TestClock.layer()),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+    expect(restored).toMatchObject(fresh)
+  }).pipe(runClocked())
 })
 
 test('a replacement in parts publishes only the joined thread and a cut part reconnects', async () => {
@@ -290,33 +293,22 @@ test('a replacement in parts publishes only the joined thread and a cut part rec
   const end = { _tag: 'Part', text: text.slice(middle), last: true } as const
 
   await Effect.gen(function* () {
-    const frames = yield* Queue.unbounded<ThreadDetail | ThreadFrame | ThreadPart | null>()
-    const protocol = workspaceProtocol(Stream.never, () => interruptibleWatch(frames))
-    const watches = workspaceWatches(protocol, { token: () => undefined, lock: () => undefined })
+    const { frames, detail } = yield* watchedThread
 
-    yield* Effect.gen(function* () {
-      const detail = yield* Stream.toPull((yield* ThreadWatch)(thread.id))
+    yield* Queue.offer(frames, thread)
 
-      yield* Queue.offer(frames, thread)
+    expect(yield* detail).toMatchObject([thread])
 
-      expect(yield* detail).toMatchObject([thread])
+    yield* Queue.offerAll(frames, [latest, start, end])
 
-      yield* Queue.offerAll(frames, [latest, start, end])
+    expect(yield* detail).toMatchObject([replacement])
 
-      expect(yield* detail).toMatchObject([replacement])
+    yield* Queue.offer(frames, end)
 
-      yield* Queue.offer(frames, end)
+    const next = { ...thread, sequence: 5 }
 
-      const next = { ...thread, sequence: 5 }
-
-      expect(yield* afterWatchRetry(detail, Queue.offer(frames, next))).toMatchObject([next])
-    }).pipe(Effect.provide(watches))
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(TestClock.layer()),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+    expect(yield* afterWatchRetry(detail, Queue.offer(frames, next))).toMatchObject([next])
+  }).pipe(runClocked())
 })
 
 test('a retry that starts with a part discards the unfinished text of the earlier attempt', async () => {
@@ -327,25 +319,14 @@ test('a retry that starts with a part discards the unfinished text of the earlie
   const end = { _tag: 'Part', text: text.slice(20), last: true } as const
 
   await Effect.gen(function* () {
-    const frames = yield* Queue.unbounded<ThreadPart | null>()
-    const protocol = workspaceProtocol(Stream.never, () => interruptibleWatch(frames))
-    const watches = workspaceWatches(protocol, { token: () => undefined, lock: () => undefined })
+    const { frames, detail } = yield* watchedThread
 
-    yield* Effect.gen(function* () {
-      const detail = yield* Stream.toPull((yield* ThreadWatch)(thread.id))
+    yield* Queue.offerAll(frames, [abandoned, null])
 
-      yield* Queue.offerAll(frames, [abandoned, null])
+    const resend = Effect.as(Queue.offerAll(frames, [start, end]), true)
 
-      const resend = Effect.as(Queue.offerAll(frames, [start, end]), true)
-
-      expect(yield* afterWatchRetry(detail, resend)).toMatchObject([replacement])
-    }).pipe(Effect.provide(watches))
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(TestClock.layer()),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+    expect(yield* afterWatchRetry(detail, resend)).toMatchObject([replacement])
+  }).pipe(runClocked())
 })
 
 test('metadata cannot replace a different thread, newer detail or active run', () => {
@@ -571,23 +552,14 @@ test('aborts a pending recovery fetch at two seconds while the session stays ope
     yield* TestClock.adjust('1 millis')
 
     expect(signal.aborted).toBe(true)
-  }).pipe(
-    Effect.scoped,
-    Effect.provide([TestClock.layer(), workspaceLogs([])]),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  ))
+  }).pipe(runClocked(workspaceLogs([]))))
 
 test('ending the session aborts a pending recovery fetch before its deadline', () =>
   Effect.gen(function* () {
     const signal = yield* Effect.scoped(pendingRecoveryReport)
 
     expect(signal.aborted).toBe(true)
-  }).pipe(
-    Effect.provide([TestClock.layer(), workspaceLogs([])]),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  ))
+  }).pipe(runClocked(workspaceLogs([]))))
 
 test('keeps the workspace through a late frame, then recovers missed changes after prolonged silence', async () => {
   const events: Array<unknown> = []
@@ -628,12 +600,7 @@ test('keeps the workspace through a late frame, then recovers missed changes aft
     yield* resume(recovered)
 
     return [first, reconnecting, yield* Queue.take(updates)]
-  }).pipe(
-    Effect.scoped,
-    Effect.provide([TestClock.layer(), workspaceLogs(events)]),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+  }).pipe(runClocked(workspaceLogs(events)))
 
   expect(received).toEqual([
     initial,
@@ -667,12 +634,7 @@ test('does not report a retry before the first confirmed workspace as a recovere
     yield* Queue.take(updates)
 
     yield* TestClock.adjust('1 second')
-  }).pipe(
-    Effect.scoped,
-    Effect.provide([TestClock.layer(), workspaceLogs([]), recoveryReports(requests, Effect.never)]),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+  }).pipe(runClocked(workspaceLogs([]), recoveryReports(requests, Effect.never)))
 
   expect(requests).toEqual([])
 })
@@ -735,12 +697,7 @@ test('reports one outage across socket closes without logging close details or n
     expect(yield* Queue.take(updates)).toMatchObject({ reconnecting: true })
 
     yield* TestClock.adjust('3 seconds')
-  }).pipe(
-    Effect.scoped,
-    Effect.provide([TestClock.layer(), logs, recoveryReports(requests, Effect.never)]),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+  }).pipe(runClocked(logs, recoveryReports(requests, Effect.never)))
 
   expect(events).toEqual([
     { event: 'workspace.disconnected', cause: 'SocketCloseError', connectedMs: 2000 },
@@ -813,12 +770,7 @@ test('marks retained rows as reconnecting until a fresh snapshot reorders and ed
     }).pipe(
       Effect.provide(workspaceWatches(protocol, { token: () => undefined, lock: () => undefined })),
     )
-  }).pipe(
-    Effect.scoped,
-    Effect.provide([TestClock.layer(), workspaceLogs(events)]),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+  }).pipe(runClocked(workspaceLogs(events)))
 
   expect(received).toEqual([
     [initial],
@@ -887,12 +839,7 @@ test('applies only a delta based on the held list and keeps that list until a re
       preview: false,
       reconnectGeneration: 1,
     })
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(TestClock.layer()),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  ))
+  }).pipe(runClocked()))
 
 const place = (id: string, position: number) => ({ ...row, id: ThreadId.make(id), position })
 
@@ -917,12 +864,7 @@ test('lists the latest position first while each delta still follows the order o
     })
 
     expect(yield* listed).toEqual(['b', 'c', 'a'])
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(TestClock.layer()),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  ))
+  }).pipe(runClocked()))
 
 const reconnectWorkspace = Effect.gen(function* () {
   const peer = yield* workspacePeer
@@ -992,12 +934,7 @@ test('publishes live to preview and preview to live recoveries without reporting
     yield* TestClock.adjust('1 second')
 
     expect(requests).toEqual([])
-  }).pipe(
-    Effect.scoped,
-    Effect.provide([TestClock.layer(), workspaceLogs([]), recoveryReports(requests, Effect.never)]),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+  }).pipe(runClocked(workspaceLogs([]), recoveryReports(requests, Effect.never)))
 })
 
 test('a verified synchronized resume retains the rows and reports Synchronized exactly once', async () => {
@@ -1031,12 +968,7 @@ test('a verified synchronized resume retains the rows and reports Synchronized e
         payload: { cause: 'SocketCloseError', outcome: 'Synchronized', recoveryMs: 1000 },
       },
     })
-  }).pipe(
-    Effect.scoped,
-    Effect.provide([TestClock.layer(), workspaceLogs([]), recoveryReports(requests, Effect.never)]),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+  }).pipe(runClocked(workspaceLogs([]), recoveryReports(requests, Effect.never)))
 })
 
 test('a verified resume delta publishes the recovered list without a reset', async () => {
@@ -1078,12 +1010,7 @@ test('a verified resume delta publishes the recovered list without a reset', asy
     expect(requests).toMatchObject([
       { body: { payload: { cause: 'SocketCloseError', outcome: 'Delta', recoveryMs: 1000 } } },
     ])
-  }).pipe(
-    Effect.scoped,
-    Effect.provide([TestClock.layer(), workspaceLogs(events), refused]),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+  }).pipe(runClocked(workspaceLogs(events), refused))
 })
 
 test('a wrong recovery checksum forces a fresh subscription without reporting success or blanking the list', async () => {
@@ -1125,14 +1052,5 @@ test('a wrong recovery checksum forces a fresh subscription without reporting su
     expect(requests).toMatchObject([
       { body: { payload: { cause: 'SocketCloseError', outcome: 'Snapshot', recoveryMs: 3000 } } },
     ])
-  }).pipe(
-    Effect.scoped,
-    Effect.provide([
-      TestClock.layer(),
-      workspaceLogs(events),
-      recoveryReports(requests, Effect.never),
-    ]),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+  }).pipe(runClocked(workspaceLogs(events), recoveryReports(requests, Effect.never)))
 })

@@ -1,5 +1,6 @@
 import type { TimelineEntry } from '@harness/contracts/workspace-rpc'
 
+import { markdownPreview } from './github-markdown.ts'
 import { isFinalAnswer } from './turns.ts'
 
 type Timeline = ReadonlyArray<TimelineEntry>
@@ -78,11 +79,7 @@ const proseLine = (markdown: string) => {
 }
 
 export const replyHeadline = (markdown: string) => {
-  const line = proseLine(markdown)
-    .replace(/^(?:#{1,6}|>|[-*+]|\d+[.)])\s+/u, '')
-    .replaceAll(/!?\[([^\]]*)\]\([^)]*\)/gu, '$1')
-    .replaceAll(/\*\*|__|~~|`/gu, '')
-    .trim()
+  const line = markdownPreview(proseLine(markdown))
 
   return /^.+?[.!?…](?=\s|$)/u.exec(line)?.[0] ?? line
 }

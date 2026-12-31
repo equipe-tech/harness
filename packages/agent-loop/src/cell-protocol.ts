@@ -73,7 +73,7 @@ export const WorkerMessage = Schema.TaggedUnion({
     line: ScriptCall.fields.line,
     name: ScriptCall.fields.name,
     arguments: CellJson,
-    size: Schema.optionalKey(Schema.Natural),
+    size: Schema.Natural,
   },
   Output: printed,
   Yield: {

@@ -11,7 +11,7 @@ import {
   WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
 import type { ModelChoice, ThreadSessionState } from '@harness/contracts/workspace-rpc'
-import { Deferred, Effect, Exit, Option, Schema } from 'effect'
+import { Deferred, Effect, Exit, Option, Record, Schema } from 'effect'
 import { Argument, Command, Flag } from 'effect/cli'
 
 import { uploadPaths } from './cli-attachments.ts'
@@ -177,12 +177,6 @@ const createThread = Effect.fnUntraced(function* (args: ThreadArguments, text: s
   return { id, cwd: project.path, after: 0, inputId, runId: undefined } satisfies ThreadSession
 })
 
-const namedSettings = ({ model, thinking, speed }: SettingsFlags) => ({
-  ...Option.match(model, { onNone: () => ({}), onSome: (value) => ({ model: value }) }),
-  ...Option.match(thinking, { onNone: () => ({}), onSome: (value) => ({ thinking: value }) }),
-  ...Option.match(speed, { onNone: () => ({}), onSome: (value) => ({ speed: value }) }),
-})
-
 const requestSettings = Effect.fnUntraced(function* (
   detail: ThreadSessionState,
   flags: ThreadArguments,
@@ -200,7 +194,7 @@ const requestSettings = Effect.fnUntraced(function* (
     imageInput,
     save: server.UpdateThreadSettings({
       id: detail.id,
-      ...namedSettings(flags),
+      ...Record.getSomes({ model: flags.model, thinking: flags.thinking, speed: flags.speed }),
       ...(account !== undefined && { account }),
     }),
   }

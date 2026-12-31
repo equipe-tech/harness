@@ -19,7 +19,6 @@ export const staticAssets = [
   'src/lifecycle-views.css',
   'src/thread-preview.css',
   'src/lifecycle-actions.css',
-  'src/completion-policy.css',
   'src/mermaid.css',
   'src/math.css',
   'src/pull-request.css',
@@ -40,7 +39,7 @@ export const staticAssets = [
   'assets/favicon.svg',
 ]
 
-const browserEntries = ['main', 'dither-worker', 'highlight-worker', 'visual-page'] as const
+export const browserEntries = ['main', 'dither-worker', 'highlight-worker', 'visual-page'] as const
 
 type BrowserEntry = (typeof browserEntries)[number]
 

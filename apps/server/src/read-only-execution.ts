@@ -27,6 +27,7 @@ export const readOnlyExecution = {
   follow: () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
   updateSettings: readOnly,
   closeCommandSessions: () => Effect.void,
+  releaseTaskWorktrees: () => Effect.void,
   summarizeInheritance: readOnly,
   releasePausedRun: () => Effect.void,
   continueRun: () => Effect.void,

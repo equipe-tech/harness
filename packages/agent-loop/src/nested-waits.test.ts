@@ -85,6 +85,17 @@ const withScript = <A, E>(
     ),
   )
 
+const yieldAfterLastSecond = <A, E>(observing: Fiber.Fiber<A, E>) =>
+  Effect.gen(function* () {
+    yield* TestClock.adjust('999 millis')
+
+    expect(observing.pollUnsafe()).toBeUndefined()
+
+    yield* TestClock.adjust('1 millis')
+
+    return yield* Fiber.join(observing)
+  })
+
 test('returns a finished script in one observation when its command outlasts the default yield', async () => {
   const observation = await withScript(
     'await tools.command({}); text("built")',
@@ -106,7 +117,7 @@ test('returns a finished script in one observation when its command outlasts the
 })
 
 test('yields one second after a command ends early while the script goes on', async () => {
-  const { early, observation } = await withScript(
+  const observation = await withScript(
     'text("printed"); await tools.command({}); await tools.hold({})',
     ({ started, exit, observe }) =>
       Effect.gen(function* () {
@@ -120,17 +131,10 @@ test('yields one second after a command ends early while the script goes on', as
 
         yield* started
 
-        yield* TestClock.adjust('999 millis')
-
-        const early = observing.pollUnsafe()
-
-        yield* TestClock.adjust('1 millis')
-
-        return { early, observation: yield* Fiber.join(observing) }
+        return yield* yieldAfterLastSecond(observing)
       }),
   )
 
-  expect(early).toBeUndefined()
   expect(observation).toMatchObject({ state: { _tag: 'Yielded' }, output: 'printed' })
 })
 
@@ -330,13 +334,7 @@ test('keeps observing a longer command after an overlapping shorter one ends', a
 
         yield* started
 
-        yield* TestClock.adjust('999 millis')
-
-        expect(observing.pollUnsafe()).toBeUndefined()
-
-        yield* TestClock.adjust('1 millis')
-
-        return yield* Fiber.join(observing)
+        return yield* yieldAfterLastSecond(observing)
       }),
   )
 
@@ -360,13 +358,7 @@ test('starts the last second when the script receives the result of a slow commi
 
         yield* started
 
-        yield* TestClock.adjust('999 millis')
-
-        expect(observing.pollUnsafe()).toBeUndefined()
-
-        yield* TestClock.adjust('1 millis')
-
-        return yield* Fiber.join(observing)
+        return yield* yieldAfterLastSecond(observing)
       }),
   )
 

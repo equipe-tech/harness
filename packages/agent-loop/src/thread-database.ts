@@ -201,27 +201,11 @@ const openServerDatabase = Effect.fnUntraced(function* (
     }
   }
 
-  const invalidateCommitted = ({ threadId, events }: AppendInput) => {
-    const keys: Array<string> = []
-
-    if (watchers.has(history)) {
-      keys.push(history)
-    }
-
-    const threadKey = thread(threadId)
-
-    if (watchers.has(threadKey)) {
-      keys.push(threadKey)
-    }
-
-    if (watchers.has(tasks) && events.some(isTaskEvent)) {
-      keys.push(tasks)
-    }
-
-    if (keys.length > 0) {
-      changes.invalidateUnsafe(keys)
-    }
-  }
+  const invalidateCommitted = ({ threadId, events }: AppendInput) =>
+    invalidateSubscribed([
+      ...historyKeys(threadId),
+      ...(watchers.has(tasks) && events.some(isTaskEvent) ? [tasks] : []),
+    ])
 
   const committed = (input: AppendInput) => {
     if (input.events.length === 0) {

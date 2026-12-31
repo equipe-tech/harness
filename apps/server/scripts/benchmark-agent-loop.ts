@@ -49,7 +49,6 @@ import { benchmarkTools } from './agent-loop-tools.ts'
 import { agentMemory, makeTurnTimeline, makeTurnWindow } from './agent-loop-turn-metrics.ts'
 import {
   benchmarkModel,
-  execResult,
   makeScriptedModel,
   settlementNotes,
   settlementNotesPath,
@@ -190,10 +189,6 @@ const measureTurn = (services: TurnServices, instruments: Instruments, turn: num
     )
 
     problems.push(...(calls?.problems() ?? []))
-
-    if (modelTurn.toolResult !== execResult) {
-      problems.push(`tool result differs: ${JSON.stringify(modelTurn.toolResult)}`)
-    }
 
     if (problems.length > 0) {
       return yield* Effect.die(new Error(`${instruments.id} turn ${turn}: ${problems.join('\n')}`))

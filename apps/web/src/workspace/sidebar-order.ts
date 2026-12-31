@@ -249,7 +249,7 @@ export const projectGroups = (
   }
 
   for (const [project, members] of projects) {
-    const closed = hidden.has(project) !== (preview && project === 'atlas-api')
+    const closed = hidden.has(project)
     const ordered = closed ? [] : pinnedFirst(members)
     const groups = Map.groupBy(ordered, (thread) => thread.group?.id)
 

@@ -9,6 +9,12 @@ import { serveWorkspace } from './server.ts'
 
 const openPage = sharedBrowserPage()
 
+const servePreview = serveWorkspace({
+  port: 0,
+  workspace: previewWorkspace,
+  folders: previewProjectFolders,
+})
+
 const hostile = (target: string) => `<script>
   const attempt = async (name, run) => {
     try {
@@ -63,11 +69,7 @@ test('blocks the requests of a hostile page and keeps it away from the app and i
       (server) => Effect.promise(() => server.stop(true)),
     )
 
-    const { url } = yield* serveWorkspace({
-      port: 0,
-      workspace: previewWorkspace,
-      folders: previewProjectFolders,
-    })
+    const { url } = yield* servePreview
 
     const { reached, address } = yield* Effect.promise(async () => {
       const page = await openPage(1280, 800)
@@ -98,11 +100,7 @@ test('blocks the requests of a hostile page and keeps it away from the app and i
 
 test('runs a page that declares the same short names as the script of the app', () =>
   Effect.gen(function* () {
-    const { url } = yield* serveWorkspace({
-      port: 0,
-      workspace: previewWorkspace,
-      folders: previewProjectFolders,
-    })
+    const { url } = yield* servePreview
 
     const names = Array.from({ length: 26 }, (_, index) => String.fromCodePoint(97 + index))
     const html = `<script>const ${names.map((name) => `${name} = 1`).join(', ')}; harness.answer('ran')</script>`
@@ -130,11 +128,7 @@ test('runs a page that declares the same short names as the script of the app', 
 
 test('draws a page and writes its answer into the question', () =>
   Effect.gen(function* () {
-    const { url } = yield* serveWorkspace({
-      port: 0,
-      workspace: previewWorkspace,
-      folders: previewProjectFolders,
-    })
+    const { url } = yield* servePreview
 
     const answered = yield* Effect.promise(async () => {
       const page = await openPage(1280, 800)
@@ -216,11 +210,7 @@ const growPreview = (page: Bun.WebView, option: number) =>
 
 test('keeps the options in place and the pages loaded while the pointer moves between options', () =>
   Effect.gen(function* () {
-    const { url } = yield* serveWorkspace({
-      port: 0,
-      workspace: previewWorkspace,
-      folders: previewProjectFolders,
-    })
+    const { url } = yield* servePreview
 
     const seen = yield* Effect.promise(async () => {
       const page = await openPage(1280, 1000)
@@ -265,11 +255,7 @@ test('keeps the options in place and the pages loaded while the pointer moves be
 
 test('keeps the options and a short preview in view beside a much taller one', () =>
   Effect.gen(function* () {
-    const { url } = yield* serveWorkspace({
-      port: 0,
-      workspace: previewWorkspace,
-      folders: previewProjectFolders,
-    })
+    const { url } = yield* servePreview
 
     const seen = yield* Effect.promise(async () => {
       const narrow = await openPage(360, 780)

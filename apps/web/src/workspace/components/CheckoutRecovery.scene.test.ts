@@ -7,7 +7,7 @@ import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 
 import { issued } from '../../app-scene.test-utils.ts'
-import { button } from '../../projects/components/project-dialog-play.test-utils.ts'
+import { button } from '../../button-locator.fixture.ts'
 import { ApplyCheckoutRepair, CheckCheckout, CheckoutRecoveryNoDeps } from './CheckoutRecovery.ts'
 
 const id = ThreadId.make('missing')

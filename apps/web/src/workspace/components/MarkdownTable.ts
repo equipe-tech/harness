@@ -1,34 +1,19 @@
-import { Effect, Queue, Schema, Stream } from 'effect'
+import { Schema, Stream } from 'effect'
 import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
+
+import { measuredOnResize } from '#components/MeasuredOnResize'
 
 export const MeasureTableOverflow = Mount.makeStream(
   'MeasureTableOverflow',
   {},
-  (table: HTMLElement) =>
-    Stream.callback<boolean>((queue) =>
-      Effect.gen(function* () {
-        const area = table.parentElement
+  (table: HTMLElement) => {
+    const area = table.parentElement
 
-        if (area === null) {
-          return
-        }
-
-        const report = () => Queue.offerUnsafe(queue, area.scrollWidth > area.clientWidth)
-
-        report()
-
-        if (typeof ResizeObserver !== 'undefined') {
-          const observer = new ResizeObserver(report)
-
-          observer.observe(area)
-
-          observer.observe(table)
-
-          yield* Effect.addFinalizer(() => Effect.sync(() => observer.disconnect()))
-        }
-      }),
-    ).pipe(Stream.changes),
+    return area === null
+      ? Stream.never
+      : measuredOnResize([area, table], () => area.scrollWidth > area.clientWidth)
+  },
 )
 
 const MarkdownTableMessage = UiSchema.TaggedEnum({

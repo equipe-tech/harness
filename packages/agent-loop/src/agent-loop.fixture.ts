@@ -1,4 +1,5 @@
-import { appendFile } from 'node:fs/promises'
+import { appendFile, readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
 
 import { BunServices } from '@effect/platform-bun'
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
@@ -324,4 +325,35 @@ export const handle = (messages: ReadonlyArray<ModelMessage>) => {
   }
 
   return content.split('\n')[0]?.slice('Script running with cell ID '.length) ?? ''
+}
+
+export const crashChild = (database: string, marker: string) => {
+  const fixture = fileURLToPath(new URL('./agent-loop-crash.fixture.ts', import.meta.url))
+
+  return Effect.acquireUseRelease(
+    Effect.sync(() =>
+      Bun.spawn([process.execPath, fixture, database, marker], {
+        stdin: 'ignore',
+        stdout: 'ignore',
+        stderr: 'inherit',
+      }),
+    ),
+    (child) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() => child.exited)
+
+        return {
+          marker: yield* Effect.promise(() => readFile(marker, 'utf8')),
+          signal: child.signalCode,
+        }
+      }),
+    (child) =>
+      Effect.promise(async () => {
+        if (child.exitCode === null && child.signalCode === null) {
+          child.kill('SIGKILL')
+        }
+
+        await child.exited
+      }),
+  )
 }

@@ -223,13 +223,9 @@ test('claims neither success nor progress when checks remain after five pages', 
 test('leaves out the checks of a commit that is not the head', async () => {
   const passed = checks([run('validate', 'SUCCESS', '2026-12-01T10:05:00Z')])
 
-  const of = (oid: string) => ({
-    commits: { nodes: passed.commits.nodes.map((node) => ({ commit: { ...node.commit, oid } })) },
-  })
-
   const state = world({
     repositories: {
-      'team/app': repository([pull(1, of(commit(1))), pull(2, of(commit(1)))]),
+      'team/app': repository([pull(1, passed), pull(2, { ...passed, checkedCommit: commit(1) })]),
     },
   })
 
@@ -278,16 +274,7 @@ test('does not read later pages with the cursor of another commit', async () => 
 
   const state = world({
     repositories: {
-      'team/app': repository([
-        pull(1, {
-          ...paged,
-          commits: {
-            nodes: paged.commits.nodes.map((node) => ({
-              commit: { ...node.commit, oid: commit(2) },
-            })),
-          },
-        }),
-      ]),
+      'team/app': repository([pull(1, { ...paged, checkedCommit: commit(2) })]),
     },
   })
 

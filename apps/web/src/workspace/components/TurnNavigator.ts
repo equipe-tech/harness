@@ -49,16 +49,13 @@ const turnIndices = Function.memoize(
     new Map(turns.map(({ sequence }, index) => [sequence, index])),
 )
 
-const railTimeline = (rail: HTMLElement) =>
-  rail.closest?.('.turn-navigator')?.parentElement?.querySelector<HTMLElement>(':scope > .timeline')
-
 export const TrackTurns = Mount.makeStream(
   'TrackTurns',
   { args: { turns: Schema.Number, jump: Schema.NullOr(Jump) } },
-  (rail: HTMLElement, initial, changes) =>
+  (nav: HTMLElement, initial, changes) =>
     Stream.callback<typeof TurnNavigatorMessage.Type>((queue) =>
       Effect.gen(function* () {
-        const timeline = railTimeline(rail)
+        const timeline = nav.parentElement?.querySelector<HTMLElement>(':scope > .timeline')
 
         if (timeline === null || timeline === undefined) {
           return
@@ -338,7 +335,7 @@ export const TurnNavigator = Html.component({
                   h.span
                     .class('turn-heading')
                     .children(
-                      h.span.class('turn-prompt').children(turn.prompt),
+                      h.span.class('turn-prompt truncate').children(turn.prompt),
                       h.span.class('turn-position').children(positionOf(shown)),
                     ),
                   turn.reply !== null && h.span.class('turn-reply').children(turn.reply),

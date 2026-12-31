@@ -2,16 +2,15 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { AsyncResult } from 'effect/reactivity'
 
 import { liveSidebar, threadArgs } from './app-queries.ts'
-import type { H, ThreadResult, WorkspaceResult } from './app-sheet.ts'
+import type { H } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import type { Queries } from './app-thread-navigation.ts'
 import { intendedThread } from './app-thread-prefetch.ts'
 import { ThreadPreviewCard } from './workspace/components/ThreadPreviewCard.ts'
 import type { ThreadPreviewTarget } from './workspace/components/ThreadPreviewCard.ts'
 import { shownPrompt } from './workspace/deletion-prompts.ts'
 import { sidebarSelected } from './workspace/sidebar-order.ts'
-
-type Queries = { readonly workspace: WorkspaceResult; readonly thread: ThreadResult }
 
 const occupied = (model: AppModel) =>
   [

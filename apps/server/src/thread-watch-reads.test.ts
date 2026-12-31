@@ -11,7 +11,7 @@ import { run, runTimed, threadProject } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { threadDetail, threadRevision } from './thread-detail.fixture.ts'
 import { makeThreadWatchReads, watchThread } from './thread-watch.ts'
-import type { ThreadRevision } from './workspace.ts'
+import type { ThreadRevision } from './workspace-thread-revision.ts'
 
 const thread = ThreadId.make('thread')
 const other = ThreadId.make('other')

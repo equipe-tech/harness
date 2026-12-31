@@ -224,7 +224,7 @@ export const lostWait = (request: InputId, { runId }: HeldRequest): RequestOutco
 const decodeResult = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
-      request: Schema.optionalKey(InputId),
+      request: InputId,
       status: ThreadEventData.cases.ThreadRequestClosed.fields.status,
     }),
   ),
@@ -232,10 +232,7 @@ const decodeResult = Schema.decodeUnknownOption(
 
 const consumed = (outcome: ToolOutcome, request: string) =>
   outcome._tag === 'Completed' &&
-  Option.exists(
-    decodeResult(outcome.content),
-    (reply) => reply.request === undefined || reply.request === request,
-  )
+  Option.exists(decodeResult(outcome.content), (reply) => reply.request === request)
 
 function* consumedThreadWaits(events: ReadonlyArray<ThreadEvent>) {
   const waits = new Map<string, string>()

@@ -115,6 +115,17 @@ export const localProjectFolders = (
           Effect.orElseSucceed(() => false),
         )
 
+      const existingFolder = (input: string) =>
+        Effect.gen(function* () {
+          const path = expandPath(input, home)
+
+          if (!(yield* directory(path))) {
+            return yield* new WorkspaceError({ reason: 'InvalidInput' })
+          }
+
+          return yield* fs.realPath(path).pipe(Effect.mapError(unavailable))
+        })
+
       const browse = (input: string) =>
         Effect.gen(function* () {
           const target = browseTarget(input, home)
@@ -196,14 +207,7 @@ export const localProjectFolders = (
         browse: (input) => local(browse(input)),
         add: (input) =>
           Effect.gen(function* () {
-            const path = expandPath(input, home)
-
-            if (!(yield* directory(path))) {
-              return yield* new WorkspaceError({ reason: 'InvalidInput' })
-            }
-
-            const real = yield* fs.realPath(path).pipe(Effect.mapError(unavailable))
-
+            const real = yield* existingFolder(input)
             const name = yield* catalog.addProject(real).pipe(Effect.mapError(unavailable))
 
             return projectChoice(real, name)
@@ -239,13 +243,7 @@ export const localProjectFolders = (
         defaults,
         setDefaultFolder: (input) =>
           Effect.gen(function* () {
-            const path = expandPath(input, home)
-
-            if (!(yield* directory(path))) {
-              return yield* new WorkspaceError({ reason: 'InvalidInput' })
-            }
-
-            const real = yield* fs.realPath(path).pipe(Effect.mapError(unavailable))
+            const real = yield* existingFolder(input)
 
             yield* catalog.saveDefaultFolder(real).pipe(Effect.mapError(unavailable))
 

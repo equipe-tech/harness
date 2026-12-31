@@ -1,6 +1,7 @@
 import { Effect } from 'effect'
 import type { FileSystem } from 'effect'
 
+import { isOid } from './checkout-repair-path.ts'
 import {
   backupFiles,
   digest,
@@ -167,10 +168,7 @@ export const backupBase = Effect.fnUntraced(function* (
   path: string,
   ref: string,
 ) {
-  yield* requireMatch(
-    ref.startsWith(namespace(path)) &&
-      /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(ref.slice(namespace(path).length)),
-  )
+  yield* requireMatch(ref.startsWith(namespace(path)) && isOid(ref.slice(namespace(path).length)))
 
   const repo = yield* backupRepository(fs, project, path)
   const base = yield* resolveBackup(repo, ref)

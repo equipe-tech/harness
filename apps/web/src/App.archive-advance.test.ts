@@ -8,7 +8,13 @@ import { HtmlLocator } from 'effect/ui/html/testing'
 import { Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator, Story } from 'effect/ui/testing'
 
-import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test-utils.ts'
+import {
+  blankEditor,
+  issued,
+  threadDetail,
+  threadScene,
+  threadSummary,
+} from './app-scene.test-utils.ts'
 import { AppMessage, initialModel } from './app-state.ts'
 import { archiveAdvance } from './app-thread-navigation.ts'
 import { AppNoDeps } from './App.ts'
@@ -18,21 +24,8 @@ import { sidebarDrag } from './workspace/components/SidebarDrag.ts'
 import { ArchiveThread, UnarchiveThread } from './workspace/components/ThreadArchive.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 
-const first: ThreadSummary = {
-  id: ThreadId.make('thread-first'),
-  project: '/work/harness',
-  projectName: 'harness',
-  title: 'Fix the composer',
-  provider: 'Codex',
-  status: 'Idle',
-  lastActivityAt: null,
-}
-
-const second: ThreadSummary = {
-  ...first,
-  id: ThreadId.make('thread-second'),
-  title: 'Draft release notes',
-}
+const first = threadSummary({ id: ThreadId.make('thread-first'), title: 'Fix the composer' })
+const second = threadSummary({ id: ThreadId.make('thread-second'), title: 'Draft release notes' })
 
 const third: ThreadSummary = { ...first, id: ThreadId.make('thread-third'), title: 'Ship it' }
 
