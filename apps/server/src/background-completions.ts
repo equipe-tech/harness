@@ -5,7 +5,7 @@ import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { RoomId } from '@harness/contracts/room'
-import type { ThreadEventData } from '@harness/contracts/thread-event'
+import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { SubmitThreadInput, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { isWorker } from '@harness/thread-runtime/thread-runtime'
 import type { SavedThread, ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
@@ -27,16 +27,16 @@ const appendBatch = Effect.fnUntraced(function* (
   batch: ReadonlyArray<ThreadEventData>,
 ) {
   if (batch.length === 0) {
-    return
+    return []
   }
 
   const receipt = batch.find((event) => event._tag === 'InputQueued')
   const roomWatch = receipt?.background?.find((report) => report.watch?.room)?.id
   const guard = roomWatch === undefined ? undefined : { threadId: id, roomWatch }
 
-  if (!(yield* store.appendBatch(id, batch, undefined, guard)).length) {
-    return yield* new RoomWatchChanged()
-  }
+  const saved = yield* store.appendBatch(id, batch, undefined, guard)
+
+  return saved.length > 0 ? saved : yield* new RoomWatchChanged()
 })
 
 type Delivery = {
@@ -47,6 +47,7 @@ type Delivery = {
   readonly submit: (request: SubmitThreadInput) => Effect.Effect<unknown, WorkspaceError>
   readonly withdraw: (id: ThreadId, inputId: InputId) => Effect.Effect<void, WorkspaceError>
   readonly changes: ThreadChanges
+  readonly observed?: (id: ThreadId, event: ThreadEvent) => void
 }
 
 const refreshRooms = ({ roomReleased }: Delivery, waits: ReadonlyArray<SavedWait>) => {
@@ -137,7 +138,7 @@ export const makeBackgroundCompletions = (
 
       yield* release(sql, id, waits, released)
 
-      yield* appendBatch(store, id, batch).pipe(
+      const saved = yield* appendBatch(store, id, batch).pipe(
         Effect.tapErrorTag('RoomWatchChanged', () =>
           Effect.sync(() => {
             delivery.changes.publish(id, 'Durable')
@@ -146,6 +147,8 @@ export const makeBackgroundCompletions = (
           }),
         ),
       )
+
+      saved.forEach((event) => delivery.observed?.(id, event))
 
       if (batch.length > 0 || released.length > 0) {
         delivery.changes.publish(id, 'Durable')

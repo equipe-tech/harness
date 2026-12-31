@@ -319,7 +319,11 @@ export const makeWorktreeStorage = (
       const { path } = target
       const policy = yield* storage.policy
 
-      if (policy.hours === 'Keep' || Option.isSome(yield* archives.reclaimed(path))) {
+      if (
+        policy.hours === 'Keep' ||
+        Option.isSome(yield* archives.reclaimed(path)) ||
+        (yield* catalog.followedWorktrees.isFollowed(path))
+      ) {
         return { _tag: 'None' } as const
       }
 

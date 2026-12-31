@@ -25,6 +25,7 @@ import { CommandSessions } from '@harness/tools/command-sessions'
 import { Context, Effect, FileSystem, Layer, Option, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
+import { storedFollowedWorktrees } from './followed-worktrees.ts'
 import { parentThreads } from './parent-threads.ts'
 import { makeResidentThreads } from './resident-threads.ts'
 import { observeRun } from './run-observation.ts'
@@ -121,6 +122,7 @@ export class ThreadCatalog extends Context.Service<
     readonly deletions: ThreadDeletions
     readonly removals: WorktreeRemovals
     readonly taskWorktrees: ReturnType<typeof storedTaskWorktrees>
+    readonly followedWorktrees: ReturnType<typeof storedFollowedWorktrees>
     readonly organization: ThreadOrganization
   }
 >()('@harness/thread-runtime/ThreadCatalog') {}
@@ -225,6 +227,7 @@ const makeThreadCatalog = Effect.fnUntraced(function* (filename: string, residen
   const archives = storedThreadArchives(sql)
   const sideChats = storedSideChats(sql)
   const deletions = storedThreadDeletions(sql, output.purge)
+  const followedWorktrees = storedFollowedWorktrees(sql)
 
   return ThreadCatalog.of({
     starts: storedThreadStarts(sql, savedProjects.includes, filename),
@@ -313,6 +316,11 @@ const makeThreadCatalog = Effect.fnUntraced(function* (filename: string, residen
     },
     removals: storedWorktreeRemovals(sql),
     taskWorktrees: storedTaskWorktrees(sql),
+    followedWorktrees: {
+      ...followedWorktrees,
+      follow: (request, verify) => change(followedWorktrees.follow(request, verify), request.id),
+      leave: (request) => change(followedWorktrees.leave(request), request.id),
+    },
     organization: storedThreadOrganization(sql),
   })
 })

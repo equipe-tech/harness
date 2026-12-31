@@ -25,7 +25,7 @@ import { released } from './thread-stop.ts'
 import { makeThreadTurns } from './thread-turns.ts'
 import type { MeterSources } from './workspace-meters.ts'
 import { invalidSettings, readOnly, unavailable } from './workspace-unavailable.ts'
-import type { WorktreeReclaim } from './worktree-reclaim.ts'
+import type { CheckoutRecovery } from './worktree-reclaim.ts'
 
 export type QuotaSources = Pick<MeterSources, 'models'> & {
   readonly usage: (
@@ -39,7 +39,7 @@ type Target = Omit<SetQuotaResume, 'change'>
 type Execution = {
   readonly stored: ThreadLookup
   readonly authority: ThreadAuthority
-  readonly recovery: WorktreeReclaim['Service']['recovery'] | undefined
+  readonly recovery: CheckoutRecovery | undefined
   readonly changes: ThreadChanges
   readonly busy: (id: ThreadId) => boolean
   readonly continuation: (

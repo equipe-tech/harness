@@ -1,4 +1,4 @@
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { basename, join, relative } from 'node:path'
 
 import type { ThreadId } from '@harness/contracts/ids'
@@ -22,6 +22,8 @@ import { makeCheckoutRecovery } from './checkout-recovery.ts'
 import { inspectWorktree, isLinkedWorktree } from './git-checkout.ts'
 import type { WorktreeInspection } from './git-checkout.ts'
 import { releaseRetiredBranch } from './retired-branch.ts'
+import { makeWorktreeFollowing } from './worktree-following.ts'
+import type { WorktreeFollowing } from './worktree-following.ts'
 import { makeWorktreeRemoval } from './worktree-removal.ts'
 import { placementRoot } from './worktree-root.ts'
 import { worktreeSnapshot } from './worktree-snapshot.ts'
@@ -48,10 +50,12 @@ type DiscardPlan = {
   readonly pending: PendingDiscard | null
 }
 
+export type CheckoutRecovery = Effect.Success<ReturnType<typeof makeCheckoutRecovery>>
+
 export class WorktreeReclaim extends Context.Service<
   WorktreeReclaim,
   {
-    readonly recovery: Effect.Success<ReturnType<typeof makeCheckoutRecovery>>
+    readonly recovery: CheckoutRecovery & { readonly following: WorktreeFollowing }
     readonly shared: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
     readonly exclusive: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
     readonly linked: (project: string, path: string) => Effect.Effect<boolean>
@@ -84,13 +88,14 @@ const concurrentPlacements = 2
 export const worktreeReclaimLayer = (
   worktrees: (project: string) => string = worktreeRoot,
   archiveGraceMs = 0,
+  temporaryRoots: ReadonlyArray<string> = [tmpdir(), '/tmp'],
 ) =>
   Layer.effect(
     WorktreeReclaim,
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const catalog = yield* ThreadCatalog
-      const { archives, branches, deletions } = catalog
+      const { archives, branches, deletions, followedWorktrees } = catalog
       const admission = yield* Semaphore.make(1)
       const placements = yield* Semaphore.make(concurrentPlacements)
 
@@ -130,8 +135,18 @@ export const worktreeReclaimLayer = (
           return real === expected ? Option.some(real) : Option.none<string>()
         }).pipe(Effect.orElseSucceed(() => Option.none<string>()))
 
+      const followed = Effect.fnUntraced(
+        function* (path: string) {
+          return (yield* followedWorktrees.isFollowed(path)) && (yield* fs.realPath(path)) === path
+            ? Option.some(path)
+            : Option.none<string>()
+        },
+        Effect.orElseSucceed(() => Option.none<string>()),
+      )
+
       const linked = (project: string, path: string) =>
         canonical(project, path).pipe(
+          Effect.flatMap((real) => (Option.isSome(real) ? Effect.succeed(real) : followed(path))),
           Effect.flatMap(
             Option.match({
               onNone: () => Effect.succeed(false),
@@ -168,7 +183,19 @@ export const worktreeReclaimLayer = (
         archiveGraceMs,
       )
 
-      const recovery = yield* makeCheckoutRecovery(catalog, fs, worktrees)
+      const checkouts = yield* makeCheckoutRecovery(catalog, fs, worktrees)
+
+      const recovery = {
+        ...checkouts,
+        following: makeWorktreeFollowing({
+          fs,
+          catalog,
+          exclusive,
+          reserved,
+          observe: checkouts.observe,
+          temporaryRoots,
+        }),
+      }
 
       const reclaim = (thread: ThreadCheckout) =>
         managedProject(thread).pipe(
@@ -298,7 +325,11 @@ export const worktreeReclaimLayer = (
           const project = yield* managedProject(thread).pipe(Effect.orElseSucceed(() => null))
           const path = thread.cwd
 
-          if (project === null) {
+          const retained = yield* followedWorktrees
+            .isFollowed(path)
+            .pipe(Effect.orElseSucceed(() => true))
+
+          if (project === null || retained) {
             return { worktree: null, pending: null }
           }
 

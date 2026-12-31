@@ -283,7 +283,7 @@ export const worktreeRegistrations = (project: string) =>
     Effect.map((list) => list.split('\0\0').map((entry) => entry.split('\0'))),
   )
 
-const registeredPath = ([line]: ReadonlyArray<string>) =>
+export const registeredPath = ([line]: ReadonlyArray<string>) =>
   line?.startsWith('worktree ') ? [line.slice('worktree '.length)] : []
 
 export const branchHolder = (project: string, branch: string) =>

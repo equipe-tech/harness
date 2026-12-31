@@ -7,6 +7,7 @@ import {
   isAnswered,
   reject,
   rejection,
+  releaseAttempt,
   savedEvents,
   threadOf,
 } from './thread-attempt.ts'
@@ -64,9 +65,7 @@ export const makePausedRunHolds = (
 
   const drop = (current: Attempt) =>
     Effect.suspend(() => {
-      if (attempts.get(threadOf(current)) === current) {
-        attempts.delete(threadOf(current))
-      }
+      releaseAttempt(attempts, current)
 
       return reject(current, unavailable())
     })

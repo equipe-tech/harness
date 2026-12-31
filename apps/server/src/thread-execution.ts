@@ -43,6 +43,7 @@ import type { Cause, Stream } from 'effect'
 import { makeAgentSubmissions, pauseFailedWait } from './agent-delivery.ts'
 import type { AgentDelivery, NoticeDelivery } from './agent-delivery.ts'
 import { makeBackgroundCompletions } from './background-completions.ts'
+import { makeCheckoutSettlement } from './checkout-settlement.ts'
 import { makeDelegatedTasks } from './delegated-tasks.ts'
 import { makeExecutionCount } from './execution-count.ts'
 import { RunHolds } from './interrupted-runs.ts'
@@ -60,6 +61,7 @@ import {
   refusesWait,
   reject,
   rejection,
+  releaseAttempt,
   runAttempt,
   savedReceipt,
   submitReply,
@@ -84,7 +86,8 @@ import { makeThreadStop } from './thread-stop.ts'
 import { clientSubmission, makeSubmission } from './thread-submission.ts'
 import { makeThreadTurns } from './thread-turns.ts'
 import { verifyCheckout } from './thread-watches.ts'
-import type { WorktreeReclaim } from './worktree-reclaim.ts'
+import type { WorktreeFollowing } from './worktree-following.ts'
+import type { CheckoutRecovery } from './worktree-reclaim.ts'
 
 export class ThreadExecution extends Context.Service<
   ThreadExecution,
@@ -142,7 +145,7 @@ export const threadExecutionLayer = <E>(
   titleOnHandoff?: ReturnType<typeof automaticThreadTitle>,
   runtimeLoop?: RuntimeLoop,
   quota?: QuotaSources,
-  recovery?: WorktreeReclaim['Service']['recovery'],
+  recovery?: CheckoutRecovery & { readonly following?: WorktreeFollowing },
   coordination?: ThreadCoordination['Service'],
 ) =>
   Layer.effect(
@@ -195,6 +198,16 @@ export const threadExecutionLayer = <E>(
 
       const checkDirectory = recovery?.ensure ?? environment.workingDirectory
       const rememberDirectory = recovery?.observe ?? (() => Effect.void)
+
+      const settleCheckout = makeCheckoutSettlement({
+        ...environment,
+        commands: environment.worktreeCommands,
+        catalog,
+        authority,
+        turns: ownerTurns,
+        following: recovery?.following,
+        changes,
+      })
 
       const pauses = makePausedRunHolds(database, attempts, ownershipChanged)
 
@@ -278,18 +291,23 @@ export const threadExecutionLayer = <E>(
         const id = threadOf(first)
         const owner = { current: first }
 
-        return RcMap.get(ownerTurns, id).pipe(
+        const run = RcMap.get(ownerTurns, id).pipe(
           Effect.flatMap((turn) =>
             turn.withPermit(authority.withOwnership(id, (lease) => own(id, owner, lease))),
           ),
           Effect.scoped,
+        )
+
+        const finish = Effect.sync(() => releaseAttempt(attempts, owner.current))
+
+        return settleCheckout(id).pipe(
+          Effect.andThen(run),
+          Effect.tap(() => Effect.andThen(finish, settleCheckout(id))),
           Effect.onExit((exit) =>
             Effect.gen(function* () {
               const { current } = owner
 
-              if (attempts.get(id) === current) {
-                attempts.delete(id)
-              }
+              yield* finish
 
               if (Exit.isFailure(exit) && !(yield* isAnswered(current))) {
                 yield* reject(current, rejection(exit.cause))
@@ -357,6 +375,7 @@ export const threadExecutionLayer = <E>(
         submit,
         withdraw,
         changes,
+        observed: environment.worktreeCommands.observe,
       })
 
       yield* Effect.forkIn(environment.watches.resume, scope)
