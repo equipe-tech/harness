@@ -1,5 +1,6 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { RoomId, RoomPost } from '@harness/contracts/room'
+import { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Effect, Function, Schema, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Subscription, UiSchema } from 'effect/ui'
@@ -8,6 +9,7 @@ import { Html } from 'effect/ui/html'
 import type { RoomPart, RoomView } from '../../app-room-view.ts'
 import type { H } from '../../app-sheet.ts'
 import { openRoomQuestion, RoomQuestion } from '../room-panel.ts'
+import { roomThreadTitle } from './RoomPostRow.ts'
 import { roomQuestionOwner } from './RoomQuestions.ts'
 
 const Members = Schema.Array(
@@ -21,6 +23,9 @@ const Members = Schema.Array(
 const Props = Schema.Struct({
   room: Schema.NullOr(RoomId),
   members: Members,
+  threads: Schema.declare(Schema.is(Schema.Array(ThreadSummary)), {
+    toEquivalence: () => Object.is,
+  }),
   form: Schema.NullOr(RoomQuestion),
   local: Schema.NullOr(Schema.Boolean),
   off: Schema.Boolean,
@@ -63,7 +68,7 @@ const questions = ({ members }: Props, previous: Props) => {
   return started.join(' ')
 }
 
-const newPosts = ({ room, total, posts, members }: Props, previous: Props) => {
+const newPosts = ({ room, total, posts, threads }: Props, previous: Props) => {
   if (room !== previous.room) {
     return null
   }
@@ -78,7 +83,7 @@ const newPosts = ({ room, total, posts, members }: Props, previous: Props) => {
 
   return {
     count: authors.length,
-    title: members.find(({ id }) => id === authors[0])?.title ?? 'Deleted thread',
+    title: authors[0] ? roomThreadTitle(threads, authors[0]) : '',
   }
 }
 
@@ -187,6 +192,7 @@ export const roomAnnouncements = (h: H, view: RoomView): RoomPart => {
     key,
     props: {
       members: memberStates(members),
+      threads: view.workspace.threads,
       form: openForm(view),
       local: localTurnOff(view),
       off: room?._tag === 'Off',

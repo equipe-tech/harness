@@ -88,6 +88,22 @@ test('announces a new question before the batch of new member posts, excluding r
     }),
   ))
 
+test('a missed post names its author even when the author has left the group', () =>
+  runRoom(
+    Effect.gen(function* () {
+      const { play } = yield* mountRoom(update(page()))
+      const { group: _group, ...former } = idle
+
+      play.root.setProps({ ...roomProps(parent, [former, parent]), watched: page(agent(1)) })
+
+      yield* TestHost.settle
+
+      yield* nextBatch
+
+      yield* play.expect(status).toHaveText('New post from API')
+    }),
+  ))
+
 test('a later post from the same member changes the live region even when the words repeat', () =>
   runRoom(
     Effect.gen(function* () {
