@@ -4,6 +4,7 @@ import type {
   BoardExpansion,
   BoardGoal,
   BoardProposal,
+  BoardRecovery,
 } from '@harness/contracts/board'
 import type { ThreadId } from '@harness/contracts/ids'
 import { Effect, Equal } from 'effect'
@@ -18,6 +19,7 @@ export const proposeTeam = Effect.fnUntraced(function* (
   goal: BoardGoal,
   audience: BoardAudience,
   expansion?: BoardExpansion,
+  recovery?: BoardRecovery,
 ) {
   const [group] = yield* sql<{ readonly name: string | null }>`
     SELECT json_extract(thread_group, '$.name') AS name FROM threads WHERE id = ${actor.threadId}
@@ -43,6 +45,7 @@ export const proposeTeam = Effect.fnUntraced(function* (
     inputId: actor.inputId,
     audience,
     ...(expansion && { expansion }),
+    ...(recovery && { recovery }),
   }
 
   const question = yield* teamQuestion(proposal, group.name, readers)

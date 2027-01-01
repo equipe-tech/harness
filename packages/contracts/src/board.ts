@@ -64,22 +64,39 @@ export const BoardExpansion = Schema.Struct({
   objective: ObjectiveId,
   command: BoardStart,
   placements: Schema.NonEmptyArray(
-    Schema.Struct({ target: ThreadId, title: ThreadTitle, create: CreateThread }),
+    Schema.Struct({
+      target: ThreadId,
+      title: ThreadTitle,
+      create: CreateThread,
+      repository: Schema.optionalKey(Schema.NonEmptyString),
+    }),
   ).check(Schema.isMaxLength(boardLimits.starts)),
 })
 
 export type BoardExpansion = typeof BoardExpansion.Type
 
+const attempt = { attempt: AttemptId, member: ThreadId, run: RunId }
+
+const BoardRecovery = Schema.Struct({
+  objective: ObjectiveId,
+  revision: Schema.Natural,
+  task: BoardTaskId,
+  ...attempt,
+  title: ThreadTitle,
+  expected: summary,
+})
+
+export type BoardRecovery = typeof BoardRecovery.Type
+
 export const BoardProposal = Schema.Struct({
   inputId: InputId,
   audience: BoardAudience,
   expansion: Schema.optionalKey(BoardExpansion),
+  recovery: Schema.optionalKey(BoardRecovery),
   ...BoardGoal.fields,
 })
 
 export type BoardProposal = typeof BoardProposal.Type
-
-const attempt = { attempt: AttemptId, member: ThreadId, run: RunId }
 
 export const BoardTask = Schema.Struct({
   id: BoardTaskId,
@@ -124,7 +141,7 @@ export const BoardPlan = Schema.Struct({
 
 export type BoardPlan = typeof BoardPlan.Type
 
-export const BoardWork = Schema.Struct({
+export const BoardMemberWork = Schema.Struct({
   revision: Schema.Natural,
   action: Schema.Union([
     BoardAction.cases.Claim,
@@ -133,6 +150,18 @@ export const BoardWork = Schema.Struct({
     BoardAction.cases.Resolve,
     BoardAction.cases.Complete,
   ]),
+})
+
+export const BoardRecover = Schema.Struct({
+  revision: Schema.Natural,
+  action: Schema.TaggedStruct('Recover', claim),
+})
+
+export type BoardRecover = typeof BoardRecover.Type
+
+export const BoardWork = Schema.Struct({
+  revision: Schema.Natural,
+  action: Schema.Union([BoardMemberWork.fields.action, BoardRecover.fields.action]),
 })
 
 export const BoardMutation = Schema.Struct({

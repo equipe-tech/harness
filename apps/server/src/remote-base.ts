@@ -8,6 +8,7 @@ import { defaultRemote, readGitRefs, readGitRemotes } from './checkout-refs.ts'
 import type { GitRefs, GitRemotes } from './checkout-refs.ts'
 import { branchExists, git, refExists } from './git-checkout.ts'
 import type { BranchNamespace } from './git-checkout.ts'
+import { peerRepository } from './peer-repository.ts'
 
 export type NewWorktree = Extract<Checkout, { readonly _tag: 'NewWorktree' }>
 
@@ -101,29 +102,38 @@ export const committedBase = (project: string, checkout: NewWorktree) =>
     return (yield* refExists(project, `${cached.namespace}/${cached.branch}`)) ? cached : local
   }).pipe(Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })))
 
-export const fetchBase = (project: string, checkout: Checkout, publish?: PublishFetch) =>
+const configuredSource = Effect.fnUntraced(function* (project: string, checkout: NewWorktree) {
+  const found = yield* baseSource(project, checkout).pipe(
+    Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })),
+  )
+
+  if (found === undefined) {
+    return yield* new WorkspaceError({ reason: 'RemoteMissing' })
+  }
+
+  const url = yield* git(project, ['remote', 'get-url', found.remote]).pipe(
+    Effect.mapError(() => new WorkspaceError({ reason: 'RemoteUnavailable' })),
+  )
+
+  return { ...found, url: Redacted.make(url) }
+})
+
+export const fetchBase = (
+  project: string,
+  checkout: Checkout,
+  publish?: PublishFetch,
+  repository?: string,
+) =>
   Effect.gen(function* () {
     if (checkout._tag !== 'NewWorktree' || checkout.fromRemote !== true) {
       return Option.none<string>()
     }
 
-    const found = yield* baseSource(project, checkout).pipe(
-      Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })),
-    )
+    const source = yield* repository === undefined
+      ? configuredSource(project, checkout)
+      : peerRepository(project, checkout, repository)
 
-    if (found === undefined) {
-      return yield* new WorkspaceError({ reason: 'RemoteMissing' })
-    }
-
-    const { remote, branch } = found
-
-    const url = yield* git(project, ['remote', 'get-url', remote]).pipe(
-      Effect.mapError(() => new WorkspaceError({ reason: 'RemoteUnavailable' })),
-    )
-
-    const source = { remote, url: Redacted.make(url) }
-
-    const commit = yield* fetchCheckoutBranch(project, branch, source, publish).pipe(
+    const commit = yield* fetchCheckoutBranch(project, source.branch, source, publish).pipe(
       Effect.mapError((error) =>
         error.reason === 'RemoteBranchMissing' && checkout.source === undefined
           ? new WorkspaceError({ reason: 'RemoteMissing' })

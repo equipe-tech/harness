@@ -31,6 +31,7 @@ import type { ThreadCreation } from './thread-creation.ts'
 export type DeliveryServices = AgentDelivery & {
   readonly place: ThreadCreation['Service']['placeAgent']
   readonly fetchBase: ThreadCreation['Service']['fetchAgentBase']
+  readonly releaseAgent?: ThreadCreation['Service']['releaseAgent']
   readonly changes: ThreadChanges
   readonly invitationReader?: SqlClient.SqlClient
 }
@@ -163,9 +164,14 @@ export const makeRequestDelivery = (
   ) {
     const { source } = delivery
     const history = yield* store.read(source)
+    const saved = recordedRequest(history, outcome.request)
 
-    if (recordedRequest(history, outcome.request) && !observeOutcome(delivery, history)) {
+    if (saved && !observeOutcome(delivery, history)) {
       yield* withdrawOnClose(services.cancelAgent, delivery, outcome, events)
+
+      if (!delivery.placed && saved.invitation && saved.create?.inputId === saved.request) {
+        yield* services.releaseAgent?.(saved.target, saved.create) ?? Effect.void
+      }
 
       yield* store.append(source, outcome)
 

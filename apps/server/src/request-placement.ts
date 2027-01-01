@@ -5,6 +5,7 @@ import { Deferred, Effect, Exit, Option, Semaphore } from 'effect'
 
 import type { PublishFetch } from './checkout-fetch.ts'
 import { admissionDenied, authorizePeer, peerAdmission } from './peer-admission.ts'
+import { isRemoteWorktree } from './peer-repository.ts'
 import type { Delivery, DeliveryServices } from './request-delivery.ts'
 import type { Policy } from './request-intent.ts'
 
@@ -43,8 +44,8 @@ export const requestPlacement = (
     } = delivery
 
     if (
-      create?.checkout._tag !== 'NewWorktree' ||
-      !create.checkout.fromRemote ||
+      !create ||
+      !isRemoteWorktree(create.checkout) ||
       delivery.placed ||
       delivery.closed ||
       (base && Exit.isSuccess(base))
@@ -57,7 +58,7 @@ export const requestPlacement = (
     const publish: PublishFetch = (update) =>
       gate.withPermit(
         Effect.gen(function* () {
-          if (delivery.closed || (yield* authorize)) {
+          if (delivery.closed || (yield* authorize) === true) {
             return yield* admissionDenied()
           }
 
@@ -66,8 +67,10 @@ export const requestPlacement = (
       )
 
     const fetch = authorize.pipe(
-      Effect.flatMap((saved) =>
-        saved ? Effect.succeed(Option.none<string>()) : fetchBase(target, create, publish),
+      Effect.flatMap((grant) =>
+        grant === true
+          ? Effect.succeed(Option.none<string>())
+          : fetchBase(target, create, publish, grant ? grant.repository : undefined),
       ),
       Effect.exit,
       Effect.flatMap((fetched) =>
@@ -80,11 +83,43 @@ export const requestPlacement = (
     yield* Effect.raceFirst(fetches.withPermit(fetch), Deferred.await(ended))
   })
 
-  const prepare = Effect.fnUntraced(function* (delivery: Delivery) {
+  const placeStart = Effect.fnUntraced(function* (delivery: Delivery, create: CreateThread) {
     const {
       source,
       base,
-      intent: { target, request, create, title },
+      intent: { target, title, invitation },
+    } = delivery
+
+    const grant = yield* authorizeStart(delivery, create)
+
+    const ready =
+      typeof grant === 'object'
+        ? Effect.asVoid(base ?? Effect.fail(admissionDenied()))
+        : Effect.void
+
+    const admission = invitation ? peerAdmission(delivery) : undefined
+
+    yield* ready.pipe(
+      Effect.andThen(() => place(target, create, title, source, base, admission)),
+      Effect.tapError(({ reason }) =>
+        reason === 'InvalidSettings' || reason === 'Unavailable'
+          ? authorizeStart(delivery, create)
+          : Effect.void,
+      ),
+      Effect.tapError((error) =>
+        Effect.sync(() => {
+          if (error.reason === 'Unavailable') {
+            delivery.placementFailures++
+          }
+        }),
+      ),
+    )
+  })
+
+  const prepare = Effect.fnUntraced(function* (delivery: Delivery) {
+    const {
+      source,
+      intent: { target, request, create },
     } = delivery
 
     if (!delivery.placed && submittedInput(yield* store.read(target), request)) {
@@ -92,24 +127,7 @@ export const requestPlacement = (
     }
 
     if (!delivery.placed && create) {
-      yield* authorizeStart(delivery, create)
-
-      const admission = delivery.intent.invitation ? peerAdmission(delivery) : undefined
-
-      yield* place(target, create, title, source, base, admission).pipe(
-        Effect.tapError(({ reason }) =>
-          reason === 'InvalidSettings' || reason === 'Unavailable'
-            ? authorizeStart(delivery, create)
-            : Effect.void,
-        ),
-        Effect.tapError((error) =>
-          Effect.sync(() => {
-            if (error.reason === 'Unavailable') {
-              delivery.placementFailures++
-            }
-          }),
-        ),
-      )
+      yield* placeStart(delivery, create)
 
       delivery.placed = true
 

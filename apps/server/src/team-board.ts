@@ -10,11 +10,12 @@ import {
   BoardGoal,
   BoardInvitation,
   BoardInvite,
+  BoardMemberWork,
   BoardMutation,
   BoardPlan,
+  BoardRecover,
   BoardSnapshot,
   BoardStart,
-  BoardWork,
 } from '@harness/contracts/board'
 import type {
   BoardExpansion,
@@ -34,6 +35,7 @@ import {
   guardBoardRun,
   openObjective,
 } from './board-access.ts'
+import { recoverSuspendedAttempt } from './board-attempt-recovery.ts'
 import { dispatchPeer, savedDispatch } from './board-dispatch.ts'
 import { makeBoardExecution } from './board-execution.ts'
 import type { BoardExecution } from './board-execution.ts'
@@ -340,9 +342,25 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
           return yield* snapshot(sql, actor, objective)
         }
 
-        const input = yield* work ? decoded(BoardWork, plan) : decoded(BoardPlan, plan)
+        const input = yield* work ? decoded(BoardMemberWork, plan) : decoded(BoardPlan, plan)
 
         return yield* saveMutation(sql, actor, { ...input, objective })
+      }),
+    )
+
+  const recoverAttempt = (identity: ToolCallIdentity, command: BoardRecover) =>
+    transaction(
+      identity,
+      Effect.fnUntraced(function* (actor) {
+        const objective = yield* boundObjective(sql, actor)
+
+        if (identity.nested || actor.kind !== 'User' || !objective) {
+          return yield* new BoardError({ reason: 'Denied' })
+        }
+
+        const input = yield* decoded(BoardRecover, command)
+
+        return yield* recoverSuspendedAttempt(sql, authority, actor, objective, input)
       }),
     )
 
@@ -381,6 +399,7 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
     )
 
   return {
+    recoverAttempt,
     startPeers,
     open,
     openTeam: (identity: ToolCallIdentity, goal: BoardGoal) => form(identity, goal),

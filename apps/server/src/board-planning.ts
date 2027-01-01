@@ -129,6 +129,9 @@ export const boardPlanning = (
           Effect.mapError(planningFailure),
         )
 
+  const recoverAttempt: NonNullable<Coordination['recoverAttempt']> = (identity, command) =>
+    board.recoverAttempt(identity, command).pipe(Effect.mapError(planningFailure))
+
   const execute: Coordination['execute'] = Effect.fnUntraced(function* (identity, name, args) {
     if (
       identity.nested ||
@@ -151,5 +154,5 @@ export const boardPlanning = (
     return 'tasks' in result ? yield* boardPage(result, input?.cursor) : JSON.stringify(result)
   })
 
-  return { openTeam, execute }
+  return { openTeam, recoverAttempt, execute }
 }

@@ -1,9 +1,13 @@
-import { startTeamPeers, useTeamGroup } from '@harness/agent-loop/run-authority'
+import {
+  keepSuspended,
+  recoverAttempt,
+  startTeamPeers,
+  useTeamGroup,
+} from '@harness/agent-loop/run-authority'
 import { BoardError } from '@harness/contracts/board'
-import type { BoardExpansion, BoardProposal } from '@harness/contracts/board'
+import type { BoardExpansion, BoardProposal, BoardRecovery } from '@harness/contracts/board'
 import type { ThreadId } from '@harness/contracts/ids'
 import { Question } from '@harness/contracts/question'
-import type { CreateThread } from '@harness/contracts/workspace-rpc'
 import { Effect, Schema } from 'effect'
 
 interface Reader {
@@ -16,42 +20,48 @@ type Placement = BoardExpansion['placements'][number]
 const protection =
   'After this, a new thread can join the group only when an agent proposes it and you approve. No other thread can join or be restored to it, and neither the group nor its room can be deleted. You cannot undo this.'
 
-const visible = (text: string) =>
+const markHidden = (text: string) =>
   text.replaceAll(
     /(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu,
     (character) => `\\u{${(character.codePointAt(0) ?? 0).toString(16)}}`,
   )
 
-const quoted = (text: string) => visible(JSON.stringify(text))
+const quoted = (text: string) => markHidden(JSON.stringify(text))
 
-const mark = '| '
+const textLines = (text: string) =>
+  text.split('\n').map((line) => markHidden(line.replaceAll('\\', String.raw`\\`)))
 
-const section = (label: string, text: string) => [
+const section = (label: string, lines: ReadonlyArray<string>) => [
   label,
-  ...text.split(/\r\n?|\n/u).map((line) => mark + visible(line)),
+  ...lines.map((line) => `| ${line}`),
 ]
 
-const wrapped = (line: string) =>
-  line.startsWith(mark)
-    ? (line.slice(mark.length).match(/.{1,72}(?: |$)|.{1,72}/gu) ?? ['']).map((part) => mark + part)
-    : [line]
-
 const teamSections = ({ goal, criteria }: BoardProposal, name: string) => [
-  ...section('Goal', goal),
-  ...section('Criteria', criteria),
-  ...section('Group', quoted(name)),
+  ...section('Goal', textLines(goal)),
+  ...section('Criteria', textLines(criteria)),
+  ...section('Group', [quoted(name)]),
 ]
 
 const readerSections = (label: string, readers: ReadonlyArray<Reader>) =>
   readers.flatMap(({ id, title }, index) =>
-    section(
-      `${label} ${index + 1} of ${readers.length}`,
-      `${title === null ? 'Untitled' : quoted(title)}\nID ${quoted(id)}`,
-    ),
+    section(`${label} ${index + 1} of ${readers.length}`, [
+      title === null ? 'Untitled' : quoted(title),
+      `ID ${quoted(id)}`,
+    ]),
   )
 
-const previewOf = (paragraphs: ReadonlyArray<string>, sections: ReadonlyArray<string>) =>
-  [...paragraphs.flatMap((paragraph) => [paragraph, '']), '```text', ...sections, '```'].join('\n')
+const codes = [
+  'In the text below, `\\\\` is one backslash and `\\u{...}` is a character that you cannot see.',
+  'In quoted names and paths, `\\"` is a quotation mark and `\\n` is a line break.',
+].join(' ')
+
+const previewOf = (paragraphs: ReadonlyArray<string>, sections: ReadonlyArray<string>) => {
+  const notes = sections.some((line) => line.includes('\\')) ? [...paragraphs, codes] : paragraphs
+
+  return [...notes.flatMap((paragraph) => [paragraph, '']), '```text', ...sections, '```'].join(
+    '\n',
+  )
+}
 
 const formation = (proposal: BoardProposal, name: string, readers: ReadonlyArray<Reader>) => {
   const { sequence } = proposal.audience
@@ -71,12 +81,15 @@ const formation = (proposal: BoardProposal, name: string, readers: ReadonlyArray
         `${history} Using the group adds no readers and starts no runs.`,
         protection,
       ],
-      [...teamSections(proposal, name), ...readerSections('Reader', readers)].flatMap(wrapped),
+      [...teamSections(proposal, name), ...readerSections('Reader', readers)],
     ),
   }
 }
 
-const peerFiles = ({ checkout, project }: CreateThread) => {
+const fetchedFrom = (repository: string | undefined) =>
+  `Fetched first from ${repository === undefined ? 'a repository that was not recorded' : quoted(repository)}`
+
+const peerFiles = ({ create: { checkout, project }, repository }: Placement) => {
   switch (checkout._tag) {
     case 'Current':
       return Effect.succeed([`Works on the shared files in ${quoted(project)}`])
@@ -86,7 +99,8 @@ const peerFiles = ({ checkout, project }: CreateThread) => {
       const { base, fromRemote, name } = checkout
 
       return Effect.succeed([
-        `New worktree from ${quoted(base)}${fromRemote ? ', fetched first' : ''}`,
+        `New worktree from ${quoted(base)}`,
+        ...(fromRemote ? [fetchedFrom(repository)] : []),
         name === undefined ? 'New branch with an automatic name' : `New branch ${quoted(name)}`,
       ])
     }
@@ -96,24 +110,27 @@ const peerFiles = ({ checkout, project }: CreateThread) => {
 }
 
 const peerSections = Effect.fnUntraced(function* (
-  { target, title, create }: Placement,
+  placement: Placement,
   index: number,
   count: number,
 ) {
+  const { target, title, create } = placement
   const { text, model, thinking, speed, account } = create
 
   const details = [
     quoted(title),
     `ID ${quoted(target)}`,
-    ...(yield* peerFiles(create)),
+    ...(yield* peerFiles(placement)),
     `Model ${quoted(model)}`,
     `Thinking ${quoted(thinking)}, speed ${quoted(speed)}`,
-    account === undefined ? 'Default account' : `Account ${quoted(account)}`,
+    account === undefined
+      ? 'Account chosen automatically'
+      : `Preferred account ${quoted(account)}, not guaranteed`,
   ]
 
   return [
-    ...section(`Peer ${index + 1} of ${count}`, details.join('\n')),
-    ...section(`Instructions for peer ${index + 1}`, text),
+    ...section(`Peer ${index + 1} of ${count}`, details),
+    ...section(`Instructions for peer ${index + 1}`, textLines(text)),
   ]
 })
 
@@ -130,14 +147,14 @@ const expansionQuestion = Effect.fnUntraced(function* (
   const history =
     sequence === 0
       ? 'The room has no posts yet.'
-      : `They can also read every room post so far, up to post ${sequence}, including posts addressed to other threads.`
+      : `That includes every room post so far, up to post ${sequence}, and posts addressed to other threads.`
 
   const peers = yield* Effect.forEach(placements, (placement, index) =>
     peerSections(placement, index, placements.length),
   )
 
   return {
-    question: `Start ${count} in the group ${quoted(name)}? This gives access to everything in its room and board, past and future. You cannot take back what a peer has read.`,
+    question: `Start ${count} in the group ${quoted(name)}? This gives access to this objective and the whole room, past and future, and to any other objective of the group that an agent invites a peer to. You cannot take back what a peer has read.`,
     options: [
       {
         label: startTeamPeers,
@@ -151,10 +168,12 @@ const expansionQuestion = Effect.fnUntraced(function* (
     ],
     preview: previewOf(
       [
-        'Each peer is an independent thread with its own session and adds to the usage of the account shown with it. It gets the instructions below, not a copy of this conversation.',
-        `New peers can read the whole board of the group, not only the objective below, and everything that is later added to the room and the board. ${history}`,
+        'Each peer is an independent thread with its own session. It gets the instructions below, not a copy of this conversation.',
+        `When it starts, a peer can read this objective with all its tasks and the whole room. ${history} It cannot read the other objectives of the group.`,
+        'Your approval also covers later access: everything added to this objective and the room. An agent can also invite the peer to another objective of the group, with its past and future work, without asking you again.',
+        'Each peer adds to the usage of the account that serves it, and what the peer reads goes to the provider under that account. It can be any connected account of the provider of its model. Harness can skip or leave an account at its usage limit, even a preferred one.',
         `The group board is at revision ${revision} and this objective is at revision ${objective}. They count separately. If the group, its room or its board changes before you approve, no peer starts and this question stays open.`,
-        'The current readers keep their access and can read what the new peers share there. This approval adds no other thread.',
+        'The current readers keep their access and can read what the new peers post in the room. This approval adds no other thread.',
         'Each peer starts on its own, so one can start while another waits or fails. A saved start does not mean that the peer has started.',
       ],
       [
@@ -166,16 +185,74 @@ const expansionQuestion = Effect.fnUntraced(function* (
   }
 })
 
+const recoveryQuestion = (
+  proposal: BoardProposal,
+  { objective, revision, task, attempt, member, run, title, expected }: BoardRecovery,
+  name: string,
+  readers: ReadonlyArray<Reader>,
+) => {
+  const claimant = readers.find(({ id }) => id === member)
+
+  const claimedBy =
+    claimant === undefined
+      ? 'a thread that is not in this group now'
+      : claimant.title === null
+        ? 'an untitled thread'
+        : quoted(claimant.title)
+
+  return {
+    question: `Reopen the suspended task ${quoted(title)}? This permanently retires the attempt that holds it. You cannot undo this.`,
+    options: [
+      {
+        label: recoverAttempt,
+        description: 'Retires only the attempt shown and opens the task for a new claim.',
+      },
+      {
+        label: keepSuspended,
+        description: 'Changes nothing. The attempt keeps the task, and no thread can claim it.',
+      },
+    ],
+    preview: previewOf(
+      [
+        'The attempt stopped without a result on the board. Its work can still be in files, branches or other places. Reopening the task does not undo any of it.',
+        'The task reopens only if everything recorded for the attempt has ended, such as its commands and workers. Otherwise, the task stays suspended.',
+        'Reopening does not complete the task. It has no result until a thread claims it again and finishes it. Nothing starts now. Tasks that depend on it stay blocked.',
+        `This objective is at revision ${revision}. If the group, its room or its board changes before you approve, the task stays suspended and this question stays open.`,
+      ],
+      [
+        ...section('Task', [quoted(title), `ID ${quoted(task)}`]),
+        ...section('Expected result', textLines(expected)),
+        ...section('Attempt to retire', [
+          `ID ${quoted(attempt)}`,
+          `Claimed by ${claimedBy}`,
+          `Thread ID ${quoted(member)}`,
+          `Run ID ${quoted(run)}`,
+        ]),
+        ...section('Objective', [`ID ${quoted(objective)}`, `Revision ${revision}`]),
+        ...teamSections(proposal, name),
+      ],
+    ),
+  }
+}
+
+const contentOf = (proposal: BoardProposal, name: string, readers: ReadonlyArray<Reader>) => {
+  const { expansion, recovery } = proposal
+
+  if (recovery) {
+    return Effect.succeed(recoveryQuestion(proposal, recovery, name, readers))
+  }
+
+  return expansion
+    ? expansionQuestion(proposal, expansion, name, readers)
+    : Effect.succeed(formation(proposal, name, readers))
+}
+
 export const teamQuestion = Effect.fnUntraced(function* (
   proposal: BoardProposal,
   name: string,
   readers: ReadonlyArray<Reader>,
 ) {
-  const { expansion } = proposal
-
-  const content = expansion
-    ? yield* expansionQuestion(proposal, expansion, name, readers)
-    : formation(proposal, name, readers)
+  const content = yield* contentOf(proposal, name, readers)
 
   return yield* Schema.decodeEffect(Question)({ ...content, field: 'SingleChoice' }).pipe(
     Effect.mapError(() => new BoardError({ reason: 'Limit' })),

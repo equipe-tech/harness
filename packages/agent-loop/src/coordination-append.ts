@@ -46,7 +46,28 @@ export const coordinationBindings = ({ coordination: { source, target } }: Coord
 
 const denied = { query: 'SELECT 1 WHERE 0', params: [] }
 
-const peerProposalSql = `${coordinationAccessSql}
+const recoveryTarget = `
+      AND json_type(q.payload, '$.team.expansion') IS NULL
+      AND json_extract(q.payload, '$.team.recovery.objective') = o.id
+      AND json_extract(q.payload, '$.team.recovery.revision') = o.revision
+      AND EXISTS (
+        SELECT 1 FROM board_tasks t
+        WHERE t.objective = o.id AND t.id = json_extract(q.payload, '$.team.recovery.task')
+          AND t.owner = json_extract(q.payload, '$.team.recovery.member')
+          AND json_extract(t.body, '$.state._tag') = 'Suspended'
+          AND json_extract(t.body, '$.state.member') = t.owner
+          AND json_extract(t.body, '$.state.run') = json_extract(q.payload, '$.team.recovery.run')
+          AND json_extract(t.body, '$.state.attempt') = json_extract(q.payload, '$.team.recovery.attempt')
+          AND json_extract(t.body, '$.title') = json_extract(q.payload, '$.team.recovery.title')
+          AND json_extract(t.body, '$.expected') = json_extract(q.payload, '$.team.recovery.expected')
+      )`
+
+const expansionTarget = `
+      AND json_type(q.payload, '$.team.recovery') IS NULL
+      AND json_extract(q.payload, '$.team.expansion.objective') = o.id
+      AND json_extract(q.payload, '$.team.expansion.command.revision') = o.revision`
+
+const peerProposalSql = (target: string) => `${coordinationAccessSql}
   AND sender.read_only = 0 AND EXISTS (
     SELECT 1 FROM board_runs run
     JOIN board_objectives o ON o.id = run.objective AND o.origin = run.thread_id AND o.input_id = run.input_id
@@ -59,8 +80,7 @@ const peerProposalSql = `${coordinationAccessSql}
       AND json_extract(q.payload, '$.runId') = run.run_id AND json_extract(q.payload, '$.toolCallId') = ?
       AND json_extract(q.payload, '$.team.inputId') = run.input_id
       AND o.id = ? AND o.revision = ? AND o.paused = 0
-      AND json_extract(q.payload, '$.team.expansion.objective') = o.id
-      AND json_extract(q.payload, '$.team.expansion.command.revision') = o.revision
+      ${target}
       AND json_extract(q.payload, '$.team.goal') = o.goal AND json_extract(q.payload, '$.team.criteria') = o.criteria
       AND r.id = ? AND r.project = ? AND r.group_id = ? AND b.revision = ?
       AND json_extract(q.payload, '$.team.audience.room') = r.id
@@ -100,28 +120,47 @@ const peerApproval = ([answer, finish]: Write['events']) => {
   }
 }
 
+const proposalTarget = ({ recovery, expansion }: BoardProposal) => {
+  if (expansion && !recovery) {
+    return {
+      objective: expansion.objective,
+      revision: expansion.command.revision,
+      sql: expansionTarget,
+    }
+  }
+
+  if (recovery && !expansion) {
+    return { objective: recovery.objective, revision: recovery.revision, sql: recoveryTarget }
+  }
+}
+
 const peerProposalCheck = (guard: CoordinationGuard, write?: Write) => {
   const { source, peerProposal, invitation, target } = guard.coordination
 
   const answer =
     write?.threadId === source && write.events.length === 2 && peerApproval(write.events)
 
-  if (!answer || !answer.teamQuestionSequence || !peerProposal?.expansion || invitation || target) {
+  if (!answer || !answer.teamQuestionSequence || !peerProposal || invitation || target) {
     return denied
   }
 
-  const { inputId, expansion, audience } = peerProposal
+  const { inputId, audience } = peerProposal
+  const subject = proposalTarget(peerProposal)
+
+  if (!subject) {
+    return denied
+  }
 
   return {
-    query: peerProposalSql,
+    query: peerProposalSql(subject.sql),
     params: [
       ...coordinationBindings(guard),
       answer.runId,
       inputId,
       answer.teamQuestionSequence,
       answer.toolCallId,
-      expansion.objective,
-      expansion.command.revision,
+      subject.objective,
+      subject.revision,
       audience.room,
       audience.project,
       audience.group,

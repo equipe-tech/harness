@@ -12,6 +12,7 @@ import { Effect, Equal, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { boardAudience } from './board-access.ts'
+import { isRemoteWorktree, verifyPeerRepository } from './peer-repository.ts'
 
 type Sql = SqlClient.SqlClient
 
@@ -83,7 +84,12 @@ const startRow = Effect.fnUntraced(function* (sql: Sql, { source, intent }: Star
     return yield* admissionDenied()
   }
 
-  return { ...start, audience: proposal.audience, approvedRevision: expansion.command.revision }
+  return {
+    ...start,
+    audience: proposal.audience,
+    approvedRevision: expansion.command.revision,
+    repository: peer.repository,
+  }
 })
 
 const checkAudience = Effect.fnUntraced(function* (
@@ -142,6 +148,16 @@ const examine = Effect.fnUntraced(
 
     yield* checkAudience(sql, entry, saved)
 
+    const checkout = entry.intent.create?.checkout
+
+    if (isRemoteWorktree(checkout)) {
+      if (!checkout.source || !saved.repository) {
+        return yield* admissionDenied()
+      }
+
+      return { repository: saved.repository }
+    }
+
     return false
   },
   Effect.mapError((error) =>
@@ -151,29 +167,34 @@ const examine = Effect.fnUntraced(
 
 export const authorizePeer = (sql: Sql | undefined, entry: Start) =>
   sql
-    ? sql
-        .withTransaction(examine(sql, entry))
-        .pipe(
-          Effect.mapError((error) =>
-            error._tag === 'WorkspaceError' ? error : new WorkspaceError({ reason: 'Unavailable' }),
-          ),
-        )
+    ? sql.withTransaction(examine(sql, entry)).pipe(
+        Effect.tap((grant) => verifyPeerRepository(entry.intent.create, grant)),
+        Effect.mapError((error) =>
+          error._tag === 'WorkspaceError' ? error : new WorkspaceError({ reason: 'Unavailable' }),
+        ),
+      )
     : Effect.fail(admissionDenied())
 
 export const peerAdmission = (entry: Start): PeerAdmission =>
   Effect.fnUntraced(
     function* (sql, stage) {
-      if (yield* examine(sql, entry)) {
+      const grant = yield* examine(sql, entry)
+
+      if (grant === true) {
         return yield* admissionDenied()
       }
 
-      if (stage === 'Insert') {
-        const [armed] = yield* sql`UPDATE board_peer_starts SET state='Placing'
+      if (stage === 'Check') {
+        return grant || undefined
+      }
+
+      yield* verifyPeerRepository(entry.intent.create, grant)
+
+      const [armed] = yield* sql`UPDATE board_peer_starts SET state='Placing'
       WHERE input_id=${entry.intent.request} AND state='Reserved' RETURNING input_id`
 
-        if (!armed) {
-          return yield* admissionDenied()
-        }
+      if (!armed) {
+        return yield* admissionDenied()
       }
     },
     Effect.mapError((error) =>

@@ -1,6 +1,7 @@
 import {
   BoardGoal,
   BoardInvite,
+  BoardMemberWork,
   BoardPlan,
   BoardRead,
   BoardStart,
@@ -145,6 +146,18 @@ const startPeers = toolDefinition({
   inputSchema: BoardStart,
 })
 
+const workInstructions =
+  'Use the current revision from board. Claim a ready task by ID or omit task to take the next one. Wait for the receipt before working. Use the exact task and attempt IDs it returns to Complete with a result and evidence, Release without a result, or Block with a reason. Settle commands and workers first. Resolve a work blocker with its task ID and resolution. On conflict read the Board again. Never share the private DM.'
+
+const memberWork = threadTool(workBoardName, workInstructions, BoardMemberWork)
+
+const directedWork = threadTool(
+  workBoardName,
+  workInstructions +
+    ' To reopen a Suspended task without a result, call Recover alone with its task and attempt IDs. Wait for the server question. Repeat the exact call only after the user approves. Never retry a refusal.',
+  BoardWork,
+)
+
 const boardTools = [
   threadTool(
     boardName,
@@ -156,11 +169,7 @@ const boardTools = [
     'Plan authorized work on the shared Board. Create a task with its expected result and prerequisite IDs. Link replaces the entire prerequisite list: include every ID to keep, or [] to clear it. Use the current revision from board and read again if it changed. Never share the private DM. This starts no agents and claims no work.',
     BoardPlan,
   ),
-  threadTool(
-    workBoardName,
-    'Use the current revision from board. Claim a ready task by ID or omit task to take the next one. Wait for the receipt before working. Use the exact task and attempt IDs it returns to Complete with a result and evidence, Release without a result, or Block with a reason. Settle commands and workers first. Resolve a work blocker with its task ID and resolution. On conflict read the Board again. Never share the private DM.',
-    BoardWork,
-  ),
+  memberWork,
   threadTool(
     invitePeerName,
     'Invite one existing, authorized Room peer to work on this Board objective using its member ID and the current revision from board. This starts no new thread. A saved reservation is not confirmation that the peer accepted or started. The peer receives agent work, not a DM. Check request progress with tools.thread_status when needed; do not poll or expect an outcome wake. Use cancel_thread_request to withdraw queued work or request cancellation, not to confirm a stop. Nothing is posted automatically; share findings deliberately.',
@@ -273,6 +282,11 @@ const noticeTools = new Set([
 export const scopeAllows = (scope: CoordinationScope | undefined, name: string) =>
   scope === 'Full' || (scope === 'Notices' && noticeTools.has(name))
 
+const boardCatalog = (scope: CoordinationScope, service: ThreadCoordination['Service']) =>
+  scope === 'Full' && service.recoverAttempt
+    ? boardTools.map((tool) => (tool === memberWork ? directedWork : tool))
+    : boardTools
+
 export const coordinationTools = (
   service: ThreadCoordination['Service'],
   scope: CoordinationScope,
@@ -288,7 +302,7 @@ export const coordinationTools = (
   const bound = bind([
     ...direct,
     ...(member ? [postRoom] : []),
-    ...(access === 'Board' ? boardTools : []),
+    ...(access === 'Board' ? boardCatalog(scope, service) : []),
   ])
 
   return {

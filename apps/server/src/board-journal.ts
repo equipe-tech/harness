@@ -182,14 +182,14 @@ const settled = Effect.fnUntraced(function* (sql: Sql, actor: BoardExecution) {
     LIMIT 1
   `
 
+  yield* checkWorkerWithdrawals(sql, actor)
+
   if (actor.outstanding || pending) {
     return yield* new BoardError({ reason: 'Busy' })
   }
-
-  yield* checkWorkerWithdrawals(sql, actor)
 })
 
-const storeTask = (sql: Sql, objective: ObjectiveId, position: number, task: BoardTask) => {
+export const storeTask = (sql: Sql, objective: ObjectiveId, position: number, task: BoardTask) => {
   const { state } = task
   const owner = state._tag === 'Claimed' || state._tag === 'Suspended' ? state.member : null
 

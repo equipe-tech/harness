@@ -11,7 +11,7 @@ type AdmissionStage = 'Check' | 'Insert'
 export type PeerAdmission = (
   sql: SqlClient.SqlClient,
   stage: AdmissionStage,
-) => Effect.Effect<void, WorkspaceError>
+) => Effect.Effect<void | { readonly repository: string }, WorkspaceError>
 
 export const admitPeer = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
@@ -27,9 +27,9 @@ export const admitPeer = Effect.fnUntraced(function* (
 
   const current = yield* placementGroup(sql, project, group, source)
 
-  yield* admission(sql, stage)
+  const grant = yield* admission(sql, stage)
 
-  return current
+  return { current, grant }
 })
 
 const AgentStart = Schema.Struct({

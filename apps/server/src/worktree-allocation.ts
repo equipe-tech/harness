@@ -1,12 +1,13 @@
 import { basename, dirname, join } from 'node:path'
 
+import type { ThreadId } from '@harness/contracts/ids'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, FileSystem, Option } from 'effect'
 
+import { pristineBranch } from './automatic-branch.ts'
 import { branchCandidates } from './branch-candidates.ts'
 import type { BranchChoice } from './branch-candidates.ts'
 import { restoreUpstream, upstreamSettings, writeUpstream } from './branch-upstream.ts'
-import type { UpstreamSetting } from './branch-upstream.ts'
 import {
   createBranch,
   git,
@@ -15,67 +16,12 @@ import {
   inputHash,
   removeWorktree,
   slugPart,
-  withoutMonitor,
   worktreeRegistrations,
 } from './git-checkout.ts'
-
-type Allocation = {
-  readonly project: string
-  readonly path: string
-  readonly real: string
-  readonly ref: string
-  readonly head: string
-  readonly token: string
-  readonly claim: 'Created' | 'Existing'
-  readonly upstream?: ReadonlyArray<UpstreamSetting>
-}
-
-const unmovedRef = ({
-  project,
-  ref,
-  head,
-  token,
-  claim,
-}: Pick<Allocation, 'project' | 'ref' | 'head' | 'token' | 'claim'>) =>
-  Effect.gen(function* () {
-    const direct = yield* git(project, ['for-each-ref', '--format=%(objectname)%00%(symref)', ref])
-
-    if (direct !== `${head}\0`) {
-      return false
-    }
-
-    if (claim === 'Existing') {
-      return true
-    }
-
-    const entry = yield* git(project, ['reflog', 'show', '-1', '--format=%H %gs', ref, '--'])
-
-    return entry === `${head} ${token}`
-  })
+import { unchangedCheckout, unmovedRef } from './worktree-claim.ts'
+import type { Allocation } from './worktree-claim.ts'
 
 const placementToken = (owner: string = crypto.randomUUID()) => `harness-placement-${owner}`
-
-const unchangedCheckout = (allocation: Allocation) =>
-  Effect.gen(function* () {
-    const status = yield* git(allocation.real, [
-      ...withoutMonitor,
-      'status',
-      '--porcelain',
-      '--untracked-files=all',
-      '--ignored',
-      '--ignore-submodules=none',
-    ])
-
-    if (status !== '') {
-      return false
-    }
-
-    const index = yield* git(allocation.real, ['ls-files', '-v', '-z'])
-
-    return (
-      !index.split('\0').some((entry) => /^[a-zS] /u.test(entry)) && (yield* unmovedRef(allocation))
-    )
-  })
 
 const ownsLock = Effect.fnUntraced(function* (real: string, token: string) {
   const fs = yield* FileSystem.FileSystem
@@ -103,6 +49,10 @@ const releaseCheckout = (allocation: Allocation, entry: ReadonlyArray<string>, r
       entry.includes(`branch ${ref}`) &&
       entry.includes(`HEAD ${head}`) &&
       (yield* unchangedCheckout(allocation))
+
+    if (allocation.interrupted && !remove) {
+      return false
+    }
 
     yield* git(project, ['worktree', 'unlock', real])
 
@@ -248,6 +198,27 @@ const reservedBranch = Effect.fnUntraced(function* (
   }
 
   return undefined
+})
+
+export const releaseInterrupted = Effect.fnUntraced(function* (
+  options: Omit<NewWorktree, 'start'>,
+  owner: ThreadId,
+  allocation: string,
+) {
+  const found = yield* reservedBranch(options, placementToken(allocation))
+
+  if (!found) {
+    return
+  }
+
+  const fs = yield* FileSystem.FileSystem
+  const path = join(options.root, allocation)
+  const real = join(yield* fs.realPath(options.root), allocation)
+  const branch = { ...found.claim, branch: found.branch, owner, path }
+
+  if (!(yield* options.reserved(real)) && (yield* pristineBranch(branch))) {
+    yield* releaseAllocation({ ...branch, real, interrupted: true }, options.reserved)
+  }
 })
 
 export const ownsAllocation = Effect.fnUntraced(function* (

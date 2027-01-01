@@ -1,4 +1,10 @@
-import type { BoardGoal, BoardProposal, BoardReceipt, BoardStart } from '@harness/contracts/board'
+import type {
+  BoardGoal,
+  BoardProposal,
+  BoardReceipt,
+  BoardRecover,
+  BoardStart,
+} from '@harness/contracts/board'
 import type { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { Question } from '@harness/contracts/question'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
@@ -58,6 +64,10 @@ export class ThreadCoordination extends Context.Service<
     readonly openTeam?: (
       identity: ToolCallIdentity,
       goal: BoardGoal,
+    ) => Effect.Effect<TeamOpening, ToolFailure>
+    readonly recoverAttempt?: (
+      identity: ToolCallIdentity,
+      command: BoardRecover,
     ) => Effect.Effect<TeamOpening, ToolFailure>
     readonly startPeers?: (
       identity: ToolCallIdentity,

@@ -122,7 +122,7 @@ const reasons: Record<WorkspaceError['reason'], string> = {
   OpenRun: 'The thread has an open run.',
   InheritorOpenRun: 'A thread opened from one of its side chats is still working.',
   DeletionChanged: 'The thread changed after the deletion was confirmed.',
-  TeamProposalChanged: `No peer was started because the proposal is out of date. Respond ${teamQuestionPlace}`,
+  TeamProposalChanged: `Nothing was approved because the proposal is out of date. Respond ${teamQuestionPlace}`,
   ServerOutdated: 'The Harness server is older than this client. Update it and retry.',
 }
 

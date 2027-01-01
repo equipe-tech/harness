@@ -13,6 +13,7 @@ import { Effect, Option } from 'effect'
 
 import { planningFailure } from './board-planning.ts'
 import { jsonDigest } from './json-digest.ts'
+import { isRemoteWorktree, peerRepository } from './peer-repository.ts'
 import { trackRequest } from './request-delivery.ts'
 import { threadStart } from './request-intent.ts'
 import type { RequestTracker } from './request-reconciliation.ts'
@@ -51,7 +52,16 @@ const prepare = Effect.fnUntraced(function* (
         source,
       )
 
-      return { target, title: peer.title, create }
+      const { project, checkout } = create
+      const placement = { target, title: peer.title, create }
+
+      if (isRemoteWorktree(checkout)) {
+        const { repository } = yield* peerRepository(project, checkout)
+
+        return { ...placement, repository }
+      }
+
+      return placement
     }),
   )
 

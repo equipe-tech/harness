@@ -152,6 +152,8 @@ export const unattendedRequests = (events: ReadonlyArray<ThreadEvent>) => {
 
 export const useTeamGroup = 'Use this group'
 export const startTeamPeers = 'Start these peers'
+export const recoverAttempt = 'Reopen this task'
+export const keepSuspended = 'Keep it suspended'
 
 type Answer = Extract<ThreadEvent, { _tag: 'QuestionAnswered' }>
 
@@ -162,6 +164,11 @@ const selected = (reply: QuestionReply, label: string) =>
 
 export const approvesPeers = (reply: QuestionReply) => selected(reply, startTeamPeers)
 
+export const approvesRecovery = (reply: QuestionReply) => selected(reply, recoverAttempt)
+
+const unapprovedChoice = (reply: QuestionReply): PeerDecision['action'] =>
+  reply._tag === 'Answered' && reply.answers[0]?.text !== undefined ? 'Revise' : 'Declined'
+
 type PeerDecision = {
   readonly action: 'Declined' | 'Revise'
   readonly proposal: BoardProposal
@@ -171,6 +178,11 @@ type Decisions = {
   readonly approval?: BoardProposal
   readonly formation?: BoardProposal
   readonly peerDecision?: PeerDecision
+  readonly recoveries?: ReadonlyArray<{
+    readonly proposal: BoardProposal
+    readonly inputId: InputId
+    readonly action: 'Approved' | PeerDecision['action']
+  }>
 }
 
 const matchesQuestion = (
@@ -195,9 +207,10 @@ const samePlan = (previous: BoardProposal, next: BoardProposal) =>
   previous.audience.group === next.audience.group &&
   previous.audience.room === next.audience.room
 
-const instructions = ({ title, create }: BoardExpansion['placements'][number]) => ({
+const instructions = ({ title, create, repository }: BoardExpansion['placements'][number]) => ({
   title,
   create: Struct.omit(create, ['inputId']),
+  repository,
 })
 
 const samePeers = (previous: BoardExpansion, next: BoardExpansion) => {
@@ -258,13 +271,14 @@ const peerDecision = (
   }
 
   if (approvesPeers(reply)) {
-    return { approval: proposal, ...(approval && { formation: approval }) }
+    return {
+      approval: proposal,
+      ...(approval && { formation: approval }),
+      ...(prior.recoveries && { recoveries: prior.recoveries }),
+    }
   }
 
-  const action =
-    reply._tag === 'Answered' && reply.answers[0]?.text !== undefined ? 'Revise' : 'Declined'
-
-  return { ...prior, peerDecision: { action, proposal } }
+  return { ...prior, peerDecision: { action: unapprovedChoice(reply), proposal } }
 }
 
 const peerOptions = ({ questions }: PendingQuestion) =>
@@ -272,6 +286,27 @@ const peerOptions = ({ questions }: PendingQuestion) =>
     questions[0]?.options.map((option) => option.label),
     [startTeamPeers, 'Do not start them'],
   )
+
+const recoveryDecision = (
+  prior: Decisions,
+  { questions }: PendingQuestion,
+  proposal: BoardProposal,
+  inputId: InputId,
+  reply: QuestionReply,
+): Decisions | false => {
+  const options = questions[0]?.options.map((option) => option.label)
+
+  if (proposal.expansion || !Equal.equals(options, [recoverAttempt, keepSuspended])) {
+    return false
+  }
+
+  const action = approvesRecovery(reply) ? 'Approved' : unapprovedChoice(reply)
+
+  return { ...prior, recoveries: [...(prior.recoveries ?? []), { proposal, inputId, action }] }
+}
+
+const confirmsFormation = (prior: Decisions, reply: QuestionReply) =>
+  !prior.approval && !prior.peerDecision && selected(reply, useTeamGroup)
 
 const decisionFor = (
   prior: Decisions,
@@ -285,13 +320,15 @@ const decisionFor = (
     return false
   }
 
+  if (team.recovery) {
+    return recoveryDecision(prior, question, team, answer.inputId, reply)
+  }
+
   if (team.expansion) {
     return peerOptions(question) ? peerDecision(prior, team, reply) : false
   }
 
-  return !prior.approval && !prior.peerDecision && selected(reply, useTeamGroup)
-    ? { approval: team }
-    : false
+  return confirmsFormation(prior, reply) ? { approval: team } : false
 }
 
 const confirmedTeam = (events: ReadonlyArray<ThreadEvent>, threadId: ThreadId, first: Accepted) => {

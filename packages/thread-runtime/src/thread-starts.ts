@@ -16,6 +16,11 @@ const Start = Schema.Struct({ id: ThreadId, request: Schema.fromJsonString(Creat
 const sameRequest = Schema.toEquivalence(CreateThread)
 const encodeRequest = Schema.encodeEffect(Start.fields.request)
 
+const requestDigest = (request: CreateThread) =>
+  Effect.map(encodeRequest(request), (encoded) =>
+    new Bun.CryptoHasher('sha256').update(encoded).digest('hex'),
+  )
+
 export const storedThreadStarts = (
   sql: SqlClient.SqlClient,
   hasProject: ReturnType<typeof storedProjects>['includes'],
@@ -77,26 +82,35 @@ export const storedThreadStarts = (
 
   const agent = findAgentStart(sql)
 
-  const checkAgentGroup = (request: CreateThread, source: ThreadId, admission?: PeerAdmission) => {
+  const checkAgentGroup = Effect.fnUntraced(function* (
+    request: CreateThread,
+    source: ThreadId,
+    admission?: PeerAdmission,
+  ) {
     if (admission) {
-      return admitPeer(sql, request.project, request.group, source, admission, 'Check').pipe(
-        Effect.asVoid,
+      const { grant } = yield* admitPeer(
+        sql,
+        request.project,
+        request.group,
+        source,
+        admission,
+        'Check',
       )
+
+      return grant
     }
 
-    return request.group === undefined
+    yield* request.group === undefined
       ? requireUnprotectedGroup(sql, { thread: source })
       : checkGroup(request)
-  }
+  })
 
   const reserveAgent = Effect.fnUntraced(
     function* (id: ThreadId, request: CreateThread, source: ThreadId, admission?: PeerAdmission) {
       const origin = request.inputId
       const previous = Option.getOrUndefined(yield* agent({ id, origin }))
 
-      const digest = new Bun.CryptoHasher('sha256')
-        .update(yield* encodeRequest(request))
-        .digest('hex')
+      const digest = yield* requestDigest(request)
 
       if (previous) {
         if (previous.id !== id || previous.origin !== origin) {
@@ -205,17 +219,23 @@ export const storedThreadStarts = (
     reserveAgent,
     access: makeCoordination(filename).access,
     committedAllocations: committedAllocations(undefined).pipe(Effect.mapError(onFindError)),
-    openAllocation: (id: ThreadId, origin: InputId) =>
-      agent({ id, origin }).pipe(
-        Effect.map(
-          Option.flatMap((start) =>
-            start.id === id && start.origin === origin && start.digest !== null
-              ? Option.fromNullOr(start.allocation)
-              : Option.none(),
-          ),
-        ),
-        Effect.mapError(onFindError),
-      ),
+    openAllocation: Effect.fnUntraced(function* (
+      id: ThreadId,
+      origin: InputId,
+      request?: CreateThread,
+    ) {
+      const start = Option.getOrUndefined(yield* agent({ id, origin }))
+
+      if (!start || start.id !== id || start.origin !== origin || start.digest === null) {
+        return Option.none<string>()
+      }
+
+      if (request && start.digest !== (yield* requestDigest(request))) {
+        return Option.none<string>()
+      }
+
+      return Option.fromNullOr(start.allocation)
+    }, Effect.mapError(onFindError)),
     finishAllocation: (id: ThreadId, allocation: string) =>
       sql`UPDATE agent_thread_starts SET allocation = NULL
           WHERE id = ${id} AND allocation = ${allocation} AND request_digest IS NULL`.pipe(

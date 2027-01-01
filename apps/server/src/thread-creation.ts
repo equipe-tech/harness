@@ -17,11 +17,10 @@ import {
 } from '@harness/thread-runtime/thread-settings'
 import { Context, Effect, Exit, Fiber, FileSystem, Layer, Option } from 'effect'
 
-import { agentBaseFetch } from './agent-base.ts'
+import { agentBaseFetch, needsBase, releaseAgentAllocation } from './agent-base.ts'
 import { agentCatalog } from './agent-catalog.ts'
 import { agentStartCheck, refusedStart } from './agent-start.ts'
 import { branchPolicy } from './branch-policy.ts'
-import type { PublishFetch } from './checkout-fetch.ts'
 import { fetchBranchAhead, placeOnBranch } from './existing-branch.ts'
 import {
   cleanCheckout,
@@ -30,6 +29,7 @@ import {
   readCheckout,
   switchBranch,
 } from './git-checkout.ts'
+import { isRemoteWorktree, verifyPeerRepository } from './peer-repository.ts'
 import { listedProject } from './project-folders.ts'
 import { baseExists, fetchBase, startCommit } from './remote-base.ts'
 import { skillCatalog } from './skill-catalog.ts'
@@ -51,11 +51,8 @@ export class ThreadCreation extends Context.Service<
       request: CreateThread,
       source?: ThreadId,
     ) => Effect.Effect<CreateThread, ToolFailure>
-    readonly fetchAgentBase: (
-      target: ThreadId,
-      request: CreateThread,
-      publish?: PublishFetch,
-    ) => AgentBase
+    readonly fetchAgentBase: ReturnType<typeof agentBaseFetch>
+    readonly releaseAgent: ReturnType<typeof releaseAgentAllocation>
     readonly placeAgent: (
       target: ThreadId,
       request: CreateThread,
@@ -71,6 +68,7 @@ export class ThreadCreation extends Context.Service<
     create: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     checkAgent: () => Effect.fail(refusedStart('This workspace is read-only.')),
     fetchAgentBase: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    releaseAgent: () => Effect.void,
     placeAgent: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     ensureReady: () => Effect.void,
   })
@@ -290,10 +288,14 @@ export const threadCreationLayer = <E>(
               yield* enter(startId, 'Fetch')
             }
 
+            if (agent?.admission && !agent.base && isRemoteWorktree(choice)) {
+              return yield* new WorkspaceError({ reason: 'Unauthorized' })
+            }
+
             return yield* agent?.base ?? fetchBase(project, choice)
           }).pipe(Effect.exit)
 
-          if (!agent || !recovering) {
+          if (needsBase(agent, recovering, request)) {
             yield* baseCommit
           }
 
@@ -316,7 +318,9 @@ export const threadCreationLayer = <E>(
               Option.flatten(Exit.getSuccess(baseCommit)),
             )
 
-            yield* checkGroup(request, agent?.source, agent?.admission)
+            const grant = yield* checkGroup(request, agent?.source, agent?.admission)
+
+            yield* verifyPeerRepository(request, grant)
 
             const { cwd, automaticBranch } = yield* checkout(
               request,
@@ -488,6 +492,7 @@ export const threadCreationLayer = <E>(
             Effect.andThen(agentStartCheck(providers)(request)),
           ),
         fetchAgentBase: agentBaseFetch(catalog),
+        releaseAgent: releaseAgentAllocation(catalog, reclaim, worktrees, fs),
       }
     }),
   )

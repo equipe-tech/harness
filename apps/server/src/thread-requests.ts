@@ -297,6 +297,10 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
   const service = ThreadCoordination.of({
     allowed: coordinationAccess(reader, teamPlanning),
     ...(teamPlanning && {
+      recoverAttempt: (identity, command) =>
+        Effect.flatMap(Deferred.await(ready), ({ planning }) =>
+          planning ? planning.recoverAttempt(identity, command) : Effect.fail(unavailable()),
+        ),
       startPeers: (identity, command) =>
         Effect.flatMap(Deferred.await(ready), ({ startPeers }) => startPeers(identity, command)),
       canResumeInvitation: invitationAccess(Layer.succeed(SqlClient.SqlClient, reader)),
@@ -323,13 +327,21 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
     layer: ReturnType<typeof Rooms.layer> = Rooms.layer(database, authority),
   ) {
     const execution = yield* ThreadExecution
-    const { placeAgent: place, fetchAgentBase: fetchBase, checkAgent } = yield* ThreadCreation
+
+    const {
+      placeAgent: place,
+      fetchAgentBase: fetchBase,
+      checkAgent,
+      releaseAgent,
+    } = yield* ThreadCreation
+
     const rooms = Context.get(yield* Layer.build(layer), Rooms)
 
     const services = {
       ...execution,
       place,
       fetchBase,
+      releaseAgent,
       ...(teamPlanning && { invitationReader: reader }),
     }
 

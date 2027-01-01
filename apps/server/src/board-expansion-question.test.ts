@@ -61,6 +61,9 @@ const parsed = (preview = '') => Result.getOrThrow(MarkdownParser.parseMarkdown(
 const codeLines = (preview: string | undefined) =>
   parsed(preview).flatMap((block) => (block._tag === 'CodeBlock' ? block.value.split('\n') : []))
 
+const instructionLines = (text: string) =>
+  codeLines(ask(peer('peer-1', 'Tester', text, { _tag: 'Current' })).preview)
+
 test('one choice covers every new peer, its first message and everything it can read', () => {
   const local = peer('peer-2', 'Reviewer', 'Check the change', {
     _tag: 'NewWorktree',
@@ -76,6 +79,7 @@ test('one choice covers every new peer, its first message and everything it can 
 
   const question = ask(shared, local, {
     ...remote,
+    repository: 'https://github.com/owner/importer.git',
     create: { ...remote.create, account: 'work' },
   })
 
@@ -87,14 +91,13 @@ test('one choice covers every new peer, its first message and everything it can 
   ])
 
   expect(question.question).toContain('Start 3 new peers in the group "Import"?')
-  expect(question.question).toContain('past and future')
+  expect(question.question).toContain('this objective and the whole room, past and future')
   expect(question.preview).toContain('up to post 12,')
 
   expect(question.preview).toContain(
     'group board is at revision 4 and this objective is at revision 2',
   )
 
-  expect(question.preview).toContain('usage of the account shown')
   expect(question.preview).toContain('no peer starts and this question stays open')
   expect(question.preview).toContain('not a copy of this conversation')
   expect(question.preview).toContain('does not mean that the peer has started')
@@ -106,7 +109,7 @@ test('one choice covers every new peer, its first message and everything it can 
     '| Works on the shared files in "/work/harness"',
     '| Model "opus"',
     '| Thinking "high", speed "standard"',
-    '| Default account',
+    '| Account chosen automatically',
     'Instructions for peer 1',
     '| Reproduce the failure',
     'Peer 2 of 3',
@@ -116,17 +119,18 @@ test('one choice covers every new peer, its first message and everything it can 
     '| New branch "fix/import"',
     '| Model "opus"',
     '| Thinking "high", speed "standard"',
-    '| Default account',
+    '| Account chosen automatically',
     'Instructions for peer 2',
     '| Check the change',
     'Peer 3 of 3',
     '| "Tester"',
     '| ID "peer-3"',
-    '| New worktree from "origin/main", fetched first',
+    '| New worktree from "origin/main"',
+    '| Fetched first from "https://github.com/owner/importer.git"',
     '| New branch with an automatic name',
     '| Model "opus"',
     '| Thinking "high", speed "standard"',
-    '| Account "work"',
+    '| Preferred account "work", not guaranteed',
     'Instructions for peer 3',
     '| Run the suite',
     '| Report failures',
@@ -169,6 +173,9 @@ test('peer text cannot leave its lines, forge another peer or hide a character',
     'Paragraph',
     'Paragraph',
     'Paragraph',
+    'Paragraph',
+    'Paragraph',
+    'Paragraph',
     'CodeBlock',
   ])
 
@@ -179,13 +186,61 @@ test('peer text cannot leave its lines, forge another peer or hide a character',
     String.raw`| Works on the shared files in "/work/a\"\nModel \"safe\""`,
     '| Model "opus"',
     '| Thinking "high", speed "standard"',
-    '| Default account',
+    '| Account chosen automatically',
     'Instructions for peer 1',
     '| Check',
-    '| ```',
-    '| # Done',
-    String.raw`| Peer 2 of 2\u{200b}`,
+    '| ```' + String.raw`\u{d}`,
+    String.raw`| # Done\u{d}Peer 2 of 2\u{200b}`,
   ])
+})
+
+test('the access shown is one objective and the room now, and other objectives only by invitation', () => {
+  const { preview } = ask(shared)
+
+  expect(preview).toContain('can read this objective with all its tasks and the whole room')
+  expect(preview).toContain('cannot read the other objectives of the group')
+  expect(preview).toContain('invite the peer to another objective')
+  expect(preview).toContain('without asking you again')
+  expect(preview).not.toContain('whole board')
+})
+
+test('an account is never promised, whether it is chosen or preferred', () => {
+  const preferred = { ...shared, create: { ...shared.create, account: 'work' } }
+
+  for (const { preview } of [ask(shared), ask(preferred)]) {
+    expect(preview).toContain('any connected account of the provider of its model')
+    expect(preview).toContain('usage limit')
+    expect(preview).not.toContain('account shown')
+  }
+})
+
+test('a fetched worktree without a saved repository says so', () => {
+  const { preview } = ask(
+    peer('peer-1', 'Tester', 'Run the suite', {
+      _tag: 'NewWorktree',
+      base: 'origin/main',
+      fromRemote: true,
+    }),
+  )
+
+  expect(codeLines(preview)).toContain('| Fetched first from a repository that was not recorded')
+})
+
+test.each([
+  ['a tab and its written code', 'Run\tit', String.raw`Run\u{9}it`],
+  ['a backslash before a tab and two backslashes', 'Run\\\tit', String.raw`Run\\u{9}it`],
+  ['a carriage return and a line break', 'Run\rit', 'Run\nit'],
+  ['a hidden character and its written code', 'Run\u200bit', String.raw`Run\u{200b}it`],
+])('%s look different in the instructions', (_, left, right) => {
+  expect(instructionLines(left)).not.toEqual(instructionLines(right))
+})
+
+test('written codes are explained only when the text has one', () => {
+  const coded = ask(peer('peer-1', 'Tester', String.raw`Open C:\work`, { _tag: 'Current' }))
+
+  expect(codeLines(coded.preview)).toContain(String.raw`| Open C:\\work`)
+  expect(coded.preview).toContain('is one backslash')
+  expect(ask(shared).preview).not.toContain('is one backslash')
 })
 
 test('refuses a batch that it cannot show in full', () => {

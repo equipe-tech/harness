@@ -4,7 +4,7 @@ import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-eve
 import { Data, Effect } from 'effect'
 
 import { AttachmentError } from './attachment-store.ts'
-import { approvesPeers } from './run-authority.ts'
+import { approvesPeers, approvesRecovery } from './run-authority.ts'
 import { recordRunCancellation } from './run-cancellation.ts'
 import type { Submission } from './thread-input.ts'
 import { liveTeamQuestionAction, ordinaryQuestionId, teamQuestionId } from './thread-status.ts'
@@ -50,7 +50,10 @@ const answerGuard = (source: ThreadId, { team }: PendingQuestion, answer: Submis
     return
   }
 
-  const peerProposal = team.expansion && answer && approvesPeers(answer.reply) ? team : undefined
+  const approval = team.recovery ? approvesRecovery : approvesPeers
+
+  const peerProposal =
+    (team.expansion || team.recovery) && answer && approval(answer.reply) ? team : undefined
 
   return { coordination: { source, ...(peerProposal && { peerProposal }) } }
 }

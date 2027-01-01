@@ -33,7 +33,7 @@ export const savedDispatch = Effect.fnUntraced(function* (
   }
 
   const rows = yield* sql<SavedRow & { readonly closed: number }>`
-    SELECT e.sequence, e.recorded_at AS recordedAt, e.payload, e.output_zstd, EXISTS (
+    SELECT e.sequence, e.recorded_at AS recordedAt, e.payload, e.output_zstd, i.retired OR EXISTS (
       SELECT 1 FROM thread_events
       WHERE thread_id = i.source AND sequence > d.source_sequence AND ${deliverySettlement(sql)}
         AND json_extract(payload, '$._tag') = 'ThreadRequestClosed'
@@ -41,8 +41,11 @@ export const savedDispatch = Effect.fnUntraced(function* (
     ) AS closed
     FROM board_dispatches d JOIN board_invitations i USING (input_id)
     JOIN thread_events e ON e.thread_id = i.source AND e.sequence = d.source_sequence
-    WHERE i.input_id = ${inputId} AND i.source = ${actor.threadId} AND i.retired = 0
+    WHERE i.input_id = ${inputId} AND i.source = ${actor.threadId}
       AND i.thread_id = ${invitation.member} AND i.objective = ${invitation.objective}
+      AND (i.retired = 0 OR EXISTS (
+        SELECT 1 FROM board_peer_starts WHERE input_id = i.input_id
+      ))
   `
 
   const [intent] = (yield* readHistoryRows(rows, 0)).events

@@ -80,6 +80,49 @@ test.each(changes)('a change to $name invalidates a saved start before recovery'
   ),
 )
 
+test('reopening a protected Board upgrades the old insert trigger and admits the approved peer once', () =>
+  run(
+    Effect.gen(function* () {
+      const team = yield* reserveStart()
+      const { sql, source, target, peer, request, room } = team
+
+      yield* sql`DROP TRIGGER board_membership_insert`
+
+      yield* sql`
+        CREATE TRIGGER IF NOT EXISTS board_membership_insert BEFORE INSERT ON threads
+        WHEN (NEW.coordinator IS NULL AND NEW.archived_at IS NULL AND EXISTS (
+          SELECT room FROM team_boards
+          WHERE project = COALESCE(NEW.project, NEW.cwd)
+            AND group_id = CASE WHEN json_valid(NEW.thread_group) THEN json_extract(NEW.thread_group, '$.id') END
+        )) OR EXISTS (
+          SELECT 1 FROM threads t WHERE (t.id = NEW.id OR t.origin_input = NEW.origin_input)
+            AND t.coordinator IS NULL AND EXISTS (
+              SELECT room FROM team_boards
+              WHERE project = COALESCE(t.project, t.cwd)
+                AND group_id = CASE WHEN json_valid(t.thread_group) THEN json_extract(t.thread_group, '$.id') END
+            )
+        )
+        BEGIN
+          SELECT RAISE(ABORT, 'Board membership requires admission');
+        END
+      `
+
+      const recovered = yield* recoveredStart(team)
+
+      expect(tagged(recovered.origin, 'ThreadRequestClosed')).toMatchObject([
+        { request, status: 'completed' },
+      ])
+
+      expect(tagged(recovered.peer, 'InputAccepted').map(({ inputId }) => inputId)).toEqual([
+        request,
+      ])
+
+      expect(
+        yield* sql`SELECT thread_id FROM room_members WHERE room=${room} ORDER BY thread_id`.values,
+      ).toEqual([source, target, peer].sort().map((id) => [id]))
+    }),
+  ))
+
 test('recovery reuses the private reservation without forwarding the DM or inheriting Full', () =>
   run(
     Effect.gen(function* () {

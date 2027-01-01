@@ -122,7 +122,8 @@ export const storedThreadPlacement = (
               const folder = project ?? thread.cwd
 
               const current = agent?.admission
-                ? yield* admitPeer(sql, folder, group, agent.source, agent.admission, 'Insert')
+                ? (yield* admitPeer(sql, folder, group, agent.source, agent.admission, 'Insert'))
+                    .current
                 : group === undefined
                   ? null
                   : yield* placementGroup(sql, folder, group)

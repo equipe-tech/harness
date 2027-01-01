@@ -5,42 +5,65 @@ import type { BoardExpansion, BoardStart } from '@harness/contracts/board'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { replyText } from '@harness/contracts/question'
 import type { CreateThread } from '@harness/contracts/workspace-rpc'
-import { Effect } from 'effect'
+import { Effect, FileSystem } from 'effect'
 
 import { opened } from './board-dispatch.fixture.ts'
+import { git } from './git-checkout.ts'
 import { peerAdmission } from './peer-admission.ts'
 import { pollUntil, reply, tagged } from './scenario.test-utils.ts'
 import { ended } from './thread-requests.events.fixture.ts'
 import { conversation, requestServer } from './thread-requests.fixture.ts'
+import { commit } from './worktree-placement.fixture.ts'
 
 const title = 'Analyst'
 const task = 'Claim the import task on the Board.'
 const decision = { _tag: 'Answered', answers: [{ choices: ['Start these peers'] }] } as const
 
-export const approvedStart = Effect.fnUntraced(function* (
-  fresh: boolean = false,
-  remote: boolean = false,
+const reviewer = {
+  title: 'Reviewer',
+  task: 'Review the import fix.',
+  checkout: 'new',
+  base: 'review-base',
+  branch: 'review',
+} as const
+
+const reviewPlacement = Effect.fnUntraced(function* (first: CreateThread) {
+  const { project } = first
+
+  yield* git(project, ['init', '-q', '--initial-branch=main'])
+
+  yield* git(project, [...commit, '--allow-empty', '-qm', 'Initial'])
+
+  yield* git(project, ['branch', reviewer.base])
+
+  return {
+    target: ThreadId.make('reviewer'),
+    title: reviewer.title,
+    create: {
+      ...first,
+      inputId: InputId.make('invitation:place-reviewer'),
+      text: reviewer.task,
+      checkout: { _tag: 'NewWorktree', base: reviewer.base, name: reviewer.branch } as const,
+    },
+  }
+})
+
+const analystPlacement = Effect.fnUntraced(function* (
+  { project, group }: Effect.Success<typeof opened>,
+  fresh: boolean,
+  remote: boolean,
 ) {
-  const room = yield* opened
-  const { board, source, store, project, group, objective, asSource, plan } = room
   const target = ThreadId.make('analyst')
   const base = remote ? 'origin/main' : 'main'
 
-  const command: BoardStart = {
-    revision: 1,
-    peers: [
-      {
-        title,
-        task,
-        ...(fresh ? { checkout: 'new', base, branch: 'investigate' } : { checkout: 'current' }),
-      },
-    ],
+  const peer: BoardStart['peers'][number] = {
+    title,
+    task,
+    ...(fresh ? { checkout: 'new', base, branch: 'investigate' } : { checkout: 'current' }),
   }
 
-  const request = InputId.make('invitation:place-analyst')
-
   const create: CreateThread = {
-    inputId: request,
+    inputId: InputId.make('invitation:place-analyst'),
     project,
     group,
     text: task,
@@ -57,7 +80,33 @@ export const approvedStart = Effect.fnUntraced(function* (
     speed: 'standard',
   }
 
-  const expansion: BoardExpansion = { objective, command, placements: [{ target, title, create }] }
+  const fs = yield* FileSystem.FileSystem
+
+  const repository = remote
+    ? { repository: Bun.pathToFileURL(yield* fs.realPath(project)).href }
+    : {}
+
+  return { peer, placement: { target, title, create, ...repository } }
+})
+
+export const approvedStart = Effect.fnUntraced(function* (
+  fresh: boolean = false,
+  remote: boolean = false,
+  sibling?: 'reviewer',
+) {
+  const room = yield* opened
+  const { board, source, store, objective, asSource, plan } = room
+  const { peer, placement } = yield* analystPlacement(room, fresh, remote)
+  const { target, create } = placement
+  const extra = sibling ? [yield* reviewPlacement(create)] : []
+  const command: BoardStart = { revision: 1, peers: [peer, ...(sibling ? [reviewer] : [])] }
+
+  const expansion: BoardExpansion = {
+    objective,
+    command,
+    placements: [placement, ...extra],
+  }
+
   const proposed = plan('propose')
   const { runId, toolCallId } = proposed
   const result = yield* asSource(board.startPeers(proposed, command, true, expansion))
@@ -89,7 +138,16 @@ export const approvedStart = Effect.fnUntraced(function* (
   const confirm = (capacity = true) =>
     asSource(board.startPeers(plan('reserve'), command, capacity))
 
-  return { ...room, peer: target, request, create, confirm, command, runId }
+  return {
+    ...room,
+    peer: target,
+    request: create.inputId,
+    create,
+    confirm,
+    command,
+    runId,
+    placements: expansion.placements,
+  }
 })
 
 export const saveStart = Effect.fnUntraced(function* (
