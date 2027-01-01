@@ -44,6 +44,7 @@ import {
 } from './workspace/pull-request.test-utils.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { SaveDraft } from './workspace/saved-drafts.ts'
+import { SaveParticipantDraft } from './workspace/saved-participant-drafts.ts'
 import { CopyText } from './workspace/thread-organization.ts'
 
 const id = ThreadId.make('alpha')
@@ -594,6 +595,7 @@ test('deleting a thread drops its pending agent request but desktop close waits 
     .send(AppMessage.DeletedThread({ id, worktree: WorktreeOutcome.cases.None.make({}) }))
     .send(AppMessage.RequestedDraftFlush())
     .resolve(SaveDraft, Component.noop)
+    .resolve(SaveParticipantDraft, Component.noop)
     .expectExact(SaveDraft)
 
   expect(view.model.pullRequests.deliveries[id]).toBeUndefined()

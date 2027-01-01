@@ -8,6 +8,7 @@ import { AppMessage, AppModel } from './app-state.ts'
 import { Preferences } from './settings/preferences.ts'
 import { NewChatDraft } from './workspace/new-chat-draft.ts'
 import { SavedDraft } from './workspace/saved-drafts.ts'
+import { SavedParticipantDraft } from './workspace/saved-participant-drafts.ts'
 import { SavedRoomDraft } from './workspace/saved-room-drafts.ts'
 import { ShellLayout } from './workspace/shell-layout.ts'
 
@@ -26,6 +27,7 @@ export const AppDef = Html.component({
     initialGroupDrafts: Schema.optionalKey(Schema.Array(NewChatDraft)),
     initialDrafts: Schema.optionalKey(Schema.Array(SavedDraft)),
     initialRoomDrafts: Schema.optionalKey(Schema.Array(SavedRoomDraft)),
+    initialParticipantDrafts: Schema.optionalKey(Schema.Array(SavedParticipantDraft)),
     initialLayout: Schema.optionalKey(Schema.NullOr(ShellLayout)),
   }),
   model: AppModel,

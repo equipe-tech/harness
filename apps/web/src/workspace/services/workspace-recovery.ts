@@ -1,10 +1,12 @@
 import { workspaceDurationLimitMs, WorkspaceRecovery } from '@harness/contracts/server-trace'
-import { WorkspaceRpc, workspaceRpcPath } from '@harness/contracts/workspace-rpc'
+import { WorkspaceError, WorkspaceRpc, workspaceRpcPath } from '@harness/contracts/workspace-rpc'
 import type { WireWorkspace } from '@harness/contracts/workspace-sync'
 import { Clock, Context, Duration, Effect, Layer, Schema } from 'effect'
 import type { Redacted } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
+
+export const unavailable = () => new WorkspaceError({ reason: 'Unavailable' })
 
 const isCause = Schema.is(WorkspaceRecovery.fields.cause)
 

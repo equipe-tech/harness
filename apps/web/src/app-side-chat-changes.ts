@@ -7,8 +7,9 @@ import { HtmlCommand } from 'effect/ui/html'
 import { sideParent, sideRunOpen } from './app-chat-thread.ts'
 import { AppDef } from './app-definition.ts'
 import type { AppUpdate } from './app-definition.ts'
+import { erasedParticipantDraft } from './app-participant-drafts.ts'
 import { selectedId } from './app-queries.ts'
-import { changedDraft, savedDraftUpdates } from './app-saved-drafts.ts'
+import { changedDraft, forgottenThread } from './app-saved-drafts.ts'
 import { AppMessage } from './app-state.ts'
 import { deletionStarted } from './app-thread-delivery.ts'
 import { pickedThread } from './app-thread-navigation.ts'
@@ -151,11 +152,7 @@ const forgotten = ($: AppUpdate, id: ThreadId) =>
         deletions: (prompts) => withoutPrompt(prompts, id),
         sideChats: (state) => ({ ...state, changes: Record.remove(state.changes, id) }),
       }),
-    ($) =>
-      savedDraftUpdates.DeletedThread(
-        $,
-        AppMessage.DeletedThread({ id, worktree: { _tag: 'None' } }),
-      ),
+    forgottenThread(id, { _tag: 'None' }),
   )
 
 const confirmedDeletion = AppDef.update('ConfirmedSideDeletion', ($) => {
@@ -195,7 +192,7 @@ const returnedChat = ($: AppUpdate, id: ThreadId) => {
 
 const settledDeletion = AppDef.update('SettledSideDeletion', ($, { id, error }) =>
   error === null
-    ? forgotten($, id)
+    ? $.combine(erasedParticipantDraft(id), ($) => forgotten($, id))
     : $.combine(
         ($) =>
           $.evolve({

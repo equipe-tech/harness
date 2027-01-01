@@ -23,6 +23,7 @@ import { RpcClient, RpcSerialization } from 'effect/rpc'
 import { latestFirst } from '../thread-summary.ts'
 import { BackgroundWatch } from './BackgroundWatch.ts'
 import { GitHubStreams } from './GitHubStreams.ts'
+import { participantWatch } from './ParticipantWatch.ts'
 import { pullRequestWatch } from './PullRequestWatch.ts'
 import { roomWatch } from './RoomWatch.ts'
 import { TerminalWatch } from './TerminalWatch.ts'
@@ -440,6 +441,7 @@ export const workspaceWatches = (
     conversationWatches(open),
     pullRequestWatch(open, watchRetry, unknownRequest),
     roomWatch(open, watchRetry, unknownRequest),
+    participantWatch(open, watchRetry, unknownRequest),
     Layer.succeed(TerminalWatch, {
       list: (id) =>
         open((client, headers) => client.WatchTerminals({ id }, { headers })).pipe(

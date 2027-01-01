@@ -803,6 +803,14 @@ The participant RPCs belong to the workspace user, not the agent tool catalog. A
 
 The user can [share a saved answer](../../apps/server/src/participant-notice.ts) with the original agent as a bounded notice from that participant. A notice never authorizes work, answers a question or wakes an idle recipient. Turning collaboration off blocks new additions, directed sends and sharing without erasing the user's view.
 
+The [browser](../../apps/web/src/app-participants.ts) saves the add form with its creation key before it calls `AddParticipant`. If the save fails, it sends nothing. An unconfirmed addition keeps its definition and retries with the same key, also after a reload. `NotFound` gives the form a new key. Only the reply to the request settles an addition. A new participant in the live view does not, because the view lists thread IDs, not creation keys. The browser then selects the returned thread ID as the recipient. A recipient chosen while the addition was pending, or one with unsent text, stays selected.
+
+The browser opens the [full view](../../apps/web/src/app-participant-watch.ts) only while the panel is visible or a send or receipt is unsettled. Otherwise it follows the roster.
+
+A [directed send](../../apps/web/src/app-participant-sends.ts) also saves its recipient, input ID and text first, and a retry repeats them. After the receipt, the browser holds the next send to that participant until the full view shows the input. It also [drops the receipt](../../apps/web/src/workspace/participants.ts) when the participant is no longer linked, or when a view with 50 exchanges lacks the input and the current stream is not still expected to deliver it. A `rosterOnly` frame or a reconnecting copy never counts as evidence that the input left those 50. No view confirms an input that it does not list and that has no receipt.
+
+The browser [stores one participant draft per conversation](../../apps/web/src/workspace/saved-participant-drafts.ts) in the paired workspace scope. It keeps the 50 most recent ordinary drafts and every unsettled send. Loads, saves, eviction and deletion share one Web Lock where the browser supports it. Deleting a conversation replaces its record with a deletion mark, even if that tab held no draft. A later save from another tab finds the mark and is discarded. When the session ends, the browser removes the marks with the saved drafts. A deletion made in another browser does not erase the draft here.
+
 ### Rooms
 
 A [room](adr/0137-share-a-room-between-the-threads-of-a-group.md) gives one thread group a shared log. The user turns it on for a project and group. The [database](../../packages/agent-loop/src/room-schema.ts) derives membership from the group at each read and write. Only unarchived coordinators belong. Workers and side chats do not. A thread that leaves keeps its earlier posts in the log but loses its unread rows. A thread that joins or returns starts at the end.

@@ -5,9 +5,11 @@ import { namedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 
 import { workerActions } from './app-activity.ts'
+import type { ParticipantEntry } from './app-participant-view.ts'
 import type { H } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import { originLink, participantOpener } from './workspace/components/ParticipantOpener.ts'
 import { roomOpener } from './workspace/components/RoomOpener.ts'
 import type { memberRoom } from './workspace/components/RoomOpener.ts'
 import { threadOptions } from './workspace/components/ThreadOptions.ts'
@@ -19,6 +21,7 @@ import { archiveState } from './workspace/thread-summary.ts'
 
 type TitleBar = Parameters<typeof threadTitleBar<typeof AppMessage.Type>>[1] & {
   readonly room?: ReturnType<typeof memberRoom>
+  readonly participants?: ParticipantEntry
 }
 
 const headerRoom = (h: H, state: AppModel, { room }: TitleBar) => {
@@ -82,6 +85,12 @@ export const sidebarToggles = (h: H, state: AppModel) => [
     .children(icon(h, 'panel')),
 ]
 
+const participantOrigin = (h: H, { participants }: TitleBar) =>
+  participants?.origin && originLink(h, participants.origin)
+
+const participantControl = (h: H, { participants }: TitleBar, ready: boolean) =>
+  ready && participants && participantOpener(h, participants)
+
 export const sheetHeader = (
   h: H,
   state: AppModel,
@@ -95,9 +104,11 @@ export const sheetHeader = (
     .children(
       ...sidebarToggles(h, state),
       ...threadTitleBar(h, bar),
+      participantOrigin(h, bar),
       triage,
       bar.detail && threadUsage(h, bar.detail),
       live && optionsControl(h, state, bar),
+      participantControl(h, bar, workers),
       headerRoom(h, state, bar),
       workers &&
         !bar.detail?.starting &&

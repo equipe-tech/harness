@@ -45,6 +45,8 @@ import {
   NewChatDraft,
   restoredGroupDrafts,
 } from './workspace/new-chat-draft.ts'
+import { participantMessages } from './workspace/participant-messages.ts'
+import { initialParticipants, ParticipantPanel } from './workspace/participants.ts'
 import { pullRequestMessages } from './workspace/pull-request-messages.ts'
 import { pullRequestPageMessages } from './workspace/pull-request-page-messages.ts'
 import { emptyPullRequestPanel, PullRequestPanel } from './workspace/pull-request-state.ts'
@@ -88,6 +90,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ...terminalMessages,
   ...sideChatMessages,
   ...roomMessages,
+  ...participantMessages,
   PickedThread: { id: ThreadId, from: Schema.optionalKey(ThreadId) },
   HoveredThread: { id: Schema.NullOr(ThreadId) },
   LeftThreadRow: { id: ThreadId },
@@ -230,6 +233,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   ...pullRequestPageMessages,
   ClosedWorkerTab: {},
   ClosedWorkerPanel: {},
+  MissedParticipantOpener: { id: ThreadId },
+  LeftParticipantDock: { id: ThreadId },
   ToggledWorkerPanelSize: {},
   StartedPanelResize: { x: Schema.Number, pointer: Schema.Number },
   MovedPanelResize: { x: Schema.Number, pointer: Schema.Number },
@@ -344,6 +349,7 @@ export const AppModel = Schema.Struct({
   workerPanel: WorkerPanel,
   sideChats: SideChatState,
   rooms: RoomPanel,
+  participants: ParticipantPanel,
   terminals: TerminalPanel,
   pullRequestBadges: Schema.Record(Schema.String, PullRequestBadge),
   pullRequests: PullRequestPanel,
@@ -400,6 +406,7 @@ export const initialModel = (
   newChatDraft: NewChatDraft | null = null,
   groupDrafts: ReadonlyArray<NewChatDraft> = [],
   roomDrafts: RoomPanel['drafts'] = {},
+  participantDrafts: ParticipantPanel['drafts'] = {},
 ): AppModel => ({
   lifecycleBatch: null,
   lifecycleRefusals: [],
@@ -465,6 +472,7 @@ export const initialModel = (
   workerPanel: closedWorkerPanel,
   sideChats: initialSideChats,
   rooms: initialRooms(roomDrafts),
+  participants: initialParticipants(participantDrafts),
   terminals: emptyTerminalPanel,
   pullRequestBadges: {},
   pullRequests: emptyPullRequestPanel,

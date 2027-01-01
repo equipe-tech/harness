@@ -1,11 +1,16 @@
+import type { ThreadId } from '@harness/contracts/ids'
 import { Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
 
 import { AppDef } from './app-definition.ts'
+import type { AppUpdate } from './app-definition.ts'
+import { strayDockThread } from './app-participant-watch.ts'
 import { selectedId } from './app-queries.ts'
 import { focusThreadInput } from './app-side-chats.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import { restoredPanel } from './app-thread-navigation.ts'
+import { ParticipantOpener } from './workspace/components/ParticipantOpener.ts'
 import { RoomOpener } from './workspace/components/RoomOpener.ts'
 import { PanelOpener } from './workspace/components/WorkerBadges.ts'
 import { savedPanelWidth, savedRail } from './workspace/shell-layout.ts'
@@ -23,6 +28,7 @@ import {
   focusedSideChat,
   leftRoom,
   movedResize,
+  shownParticipants,
   shownRoom,
   nudgedWidth,
   startedResize,
@@ -71,6 +77,14 @@ const focusRoomOpener = ($: Parameters<typeof toggledPanelSize>[0]) => {
   )
 }
 
+const focusParticipantOpener = ({ model, queries, props }: AppUpdate) => {
+  const id = selectedId(queries.workspace, model, props.selected)
+
+  return HtmlCommand.focus(ParticipantOpener, ({ found }) =>
+    !found && id ? AppMessage.MissedParticipantOpener({ id }) : Component.noop,
+  )
+}
+
 const closedWorkerPanel = AppDef.update('ClosedWorkerPanel', ($) => {
   const panel = $.model.workerPanel
   const next = dismissedPanel(leftRoom(panel))
@@ -85,19 +99,25 @@ const closedWorkerPanel = AppDef.update('ClosedWorkerPanel', ($) => {
   return closed.run(
     ...(panel.resize === null ? [] : [savedPanelWidth(next)]),
     ...(room ? [focusRoomOpener($)] : []),
+    ...(shownParticipants(panel) ? [focusParticipantOpener($)] : []),
     ...(focusedSideChat(panel) === null
       ? []
       : [HtmlCommand.focus(PanelOpener, () => Component.noop)]),
   )
 })
 
+const missedOpener = ($: AppUpdate, { id }: { readonly id: ThreadId }) =>
+  selectedId($.queries.workspace, $.model, $.props.selected) === id
+    ? $.run(focusThreadInput($, id))
+    : $.model
+
 export const shellLayoutUpdates = {
   ToggledWorkerPanelSize: toggledPanelSize,
   ClosedWorkerPanel: closedWorkerPanel,
-  MissedRoomOpener: AppDef.update('MissedRoomOpener', ($, { id }) =>
-    selectedId($.queries.workspace, $.model, $.props.selected) === id
-      ? $.run(focusThreadInput($, id))
-      : $.model,
+  MissedRoomOpener: AppDef.update('MissedRoomOpener', missedOpener),
+  MissedParticipantOpener: AppDef.update('MissedParticipantOpener', missedOpener),
+  LeftParticipantDock: AppDef.update('LeftParticipantDock', ($, { id }) =>
+    strayDockThread($) === id ? $.evolve({ workerPanel: restoredPanel($, id) }) : $.model,
   ),
   StartedPanelResize: AppDef.update('StartedPanelResize', ($, { x, pointer }) =>
     $.evolve({ workerPanel: (panel) => startedResize(panel, x, pointer) }),

@@ -13,6 +13,13 @@ import {
   SaveNewChatDraft,
   saveNewChatDraft,
 } from './workspace/saved-drafts.ts'
+import {
+  loadParticipantDrafts,
+  SaveParticipantDraft,
+} from './workspace/saved-participant-drafts.ts'
+
+const conversation = ThreadId.make('shared-thread')
+const blankDraft = { conversation, text: '', target: null, form: null, outgoing: null }
 
 export const openTab = (session?: string, workspace?: string) => {
   if (session && workspace) {
@@ -23,8 +30,23 @@ export const openTab = (session?: string, workspace?: string) => {
   const store = KeyValueStore.layerStorage(() => access.storage)
   const layer = SaveNewChatDraft.layer.pipe(Layer.provide(store))
 
+  const participant = (draft: Parameters<typeof SaveParticipantDraft.make>[0]) =>
+    SaveParticipantDraft.make(draft).effect.pipe(
+      Effect.provide(SaveParticipantDraft.layer),
+      Effect.provide(store),
+      Effect.runPromise,
+    )
+
   return {
     ...access,
+    saveParticipant: (text: string) => participant({ ...blankDraft, text }),
+    deleteParticipant: () => participant({ ...blankDraft, deleted: true }),
+    loadParticipants: () =>
+      loadParticipantDrafts.pipe(
+        Effect.map((drafts) => drafts.map(({ text }) => text)),
+        Effect.provide(store),
+        Effect.runPromise,
+      ),
     loadThreads: () => loadSavedDrafts.pipe(Effect.provide(store), Effect.runPromise),
     queue: (text: string) => {
       const id = ThreadId.make('shared-thread')
