@@ -1,17 +1,20 @@
+import { coordinationCheck } from '@harness/agent-loop/coordination-append'
 import {
   hasQueuedUserInput,
   isQueuedInput,
+  queuedInputs,
   submittedInput,
   waitsForNewInput,
 } from '@harness/agent-loop/thread-projections'
 import type { RequestOutcome, ThreadRequest } from '@harness/agent-loop/thread-requests'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import type { ThreadStore } from '@harness/agent-loop/thread-store'
-import type { InputId, ThreadId } from '@harness/contracts/ids'
+import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { CreateThread } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Exit, Option, Semaphore } from 'effect'
+import type { SqlClient } from 'effect/sql'
 
 import type { AgentDelivery } from './agent-delivery.ts'
 import type { PublishFetch } from './checkout-fetch.ts'
@@ -27,6 +30,7 @@ export type DeliveryServices = AgentDelivery & {
   readonly place: ThreadCreation['Service']['placeAgent']
   readonly fetchBase: ThreadCreation['Service']['fetchAgentBase']
   readonly changes: ThreadChanges
+  readonly invitationReader?: SqlClient.SqlClient
 }
 
 export const trackRequest = (
@@ -86,12 +90,61 @@ const denied = () => new WorkspaceError({ reason: 'Unauthorized' })
 const idle = (events: ReadonlyArray<ThreadEvent>) =>
   projectThreadRun(events).runId === undefined && !hasQueuedUserInput(events)
 
-const bound = (prior: ReturnType<typeof submittedInput>, source: ThreadId, request: InputId) =>
+const bound = (
+  prior: ReturnType<typeof submittedInput>,
+  source: ThreadId,
+  { request, invitation }: ThreadRequest,
+) =>
   !prior ||
   (prior._tag === 'InputQueued' &&
     prior.origin?.thread === source &&
     prior.origin.request === request &&
+    prior.origin.invitation === invitation &&
     prior.origin.kind === 'Request')
+
+const authorizeDelivery = Effect.fnUntraced(function* (
+  policy: Policy,
+  services: DeliveryServices,
+  { source, intent: { target, invitation, request } }: Delivery,
+  runId?: RunId,
+  inputId?: InputId,
+) {
+  if (!invitation) {
+    yield* policy.access(source, target)
+
+    return { coordination: { source, target } }
+  }
+
+  if (!services.invitationReader) {
+    return yield* denied()
+  }
+
+  const guard = {
+    coordination: {
+      source,
+      target,
+      invitation: {
+        target,
+        objective: invitation,
+        request,
+        ...(runId && { runId }),
+        ...(inputId && { inputId }),
+      },
+    },
+  }
+
+  const { query, params } = coordinationCheck(guard)
+
+  const [permitted] = yield* services.invitationReader
+    .unsafe(query, params)
+    .pipe(Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })))
+
+  if (!permitted) {
+    return yield* denied()
+  }
+
+  return guard
+})
 
 export const makeRequestDelivery = (
   store: ThreadStore['Service'],
@@ -211,24 +264,53 @@ export const makeRequestDelivery = (
     return yield* policy.access(source, target)
   })
 
+  const continueInvitation = Effect.fnUntraced(function* (
+    delivery: Delivery,
+    events: ReadonlyArray<ThreadEvent>,
+  ) {
+    const {
+      source,
+      intent: { request, target, invitation },
+    } = delivery
+
+    const pending = queuedInputs(events).find(
+      ({ origin, background }) =>
+        background &&
+        origin?.request === request &&
+        origin.thread === source &&
+        origin.invitation === invitation,
+    )
+
+    if (!pending?.origin || !idle(events)) {
+      return
+    }
+
+    const { inputId, origin, text } = pending
+    const guard = authorizeDelivery(policy, services, delivery, undefined, inputId)
+
+    yield* submitAgent(target, [{ inputId, origin, text }], guard)
+  })
+
   const admit = Effect.fnUntraced(function* (
     delivery: Delivery,
     { events, state }: ObservedRequest,
   ) {
     const {
       source,
-      intent: { target, request, text },
+      intent: { target, request, text, invitation },
     } = delivery
 
     if (agentBusy(target)) {
       return
     }
 
-    const authorize = Effect.as(policy.access(source, target), { coordination: { source, target } })
-
     if (state._tag === 'Running') {
       if (delivery.recover) {
-        yield* resumeAcceptedAgent(target, state.inputId, authorize)
+        yield* resumeAcceptedAgent(
+          target,
+          state.inputId,
+          authorizeDelivery(policy, services, delivery, state.runId, state.inputId),
+        )
 
         delivery.recover = false
       }
@@ -236,13 +318,23 @@ export const makeRequestDelivery = (
       return
     }
 
+    if (state._tag === 'Held') {
+      return yield* invitation ? continueInvitation(delivery, events) : Effect.void
+    }
+
     const held = waitsForNewInput(events) && isQueuedInput(events, request)
 
-    if (state._tag === 'Queued' && idle(events) && !held) {
+    if (idle(events) && !held) {
       yield* submitAgent(
         target,
-        [{ inputId: request, text, origin: { thread: source, request, kind: 'Request' } }],
-        authorize,
+        [
+          {
+            inputId: request,
+            text,
+            origin: { thread: source, request, kind: 'Request', ...(invitation && { invitation }) },
+          },
+        ],
+        authorizeDelivery(policy, services, delivery),
       )
     }
   })
@@ -270,12 +362,22 @@ export const makeRequestDelivery = (
     const observed = yield* observeRequest(store, target, request)
     const { events, state } = observed
 
-    if (!bound(submittedInput(events, request), source, request)) {
+    if (!bound(submittedInput(events, request), source, intent)) {
       return yield* denied()
     }
 
     if (state._tag === 'ThreadRequestClosed') {
       return yield* close(delivery, state)
+    }
+
+    if (intent.invitation && state._tag !== 'Running') {
+      const first = events.find(
+        (event) => event._tag === 'InputAccepted' && event.inputId === request,
+      )
+
+      const run = first?._tag === 'InputAccepted' ? first.runId : undefined
+
+      yield* authorizeDelivery(policy, services, delivery, run)
     }
 
     yield* progress(delivery, observed)

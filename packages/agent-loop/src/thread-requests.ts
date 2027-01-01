@@ -3,17 +3,32 @@ import type { RunId } from '@harness/contracts/ids'
 import { ThreadEventData } from '@harness/contracts/thread-event'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
-import { Iterable, Option, Schema } from 'effect'
+import { Option, Schema } from 'effect'
 
 import { callKey } from './cell-collection.ts'
 import { clipExcerpt } from './event-text.ts'
 import { lastAssistantText } from './task-delegation.ts'
-import { decodeThreadWait, waitThreadName } from './thread-coordination.ts'
-import { submittedInput } from './thread-projections.ts'
+import {
+  decodeThreadWait,
+  invitationPrefix,
+  isInvitationWait,
+  waitThreadName,
+} from './thread-coordination.ts'
+import { isInvitationInput, submittedInput } from './thread-projections.ts'
 
 export type ThreadRequest = Extract<ThreadEvent, { _tag: 'ThreadRequested' }>
 
 export type RequestOutcome = Extract<ThreadEventData, { _tag: 'ThreadRequestClosed' }>
+
+export const isInvitation = ({
+  request,
+  invitation,
+}: Pick<ThreadRequest, 'request' | 'invitation'>) =>
+  invitation !== undefined || request.startsWith(invitationPrefix)
+
+const followsInvitation = (request: InputId, input: ReturnType<typeof submittedInput>) =>
+  request.startsWith(invitationPrefix) ||
+  (input?._tag === 'InputQueued' && isInvitationInput(input))
 
 const answerLimit = 8000
 
@@ -67,6 +82,7 @@ export type HeldRequest = {
   readonly runId: RunId
   readonly waits: ReadonlyArray<number>
   readonly shared: boolean
+  readonly statusOnly?: true
 }
 
 type RequestState = RequestOutcome | { readonly _tag: 'Queued' } | RunningRequest | HeldRequest
@@ -88,7 +104,7 @@ const ownWaits = (event: ThreadEvent, runs: ReadonlySet<RunId>) =>
 
 const followRun = (
   state: RunningRequest,
-  request: InputId,
+  { request, statusOnly }: { readonly request: InputId; readonly statusOnly: boolean },
   events: ReadonlyArray<ThreadEvent>,
   index: number,
   event: ThreadEvent,
@@ -119,7 +135,11 @@ const followRun = (
   const waits = ownWaits(event, runs)
 
   if (waits.length > 0) {
-    return { _tag: 'Held', runId, waits, shared: state.shared }
+    return { _tag: 'Held', runId, waits, shared: state.shared, ...(statusOnly && { statusOnly }) }
+  }
+
+  if (statusOnly) {
+    return closed
   }
 
   const answer = finalAnswer(events.slice(0, index), runId)
@@ -127,11 +147,84 @@ const followRun = (
   return answer ? { ...closed, answer } : closed
 }
 
+const remainingWaits = (
+  state: HeldRequest,
+  request: InputId,
+  event: Extract<ThreadEvent, { _tag: 'RunEnded' }>,
+  runs: ReadonlySet<RunId>,
+): RequestState => {
+  const waits = state.waits.filter(
+    (id) => !event.waits?.some((wait) => wait.id === id && !runs.has(wait.runId)),
+  )
+
+  return waits.length > 0 ? { ...state, waits } : lostWait(request, state)
+}
+
+const invitationWaits = (events: ReadonlyArray<ThreadEvent>, until: Accepted) => {
+  const invited = new Set<RunId>()
+  const held = new Set<number>()
+  const inputs = new Map<InputId, Extract<ThreadEvent, { _tag: 'InputQueued' }>>()
+
+  for (const event of events) {
+    if (event === until) {
+      break
+    }
+
+    if (event._tag === 'InputQueued') {
+      inputs.set(event.inputId, event)
+    } else if (event._tag === 'InputAccepted') {
+      const input = inputs.get(event.inputId)
+
+      if (inheritsInvitation(event, input, held)) {
+        invited.add(event.runId)
+      }
+    } else if (event._tag === 'RunEnded') {
+      event.waits?.forEach(({ id, runId }) => {
+        if (invited.has(runId)) {
+          held.add(id)
+        } else {
+          held.delete(id)
+        }
+      })
+    }
+  }
+
+  return held
+}
+
+const inheritsInvitation = (
+  { inputId }: Accepted,
+  input: Extract<ThreadEvent, { _tag: 'InputQueued' }> | undefined,
+  held: ReadonlySet<number>,
+) => followsInvitation(inputId, input) || input?.background?.some(({ id }) => held.has(id))
+
+const resumeWait = (state: HeldRequest, events: ReadonlyArray<ThreadEvent>, event: Accepted) => {
+  const input = submittedInput(events, event.inputId)
+  const { origin, background } = input?._tag === 'InputQueued' ? input : {}
+
+  if (background?.some(({ id }) => state.waits.includes(id))) {
+    const shared = background.some(({ id }) => !state.waits.includes(id))
+
+    if (shared) {
+      const privateWaits = invitationWaits(events, event)
+
+      if (background.some(({ id }) => privateWaits.has(id))) {
+        return undefined
+      }
+    }
+
+    return running(event, state.shared || shared)
+  }
+
+  return origin || background ? state : undefined
+}
+
 const followWait = (
   state: HeldRequest,
   request: InputId,
   events: ReadonlyArray<ThreadEvent>,
   event: ThreadEvent,
+  runs: ReadonlySet<RunId>,
 ): RequestState => {
   const takenOver = {
     _tag: 'ThreadRequestClosed',
@@ -144,18 +237,15 @@ const followWait = (
     return takenOver
   }
 
+  if (event._tag === 'RunEnded' && event.waits) {
+    return remainingWaits(state, request, event, runs)
+  }
+
   if (event._tag !== 'InputAccepted') {
     return state
   }
 
-  const input = submittedInput(events, event.inputId)
-  const { origin, background } = input?._tag === 'InputQueued' ? input : {}
-
-  if (background?.some(({ id }) => state.waits.includes(id))) {
-    return running(event, state.shared || background.some(({ id }) => !state.waits.includes(id)))
-  }
-
-  return origin || background ? state : takenOver
+  return resumeWait(state, events, event) ?? takenOver
 }
 
 const followBound = (
@@ -165,15 +255,21 @@ const followBound = (
 ): RequestState => {
   const { inputId: request } = accepted
   const runs = new Set([accepted.runId])
+
+  const binding = {
+    request,
+    statusOnly: followsInvitation(request, submittedInput(events, request)),
+  }
+
   let state: RequestState = running(accepted, false)
 
   for (let index = start; index < events.length; index += 1) {
     const event = events[index]
 
     if (event && state._tag === 'Running') {
-      state = followRun(state, request, events, index, event, runs)
+      state = followRun(state, binding, events, index, event, runs)
     } else if (event && state._tag === 'Held') {
-      state = followWait(state, request, events, event)
+      state = followWait(state, request, events, event, runs)
 
       if (state._tag === 'Running') {
         runs.add(state.runId)
@@ -230,11 +326,12 @@ const decodeResult = Schema.decodeUnknownOption(
   ),
 )
 
-const consumed = (outcome: ToolOutcome, request: string) =>
+const consumed = (outcome: ToolOutcome, request: string, events: ReadonlyArray<ThreadEvent>) =>
   outcome._tag === 'Completed' &&
+  !isInvitationWait(events, request) &&
   Option.exists(decodeResult(outcome.content), (reply) => reply.request === request)
 
-function* consumedThreadWaits(events: ReadonlyArray<ThreadEvent>) {
+export const requestWaited = (events: ReadonlyArray<ThreadEvent>, expected: InputId): boolean => {
   const waits = new Map<string, string>()
 
   for (const event of events) {
@@ -254,12 +351,11 @@ function* consumedThreadWaits(events: ReadonlyArray<ThreadEvent>) {
 
       waits.delete(key)
 
-      if (request && consumed(event.outcome, request)) {
-        yield request
+      if (request === expected && consumed(event.outcome, request, events)) {
+        return true
       }
     }
   }
-}
 
-export const requestWaited = (events: ReadonlyArray<ThreadEvent>, request: InputId): boolean =>
-  Iterable.contains(consumedThreadWaits(events), request)
+  return false
+}

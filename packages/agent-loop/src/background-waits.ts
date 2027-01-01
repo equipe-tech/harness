@@ -161,9 +161,24 @@ const SavedWait = Schema.Struct({
   watch: Schema.NullOr(Schema.fromJsonString(ThreadWatch)),
 })
 
-export type SavedWait = typeof SavedWait.Type
+const DeliveryWait = Schema.Struct({
+  ...SavedWait.fields,
+  watch: Schema.NullOr(
+    Schema.fromJsonString(
+      Schema.Struct({
+        ...ThreadWatch.fields,
+        registeredAfter: Schema.optionalKey(Schema.Natural),
+      }),
+    ),
+  ),
+})
 
-export const savedWaits = (sql: SqlClient.SqlClient) => ({
+export type SavedWait = typeof DeliveryWait.Type
+
+export const savedWaits = (
+  sql: SqlClient.SqlClient,
+  projection: 'Status' | 'Delivery' = 'Status',
+) => ({
   threads: SqlSchema.findAll({
     Request: Schema.Void,
     Result: Schema.Struct({ id: ThreadId }),
@@ -171,7 +186,7 @@ export const savedWaits = (sql: SqlClient.SqlClient) => ({
   })(undefined),
   read: SqlSchema.findAll({
     Request: ThreadId,
-    Result: SavedWait,
+    Result: projection === 'Delivery' ? DeliveryWait : SavedWait,
     execute: (id) => sql`
       SELECT id, name, ready, input_id AS inputId, run_id AS runId, watch FROM background_waits
       WHERE thread_id = ${id} ORDER BY id
@@ -244,7 +259,9 @@ export const savedWatches = (sql: SqlClient.SqlClient) => {
     save: ({ threadId, id, runId, name, watch }: NewWatch) =>
       sql`
         INSERT INTO background_waits (thread_id, id, run_id, name, watch)
-        SELECT id, ${id}, ${runId}, ${name}, ${JSON.stringify(watch)} FROM threads
+        SELECT id, ${id}, ${runId}, ${name}, json_set(${JSON.stringify(watch)}, '$.registeredAfter',
+          (SELECT COALESCE(max(sequence),0) FROM thread_events WHERE thread_id=${threadId}))
+        FROM threads
         WHERE id = ${threadId} AND coordinator IS NULL AND archived_at IS NULL
           AND (
             SELECT COUNT(*) FROM background_waits WHERE thread_id = ${threadId} AND ${pending}

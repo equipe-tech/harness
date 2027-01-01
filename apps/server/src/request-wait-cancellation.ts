@@ -64,7 +64,7 @@ export const makeRequestWaitCancellation = (
       return []
     }
 
-    const waits = heldWaits(state, yield* store.backgroundWaits(id))
+    const waits = heldWaits(state, yield* store.backgroundWaits(id), events)
 
     return waits.every(({ inputId }) => inputId === null) ? waits : []
   })

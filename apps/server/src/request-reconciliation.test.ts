@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
-import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { ThreadStore, ThreadStoreError } from '@harness/agent-loop/thread-store'
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -9,10 +9,12 @@ import { makeCoordination } from '@harness/thread-runtime/coordination'
 import { Context, Deferred, Effect, Layer } from 'effect'
 import { TestClock } from 'effect/testing'
 
+import { readOnlyDelivery } from './agent-delivery.ts'
 import { makeRequestTracker } from './request-reconciliation.ts'
 import { createThread, run, threadProject } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { queuedOutcome, sent as sentTo } from './thread-requests.events.fixture.ts'
+import { projectPair } from './thread-requests.fixture.ts'
 
 test('a failed resume cannot use its own ownership hint to bypass retry backoff', () =>
   run(
@@ -230,5 +232,48 @@ test('startup reads the complete history only of senders with unfinished or unre
       )
 
       expect([...read].sort()).toEqual([...unsettled, unreadable].sort())
+    }),
+  ))
+
+test('a pending sender recovery still occupies sender and project capacity', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, source, target, project, policy } = yield* projectPair
+      const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
+
+      yield* store.appendBatch(
+        source,
+        Array.from({ length: 8 }, (_, i) => sentTo(runId, target, 'request:' + i, false)),
+      )
+
+      for (let index = 0; index < 3; index++) {
+        const sender = yield* createThread(database, project)
+
+        yield* store.appendBatch(
+          sender,
+          Array.from({ length: 8 }, (_, i) =>
+            sentTo(runId, target, 'other:' + index + ':' + i, false),
+          ),
+        )
+      }
+
+      const tracker = yield* makeRequestTracker(
+        database,
+        {
+          ...store,
+          read: () => Effect.fail(new ThreadStoreError({ operation: 'read', cause: 'busy' })),
+        },
+        policy,
+        {
+          ...readOnlyDelivery,
+          changes: makeThreadChanges(),
+          fetchBase: () => Effect.succeedNone,
+          place: () => Effect.die('Unexpected placement'),
+        },
+      )
+
+      expect(tracker.capacity(source, project)).toBe(false)
+      expect(tracker.capacity(target, project)).toBe(false)
+      expect(tracker.capacity(target, project + '/another')).toBe(true)
     }),
   ))

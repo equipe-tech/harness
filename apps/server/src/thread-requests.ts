@@ -6,11 +6,13 @@ import {
 } from '@harness/agent-loop/run-authority'
 import {
   boardName,
+  invitePeerName,
   planBoardName,
   ThreadCoordination,
   WaitThread,
 } from '@harness/agent-loop/thread-coordination'
 import { threadDatabaseReader } from '@harness/agent-loop/thread-database'
+import { isInvitation } from '@harness/agent-loop/thread-requests'
 import type { ThreadRequest } from '@harness/agent-loop/thread-requests'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
@@ -23,11 +25,11 @@ import { Context, Deferred, Effect, Layer, Schema, Semaphore } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import type { NoticeDelivery } from './agent-delivery.ts'
-import { boardPlanning, coordinationAccess } from './board-planning.ts'
+import { boardPlanning, coordinationAccess, planningFailure } from './board-planning.ts'
 import { makeCoordinationOperations } from './coordination-operations.ts'
 import { outcomeText } from './outcome-delivery.ts'
 import { trackRequest } from './request-delivery.ts'
-import type { Delivery, DeliveryServices } from './request-delivery.ts'
+import type { DeliveryServices } from './request-delivery.ts'
 import { planRequest, recordedOutcome, recordedRequest, requestId } from './request-intent.ts'
 import type { Policy } from './request-intent.ts'
 import { makeRequestTracker } from './request-reconciliation.ts'
@@ -70,7 +72,7 @@ const waitForRequest = Effect.fnUntraced(function* (
   const history = yield* store.read(source)
   const intent = recordedRequest(history, request)
 
-  if (!intent) {
+  if (!intent || isInvitation(intent)) {
     return yield* invalidRequest()
   }
 
@@ -86,27 +88,6 @@ const waitForRequest = Effect.fnUntraced(function* (
 
   return undefined
 })
-
-const capacity = (active: ReadonlyMap<string, Delivery>, source: ThreadId, project: string) => {
-  let sender = 0
-  let total = 0
-
-  for (const entry of active.values()) {
-    if (entry.closed) {
-      continue
-    }
-
-    if (entry.source === source) {
-      sender++
-    }
-
-    if (entry.project === project) {
-      total++
-    }
-  }
-
-  return sender < 8 && total < 32
-}
 
 const unattendedLimit = 32
 
@@ -135,7 +116,8 @@ const makeSubmissions = (
   policy: Policy,
   services: DeliveryServices,
   check: ThreadCreation['Service']['checkAgent'],
-  { active, register }: RequestTracker,
+  { capacity, register }: RequestTracker,
+  board: Effect.Success<ReturnType<typeof makeTeamBoard>> | undefined,
 ) => {
   const admission = Semaphore.makeUnsafe(1)
 
@@ -151,7 +133,7 @@ const makeSubmissions = (
         return receipt(prior)
       }
 
-      yield* checkLimits(history, event.runId, capacity(active, source, project))
+      yield* checkLimits(history, event.runId, capacity(source, project))
 
       return yield* Effect.uninterruptible(
         Effect.gen(function* () {
@@ -174,7 +156,44 @@ const makeSubmissions = (
     (effect) => admission.withPermit(effect),
   )
 
+  const invite = Effect.fnUntraced(
+    function* (identity: ToolCallIdentity, args: Schema.Json) {
+      if (!board) {
+        return yield* unavailable()
+      }
+
+      const { threadId: source } = identity
+      const { project } = yield* policy.access(source)
+
+      const {
+        receipt: saved,
+        intent,
+        closed,
+      } = yield* board
+        .invitePeer(identity, args, capacity(source, project))
+        .pipe(Effect.mapError(planningFailure))
+
+      if (!closed) {
+        register(trackRequest(source, project, intent, false))
+      }
+
+      services.changes.publish(source, 'Durable')
+
+      return JSON.stringify({
+        ...saved,
+        request: saved.inputId,
+        thread: intent.target,
+        status: 'saved',
+      })
+    },
+    (effect) => admission.withPermit(Effect.uninterruptible(effect)),
+  )
+
   return Effect.fnUntraced(function* (identity: ToolCallIdentity, name: string, args: Schema.Json) {
+    if (name === invitePeerName) {
+      return yield* invite(identity, args)
+    }
+
     const { threadId: source } = identity
     const prior = recordedRequest(yield* store.read(source), requestId(identity))
 
@@ -186,6 +205,8 @@ const makeSubmissions = (
   })
 }
 
+const submitted = new Set(['start_thread', 'message_thread', invitePeerName])
+
 const commands = (
   stored: ThreadLookup,
   store: ThreadStore['Service'],
@@ -195,9 +216,10 @@ const commands = (
   tracker: RequestTracker,
   operations: ReturnType<typeof makeCoordinationOperations>,
   rooms: Rooms['Service'],
+  board: Effect.Success<ReturnType<typeof makeTeamBoard>> | undefined,
 ) => {
   const { active, cancel } = tracker
-  const submit = makeSubmissions(stored, store, policy, services, check, tracker)
+  const submit = makeSubmissions(stored, store, policy, services, check, tracker, board)
   const notify = makeNoticeSender(store, policy, services)
 
   const cancelRequest = Effect.fnUntraced(function* (source: ThreadId, args: Schema.Json) {
@@ -225,6 +247,10 @@ const commands = (
         return yield* unavailable()
       }
 
+      if (submitted.has(name)) {
+        return yield* submit(identity, name, args)
+      }
+
       switch (name) {
         case 'post_room':
         case 'room':
@@ -234,9 +260,6 @@ const commands = (
           return yield* operations(source, name, args).pipe(Effect.ensuring(rooms.refresh))
         case sendNoticeName:
           return yield* notify(identity, args)
-        case 'start_thread':
-        case 'message_thread':
-          return yield* submit(identity, name, args)
         case 'cancel_thread_request':
           return yield* cancelRequest(source, args)
         default:
@@ -295,7 +318,13 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
     const execution = yield* ThreadExecution
     const { placeAgent: place, fetchAgentBase: fetchBase, checkAgent } = yield* ThreadCreation
     const rooms = Context.get(yield* Layer.build(layer), Rooms)
-    const services = { ...execution, place, fetchBase }
+
+    const services = {
+      ...execution,
+      place,
+      fetchBase,
+      ...(teamPlanning && { invitationReader: reader }),
+    }
 
     const operations = makeCoordinationOperations(
       database,
@@ -309,7 +338,17 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
     const planning = teamPlanning ? boardPlanning(board, rooms) : undefined
 
     yield* Deferred.succeed(ready, {
-      execute: commands(stored, store, policy, services, checkAgent, tracker, operations, rooms),
+      execute: commands(
+        stored,
+        store,
+        policy,
+        services,
+        checkAgent,
+        tracker,
+        operations,
+        rooms,
+        teamPlanning ? board : undefined,
+      ),
       planning,
     })
 

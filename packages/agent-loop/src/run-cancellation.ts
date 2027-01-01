@@ -11,6 +11,7 @@ import type { ThreadControl } from './thread-control.ts'
 import {
   activeRun,
   isQueuedInput,
+  queuedInputs,
   recoverCells,
   recoveryEvents,
   submittedInput,
@@ -246,6 +247,30 @@ const matchesRequest = (
   )
 }
 
+const pendingRequests = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) => {
+  if (isQueuedInput(events, inputId)) {
+    return [inputId]
+  }
+
+  const parent = submittedInput(events, inputId)
+
+  if (parent?._tag !== 'InputQueued' || !parent.origin?.invitation) {
+    return []
+  }
+
+  const { thread, invitation } = parent.origin
+
+  return queuedInputs(events)
+    .filter(
+      ({ origin, background }) =>
+        background &&
+        origin?.request === inputId &&
+        origin.thread === thread &&
+        origin.invitation === invitation,
+    )
+    .map((input) => input.inputId)
+}
+
 const agentCancellationTarget = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   threadId: ThreadId,
@@ -260,10 +285,12 @@ const agentCancellationTarget = Effect.fnUntraced(function* (
     return 'unchanged'
   }
 
-  if (isQueuedInput(events, inputId)) {
+  const queued = pendingRequests(events, inputId)
+
+  if (queued.length) {
     const saved = yield* store.appendBatch(
       threadId,
-      [{ _tag: 'InputWithdrawn', inputId }],
+      queued.map((inputId) => ({ _tag: 'InputWithdrawn', inputId })),
       undefined,
       queuedOnly ? undefined : cancellationGuard(source, threadId),
     )
@@ -406,6 +433,14 @@ const claim = (store: ThreadStore['Service'], threadId: ThreadId, inputId: Input
 
     if (Option.isSome(joined) || !isQueuedInput(events, inputId)) {
       return { joined, events }
+    }
+
+    const input = submittedInput(events, inputId)
+
+    if (input?._tag === 'InputQueued' && input.origin?.invitation) {
+      const withdrawal = yield* store.append(threadId, { _tag: 'InputWithdrawn', inputId })
+
+      return { joined: Option.none<RunId>(), events: [...events, withdrawal] }
     }
 
     const open = activeRun(events)

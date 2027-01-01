@@ -1,11 +1,11 @@
 import type { RunId, ThreadId } from '@harness/contracts/ids'
-import type { RunFailure } from '@harness/contracts/thread-event'
+import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect, Option } from 'effect'
 
 import type { ProviderError } from './model-provider.ts'
 import { recordRunEnd } from './run-end.ts'
 import { CommandSessionClosureError } from './run-recovery.ts'
-import { activeRun, replayDecision } from './thread-projections.ts'
+import { activeRun, isInvitationInput, queuedInputs, replayDecision } from './thread-projections.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
 
 const recordedRunFailure = (error: ProviderError | ThreadStoreError): RunFailure =>
@@ -15,6 +15,16 @@ const recordedRunFailure = (error: ProviderError | ThreadStoreError): RunFailure
         reason: 'ThreadStoreFailed',
         message: 'The agent loop could not read or write the thread history.',
       }
+
+const accountChange = (
+  history: ReadonlyArray<ThreadEvent>,
+  runId: RunId,
+): ReadonlyArray<ThreadEventData> => [
+  { _tag: 'ProviderAccountChanged', runId },
+  ...queuedInputs(history)
+    .filter(isInvitationInput)
+    .map(({ inputId }) => ({ _tag: 'InputWithdrawn', inputId }) as const),
+]
 
 export const endOnFailure = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
@@ -40,7 +50,7 @@ export const endOnFailure = Effect.fnUntraced(function* (
     runId,
     history,
     recordedRunFailure(error),
-    accountChanged ? [{ _tag: 'ProviderAccountChanged', runId }] : [],
+    accountChanged ? accountChange(history, runId) : [],
   )
 
   return true

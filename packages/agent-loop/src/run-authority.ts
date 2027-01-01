@@ -29,7 +29,8 @@ export const runInputs = (events: ReadonlyArray<ThreadEvent>, runId: RunId) =>
   acceptedEvents(events, runId).map(({ inputId }) => submittedInput(events, inputId))
 
 const grantsCoordination = (input: Input) =>
-  writtenByUser(input) || (input?._tag === 'InputQueued' && input.mayCoordinate === true)
+  writtenByUser(input) ||
+  (input?._tag === 'InputQueued' && !input.origin?.invitation && input.mayCoordinate === true)
 
 const plainContinue = (input: Input) =>
   input?._tag === 'InputQueued' && input.continuation === true && !input.background
@@ -158,6 +159,12 @@ export type PlanningOrigin = Origin & {
 
 const indirectPrefixes = ['room:', 'task:', 'message:']
 
+const invitedContinuation = (input: PendingInput) =>
+  input.origin?.invitation !== undefined &&
+  input.continuation &&
+  input.background?.length &&
+  input.mayNotify
+
 const planningInput = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
   const accepted = acceptedEvents(events, runId)
   const [first] = accepted
@@ -172,8 +179,7 @@ const planningInput = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
   if (
     receipt.length !== 2 ||
     input?._tag !== 'InputQueued' ||
-    input.continuation ||
-    input.background ||
+    ((input.continuation || input.background) && !invitedContinuation(input)) ||
     indirectPrefixes.some((prefix) => input.inputId.startsWith(prefix))
   ) {
     return
@@ -197,7 +203,7 @@ const executionOrigin = (
     scope === 'Notices' &&
     input.delivery === 'FollowUp' &&
     origin?.kind === 'Request' &&
-    origin.request === input.inputId &&
+    (origin.request === input.inputId || invitedContinuation(input)) &&
     origin.thread !== threadId
   ) {
     return { kind: 'Invitation', source: origin.thread }

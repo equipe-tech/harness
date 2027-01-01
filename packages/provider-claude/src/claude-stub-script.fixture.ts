@@ -48,12 +48,19 @@ export const frameText = (blocks: ReadonlyArray<Json>) => {
   return parts.length ? parts.join('\n') : undefined
 }
 
-const scriptStart = (frame: StubFrame) => {
+const invitationScript = process.env.STUB_INVITATION_SCRIPT
+
+const invitationNote =
+  /^RUN NOTE: Agent request from thread "[^"\n]+" \(request "invitation:[^"\n]+"\), not user input:\n/u
+
+const scriptPrompt = (frame: StubFrame) => {
   if (frame.type !== 'user') {
-    return false
+    return undefined
   }
 
-  return texts(frame.content).some(isPrompt)
+  return texts(frame.content)
+    .map((text) => (invitationScript && invitationNote.test(text) ? invitationScript : text))
+    .findLast(isPrompt)
 }
 
 const command = (line: string, notes: ReadonlyArray<string>) => {
@@ -85,7 +92,7 @@ const finalReply = (user: ReadonlyArray<Json>, notes: ReadonlyArray<string>) => 
 }
 
 const readScript = (history: ReadonlyArray<StubFrame>) => {
-  const start = history.findLastIndex(scriptStart)
+  const start = history.findLastIndex((frame) => scriptPrompt(frame) !== undefined)
   const first = history[start]
   const current = history.at(-1)
 
@@ -96,9 +103,7 @@ const readScript = (history: ReadonlyArray<StubFrame>) => {
     return undefined
   }
 
-  const prompt = texts(first.content).findLast(isPrompt)
-
-  const [header, ...lines] = prompt?.split(/\r?\n/u) ?? []
+  const [header, ...lines] = scriptPrompt(first)?.split(/\r?\n/u) ?? []
 
   return header === 'script' ? { lines, turn: history.slice(start) } : undefined
 }

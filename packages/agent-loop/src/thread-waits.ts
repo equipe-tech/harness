@@ -6,7 +6,7 @@ import { Effect, Result } from 'effect'
 import type { AppendGuard } from './database-protocol.ts'
 import { appendHistory } from './history-lineage.ts'
 import { runMayCoordinate } from './run-authority.ts'
-import { threadWaitReplies } from './thread-coordination.ts'
+import { isInvitationWait, threadWaitReplies } from './thread-coordination.ts'
 import type { ThreadCoordination } from './thread-coordination.ts'
 import { pendingInput } from './thread-projections.ts'
 import { waitsForRun } from './thread-status.ts'
@@ -80,6 +80,13 @@ export const collectThreadWaits = Effect.fnUntraced(function* (
 
   for (const { runId, toolCallId, request } of waits) {
     const identity = { threadId, runId, toolCallId }
+
+    if (isInvitationWait(history, request)) {
+      saved.push(...(yield* settleToolCall(store, project, identity, { _tag: 'Cancelled' })))
+
+      continue
+    }
+
     const service = runMayCoordinate(history, runId) ? coordination : undefined
 
     saved.push(...(yield* finishWait(store, identity, project, service, request)))

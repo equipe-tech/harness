@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 
+import { ObjectiveId } from '@harness/contracts/board'
 import { InputId, RoomId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 
@@ -35,6 +36,14 @@ const granted = { ...outcome, mayCoordinate: true } as const
 test.each([
   { name: 'a user message', saved: input('user'), scope: 'Full' },
   { name: 'a request of another thread', saved: input('incoming', request), scope: 'Notices' },
+  {
+    name: 'a team request with a conflicting saved grant',
+    saved: input('job', {
+      origin: { ...request.origin, invitation: ObjectiveId.make('review') },
+      mayCoordinate: true,
+    }),
+    scope: 'Notices',
+  },
   { name: 'an outcome with saved authority', saved: input('wake', granted), scope: 'Full' },
   { name: 'an outcome of an older build', saved: input('wake', outcome), scope: undefined },
   {

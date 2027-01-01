@@ -63,12 +63,13 @@ export const makeDelegatedTasks = <E>(
   catalog: Layer.Layer<ThreadCatalog, E>,
   execution: TaskExecution,
   stored: ThreadLookup = (id) => storedThread(database, id),
+  teamPlanning = false,
 ) =>
   Effect.gen(function* () {
     const storage = yield* serverDatabase(database)
     const store = ThreadStore.sqlite(database)
     const { held } = yield* RunHolds
-    const canResume = makeCanResume(database, held)
+    const canResume = makeCanResume(database, held, teamPlanning)
     const turns = yield* RcMap.make({ lookup: (_id: ThreadId) => Semaphore.make(1) })
     const wakes = yield* Queue.sliding<void>(1)
     const watched = new Map<ThreadId, Watch>()

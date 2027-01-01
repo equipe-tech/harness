@@ -1,6 +1,7 @@
 import { awaitedRequests, notificationId } from '@harness/agent-loop/request-waits'
 import { pendingThreadWaits } from '@harness/agent-loop/thread-coordination'
 import { ThreadReadPolicy } from '@harness/agent-loop/thread-database'
+import { isInvitation } from '@harness/agent-loop/thread-requests'
 import type { RequestOutcome, ThreadRequest } from '@harness/agent-loop/thread-requests'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import {
@@ -48,11 +49,12 @@ export const unsettledRequests = (
     intent,
     outcome: outcomes.get(intent.request),
   })).filter(
-    ({ intent: { request }, outcome }) =>
+    ({ intent, outcome }) =>
       !outcome ||
-      awaited.has(request) ||
-      parked.has(request) ||
-      queued.has(notificationId(request)),
+      (!isInvitation(intent) &&
+        (awaited.has(intent.request) ||
+          parked.has(intent.request) ||
+          queued.has(notificationId(intent.request)))),
   )
 }
 
@@ -91,3 +93,14 @@ export const senderSettled = (sql: SqlClient.SqlClient, source: ThreadId) =>
     Effect.orElseSucceed(() => false),
     Effect.provideService(ThreadReadPolicy, () => 'Wait'),
   )
+
+export const missingCapacity = (sql: SqlClient.SqlClient, source: ThreadId) =>
+  sql<{ readonly outstanding: number }>`
+    SELECT count(*) AS outstanding FROM (
+      SELECT json_extract(payload,'$.request') FROM thread_events INDEXED BY thread_events_requests
+      WHERE thread_id=${source} AND ${requestedEvent(sql)}
+      EXCEPT
+      SELECT json_extract(payload,'$.request') FROM thread_events INDEXED BY thread_events_delivery_settled_case
+      WHERE thread_id=${source} AND ${deliverySettlement(sql)} AND json_extract(payload,'$._tag')='ThreadRequestClosed'
+    )
+  `.pipe(Effect.map((rows) => rows[0]?.outstanding ?? 0))

@@ -92,3 +92,46 @@ test('an arm without triggers keeps every index and stops the projection', () =>
     totals: [],
   })
 })
+
+test.each(['unhinted', 'no-indexes', 'no-triggers', 'neither'] as const)(
+  '%s removes event index hints but keeps guards on other tables',
+  (arm) => {
+    using db = database()
+
+    db.exec(`
+      CREATE TRIGGER guard_total BEFORE INSERT ON totals
+      WHEN NOT EXISTS (
+        SELECT 1 FROM thread_events INDEXED BY ended
+        WHERE thread_id = NEW.thread_id AND json_extract(payload, '$.tag') = 'Ended'
+      )
+      BEGIN SELECT RAISE(IGNORE); END;
+      INSERT INTO thread_events VALUES ('a', 1, json_object('tag', 'Ended'));
+      DELETE FROM totals;
+    `)
+
+    const hintedBy = () =>
+      readCensus(db).indexes.find(({ name }) => name === 'ended')?.hinted_by ?? []
+
+    expect(hintedBy()).toEqual(['count_ended', 'guard_total'])
+
+    applyArm(db, arm)
+
+    expect(hintedBy()).toEqual([])
+
+    db.run("INSERT INTO totals VALUES ('a', 1), ('b', 2)")
+
+    expect(db.query('SELECT thread_id, events FROM totals').values()).toEqual([['a', 1]])
+  },
+)
+
+test('removing hints cannot hide a guard that already names a missing index', () => {
+  using db = database()
+
+  db.exec(`
+    CREATE TRIGGER broken BEFORE INSERT ON totals BEGIN
+      SELECT 1 FROM thread_events INDEXED BY missing;
+    END;
+  `)
+
+  expect(() => applyArm(db, 'neither')).toThrow('Dropped index required by broken')
+})

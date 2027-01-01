@@ -7,6 +7,8 @@ type SchemaObject = {
   readonly sql: string
 }
 
+type SchemaTrigger = SchemaObject & { readonly hints: ReadonlyArray<string> }
+
 const indexHint = /\s+INDEXED\s+BY\s+"?(\w+)"?/giu
 const jsonCall = /\bjson\w*\(/giu
 const triggerEvent = /\b(BEFORE|AFTER)\s+(INSERT|UPDATE|DELETE)\b/iu
@@ -31,8 +33,10 @@ const schemaObjects = (db: Database) =>
     )
     .all()
 
-const eventTriggers = (objects: ReadonlyArray<SchemaObject>) =>
-  objects.filter(({ type, target }) => type === 'trigger' && target === 'thread_events')
+const schemaTriggers = (objects: ReadonlyArray<SchemaObject>) =>
+  objects.flatMap((trigger) =>
+    trigger.type === 'trigger' ? [{ ...trigger, hints: captured(trigger.sql, indexHint) }] : [],
+  )
 
 const eventIndexes = (db: Database, objects: ReadonlyArray<SchemaObject>) => {
   const partial = new Set(
@@ -53,7 +57,7 @@ const eventIndexes = (db: Database, objects: ReadonlyArray<SchemaObject>) => {
 
 export const removeIndexHints = (sql: string) => sql.replaceAll(indexHint, '')
 
-const triggerFacts = (trigger: SchemaObject, objects: ReadonlyArray<SchemaObject>) => {
+const triggerFacts = (trigger: SchemaTrigger, objects: ReadonlyArray<SchemaObject>) => {
   const [, timing = 'BEFORE', action = 'UNKNOWN'] = triggerEvent.exec(trigger.sql) ?? []
 
   const writes = writeTargets.flatMap((write) =>
@@ -74,7 +78,7 @@ const triggerFacts = (trigger: SchemaObject, objects: ReadonlyArray<SchemaObject
     timing: timing.toUpperCase(),
     action: action.toUpperCase(),
     json_calls: jsonCalls(trigger.sql),
-    index_hints: captured(trigger.sql, indexHint),
+    index_hints: trigger.hints,
     writes: writes.map((write) => `${write.action} ${write.table}`),
     can_fire: cascades.map(({ name }) => name),
   }
@@ -82,15 +86,17 @@ const triggerFacts = (trigger: SchemaObject, objects: ReadonlyArray<SchemaObject
 
 export const readCensus = (db: Database) => {
   const objects = schemaObjects(db)
-  const triggers = eventTriggers(objects).map((trigger) => triggerFacts(trigger, objects))
+  const allTriggers = schemaTriggers(objects)
+
+  const triggers = allTriggers.flatMap((trigger) =>
+    trigger.target === 'thread_events' ? [triggerFacts(trigger, objects)] : [],
+  )
 
   const indexes = eventIndexes(db, objects).map(({ sql, ...index }) => ({
     ...index,
     json_calls: jsonCalls(sql),
     stores_payload: /,\s*payload\s*\)/iu.test(sql),
-    hinted_by: triggers
-      .filter(({ index_hints: hints }) => hints.includes(index.name))
-      .map(({ name }) => name),
+    hinted_by: allTriggers.flatMap(({ name, hints }) => (hints.includes(index.name) ? [name] : [])),
   }))
 
   const partialJson = indexes.filter((index) => index.class === 'partial-json').length
@@ -104,8 +110,7 @@ export const readCensus = (db: Database) => {
       insert_triggers: firedBy('INSERT'),
       update_triggers: firedBy('UPDATE'),
       delete_triggers: firedBy('DELETE'),
-      triggers_on_other_tables:
-        objects.filter(({ type }) => type === 'trigger').length - triggers.length,
+      triggers_on_other_tables: allTriggers.length - triggers.length,
     },
     indexes,
     triggers,
@@ -144,8 +149,7 @@ const replaceTriggers = (db: Database, triggers: ReadonlyArray<SchemaObject>, ke
   }
 }
 
-const verifyHints = (db: Database) => {
-  const objects = schemaObjects(db)
+const verifyHints = (objects: ReadonlyArray<SchemaObject>) => {
   const names = new Set(objects.map(({ name }) => name))
 
   const broken = objects.filter(({ sql }) =>
@@ -167,13 +171,23 @@ export const applyArm = (db: Database, arm: Arm) => {
 
   db.transaction(() => {
     if (!hints) {
-      replaceTriggers(db, eventTriggers(objects), triggers)
+      verifyHints(objects)
+
+      const byTable = Map.groupBy(schemaTriggers(objects), (trigger) => trigger.target)
+
+      for (const [target, group] of byTable) {
+        if (target === 'thread_events') {
+          replaceTriggers(db, group, triggers)
+        } else if (group.some((trigger) => trigger.hints.length > 0)) {
+          replaceTriggers(db, group, true)
+        }
+      }
     }
 
     for (const { name } of dropped) {
       db.run(`DROP INDEX "${name}"`)
     }
 
-    verifyHints(db)
+    verifyHints(schemaObjects(db))
   })()
 }

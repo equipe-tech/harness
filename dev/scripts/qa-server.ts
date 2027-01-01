@@ -20,7 +20,7 @@ export const qaSystemPath = [
 
 const quote = (path: string) => "'" + path.replaceAll("'", String.raw`'\''`) + "'"
 
-const makeFolder = (root: string, teamPlanning: boolean) => {
+const makeFolder = (root: string, teamPlanning: boolean, invitationScript?: string) => {
   const folder = join(root, 'server')
   const home = join(folder, 'home')
   const bin = join(folder, 'bin')
@@ -61,6 +61,7 @@ const makeFolder = (root: string, teamPlanning: boolean) => {
     TMPDIR: tmp,
     HARNESS_DATABASE: database,
     ...(teamPlanning && { HARNESS_TEAM_PLANNING: 'true' }),
+    ...(teamPlanning && invitationScript && { STUB_INVITATION_SCRIPT: invitationScript }),
     PATH: path,
     SHELL: '/bin/sh',
     LANG: 'en_US.UTF-8',
@@ -308,10 +309,12 @@ export const startQaServer = async ({
   members = 4,
   posts = 0,
   teamPlanning = false,
+  invitationScript,
 }: {
   readonly members?: number
   readonly posts?: number
   readonly teamPlanning?: boolean
+  readonly invitationScript?: string
 } = {}) => {
   if (process.platform !== 'darwin') {
     throw new Error('QA requires the macOS sandbox.')
@@ -330,7 +333,7 @@ export const startQaServer = async ({
   let listener: Awaited<ReturnType<typeof qaListener>> | undefined
 
   try {
-    const workspace = makeFolder(root, teamPlanning)
+    const workspace = makeFolder(root, teamPlanning, invitationScript)
 
     const proxy = await qaListener()
 

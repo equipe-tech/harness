@@ -1,4 +1,4 @@
-import { BoardGoal, BoardPlan, BoardRead } from '@harness/contracts/board'
+import { BoardGoal, BoardInvite, BoardPlan, BoardRead } from '@harness/contracts/board'
 import { GroupThreads as WorkspaceGroupThreads, ThreadGroup } from '@harness/contracts/coordination'
 import { ThreadId } from '@harness/contracts/ids'
 import { ReadRoomPosts, roomLimits } from '@harness/contracts/room'
@@ -11,6 +11,7 @@ import type { CoordinationScope } from './run-authority.ts'
 import {
   boardName,
   executeCoordination,
+  invitePeerName,
   openTeamName,
   planBoardName,
   WaitThread,
@@ -138,6 +139,11 @@ const boardTools = [
     planBoardName,
     'Plan authorized work on the shared Board. Create a task with its expected result and prerequisite IDs. Link replaces the entire prerequisite list: include every ID to keep, or [] to clear it. Use the current revision from board and read again if it changed. Never share the private DM. This starts no agents and claims no work.',
     BoardPlan,
+  ),
+  threadTool(
+    invitePeerName,
+    'Invite one existing, authorized Room peer to work on this Board objective using its member ID and the current revision from board. This starts no new thread. A saved reservation is not confirmation that the peer accepted or started. The peer receives agent work, not a DM. Check request progress with tools.thread_status when needed; do not poll or expect an outcome wake. Use cancel_thread_request to withdraw queued work or request cancellation, not to confirm a stop. Nothing is posted automatically; share findings deliberately.',
+    BoardInvite,
   ),
 ]
 

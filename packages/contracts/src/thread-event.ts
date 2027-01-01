@@ -1,7 +1,7 @@
 import { Schema, SchemaGetter, Tuple } from 'effect'
 
 import { BackgroundCommand } from './background-command.ts'
-import { BoardProposal } from './board.ts'
+import { BoardProposal, ObjectiveId } from './board.ts'
 import { cellImageByteLimit, CheckpointDigest, ScriptCall } from './cell-script.ts'
 import { CellId, InputId, NoticeId, ResponseId, RunId, ThreadId, ToolCallId } from './ids.ts'
 import { attachmentCountLimit, InputAttachment, InputAttachments } from './input-attachment.ts'
@@ -23,6 +23,7 @@ export const ThreadOrigin = Schema.Struct({
   thread: ThreadId,
   request: InputId,
   kind: Schema.Literals(['Request', 'Outcome']),
+  invitation: Schema.optionalKey(ObjectiveId),
 })
 
 export type ThreadOrigin = typeof ThreadOrigin.Type
@@ -171,6 +172,7 @@ export const ThreadEventData = Schema.Union([
     target: ThreadId,
     text: Schema.String,
     notify: Schema.Boolean,
+    invitation: Schema.optionalKey(ObjectiveId),
     create: Schema.optionalKey(CreateThread),
     title: Schema.optionalKey(Schema.String),
   }),

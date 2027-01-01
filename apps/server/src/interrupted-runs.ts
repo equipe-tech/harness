@@ -1,12 +1,26 @@
 import { runInputs } from '@harness/agent-loop/run-authority'
 import { taskContinuation } from '@harness/agent-loop/task-delegation'
 import {
+  invitationPrefix,
+  isInvitationWait,
+  onlyInvitationReplies,
+} from '@harness/agent-loop/thread-coordination'
+import {
   ReaderPriority,
   threadDatabaseReader,
   threadDatabaseWriter,
 } from '@harness/agent-loop/thread-database'
-import { projectThreadStatus } from '@harness/agent-loop/thread-status'
-import { readOpenTaskRuns, ThreadStore } from '@harness/agent-loop/thread-store'
+import {
+  projectThreadStatus,
+  runLifecycleTags,
+  waitsForRun,
+} from '@harness/agent-loop/thread-status'
+import {
+  readOpenTaskRuns,
+  requestedEvent,
+  ThreadStore,
+  workspaceWaitSequences,
+} from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import type { RunId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
@@ -20,29 +34,47 @@ import type { ThreadExecution } from './thread-execution.ts'
 const attemptLimit = 5
 const resumableAge = Duration.toMillis('1 hour')
 
-const readRecent = Effect.fnUntraced(function* (since: number) {
+const parkedInvitation = (sql: SqlClient.SqlClient) => sql`
+  EXISTS (
+    SELECT 1 FROM thread_events e WHERE e.thread_id = c.id
+      AND e.sequence IN (${workspaceWaitSequences(sql, sql`c.id`, sql`0`, true)})
+      AND json_type(e.payload, '$.item.arguments.request') = 'text'
+      AND (json_extract(e.payload, '$.item.arguments.request') GLOB ${invitationPrefix + '*'}
+        OR EXISTS (
+          SELECT 1 FROM thread_events INDEXED BY thread_events_requests
+          WHERE thread_id = c.id AND ${requestedEvent(sql)} AND json_type(payload, '$.invitation') IS NOT NULL
+            AND json_extract(payload, '$.request') = json_extract(e.payload, '$.item.arguments.request')
+        ))
+  )
+`
+
+const readRecent = Effect.fnUntraced(function* (since: number, startup: boolean) {
   const sql = yield* SqlClient.SqlClient
 
   const recent = SqlSchema.findAll({
     Request: Schema.Number,
-    Result: Schema.Struct({ id: ThreadId }),
+    Result: Schema.Struct({ id: ThreadId, recent: Schema.BooleanFromBit }),
     execute: (time) => sql`
-      SELECT t.id FROM threads t CROSS JOIN thread_workspace_state w ON w.thread_id = t.id
-      WHERE w.settled_kind = 'Active' AND (t.coordinator IS NULL OR t.side_access IS NOT NULL)
-        AND t.archived_at IS NULL AND t.read_only = 0
-        AND (
-          SELECT recorded_at FROM thread_events WHERE thread_id = t.id
+      WITH candidates AS MATERIALIZED (
+        SELECT t.id, COALESCE((
+          SELECT recorded_at >= ${time} FROM thread_events WHERE thread_id = t.id
           ORDER BY sequence DESC LIMIT 1
-        ) >= ${time}
-        AND NOT EXISTS (SELECT 1 FROM thread_starts WHERE id = t.id)
-        AND NOT EXISTS (
-          SELECT 1 FROM projects WHERE path = COALESCE(t.project, t.cwd) AND removed_at IS NOT NULL
-        )
-      ORDER BY t.id
+        ), 0) AS recent
+        FROM threads t CROSS JOIN thread_workspace_state w ON w.thread_id = t.id
+        WHERE w.settled_kind = 'Active' AND (t.coordinator IS NULL OR t.side_access IS NOT NULL)
+          AND t.archived_at IS NULL AND t.read_only = 0
+          AND NOT EXISTS (SELECT 1 FROM thread_starts WHERE id = t.id)
+          AND NOT EXISTS (
+            SELECT 1 FROM projects WHERE path = COALESCE(t.project, t.cwd) AND removed_at IS NOT NULL
+          )
+      )
+      SELECT id, recent FROM candidates c
+      WHERE recent ${startup ? sql`OR ${parkedInvitation(sql)}` : sql``}
+      ORDER BY id
     `,
   })
 
-  return (yield* recent(since)).map(({ id }) => id)
+  return yield* recent(since)
 })
 
 const latestInput = (events: ReadonlyArray<ThreadEvent>) =>
@@ -51,8 +83,10 @@ const latestInput = (events: ReadonlyArray<ThreadEvent>) =>
 const startedByThread = (events: ReadonlyArray<ThreadEvent>, runId: RunId) =>
   runInputs(events, runId).every((input) => input?._tag === 'InputQueued' && input.origin)
 
-const interruptedRun = (events: ReadonlyArray<ThreadEvent>) => {
-  const { failure, runId } = projectThreadStatus(events, 0, false)
+const interruptedRun = (
+  events: ReadonlyArray<ThreadEvent>,
+  { failure, runId } = projectThreadStatus(events, 0, false),
+) => {
   const input = latestInput(events)
 
   return failure?.reason !== 'RunInterrupted' ||
@@ -69,6 +103,46 @@ export class RunHolds extends Context.Reference<{
   defaultValue: () => ({ held: () => Effect.succeed(false) }),
 }) {}
 
+const cancelInvitationWaits = (
+  database: string,
+  id: ThreadId,
+  events: ReadonlyArray<ThreadEvent>,
+  runId: RunId,
+) => {
+  const waits = waitsForRun(events, runId)
+
+  if (waits.length === 0 || !waits.every(({ request }) => isInvitationWait(events, request))) {
+    return Effect.void
+  }
+
+  return Effect.flatMap(ThreadStore, (store) =>
+    store.appendBatch(
+      id,
+      waits.map(({ toolCallId }) => ({
+        _tag: 'ToolCallFinished',
+        runId,
+        toolCallId,
+        outcome: { _tag: 'Cancelled' },
+      })),
+      undefined,
+      {
+        threadId: id,
+        after: events.at(-1)?.sequence ?? 0,
+        tags: [...runLifecycleTags, 'InputQueued', 'ToolCallFinished'],
+      },
+    ),
+  ).pipe(Effect.provide(ThreadStore.sqlite(database)), Effect.asVoid)
+}
+
+const waitingForDelivery = (
+  events: ReadonlyArray<ThreadEvent>,
+  run: { readonly runId: RunId; readonly input: number },
+  delegates: boolean,
+) =>
+  waitingForAgent(events, { readyRun: run.runId }) ||
+  onlyInvitationReplies(events, run.runId, run.input) ||
+  (delegates && taskContinuation(events) === 'Ready')
+
 export const makeInterruptedRuns = Effect.fnUntraced(function* (
   database: string,
   quitting: () => boolean,
@@ -84,15 +158,16 @@ export const makeInterruptedRuns = Effect.fnUntraced(function* (
     ) STRICT, WITHOUT ROWID
   `
 
-  const recentRuns = Effect.gen(function* () {
-    yield* Effect.provide(ThreadStore, ThreadStore.sqlite(database))
+  const recentRuns = (startup: boolean) =>
+    Effect.gen(function* () {
+      yield* Effect.provide(ThreadStore, ThreadStore.sqlite(database))
 
-    const now = yield* Clock.currentTimeMillis
+      const now = yield* Clock.currentTimeMillis
 
-    return yield* readRecent(now - resumableAge)
-  }).pipe(Effect.scoped, Effect.provide(threadDatabaseReader(database)))
+      return yield* readRecent(now - resumableAge, startup)
+    }).pipe(Effect.scoped, Effect.provide(threadDatabaseReader(database)))
 
-  const left = yield* recentRuns.pipe(
+  const left = yield* recentRuns(true).pipe(
     Effect.catch((error) =>
       Effect.as(Effect.logWarning('Could not read the interrupted runs.', { error }), []),
     ),
@@ -127,7 +202,10 @@ export const makeInterruptedRuns = Effect.fnUntraced(function* (
     }
   })
 
-  const hold = Effect.flatMap(recentRuns, Effect.forEach(holdRun, { discard: true })).pipe(
+  const hold = Effect.flatMap(
+    recentRuns(false),
+    Effect.forEach(({ id }) => holdRun(id), { discard: true }),
+  ).pipe(
     Effect.provideService(ReaderPriority, 'Command'),
     Effect.timeout('5 seconds'),
     Effect.catch((error) =>
@@ -154,15 +232,26 @@ export const makeInterruptedRuns = Effect.fnUntraced(function* (
     { agentBusy, continueRun }: Pick<ThreadExecution['Service'], 'agentBusy' | 'continueRun'>,
     id: ThreadId,
     delegates: boolean,
+    recent: boolean,
   ) {
     const events = yield* savedEvents(database, id)
-    const run = interruptedRun(events)
+
+    if (agentBusy(id)) {
+      return
+    }
+
+    const status = projectThreadStatus(events, 0, false)
+
+    if (status.status === 'Running' && status.runId) {
+      return yield* cancelInvitationWaits(database, id, events, status.runId)
+    }
+
+    const run = interruptedRun(events, status)
 
     if (
+      !recent ||
       run === undefined ||
-      agentBusy(id) ||
-      waitingForAgent(events, { readyRun: run.runId }) ||
-      (delegates && taskContinuation(events) === 'Ready') ||
+      waitingForDelivery(events, run, delegates) ||
       !(yield* claim(id, run.input))
     ) {
       return
@@ -181,8 +270,8 @@ export const makeInterruptedRuns = Effect.fnUntraced(function* (
 
       yield* Effect.forEach(
         left,
-        (id) =>
-          resumeRun(execution, id, delegating.has(id)).pipe(
+        ({ id, recent }) =>
+          resumeRun(execution, id, delegating.has(id), recent).pipe(
             Effect.catch((error) =>
               Effect.logWarning('Could not continue an interrupted run.', { id, error }),
             ),

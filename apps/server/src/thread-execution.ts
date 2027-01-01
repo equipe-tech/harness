@@ -350,6 +350,7 @@ export const threadExecutionLayer = <E>(
         )
 
       const completions = yield* makeBackgroundCompletions(database, environment.background, {
+        teamPlanning: coordination?.openTeam !== undefined,
         stored,
         authority,
         owned: agentBusy,
@@ -376,6 +377,7 @@ export const threadExecutionLayer = <E>(
           checkouts: environment.taskWorktrees,
         },
         stored,
+        coordination?.openTeam !== undefined,
       )
 
       const follow = makeThreadFollow({

@@ -49,6 +49,10 @@ export const isResponseEvent = (event: ThreadEvent | undefined): event is Respon
 const inputMessage = (input: PendingInput): MessageEntry['message'] => {
   const { origin } = input
 
+  if (origin?.invitation && input.background) {
+    return { _tag: 'RunNote', origin, text: continuationNote(input) }
+  }
+
   if (origin) {
     return { _tag: 'RunNote', origin, text: `${agentInputLabel(origin)}:\n${input.text}` }
   }

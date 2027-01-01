@@ -8,7 +8,7 @@ import {
   submittedInput,
 } from '@harness/agent-loop/thread-projections'
 import type { RequestOutcome, ThreadRequest } from '@harness/agent-loop/thread-requests'
-import { requestWaited } from '@harness/agent-loop/thread-requests'
+import { isInvitation, requestWaited } from '@harness/agent-loop/thread-requests'
 import type { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import { requestFailureText } from '@harness/contracts/request-failure'
@@ -66,6 +66,7 @@ const deliverable = (
   const inputId = notificationId(request)
 
   return (
+    !isInvitation(delivery.intent) &&
     awaited.has(request) &&
     !delivered(events, delivery) &&
     !waitFor(events, request) &&
@@ -233,6 +234,10 @@ export const makeOutcomeDelivery = (
     outcome: RequestOutcome,
   ) {
     const { source, intent } = delivery
+
+    if (isInvitation(intent)) {
+      return true
+    }
 
     if (waitFor(history, intent.request)) {
       if (!agentBusy(source) && waitingForAgent(history)) {

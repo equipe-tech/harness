@@ -1,6 +1,7 @@
 import type { SavedWait } from '@harness/agent-loop/background-waits'
 import { runMayCoordinate, savedAuthority } from '@harness/agent-loop/run-authority'
 import {
+  isInvitationInput,
   openCommandSessions,
   pendingInput,
   queuedInputs,
@@ -12,6 +13,8 @@ import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { PullRequestReport, WatchOutcome, WatchReport } from '@harness/contracts/thread-watch'
 import type { CommandSessions } from '@harness/tools/command-sessions'
+
+import { invitationRun } from './invitation-run.ts'
 
 type Commands = Pick<CommandSessions['Service']['background'], 'pending' | 'list'>
 
@@ -32,10 +35,10 @@ const report = ({
 
 const continuation = (
   reports: Reports,
-  authority: ReturnType<typeof savedAuthority>,
+  authority: ReturnType<typeof firstBatch>['authority'],
 ): Extract<ThreadEventData, { _tag: 'InputQueued' }> => ({
   _tag: 'InputQueued',
-  inputId: InputId.make(crypto.randomUUID()),
+  inputId: InputId.make(('origin' in authority ? 'invitation:' : '') + crypto.randomUUID()),
   text: '',
   delivery: 'FollowUp',
   continuation: true,
@@ -78,13 +81,13 @@ export const backgroundClosure = (
 
 const completionHistory = (events: ReadonlyArray<ThreadEvent>) => {
   const completed = new Set<RunId>()
-  const saved = new Map<number, RunId>()
+  const saved = new Map<number, Tagged<'CommandSessionClosed'>>()
 
   for (const event of events) {
     if (event._tag === 'RunEnded' && event.failure === undefined) {
       completed.add(event.runId)
     } else if (event._tag === 'CommandSessionClosed' && event.background) {
-      saved.set(event.sessionId, event.runId)
+      saved.set(event.sessionId, event)
     } else if (event._tag === 'CommandSessionOpened') {
       saved.delete(event.sessionId)
     }
@@ -105,9 +108,21 @@ type Source = {
 
 type Reported = { readonly runId: RunId; readonly reports: Reports }
 
-const exitBatch = ({ id, commands, exits, events, resumable }: Source) => {
+const exitBatch = ({ id, commands, exits, events, resumable, waits }: Source) => {
   const { completed, saved } = completionHistory(events)
   const open = openCommandSessions(events)
+
+  const matching = new Map(
+    waits
+      .filter(
+        (wait) =>
+          wait.watch === null &&
+          wait.inputId === null &&
+          wait.runId === (open.get(wait.id) ?? saved.get(wait.id)?.runId),
+      )
+      .map((wait) => [wait.id, wait]),
+  )
+
   const batch: Array<ThreadEventData> = []
   const reported: Array<Reported> = []
   const resumed = new Set<number>()
@@ -120,40 +135,84 @@ const exitBatch = ({ id, commands, exits, events, resumable }: Source) => {
       batch.push(closed)
     }
 
-    if (!resumable || !commands.pending(id, key)) {
+    const wait = matching.get(key)
+
+    if (!resumable || !wait || !commands.pending(id, key)) {
       continue
     }
 
     resumed.add(key)
 
-    const runId = open.get(key) ?? saved.get(key)
-
-    if (runId !== undefined && completed.has(runId)) {
-      reported.push({ runId, reports: report(command) })
+    if (wait.ready && completed.has(wait.runId)) {
+      reported.push({ runId: wait.runId, reports: report(command) })
     }
   }
 
-  return { batch, reported, resumed }
+  return { batch, reported, resumed, saved, matching }
 }
 
-const firstAuthority = (events: ReadonlyArray<ThreadEvent>, reported: ReadonlyArray<Reported>) => {
-  const ready = reported.filter(({ reports }) => reports.length > 0)
-  const mayCoordinate = runMayCoordinate(events, ready[0]?.runId)
-  const reports: Array<Reports[number]> = []
-  const runs: Array<RunId | undefined> = []
-  const later = new Set<number>()
+const earlierWaits = ({ events, waits }: Source, runId: RunId, takeover: number) => {
+  const invited = new Set<number>()
 
-  for (const entry of ready) {
-    if (runMayCoordinate(events, entry.runId) === mayCoordinate) {
-      reports.push(...entry.reports)
-
-      runs.push(entry.runId)
-    } else {
-      entry.reports.forEach(({ id }) => later.add(id))
+  for (const event of events) {
+    if (
+      event._tag === 'CommandSessionOpened' &&
+      event.runId === runId &&
+      event.sequence < takeover
+    ) {
+      invited.add(event.sessionId)
     }
   }
 
-  return { authority: savedAuthority(events, runs), reports, later }
+  for (const wait of waits) {
+    if (wait.runId === runId && wait.watch && (wait.watch.registeredAfter ?? 0) < takeover) {
+      invited.add(wait.id)
+    }
+  }
+
+  return invited
+}
+
+const reportGroups = (source: Source, entry: Reported) => {
+  const { runId } = entry
+  const peer = invitationRun(source.events, runId)
+
+  const group = peer ? runId : runMayCoordinate(source.events, runId)
+  const invited = peer?.takeover && earlierWaits(source, runId, peer.takeover)
+
+  return entry.reports.map((report) => ({
+    report,
+    runId,
+    group,
+    origin: !invited || invited.has(report.id) ? peer?.origin : undefined,
+  }))
+}
+
+const firstBatch = (source: Source, reported: ReadonlyArray<Reported>) => {
+  const ready = reported.flatMap((entry) => reportGroups(source, entry))
+  const first = ready[0]
+  const reports: Array<Reports[number]> = []
+  const later = new Set<number>()
+  const runs = new Set<RunId>()
+
+  for (const entry of ready) {
+    if (entry.group === first?.group && Boolean(entry.origin) === Boolean(first.origin)) {
+      reports.push(entry.report)
+
+      runs.add(entry.runId)
+    } else {
+      later.add(entry.report.id)
+    }
+  }
+
+  const origin = first?.origin
+
+  const authority = {
+    ...savedAuthority(source.events, Array.from(runs)),
+    ...(origin && { origin }),
+  }
+
+  return { authority, reports, later }
 }
 
 const watchDiagnostics = {
@@ -217,18 +276,17 @@ const watchReport = (
   },
 ]
 
-const savedReport = (wait: SavedWait, events: ReadonlyArray<ThreadEvent>): Reports => {
+const savedReport = (
+  wait: SavedWait,
+  closed: Tagged<'CommandSessionClosed'> | undefined,
+): Reports => {
   const { id, name, watch } = wait
 
   if (watch) {
     return watch.outcome ? watchReport(wait, watch.outcome) : []
   }
 
-  const closed = events.findLast(
-    (event) => event._tag === 'CommandSessionClosed' && event.sessionId === id,
-  )
-
-  return closed?._tag === 'CommandSessionClosed' && closed.background
+  return closed?.runId === wait.runId && closed.background
     ? report({ id, ...closed.background })
     : [{ id, status: 'error', name, lost: true }]
 }
@@ -249,7 +307,9 @@ const queuedFollowUp = (waits: ReadonlyArray<SavedWait>, events: ReadonlyArray<T
 
 const defers = ({ events, continues }: Source) =>
   projectThreadRun(events).runId !== undefined ||
-  (continues ? queuedInputs(events) : pendingInput(events)).length > 0
+  (continues ? queuedInputs(events) : pendingInput(events)).some(
+    (input) => !isInvitationInput(input),
+  )
 
 export const completionBatch = (source: Source) => {
   const { events, exits, waits, continues } = source
@@ -264,14 +324,14 @@ export const completionBatch = (source: Source) => {
   }
 
   const waiting = defers(source)
-  const { batch: closures, reported: exited, resumed } = exitBatch(source)
+  const { batch: closures, reported: exited, resumed, saved: closed, matching } = exitBatch(source)
 
   const saved = recovered.flatMap((wait): ReadonlyArray<Reported> =>
-    wait.ready ? [{ runId: wait.runId, reports: savedReport(wait, events) }] : [],
+    wait.ready ? [{ runId: wait.runId, reports: savedReport(wait, closed.get(wait.id)) }] : [],
   )
 
-  const { authority, reports, later } = firstAuthority(
-    events,
+  const { authority, reports, later } = firstBatch(
+    source,
     !continues || waiting ? [] : [...exited, ...saved],
   )
 
@@ -282,7 +342,11 @@ export const completionBatch = (source: Source) => {
   const settling = waiting ? [] : recovered.filter(({ id }) => !later.has(id))
   const batch = [...closures, ...settling.flatMap(watchClosure)]
   const reported = new Set(reports.map(({ id }) => id))
-  const settled = new Set([...done, ...settling.map(({ id }) => id)])
+
+  const settled = new Set([
+    ...done.filter((id) => matching.has(id)),
+    ...settling.map(({ id }) => id),
+  ])
 
   const released = waits.flatMap(({ id }) => (settled.has(id) && !reported.has(id) ? [id] : []))
   const held = later.size > 0 || (waiting && recovered.length > 0)

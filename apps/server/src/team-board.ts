@@ -1,10 +1,15 @@
-import { threadDatabaseWriter, WriterOperation } from '@harness/agent-loop/thread-database'
+import {
+  serverDatabase,
+  threadDatabaseWriter,
+  WriterOperation,
+} from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { ToolCallIdentity } from '@harness/agent-loop/tool-registry'
 import {
   BoardError,
   BoardGoal,
   BoardInvitation,
+  BoardInvite,
   BoardMutation,
   BoardPlan,
   BoardSnapshot,
@@ -22,6 +27,7 @@ import {
   guardBoardRun,
   openObjective,
 } from './board-access.ts'
+import { dispatchPeer, savedDispatch } from './board-dispatch.ts'
 import { makeBoardExecution } from './board-execution.ts'
 import type { BoardExecution } from './board-execution.ts'
 import {
@@ -174,11 +180,13 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
 
   yield* installBoardSchema(sql)
 
+  const resident = yield* serverDatabase(database)
   const execution = makeBoardExecution(store, authority)
 
   const transaction = <A, E>(
     identity: ToolCallIdentity,
     run: (actor: BoardExecution) => Effect.Effect<A, E>,
+    operation: 'Room' | 'SQL' = 'Room',
   ) =>
     execution(identity).pipe(
       Effect.flatMap((actor) =>
@@ -194,7 +202,7 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
               return yield* run(actor)
             }),
           )
-          .pipe(Effect.provideService(WriterOperation, 'Room')),
+          .pipe(Effect.provideService(WriterOperation, operation)),
       ),
       Effect.mapError(translate),
     )
@@ -253,6 +261,46 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
       }),
     )
 
+  const invitePeer = (identity: ToolCallIdentity, args: Schema.Json, capacity: boolean) =>
+    transaction(
+      identity,
+      Effect.fnUntraced(function* (actor) {
+        const objective = yield* boundObjective(sql, actor)
+
+        if (identity.nested || actor.kind !== 'User' || !objective) {
+          return yield* new BoardError({ reason: 'Denied' })
+        }
+
+        const input = { objective, ...(yield* decoded(BoardInvite, args)) }
+
+        const [member] = yield* sql`
+          SELECT 1 FROM board_objectives o JOIN room_members m ON m.room = o.room
+          JOIN threads t ON t.id = m.thread_id
+          WHERE o.id = ${objective} AND o.origin = ${actor.threadId} AND o.paused = 0
+            AND t.id = ${input.member} AND t.read_only = 0
+            AND NOT EXISTS (SELECT 1 FROM thread_starts WHERE id = t.id)
+        `
+
+        if (!member) {
+          return yield* new BoardError({ reason: 'Denied' })
+        }
+
+        const receipt = yield* saveChange(
+          sql,
+          actor,
+          JSON.stringify(['InvitePeer', input]),
+          dispatchPeer(sql, actor, input, identity.toolCallId, capacity),
+        )
+
+        const dispatch = yield* savedDispatch(sql, actor, input, receipt)
+
+        yield* sql.afterCommit(Effect.sync(() => resident?.notifyHistory(actor.threadId)))
+
+        return dispatch
+      }),
+      'SQL',
+    )
+
   const mutate = (identity: ToolCallIdentity, request: BoardMutation, approval?: Cancellation) =>
     transaction(
       identity,
@@ -288,6 +336,7 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
     openTeam: (identity: ToolCallIdentity, goal: BoardGoal) => form(identity, goal),
     planning,
     invite,
+    invitePeer,
     mutate,
     audience: (identity: ToolCallIdentity) =>
       transaction(identity, (actor) => boardAudience(sql, actor)),

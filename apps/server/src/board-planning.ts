@@ -38,7 +38,8 @@ const messages = {
   Unavailable: 'Board access failed. Check the current plan before retrying a change.',
 } satisfies Record<BoardError['reason'], string>
 
-const failure = ({ reason }: BoardError) => new ToolFailure({ message: messages[reason] })
+export const planningFailure = ({ reason }: BoardError) =>
+  new ToolFailure({ message: messages[reason] })
 
 const decodeRead = Schema.decodeUnknownEffect(BoardRead, { onExcessProperty: 'error' })
 
@@ -125,7 +126,7 @@ export const boardPlanning = (
       ? Effect.fail(new ToolFailure({ message: messages.Denied }))
       : board.openTeam(identity, goal).pipe(
           Effect.tap((reply) => (reply._tag === 'Opened' ? rooms.requestRefresh : Effect.void)),
-          Effect.mapError(failure),
+          Effect.mapError(planningFailure),
         )
 
   const execute: Coordination['execute'] = Effect.fnUntraced(function* (identity, name, args) {
@@ -142,7 +143,7 @@ export const boardPlanning = (
 
     const result = yield* board
       .planning(identity, name === planBoardName ? args : undefined)
-      .pipe(Effect.mapError(failure))
+      .pipe(Effect.mapError(planningFailure))
 
     return 'tasks' in result ? yield* boardPage(result, input?.cursor) : JSON.stringify(result)
   })
