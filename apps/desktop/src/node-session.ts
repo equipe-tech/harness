@@ -5,7 +5,7 @@ import type {
 } from '@harness/contracts/desktop-nodes'
 import type { EnvironmentId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Deferred, Effect, FiberMap, FiberSet, RcMap, Semaphore, Stream } from 'effect'
+import { Deferred, Effect, Exit, Fiber, FiberMap, FiberSet, RcMap, Semaphore, Stream } from 'effect'
 
 import { WorkspaceTransport } from '../../web/src/workspace/services/EnvironmentConnection.ts'
 import { manageNodes } from './node-management.ts'
@@ -149,7 +149,6 @@ const desktopSession = Effect.fnUntraced(function* (directory: string, send: Emi
       Effect.flatMap((turn) => turn.withPermit(operation)),
       Effect.scoped,
       FiberSet.run(controls),
-      Effect.asVoid,
     )
 
   const connect = (id: EnvironmentId, attempt: number) => {
@@ -228,19 +227,24 @@ const desktopSession = Effect.fnUntraced(function* (directory: string, send: Emi
         records.map(({ environment, revision }) => [environment.id, revision]),
       )
 
+      const retirements: Array<Fiber.Fiber<void>> = []
+
       for (const [id, { attempt, revision }] of active) {
         const current = revisions.get(id)
 
         if (!current || (revision && revision !== current)) {
-          yield* disconnect(id, attempt, current ? 'Unavailable' : 'NotFound')
+          const job = yield* disconnect(id, attempt, current ? 'Unavailable' : 'NotFound')
+
+          retirements.push(job)
         }
       }
 
       yield* FiberSet.run(
         listings,
-        Effect.andThen(
-          FiberSet.awaitEmpty(controls),
-          send({ _tag: 'Listed', key, ids: Array.from(revisions.keys()) }),
+        Effect.flatMap(Fiber.awaitAll(retirements), (results) =>
+          results.every(Exit.isSuccess)
+            ? send({ _tag: 'Listed', key, ids: Array.from(revisions.keys()) })
+            : send({ _tag: 'ListFailed', key }),
         ),
       )
     }).pipe(Effect.catch(() => send({ _tag: 'ListFailed', key })))

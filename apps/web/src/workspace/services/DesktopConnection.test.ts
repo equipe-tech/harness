@@ -2,16 +2,28 @@ import { expect, test } from 'bun:test'
 
 import type { DesktopNodeEvent, DesktopNodeRequest } from '@harness/contracts/desktop-nodes'
 import { EnvironmentId, ThreadId } from '@harness/contracts/ids'
-import { workspaceProof } from '@harness/contracts/workspace-sync'
-import type { WireWorkspace } from '@harness/contracts/workspace-sync'
-import { Context, Effect, Exit, Fiber, Layer, Logger, Queue, Redacted, Scope, Stream } from 'effect'
+import { confirmWorkspaceFrame, workspaceProof } from '@harness/contracts/workspace-sync'
+import type { WireWorkspace, WorkspaceState } from '@harness/contracts/workspace-sync'
+import {
+  Context,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Logger,
+  Queue,
+  Redacted,
+  Scope,
+  Stream,
+} from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { pairedEnvironment } from '../../access.fixture.ts'
 import { threadSummary, workspaceOf } from '../../app-scene.test-utils.ts'
 import { workspaceHttp, workspaceRequests } from '../../workspace-rpc.test-utils.ts'
 import { desktopNodes } from './DesktopConnection.ts'
-import { workspaceRecoveryReports } from './workspace-recovery.ts'
+import { workspaceRecoveryReports, WorkspaceVerifier } from './workspace-recovery.ts'
 import { WorkspaceWatch } from './WorkspaceClient.ts'
 
 type Watch = Extract<DesktopNodeRequest, { _tag: 'Watch' }>
@@ -119,7 +131,7 @@ const run = <E>(scenario: Effect.Effect<void, E, Scope.Scope>) =>
 
 test('a paused watch discards an old generation queued before the next pull', () =>
   Effect.gen(function* () {
-    const { watch, frame, credit, reconnect, pull } = yield* remote
+    const { watch, frame, credit, reconnect, pull, next, request } = yield* remote
 
     frame(watch, replacement)
 
@@ -128,6 +140,12 @@ test('a paused watch discards an old generation queued before the next pull', ()
     reconnect()
 
     expect(yield* pull).toMatchObject([{ ...verified, reconnecting: true }])
+
+    yield* next
+
+    yield* TestClock.adjust('1 second')
+
+    expect((yield* request).rpc.resume).toBe(JSON.stringify(cursor))
   }).pipe(run))
 
 test('retiring a connection cancels a paused watch without another pull', () =>
@@ -141,14 +159,30 @@ test('retiring a connection cancels a paused watch without another pull', () =>
 
 test('a generation retired during resume verification cannot confirm the list or advance its cursor', () =>
   Effect.gen(function* () {
-    const { reconnect, next, frame, pull, request, credit } = yield* remote
+    const { reconnect, next, frame, pull, request } = yield* remote
     const proof = yield* workspaceProof(replacement)
+    const changed = { ...cursor, sequence: 2, fingerprint: 'changed' }
+    const verificationStarted = yield* Deferred.make<WorkspaceState | undefined>()
+    const releaseVerification = yield* Deferred.make<void>()
+
+    const verify: typeof confirmWorkspaceFrame = (base, candidate, resuming) =>
+      Effect.gen(function* () {
+        const state = yield* confirmWorkspaceFrame(base, candidate, resuming)
+
+        if (candidate.sync?._tag === 'Delta') {
+          yield* Deferred.succeed(verificationStarted, state)
+
+          yield* Deferred.await(releaseVerification)
+        }
+
+        return state
+      })
 
     reconnect()
 
     expect(yield* pull).toMatchObject([{ ...verified, reconnecting: true }])
 
-    const pending = yield* next
+    const pending = yield* next.pipe(Effect.provideService(WorkspaceVerifier, verify))
 
     yield* TestClock.adjust('1 second')
 
@@ -159,22 +193,37 @@ test('a generation retired during resume verification cannot confirm the list or
       sync: {
         _tag: 'Delta',
         from: cursor,
-        cursor: { ...cursor, sequence: 2, fingerprint: 'changed' },
+        cursor: changed,
         indices: [0],
         removals: [],
         proof,
       },
     })
 
-    expect(yield* credit).toBe(resume.key)
+    expect(yield* Deferred.await(verificationStarted)).toEqual({
+      workspace: replacement,
+      cursor: changed,
+    })
 
     reconnect()
 
+    yield* Deferred.succeed(releaseVerification, undefined)
+
     yield* TestClock.adjust('2 seconds')
 
-    expect(yield* Effect.race(Fiber.join(pending), request)).toMatchObject({
-      rpc: { resume: JSON.stringify(cursor) },
+    expect(pending.pollUnsafe()).toBeUndefined()
+
+    const retry = yield* request
+    const fresh = workspaceOf({ ...row, title: 'Fresh' })
+
+    expect(retry.rpc.resume).toBe(JSON.stringify(cursor))
+
+    frame(retry, {
+      ...fresh,
+      sync: { _tag: 'Snapshot', cursor: { ...cursor, sequence: 3, fingerprint: 'fresh' } },
     })
+
+    expect(yield* Fiber.join(pending)).toEqual([{ ...fresh, reconnectGeneration: 1 }])
   }).pipe(run))
 
 test('a remote recovery does not report an outage to the local server', () => {

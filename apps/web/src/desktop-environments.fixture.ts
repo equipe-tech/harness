@@ -35,17 +35,22 @@ const later = 'gpt-6.2-terra'
 
 const host = (id: EnvironmentId) => (id === first ? 'Studio' : 'Build')
 
+const catalog = (id: EnvironmentId, revised: boolean) =>
+  revised && id === first
+    ? { model: later, offered: [settings.model, later] }
+    : { model: settings.model, offered: [settings.model] }
+
 const choices = (
   id: EnvironmentId,
   { project, projectName }: ThreadDetail,
   additional: ReadonlyArray<ProjectChoice>,
-  model: string,
+  { model, offered }: ReturnType<typeof catalog>,
 ) => ({
   ...settings,
   model,
   host: host(id),
   projects: [{ path: project, name: projectName }, ...additional],
-  models: [settings.model, later].map((name) => ({
+  models: offered.map((name) => ({
     id: name,
     name,
     provider: 'Codex',
@@ -81,13 +86,13 @@ const commands = (
   request: Command,
   thread: ThreadDetail,
   projects: ReadonlyArray<ProjectChoice>,
-  model: string,
+  revised: boolean,
 ) => {
   const { id, rpc } = request
 
   switch (rpc.tag) {
     case 'GetNewChat':
-      return choices(id, thread, projects, model)
+      return choices(id, thread, projects, catalog(id, revised))
     case 'GetProjectCheckout':
       return checkout(rpc.payload, thread, projects)
     case 'GetThreadRules':
@@ -133,10 +138,10 @@ export const fixtureNodes = (other: ThreadDetail) => {
   const sent: Array<Command> = []
   let held: DesktopNodeEvent | undefined
   let prepared = false
-  let model = settings.model
+  let revised = false
 
   document.addEventListener('default', () => {
-    model = later
+    revised = true
   })
 
   const signal = (request: Connect, state: 'Online' | 'Offline' | 'Revalidate') =>
@@ -198,7 +203,7 @@ export const fixtureNodes = (other: ThreadDetail) => {
 
     const studio = preparation && request.id === first
     const extra = studio ? [billing, ...(prepared ? [preparedProject] : [])] : []
-    const answer = reply(request, commands(request, other, extra, model))
+    const answer = reply(request, commands(request, other, extra, revised))
 
     if (tag === 'SubmitThreadInput') {
       record(request)

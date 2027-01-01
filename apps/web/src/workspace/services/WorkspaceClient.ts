@@ -14,7 +14,7 @@ import {
   workspaceSyncHeader,
   workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
-import { confirmWorkspaceFrame, workspaceResumeHeader } from '@harness/contracts/workspace-sync'
+import { workspaceResumeHeader } from '@harness/contracts/workspace-sync'
 import type { WorkspaceState } from '@harness/contracts/workspace-sync'
 import { Clock, Context, Duration, Effect, Layer, Redacted, Schedule, Schema, Stream } from 'effect'
 import { Headers } from 'effect/http'
@@ -36,7 +36,7 @@ import {
 import type { WatchedThread } from './thread-frames.ts'
 import { threadWatchHeaders } from './thread-headers.ts'
 import { workspaceFailure } from './workspace-failure.ts'
-import { disconnectCause, workspaceRecovered } from './workspace-recovery.ts'
+import { disconnectCause, workspaceRecovered, WorkspaceVerifier } from './workspace-recovery.ts'
 import type { WorkspaceOutage } from './workspace-recovery.ts'
 
 const protocol = (url: string) =>
@@ -164,7 +164,10 @@ const observeWorkspace = (open: OpenWatch) => {
           return disconnected(timedOut ? 'PingTimeout' : disconnectCause(error.reason._tag))
         }),
         Stream.mapEffect((frame) =>
-          Effect.map(confirmWorkspaceFrame(attemptBase, frame, resuming), (state) => {
+          Effect.gen(function* () {
+            const verify = yield* WorkspaceVerifier
+            const state = yield* verify(attemptBase, frame, resuming)
+
             attemptBase = state
 
             resuming = false

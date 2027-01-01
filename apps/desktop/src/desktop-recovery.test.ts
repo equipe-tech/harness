@@ -9,34 +9,29 @@ import { ChildProcessSpawner } from 'effect/process'
 import { id } from '../../server/src/environment-node.fixture.ts'
 import { workspaceFailure } from '../../web/src/workspace/services/WorkspaceClient.ts'
 import { bridge, register } from './desktop-nodes.fixture.ts'
+import { nodeRegistry } from './node-registry.ts'
 
 const request = { id, inputId: InputId.make('in-flight'), text: 'Original' }
 
-const teardown = Effect.gen(function* () {
+const barrier = Effect.gen(function* () {
   const entered = yield* Deferred.make<void>()
   const released = yield* Deferred.make<void>()
-  let hold = false
-
-  const pause = Effect.suspend(() =>
-    hold
-      ? Effect.andThen(Deferred.succeed(entered, undefined), Deferred.await(released))
-      : Effect.void,
-  )
-
-  const delay = (spawner: ChildProcessSpawner.ChildProcessSpawner['Service']) =>
-    ChildProcessSpawner.make((command) =>
-      spawner.spawn(command).pipe(Effect.tap(() => Effect.addFinalizer(() => pause))),
-    )
 
   return {
-    delay,
+    pause: Effect.andThen(Deferred.succeed(entered, undefined), Deferred.await(released)),
     closing: Deferred.await(entered),
     release: Deferred.succeed(released, undefined),
-    hold: () => {
-      hold = true
-    },
   }
 })
+
+const gateTunnels =
+  (gates: Map<ChildProcessSpawner.ChildProcessHandle, Effect.Effect<void>>) =>
+  (spawner: ChildProcessSpawner.ChildProcessSpawner['Service']) =>
+    ChildProcessSpawner.make((command) =>
+      spawner
+        .spawn(command)
+        .pipe(Effect.tap((child) => Effect.addFinalizer(() => gates.get(child) ?? Effect.void))),
+    )
 
 const scenario = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
@@ -49,10 +44,10 @@ const scenario = Effect.gen(function* () {
 
   const a = yield* register('first', directory, gate)
   const b = yield* register('second', directory)
-  const slow = yield* teardown
+  const gates = new Map<ChildProcessSpawner.ChildProcessHandle, Effect.Effect<void>>()
 
   const desktop = yield* bridge(directory).pipe(
-    Effect.updateService(ChildProcessSpawner.ChildProcessSpawner, slow.delay),
+    Effect.updateService(ChildProcessSpawner.ChildProcessSpawner, gateTunnels(gates)),
   )
 
   const left = yield* desktop.open(a.id)
@@ -88,18 +83,56 @@ const scenario = Effect.gen(function* () {
 
   const echo = yield* left.rpc.GetThread({ id })
 
-  slow.hold()
+  const registry = nodeRegistry(directory)
+  const [, second, replacement] = desktop.tunnels
 
-  desktop.nodes.disconnect(a.id)
+  if (!second || !replacement) {
+    return yield* Effect.die('Missing live tunnels')
+  }
 
-  const listing = desktop.nodes.list()
+  const retiring = yield* barrier
+  const later = yield* barrier
 
-  const sibling = yield* slow.closing.pipe(
-    Effect.andThen(right.rpc.GetThread({ id })),
-    Effect.ensuring(slow.release),
-  )
+  yield* registry.remove(a.id)
 
-  yield* Effect.promise(() => listing)
+  gates.set(replacement.child, retiring.pause)
+
+  gates.set(second.child, later.pause)
+
+  const refresh = yield* Effect.gen(function* () {
+    const listing = desktop.nodes.list()
+    const request = desktop.sent.at(-1)
+
+    if (request?._tag !== 'List') {
+      return yield* Effect.die('Missing registry request')
+    }
+
+    const order = () =>
+      desktop.events.flatMap((event) => {
+        if (event._tag === 'State' && event.id === a.id && event.state === 'Offline') {
+          return [event.state]
+        }
+
+        return event._tag === 'Listed' && event.key === request.key ? [event._tag] : []
+      })
+
+    yield* retiring.closing
+
+    const sibling = yield* right.rpc.GetThread({ id })
+    const held = order()
+
+    desktop.nodes.disconnect(b.id)
+
+    yield* later.closing
+
+    yield* registry.add(a.stored)
+
+    yield* retiring.release
+
+    const listed = yield* Effect.promise(() => listing)
+
+    return { sibling, held, listed, order: order(), remaining: b.id }
+  }).pipe(Effect.ensuring(Effect.andThen(retiring.release, later.release)))
 
   yield* desktop.close
 
@@ -127,7 +160,7 @@ const scenario = Effect.gen(function* () {
   return {
     lost,
     echo,
-    sibling,
+    refresh,
     active,
     idle,
     confirmed,
@@ -157,8 +190,13 @@ test('a lost receipt reconciles only with the owning node, even after the window
   expect(calls).toBe(1)
 })
 
-test('a second node serves its own thread before the first tunnel finishes closing', () => {
-  expect(observed.sibling.id).toBe(id)
-  expect(observed.sibling.timeline).toEqual([])
+test('a registry snapshot waits for its removal but not a later disconnect on another node', () => {
+  const { sibling, held, listed, order, remaining } = observed.refresh
+
+  expect(sibling.id).toBe(id)
+  expect(sibling.timeline).toEqual([])
+  expect(held).toEqual([])
+  expect(listed).toEqual([remaining])
+  expect(order).toEqual(['Offline', 'Listed'])
   expect(observed.running).not.toContain(true)
 })
