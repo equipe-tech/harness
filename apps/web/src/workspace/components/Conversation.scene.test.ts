@@ -321,3 +321,24 @@ test('counts Unicode separators and treats CRLF as one break in a prompt preview
     'one\r\ntwo\u2028three\u2029four\nfive\rsix…',
   ])
 })
+
+test('shows when a limited run resumed after a report arrived during the pause', () => {
+  const timeline: ThreadDetail['timeline'] = [
+    { _tag: 'RunStopped', sequence: 2, cause: 'Paused', reason: 'UsageLimitReached', at: 1000 },
+    {
+      _tag: 'Message',
+      sequence: 3,
+      role: 'Assistant',
+      text: 'The import works.',
+      report: true,
+      sentAt: 1500,
+    },
+    { _tag: 'RunContinued', sequence: 4, at: 6000 },
+  ]
+
+  HtmlScene.start(Timeline, { thread: { ...worker, timeline }, display: 'Summary' })
+    .expect(Locator.className('run-continue'))
+    .toHaveText(/^Resumed at /u)
+    .expect(Locator.text('The import works.'))
+    .toExist()
+})

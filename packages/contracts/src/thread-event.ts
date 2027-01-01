@@ -1,7 +1,7 @@
 import { Schema, SchemaGetter, Tuple } from 'effect'
 
 import { BackgroundCommand } from './background-command.ts'
-import { BoardProposal, BoardWait, ObjectiveId } from './board.ts'
+import { BoardProposal, BoardReport, BoardWait, ObjectiveId } from './board.ts'
 import { cellImageByteLimit, CheckpointDigest, ScriptCall } from './cell-script.ts'
 import { CellId, InputId, NoticeId, ResponseId, RunId, ThreadId, ToolCallId } from './ids.ts'
 import { attachmentCountLimit, InputAttachment, InputAttachments } from './input-attachment.ts'
@@ -138,6 +138,7 @@ export type CellWorkerShutdown = typeof CellWorkerShutdown.Type
 const noticeFields = { notice: NoticeId, source: ThreadId, text: Schema.NonEmptyString }
 
 export const ThreadEventData = Schema.Union([
+  Schema.TaggedStruct('BoardReportDelivered', BoardReport.fields),
   Schema.TaggedStruct('InputQueued', {
     inputId: InputId,
     origin: Schema.optionalKey(ThreadOrigin),

@@ -1,7 +1,7 @@
 import type { TimelineEntry } from '@harness/contracts/workspace-rpc'
 
 import { markdownPreview } from './github-markdown.ts'
-import { isFinalAnswer } from './turns.ts'
+import { isFinalReply } from './turns.ts'
 
 type Timeline = ReadonlyArray<TimelineEntry>
 
@@ -19,7 +19,7 @@ export const isWakeTurn = ([start]: Timeline) => {
 
 export const replyText = (turn: Timeline) =>
   turn
-    .filter(isFinalAnswer)
+    .filter(isFinalReply)
     .map(({ text }) => text.trim())
     .filter((text) => text !== '')
     .join('\n\n')
@@ -51,7 +51,7 @@ export const replacedReplies = (
     }
 
     const { length } = replyText(turn)
-    const sequence = turn.findLast(isFinalAnswer)?.sequence ?? 0
+    const sequence = turn.findLast(isFinalReply)?.sequence ?? 0
     const stopped = turn.some(({ _tag }) => _tag === 'RunStopped')
 
     if (length > 0 && sequence <= readTo && !stopped) {

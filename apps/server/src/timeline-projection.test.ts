@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 
+import { ObjectiveId } from '@harness/contracts/board'
 import {
   CellId,
   InputId,
@@ -407,4 +408,111 @@ test('a shorter or replaced history never reuses the sealed runs', () => {
     ['First'],
     ['Edited', 'Edited', 'Edited'],
   ])
+})
+
+const report: ThreadEventData = {
+  _tag: 'BoardReportDelivered',
+  objective: ObjectiveId.make('import'),
+  revision: 8,
+  deliveryId: 'delivery',
+  text: 'The import **skips** empty rows.',
+}
+
+const reportEntry = {
+  _tag: 'Message',
+  role: 'Assistant',
+  text: 'The import **skips** empty rows.',
+  report: true,
+} as const
+
+const readEach = (saved: ReadonlyArray<ThreadEventData>) => {
+  const project = makeTimelineProjection()
+  const history = recorded(saved)
+
+  for (let end = 1; end < history.length; end++) {
+    expect(project(history.slice(0, end))).toEqual(projectWork(history.slice(0, end)))
+  }
+
+  return project(history)
+}
+
+test('a Board report leaves the parked work of an open run unfinished', () => {
+  const parked: ReadonlyArray<ThreadEventData> = [
+    ...turn(firstRun, 'First'),
+    {
+      _tag: 'ItemCompleted',
+      runId: firstRun,
+      responseId: ResponseId.make('projection-call'),
+      item: { _tag: 'ToolCall', toolCallId: check, name: 'read', arguments: { path: 'a' } },
+    },
+    { _tag: 'ToolCallStarted', runId: firstRun, toolCallId: check },
+  ]
+
+  const before = readEach(parked)
+  const after = readEach([...parked, report])
+
+  expect(before.timeline.at(-1)).toMatchObject({ _tag: 'Work', open: true, finishedAt: null })
+
+  expect(after).toEqual({
+    ...before,
+    timeline: [...before.timeline, { ...reportEntry, sequence: 5, sentAt: null }],
+  })
+})
+
+test('a Board report settles its turn only after a run that ended without a failure', () => {
+  const ended = [...turn(firstRun, 'First'), ...answer(firstRun)]
+
+  const failed: ReadonlyArray<ThreadEventData> = [
+    ...turn(secondRun, 'Second'),
+    {
+      _tag: 'RunEnded',
+      runId: secondRun,
+      failure: { reason: 'StreamFailed', message: 'Stream failed' },
+    },
+  ]
+
+  const { timeline, runUsage } = readEach([...ended, report, ...failed, report])
+
+  expect(timeline.filter((entry) => entry._tag === 'Message' && entry.report)).toEqual([
+    { ...reportEntry, sequence: 6, final: true, sentAt: null },
+    { ...reportEntry, sequence: 10, sentAt: null },
+  ])
+
+  expect(runUsage).toEqual(readEach([...ended, ...failed]).runUsage)
+})
+
+const stopsAndQueued = (saved: ReadonlyArray<ThreadEventData>) =>
+  readEach(saved).timeline.flatMap((entry) => {
+    if (entry._tag === 'RunStopped') {
+      return [entry.cause]
+    }
+
+    return entry._tag === 'Message' && entry.queued ? [entry.text] : []
+  })
+
+test('a Board report during a pause keeps one stop and the messages that wait for the resume', () => {
+  const failure = { reason: 'StreamFailed', message: 'Lost.' } as const
+  const started = turn(firstRun, 'First')
+
+  const limited: ReadonlyArray<ThreadEventData> = [
+    ...started,
+    { _tag: 'RunPaused', runId: firstRun, reason: 'UsageLimitReached', message: 'Limited.' },
+  ]
+
+  expect(
+    stopsAndQueued([
+      ...started,
+      { _tag: 'RunPaused', runId: firstRun, ...failure },
+      report,
+      { _tag: 'RunEnded', runId: firstRun, failure },
+    ]),
+  ).toEqual(['Failed'])
+
+  expect(stopsAndQueued([...limited, report, { _tag: 'RunCancelled', runId: firstRun }])).toEqual([
+    'Paused',
+  ])
+
+  expect(
+    stopsAndQueued([...limited, ...turn(secondRun, 'Then check.').slice(0, 1), report]),
+  ).toEqual(['Paused', 'Then check.'])
 })

@@ -13,6 +13,8 @@ import { Statement } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
 import { waitingForAgent } from './agent-delivery.ts'
+import type { makeBoardReports } from './board-reports.ts'
+import { pendingBoardReports } from './board-reports.ts'
 import { pendingBoardSignals } from './board-signals.ts'
 import { jsonDigest } from './json-digest.ts'
 import type { BoardChange } from './thread-changes.ts'
@@ -88,6 +90,13 @@ const affectedWaits = (sql: SqlClient.SqlClient, affected: Batch | undefined) =>
   if (threads.size) {
     waits.push(
       sql`SELECT operation FROM board_waits WHERE settled=0 AND thread_id IN ${sql.in([...threads])}`,
+      sql`SELECT operation FROM board_waits WHERE state='Waiting' AND until='Review' AND objective IN (
+        SELECT objective FROM board_runs WHERE thread_id IN ${sql.in([...threads])}
+        UNION SELECT objective FROM board_runs WHERE thread_id IN (
+          SELECT coordinator FROM threads WHERE id IN ${sql.in([...threads])}
+        )
+        UNION SELECT objective FROM board_invitations WHERE thread_id IN ${sql.in([...threads])}
+      )`,
     )
   }
 
@@ -101,6 +110,10 @@ const affectedWaits = (sql: SqlClient.SqlClient, affected: Batch | undefined) =>
     waits.push(
       sql`SELECT operation FROM board_waits WHERE settled=0 AND objective IN ${sql.in([...objectives])}`,
     )
+  }
+
+  if (retired) {
+    waits.push(sql`SELECT operation FROM board_waits WHERE state='Waiting' AND until='Review'`)
   }
 
   const scope = () => sql`w.operation IN (${sql.join(' UNION ALL ', false)(waits)})`
@@ -155,9 +168,18 @@ const boardWakeQuery = (
        AND w.operation=${jsonDigest([threadId, runId, wake.toolCallId])}
        AND EXISTS (
          SELECT 1 FROM board_signals s CROSS JOIN (SELECT ${wake.result} AS result)
-         WHERE s.operation=w.operation AND s.state='Consumed' AND s.thread_id=w.thread_id
+         WHERE s.operation=w.operation AND s.state='Consumed' AND s.thread_id=w.thread_id AND w.until<>'Review'
            AND s.objective=w.objective AND CASE WHEN json_valid(result) THEN
              w.until=json_extract(result,'$.until') AND s.task=json_extract(result,'$.task')
+             AND s.revision=json_extract(result,'$.revision') END
+         UNION ALL
+         SELECT 1 FROM board_reviews s JOIN board_reviewers a USING(objective,generation)
+           CROSS JOIN (SELECT ${wake.result} AS result)
+         WHERE s.operation=w.operation AND s.state='Consumed' AND s.reviewer=w.thread_id
+           AND a.reviewer=w.thread_id AND s.objective=w.objective AND s.generation=w.generation
+           AND s.revision=o.revision AND a.sealed_revision IS NULL
+           AND w.until='Review' AND CASE WHEN json_valid(result) THEN
+             w.until=json_extract(result,'$.until') AND s.generation=json_extract(result,'$.generation')
              AND s.revision=json_extract(result,'$.revision') END
        )`
 
@@ -299,6 +321,7 @@ export const startBoardWakes = Effect.fnUntraced(function* (
   changed: ReturnType<typeof makeBoardChanges>,
   enabled: boolean,
   store: ThreadStore['Service'],
+  deliver: Effect.Success<ReturnType<typeof makeBoardReports>> | undefined,
 ) {
   const { changes, agentBusy, resumeAgent } = execution
   const released = new Set<ThreadId>()
@@ -387,6 +410,23 @@ export const startBoardWakes = Effect.fnUntraced(function* (
 
       for (const { room } of refunds) {
         affected?.rooms.add(room)
+      }
+    }
+
+    if (deliver) {
+      const reports = yield* pendingBoardReports(reader, affected)
+
+      for (const { deliveryId, threadId } of reports) {
+        yield* deliver(deliveryId).pipe(
+          Effect.catch((error) =>
+            Effect.andThen(
+              Effect.logWarning('Could not deliver a Board report.', { error }).pipe(
+                Effect.tap(() => Effect.sync(() => failed.add(threadId))),
+              ),
+              failures.open,
+            ),
+          ),
+        )
       }
     }
 

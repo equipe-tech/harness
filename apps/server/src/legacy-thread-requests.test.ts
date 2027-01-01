@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 
+import { ObjectiveId } from '@harness/contracts/board'
 import { InputId, NoticeId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { RoomId } from '@harness/contracts/room'
 import { ThreadSequence } from '@harness/contracts/thread-event'
@@ -303,4 +304,39 @@ test('an older client cannot follow an image or a link in the text of a notice',
   expect(body).toMatchObject({ _tag: 'CodeBlock' })
   expect(JSON.stringify(body)).toContain('docs/plan.png')
   expect(rest).toEqual([])
+})
+
+test('follow negotiates review markers and reports separately from ordinary Board waits', () => {
+  const headers = { ...current, 'x-harness-room-posts': '1', 'x-harness-side-chats': '1' }
+
+  const marker = {
+    _tag: 'ToolCallStarted',
+    runId,
+    toolCallId: ToolCallId.make('review'),
+    sequence: 1,
+    recordedAt: 3,
+  } as const
+
+  const events: ReadonlyArray<ThreadEvent> = [
+    { ...marker, boardWait: { until: 'Ready' } },
+    { ...marker, boardWait: { until: 'Review' } },
+    {
+      _tag: 'BoardReportDelivered',
+      objective: ObjectiveId.make('team'),
+      revision: 4,
+      deliveryId: 'report',
+      text: 'Import verified.',
+      sequence: 2,
+      recordedAt: 4,
+    },
+  ]
+
+  const visible = (announced: Readonly<Record<string, string>>) => {
+    const client = olderClient(announced)
+
+    return events.map((event) => client?.shows({ _tag: 'EventAppended', event }) ?? true)
+  }
+
+  expect(visible(headers)).toEqual([true, false, false])
+  expect(visible({ ...headers, 'x-harness-board-review': '1' })).toEqual([true, true, true])
 })

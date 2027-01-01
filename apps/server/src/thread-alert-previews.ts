@@ -41,6 +41,28 @@ const finalResponse = (sql: SqlClient.SqlClient) => {
   `
 }
 
+const submittedReport = (sql: SqlClient.SqlClient) => {
+  const receipt = sql`
+    SELECT CASE WHEN json_extract(call.payload, '$.runId') = json_extract(cause.payload, '$.runId')
+      AND json_extract(call.payload, '$.outcome._tag') = 'Completed'
+      AND json_valid(json_extract(call.payload, '$.outcome.content'))
+      THEN json_extract(call.payload, '$.outcome.content') END
+    FROM thread_events call
+    WHERE call.thread_id = cause.thread_id AND call.sequence < cause.sequence
+      AND json_extract(call.payload, '$._tag') = 'ToolCallFinished'
+    ORDER BY call.sequence DESC LIMIT 1
+  `
+
+  return sql`
+    SELECT json_extract(report.payload, '$.text') FROM thread_events report
+    WHERE report.thread_id = cause.thread_id AND report.sequence > cause.sequence
+      AND json_extract(report.payload, '$._tag') = 'BoardReportDelivered'
+      AND json_extract(report.payload, '$.objective') = json_extract((${receipt}), '$.objective')
+      AND json_extract(report.payload, '$.revision') = json_extract((${receipt}), '$.revision')
+    ORDER BY report.sequence LIMIT 1
+  `
+}
+
 export const threadAlertPreviews = (
   sql: SqlClient.SqlClient,
   eligible: Statement.Fragment,
@@ -63,7 +85,7 @@ export const threadAlertPreviews = (
             WHEN json_type(cause.payload, '$.questions') IS NULL AND json_type(cause.payload, '$.question') = 'text'
               THEN json_extract(cause.payload, '$.question')
           END
-          WHEN 'Done' THEN (${finalResponse(sql)})
+          WHEN 'Done' THEN COALESCE((${submittedReport(sql)}), (${finalResponse(sql)}))
         END AS text
       FROM requested
       CROSS JOIN threads t ON t.id = requested.id

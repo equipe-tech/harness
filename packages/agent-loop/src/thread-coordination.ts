@@ -3,6 +3,7 @@ import type {
   BoardProposal,
   BoardReceipt,
   BoardRecover,
+  BoardReview,
   BoardStart,
   BoardWait,
 } from '@harness/contracts/board'
@@ -63,7 +64,10 @@ export const boardName = 'board'
 export const planBoardName = 'plan_board'
 export const workBoardName = 'work_board'
 export const waitBoardName = 'wait_board'
+export const reviewBoardName = 'review_board'
 export const invitePeerName = 'invite_peer'
+
+export const isBoardBoundary = (name: string) => name === waitBoardName || name === reviewBoardName
 
 export const isTeamProposal = (name: string) => name === openTeamName || name === startPeersName
 
@@ -91,6 +95,11 @@ export class ThreadCoordination extends Context.Service<
       end: Extract<ThreadEventData, { _tag: 'ResponseEnded' }>,
     ) => Effect.Effect<void, ToolFailure>
     readonly resumeBoard?: (identity: ToolCallIdentity) => Effect.Effect<boolean, ToolFailure>
+    readonly reviewBoard?: (
+      identity: ToolCallIdentity,
+      decision: BoardReview,
+      end: Extract<ThreadEventData, { _tag: 'ResponseEnded' }>,
+    ) => Effect.Effect<void, ToolFailure>
     readonly openTeam?: (
       identity: ToolCallIdentity,
       goal: BoardGoal,
@@ -125,7 +134,7 @@ const authorizedCoordination = Effect.fnUntraced(function* (
   if (
     !service ||
     !access ||
-    name === waitBoardName ||
+    isBoardBoundary(name) ||
     isTeamProposal(name) ||
     (boardCalls.has(name) && (access !== 'Board' || identity.nested))
   ) {

@@ -114,3 +114,14 @@ test('keeps the pending worker prompt visible without duplicating the coordinato
     'Waiting for the coordinator: Color? Red Blue',
   )
 })
+
+test('shows a report in Zen while the run around it has no final answer', () => {
+  const timeline = [
+    text(1, 'User', 'Inspect.'),
+    text(2, 'Assistant', 'Looking.'),
+    { ...text(3, 'Assistant', 'The import works.'), report: true } as const,
+  ]
+
+  expect(zenTranscript(timeline).map(({ sequence }) => sequence)).toEqual([1, 3])
+  expect(zenProgress({ status: 'Waiting', timeline }).sequence).toBe(3)
+})

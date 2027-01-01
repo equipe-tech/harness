@@ -106,3 +106,13 @@ test('names the images of a turn that has no text', () => {
     { sequence: 1, prompt: 'calibration.png, chart.png', reply: null },
   ])
 })
+
+test('a report keeps the slot of the reply that streams around it', () => {
+  const timeline: ThreadDetail['timeline'] = [
+    message(2, 'User', 'Check the import.'),
+    { ...message(4, 'Assistant', 'The import works.'), report: true },
+  ]
+
+  expect(replySlots(timeline).next).toBe(2)
+  expect(replySlots([...timeline, message(5, 'Assistant', 'Done.')]).saved.get(5)).toBe(2)
+})

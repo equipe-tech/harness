@@ -73,7 +73,9 @@ export const recordOpenRunPause = Effect.fnUntraced(
     const pendingEnd =
       error instanceof CommandSessionClosureError && replayDecision(history, run.value) === 'End'
 
-    const last = history.findLast((event) => event._tag !== 'ThreadNoticeQueued')
+    const last = history.findLast(
+      (event) => event._tag !== 'ThreadNoticeQueued' && event._tag !== 'BoardReportDelivered',
+    )
 
     if (pendingEnd && last?._tag === 'RunPaused' && last.pendingEnd === 'CommandSessionClosure') {
       return

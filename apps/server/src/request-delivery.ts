@@ -178,6 +178,10 @@ export const makeRequestDelivery = (
       settle(delivery)
 
       changes.publish(source, 'Durable')
+
+      if (saved.invitation) {
+        changes.recheckBoard({ objective: saved.invitation })
+      }
     }
   })
 

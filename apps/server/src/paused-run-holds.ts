@@ -21,8 +21,29 @@ export const makePausedRunHolds = (
   database: string,
   attempts: Map<ThreadId, Attempt>,
   ownershipChanged: (id: ThreadId) => void,
+  finishReview: (id: ThreadId) => Effect.Effect<void>,
 ) => {
   const inboxes = new Map<ThreadId, Inbox>()
+
+  const relinquish = Effect.fnUntraced(function* (current: Attempt) {
+    const id = threadOf(current)
+
+    if (attempts.get(id) === current) {
+      yield* finishReview(id)
+
+      if (attempts.get(id) === current) {
+        attempts.delete(id)
+      }
+    }
+  })
+
+  const finish = Effect.fnUntraced(function* (current: Attempt, exit: Exit.Exit<unknown, unknown>) {
+    yield* relinquish(current)
+
+    if (Exit.isFailure(exit) && !(yield* isAnswered(current))) {
+      yield* reject(current, rejection(exit.cause))
+    }
+  })
 
   const settle = (
     current: Attempt,
@@ -50,7 +71,7 @@ export const makePausedRunHolds = (
       if (retain) {
         inboxes.set(id, inbox)
 
-        attempts.delete(id)
+        yield* relinquish(current)
 
         ownershipChanged(id)
       }
@@ -111,6 +132,7 @@ export const makePausedRunHolds = (
     inbox: (id: ThreadId) => inboxes.get(id),
     release,
     settle,
+    finish,
     drop,
     next,
     abandon,

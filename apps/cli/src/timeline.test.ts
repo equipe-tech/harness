@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 
+import { ObjectiveId } from '@harness/contracts/board'
 import { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import { RoomId } from '@harness/contracts/room'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
@@ -282,5 +283,55 @@ test('marks streamed text discarded and ignores late deltas for the cancelled ru
     ['stdout', 'A database is'],
     ['stderr', 'Discarded the uncommitted text above.'],
     ['stderr', 'Run cancelled.'],
+  ])
+})
+
+const reportDuringReply = (streamDeltas: boolean) => {
+  const runId = RunId.make('run')
+  const responseId = ResponseId.make('response')
+  const { output, render } = recordTimeline(streamDeltas)
+
+  render({ _tag: 'TextDelta', runId, responseId, text: 'A database' })
+
+  render(
+    append({
+      _tag: 'BoardReportDelivered',
+      sequence: 1,
+      recordedAt: null,
+      objective: ObjectiveId.make('import'),
+      revision: 8,
+      deliveryId: 'delivery',
+      text: 'The import works.\n\n- Build passes.',
+    }),
+  )
+
+  render({ _tag: 'TextDelta', runId, responseId, text: ' keeps it.' })
+
+  render(
+    append({
+      _tag: 'ItemCompleted',
+      sequence: 2,
+      recordedAt: null,
+      runId,
+      responseId,
+      item: { _tag: 'AssistantText', text: 'A database keeps it.' },
+    }),
+  )
+
+  return output
+}
+
+test('prints a saved report once on its own lines without repeating the reply around it', () => {
+  expect(reportDuringReply(true)).toEqual([
+    ['stdout', 'A database'],
+    ['stdout', '\nThe import works.\n\n- Build passes.\n'],
+    ['stdout', ' keeps it.'],
+  ])
+})
+
+test('writes a saved report without added line breaks when deltas are not streamed', () => {
+  expect(reportDuringReply(false)).toEqual([
+    ['stdout', 'The import works.\n\n- Build passes.'],
+    ['stdout', 'A database keeps it.'],
   ])
 })

@@ -27,6 +27,7 @@ import { SqlClient } from 'effect/sql'
 
 import type { NoticeDelivery } from './agent-delivery.ts'
 import { boardPlanning, coordinationAccess, planningFailure } from './board-planning.ts'
+import { makeBoardReports } from './board-reports.ts'
 import { confirmBoardWake, makeBoardChanges, startBoardWakes } from './board-wakes.ts'
 import { makeCoordinationOperations } from './coordination-operations.ts'
 import { invitationAccess } from './invitation-run.ts'
@@ -300,6 +301,7 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
   )
 
   const ready = yield* Deferred.make<{
+    readonly handoff: (id: ThreadId, deliveryId: string | undefined) => void
     readonly execute: ThreadCoordination['Service']['execute']
     readonly planning: ReturnType<typeof boardPlanning> | undefined
     readonly startPeers: ReturnType<typeof peerProposals>
@@ -309,6 +311,13 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
     allowed: coordinationAccess(reader, teamPlanning),
     ...(teamPlanning && {
       confirmBoardWake: confirmBoardWake(reader, writer, changes.recheck),
+      reviewBoard: (identity, decision, end) =>
+        Effect.flatMap(Deferred.await(ready), ({ handoff }) =>
+          board.review(identity, decision, end).pipe(
+            Effect.mapError(planningFailure),
+            Effect.map((deliveryId) => handoff(identity.threadId, deliveryId)),
+          ),
+        ),
       parkBoard: (identity, wait, end) =>
         board.parkBoard(identity, wait, end).pipe(Effect.mapError(planningFailure)),
       resumeBoard: (identity) =>
@@ -393,7 +402,19 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
 
     const admission = yield* Semaphore.make(1)
 
+    const deliver = teamPlanning ? yield* makeBoardReports(database, execution) : undefined
+
     yield* Deferred.succeed(ready, {
+      handoff: (id, deliveryId) => {
+        if (deliver && deliveryId) {
+          execution.changes.deliverBeforeRelease(
+            id,
+            deliver(deliveryId, id).pipe(
+              Effect.catch(() => Effect.sync(() => changes.recheck({ thread: id }))),
+            ),
+          )
+        }
+      },
       startPeers: peerProposals(board, stored, checkAgent, tracker, admission, services.changes),
       execute: commands(
         stored,
@@ -410,7 +431,7 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
       planning,
     })
 
-    yield* startBoardWakes(reader, writer, execution, changes, teamPlanning, store)
+    yield* startBoardWakes(reader, writer, execution, changes, teamPlanning, store, deliver)
 
     return rooms
   })

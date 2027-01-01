@@ -122,7 +122,7 @@ test('a broad wait spends one charge when two tasks become ready in the same rev
       const signal = yield* Effect.fromNullishOr(yield* admit(ready.operation))
 
       expect(signal).toMatchObject({ until: 'Ready', revision: 7 })
-      expect([first, second]).toContain(signal.task)
+      expect([first, second]).toContain(yield* Effect.fromNullishOr(signal.task))
       expect(yield* admit(ready.operation)).toBeUndefined()
       expect((yield* roomBudget(sql, room)).used).toBe(1)
 

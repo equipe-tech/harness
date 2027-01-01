@@ -555,3 +555,43 @@ test('keeps work that only delivered an image and lets the keyboard reach its th
     conversationPages(live([said(3)]), 'Full').history.candidates,
   )
 })
+
+const reported = (sequence: number, sentAt: number | null = null) =>
+  ({ ...said(sequence), text: 'The import works.', sentAt, report: true }) as const
+
+test('keeps a report that reaches a running run visible and the work around it live', () => {
+  const pending = { ...work(5), open: true }
+  const timeline = [user(1), said(2), work(3), said(4), pending, reported(6)]
+  const pages = conversationPages(live(timeline), 'Summary')
+
+  expect(rows(pages)).toEqual([1, 'fold 2', 4, 5, 6])
+
+  const resumed = conversationPages(live([...timeline, said(7), work(8)]), 'Summary')
+
+  expect(rows(resumed)).toEqual([1, 'fold 2', 6, 7, 8])
+  expect(folds(resumed).map(({ title }) => title)).toEqual(['Working'])
+
+  const ended = conversationPages(thread([...timeline, said(7), work(8), final(9)]), 'Summary')
+
+  expect(rows(ended)).toEqual([1, 'fold 2', 6, 'fold 7', 9])
+})
+
+test('folds a run that ended with a report without counting the wait for the report', () => {
+  const settled = { ...reported(4, 900_000), final: true } as const
+  const timeline = [user(1), said(2), work(3, [tool(3)], 2000, 8000), settled]
+  const pages = conversationPages(thread(timeline), 'Summary')
+
+  expect(rows(pages)).toEqual([1, 'fold 2', 4])
+  expect(folds(pages).map(({ title }) => title)).toEqual(['Worked for 7s'])
+})
+
+test('a report neither replaces an earlier reply nor folds behind a later one', () => {
+  const settled = { ...reported(4), final: true } as const
+  const timeline = [user(1), answered(2, 'First.'), woken(3), settled]
+
+  expect(rows(conversationPages(thread(timeline), 'Summary'))).toEqual([1, 2, 3, 4])
+
+  const later = [...timeline, woken(5), answered(6, 'Second.')]
+
+  expect(rows(conversationPages(thread(later), 'Summary'))).toEqual([1, 'fold 2', 3, 4, 5, 6])
+})

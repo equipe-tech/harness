@@ -2,7 +2,7 @@ import { BoardError, BoardReceipt, BoardTask, boardLimits } from '@harness/contr
 import type { BoardInvitation, BoardMutation, ObjectiveId } from '@harness/contracts/board'
 import { InputId } from '@harness/contracts/ids'
 import type { RoomId } from '@harness/contracts/ids'
-import { Effect, Schema } from 'effect'
+import { Clock, Effect, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { accessObjective } from './board-access.ts'
@@ -86,6 +86,11 @@ export const recordBoardChange = Effect.fnUntraced(function* (
     WHERE room = (SELECT room FROM board_objectives WHERE id = ${receipt.objective})
   `
 
+  yield* sql`
+    UPDATE board_reviewers SET cause=${actor.threadId}, cause_at=${yield* Clock.currentTimeMillis}
+    WHERE objective=${receipt.objective} AND sealed_revision IS NULL
+  `
+
   return receipt
 })
 
@@ -106,7 +111,9 @@ export const advanceBoard = Effect.fnUntraced(function* (
 ) {
   const [advanced] = yield* sql`
     UPDATE board_objectives SET revision = revision + 1
-    WHERE id = ${objective} AND revision = ${revision} RETURNING id
+    WHERE id = ${objective} AND revision = ${revision} AND EXISTS (
+      SELECT 1 FROM board_reviewers WHERE objective=${objective} AND sealed_revision IS NULL
+    ) RETURNING id
   `
 
   if (!advanced) {
@@ -178,7 +185,10 @@ export const savedBoardTasks = (sql: Sql, objective: ObjectiveId) =>
     Effect.map((rows) => rows.map(({ body }) => body)),
   )
 
-const settled = Effect.fnUntraced(function* (sql: Sql, actor: BoardExecution) {
+export const requireBoardSettlement = Effect.fnUntraced(function* (
+  sql: Sql,
+  actor: BoardExecution,
+) {
   const [pending] = yield* sql`
     SELECT 1 FROM background_waits WHERE thread_id = ${actor.threadId} AND run_id = ${actor.runId}
     LIMIT 1
@@ -261,7 +271,7 @@ export const applyBoardMutation = Effect.fnUntraced(function* (
   const task = yield* changeBoardTask(tasks, action, { ...actor, directedByUser, busy: !!held })
 
   if ('attempt' in action) {
-    yield* settled(sql, actor)
+    yield* requireBoardSettlement(sql, actor)
   }
 
   return yield* storeTask(sql, actor, receipt, tasks, task)

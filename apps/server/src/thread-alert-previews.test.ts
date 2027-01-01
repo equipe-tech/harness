@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { BunFileSystem } from '@effect/platform-bun'
 import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { ObjectiveId } from '@harness/contracts/board'
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { legacyQuestion } from '@harness/contracts/question'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
@@ -149,6 +150,120 @@ test('previews only the current form or committed final answer of a listed coord
 
       expect(yield* reader.GetThreadAlertPreviews({ keys: [legacy] })).toEqual([
         { ...legacy, text: 'Previously saved answer' },
+      ])
+    }).pipe(
+      Effect.provide(ThreadStore.sqlite(filename)),
+      Effect.provide(localWorkspace(filename, yield* makeThreadAuthority)),
+      Effect.provide(threadDatabaseWorkers(filename)),
+    )
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)
+})
+
+test('previews a report as the result of the run that submitted it and never of another run', async () => {
+  await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const directory = yield* fs.makeTempDirectoryScoped()
+    const filename = join(directory, 'threads.sqlite')
+    using db = new Database(filename)
+
+    db.exec(`
+      PRAGMA journal_mode = WAL;
+      ${workspaceCatalogTables}
+      INSERT INTO threads (id, cwd, model, thinking) VALUES
+        ('silent', '/a', 'stub', 'low'), ('spoken', '/b', 'stub', 'low'),
+        ('during', '/c', 'stub', 'low'), ('after', '/d', 'stub', 'low');
+    `)
+
+    yield* Effect.gen(function* () {
+      const store = yield* ThreadStore
+      const reader = yield* WorkspaceReader
+      const other = { runId: RunId.make('other'), inputId: InputId.make('other') }
+      const review = ToolCallId.make('review')
+      const receipt = { objective: ObjectiveId.make('import'), revision: 8 }
+
+      const submitted = [
+        { _tag: 'ToolCallStarted', runId, toolCallId: review },
+        {
+          _tag: 'ToolCallFinished',
+          runId,
+          toolCallId: review,
+          outcome: { _tag: 'Completed', content: JSON.stringify(receipt) },
+        },
+        response(final, 'End'),
+        ended,
+      ] as const satisfies ReadonlyArray<ThreadEventData>
+
+      const report = {
+        _tag: 'BoardReportDelivered',
+        ...receipt,
+        deliveryId: 'delivery',
+        text: 'The import **works**.\n\n- Build passes.',
+      } as const satisfies ThreadEventData
+
+      const silent = { id: ThreadId.make('silent'), kind: 'Done', sequence: 5 } as const
+      const spoken = { id: ThreadId.make('spoken'), kind: 'Done', sequence: 6 } as const
+      const during = { id: ThreadId.make('during'), kind: 'Done', sequence: 10 } as const
+      const after = { id: ThreadId.make('after'), kind: 'Done', sequence: 8 } as const
+      const keys = [silent, spoken, during, after]
+
+      yield* store.appendBatch(silent.id, [accepted, ...submitted])
+
+      yield* store.appendBatch(spoken.id, [
+        accepted,
+        text(final, 'Submitting the report.'),
+        ...submitted,
+      ])
+
+      yield* store.appendBatch(during.id, [
+        accepted,
+        ...submitted,
+        { ...accepted, ...other },
+        report,
+        { ...text(final, 'Other answer.'), runId: other.runId },
+        { ...response(final, 'End'), runId: other.runId },
+        { ...ended, runId: other.runId },
+      ])
+
+      yield* store.appendBatch(after.id, [
+        accepted,
+        ...submitted,
+        { ...accepted, ...other },
+        { ...response(final, 'End'), runId: other.runId },
+        { ...ended, runId: other.runId },
+      ])
+
+      const rows = Effect.map(reader.readWorkspace(), ({ threads }) =>
+        threads.map(({ id, status, alert }) => ({ id, status, alert })),
+      )
+
+      const before = yield* rows
+
+      expect(before).toMatchObject(
+        keys.map(({ id, sequence }) => ({ id, status: 'Done', alert: { kind: 'Done', sequence } })),
+      )
+
+      const previews = Effect.map(reader.GetThreadAlertPreviews({ keys }), (found) =>
+        found.map(({ id, text: preview }) => [id, preview]),
+      )
+
+      expect(yield* previews).toEqual([
+        ['silent', null],
+        ['spoken', 'Submitting the report.'],
+        ['during', 'Other answer.'],
+        ['after', null],
+      ])
+
+      for (const { id } of [silent, spoken, after]) {
+        yield* store.append(id, report)
+      }
+
+      expect(yield* rows).toEqual(before)
+
+      expect(yield* previews).toEqual([
+        ['silent', 'The import works.'],
+        ['spoken', 'The import works.'],
+        ['during', 'Other answer.'],
+        ['after', null],
       ])
     }).pipe(
       Effect.provide(ThreadStore.sqlite(filename)),

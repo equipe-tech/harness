@@ -7,6 +7,7 @@ const pauseCleanup = new Set<ThreadEvent['_tag']>([
   'ToolCallFinished',
   'InputWithdrawn',
   'ThreadNoticeQueued',
+  'BoardReportDelivered',
 ])
 
 export const pauseSettled = (

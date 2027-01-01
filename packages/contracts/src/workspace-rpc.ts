@@ -156,6 +156,7 @@ export const threadFailureReadHeader = 'x-harness-thread-failure-read'
 export const threadPatchHeader = 'x-harness-thread-patch'
 
 export {
+  boardReviewHeader,
   roomPostsHeader,
   threadNoticesHeader,
   threadRequestsHeader,
