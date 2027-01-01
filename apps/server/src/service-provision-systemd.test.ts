@@ -29,12 +29,25 @@ printf '{"pid":%s,"url":"http://127.0.0.1:9411","socket":"%s/server.sock"}' "$$"
 echo ready
 exec /bin/cat`
 
-const freshUnit = Effect.gen(function* () {
+const runnerObservation = Effect.fnUntraced(function* (
+  adapter: ReturnType<typeof provisionManager>,
+) {
+  expect(process.env.RUNNER_ENVIRONMENT).toBe('github-hosted')
+
+  const properties = yield* adapter.show
+
+  expect(properties?.split('\n')).toContain('LoadState=not-found')
+
+  return Effect.succeed(properties)
+})
+
+const freshUnit = Effect.fnUntraced(function* (source: 'Fixture' | 'Runner') {
   const { fs, service, state, provision, database, status, file, wants, executable, home } =
     yield* fixture
 
   const name = basename(file)
   const adapter = provisionManager(service)
+  const initial = source === 'Runner' ? yield* runnerObservation(adapter) : adapter.show
   const scope = yield* Effect.scope
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const output = (body: string) => spawner.spawn(ChildProcess.make('/usr/bin/printf', ['%s', body]))
@@ -101,9 +114,10 @@ const freshUnit = Effect.gen(function* () {
     return output(state.loaded ? status() + '\n' : absent)
   })
 
-  yield* provision(adapter).pipe(
-    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, commands),
-  )
+  yield* provision({
+    ...adapter,
+    show: Effect.suspend(() => (state.loaded ? adapter.show : initial)),
+  }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, commands))
 
   const published = Option.getOrThrow(yield* readServerState(database))
 
@@ -114,7 +128,15 @@ const freshUnit = Effect.gen(function* () {
   expect(published.pid).toBe(state.pid)
 })
 
+const check = (source: 'Fixture' | 'Runner') =>
+  freshUnit(source).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+
 test.skipIf(process.platform !== 'linux' || !systemctl)(
-  'the provisioning adapter accepts systemctl show for an absent unit and verifies the started PID',
-  () => freshUnit.pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise),
+  'the provisioning adapter accepts the absent unit fixture and verifies the started PID',
+  () => check('Fixture'),
+)
+
+test.skipIf(process.platform !== 'linux' || process.env.GITHUB_ACTIONS !== 'true')(
+  'provisioning accepts the real systemd user manager response for a missing unit on the hosted runner',
+  () => check('Runner'),
 )
