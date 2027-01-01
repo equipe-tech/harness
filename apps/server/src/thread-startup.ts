@@ -91,8 +91,8 @@ export const threadStartup = Effect.fnUntraced(function* (
       ),
     )
 
-  const reserve = Effect.fnUntraced(function* (request: CreateThread) {
-    const reserved = yield* starts.reserve(request).pipe(Effect.mapError(placementError))
+  const reserve = Effect.fnUntraced(function* (request: CreateThread, retryOnly = false) {
+    const reserved = yield* starts.reserve(request, retryOnly).pipe(Effect.mapError(placementError))
 
     if (reserved._tag === 'NotFound') {
       return yield* new WorkspaceError({ reason: 'NotFound' })
@@ -181,6 +181,15 @@ export const threadStartup = Effect.fnUntraced(function* (
 
   return {
     create: (request: CreateThread) => create(request),
+    retryRemote: (request: CreateThread) => reserve(request, true).pipe(Effect.map(({ id }) => id)),
+    remoteOrigin: (request: CreateThread) =>
+      starts.remoteOrigin(request).pipe(
+        Effect.mapError(unavailable),
+        Effect.filterOrFail(
+          (id) => id !== undefined,
+          () => new WorkspaceError({ reason: 'NotFound' }),
+        ),
+      ),
     placeAgent: (
       target: ThreadId,
       request: CreateThread,

@@ -24,12 +24,14 @@ export const storedThreadStarts = (
   hasProject: ReturnType<typeof storedProjects>['includes'],
   filename: string,
 ) => {
+  const PendingStart = Schema.Struct({
+    ...Start.fields,
+    failure: Schema.NullOr(WorkspaceError.fields.reason),
+  })
+
   const find = SqlSchema.findOneOption({
     Request: InputId,
-    Result: Schema.Struct({
-      ...Start.fields,
-      failure: Schema.NullOr(WorkspaceError.fields.reason),
-    }),
+    Result: PendingStart,
     execute: (origin) =>
       sql`SELECT id, request, failure FROM thread_starts WHERE origin_input = ${origin}`,
   })
@@ -69,6 +71,25 @@ export const storedThreadStarts = (
     }
   })
 
+  const releasablePins = SqlSchema.findAll({
+    Request: Schema.UndefinedOr(ThreadId),
+    Result: Schema.Struct({
+      id: ThreadId,
+      project: Schema.NonEmptyString,
+      head: Schema.NullOr(Schema.NonEmptyString),
+      allocation: Schema.String.check(Schema.isUUID(4)),
+    }),
+    execute: (id) => sql`
+      SELECT r.id, p.project, r.head, r.allocation
+      FROM remote_start_pins p JOIN remote_thread_starts r ON r.id = p.id
+      WHERE ${id ? sql`p.id = ${id}` : sql`1`} AND (
+        EXISTS (SELECT 1 FROM threads WHERE id = r.id)
+        OR (NOT EXISTS (SELECT 1 FROM thread_starts WHERE id = r.id)
+          AND NOT EXISTS (SELECT 1 FROM agent_thread_starts WHERE id = r.id AND request_digest IS NOT NULL))
+      )
+    `,
+  })
+
   const committedAllocations = SqlSchema.findAll({
     Request: Schema.Void,
     Result: Schema.Struct({
@@ -100,7 +121,7 @@ export const storedThreadStarts = (
             AND NOT EXISTS (SELECT 1 FROM thread_starts WHERE id = remote.id))
       UNION ALL SELECT CASE
         WHEN origin_group IS NOT ${group ?? null}
-          OR (origin_group IS NOT NULL AND COALESCE(project, cwd) <> ${project})
+          OR (${digest} IS NULL AND origin_group IS NOT NULL AND COALESCE(project, cwd) <> ${project})
           OR (SELECT request_digest FROM remote WHERE id = threads.id) IS NOT ${digest}
         THEN 'Conflict' ELSE 'Saved' END, id FROM threads
       WHERE origin_input = ${origin}
@@ -202,34 +223,58 @@ export const storedThreadStarts = (
     Effect.mapError(onUpdateError),
   )
 
+  const remoteOrigin = Effect.fnUntraced(function* (request: CreateThread) {
+    const digest = yield* requestDigest(request)
+
+    const [match] = yield* sql<{ readonly id: ThreadId }>`
+      SELECT r.id FROM remote_thread_starts r
+      WHERE r.origin_input = ${request.inputId} AND r.request_digest = ${digest}
+        AND (EXISTS (SELECT 1 FROM threads WHERE id = r.id AND origin_input = r.origin_input)
+          OR EXISTS (SELECT 1 FROM thread_starts WHERE id = r.id AND origin_input = r.origin_input))
+    `
+
+    return match?.id
+  })
+
+  const resume = Effect.fnUntraced(function* (
+    request: CreateThread,
+    existing: typeof PendingStart.Type,
+  ) {
+    const { id, failure } = existing
+
+    if (!sameRequest(existing.request, request)) {
+      return { _tag: 'Conflict' as const, id }
+    }
+
+    if (failure === null) {
+      return { _tag: 'Pending' as const, id }
+    }
+
+    if (request.group !== undefined) {
+      const placed = yield* clientOrigin(request)
+
+      if (placed?._tag === 'Conflict') {
+        return placed
+      }
+
+      yield* checkGroup(request, placed?.id)
+    }
+
+    yield* sql`UPDATE thread_starts SET failure = NULL, revision = revision + 1 WHERE id = ${id}`
+
+    return { _tag: 'Start' as const, id }
+  })
+
   const reserve = Effect.fnUntraced(
-    function* (request: CreateThread) {
-      const existing = yield* find(request.inputId)
+    function* (request: CreateThread, retryOnly = false) {
+      const existing = Option.getOrUndefined(yield* find(request.inputId))
 
-      if (Option.isSome(existing)) {
-        const { id, failure } = existing.value
+      if (retryOnly && (!existing?.failure || (yield* remoteOrigin(request)) !== existing.id)) {
+        return yield* new WorkspaceError({ reason: 'Unauthorized' })
+      }
 
-        if (!sameRequest(existing.value.request, request)) {
-          return { _tag: 'Conflict' as const, id }
-        }
-
-        if (failure === null) {
-          return { _tag: 'Pending' as const, id }
-        }
-
-        if (request.group !== undefined) {
-          const placed = yield* clientOrigin(request)
-
-          if (placed?._tag === 'Conflict') {
-            return placed
-          }
-
-          yield* checkGroup(request, placed?.id)
-        }
-
-        yield* sql`UPDATE thread_starts SET failure = NULL, revision = revision + 1 WHERE id = ${id}`
-
-        return { _tag: 'Start' as const, id }
+      if (existing) {
+        return yield* resume(request, existing)
       }
 
       const saved = yield* clientOrigin(request)
@@ -263,13 +308,24 @@ export const storedThreadStarts = (
   return {
     reserve,
     reserveAgent,
+    remoteOrigin: (request: CreateThread) =>
+      remoteOrigin(request).pipe(Effect.mapError(onFindError)),
     remote: (id: ThreadId) => remote(id).pipe(Effect.mapError(onFindError)),
+    retainPin: (id: ThreadId, project: string) =>
+      sql`INSERT INTO remote_start_pins (id, project) VALUES (${id}, ${project})
+        ON CONFLICT (id) DO NOTHING`.pipe(Effect.asVoid, Effect.mapError(onUpdateError)),
+    releasablePins: (id?: ThreadId) => releasablePins(id).pipe(Effect.mapError(onFindError)),
+    forgetPin: (id: ThreadId) =>
+      sql`DELETE FROM remote_start_pins WHERE id = ${id}`.pipe(
+        Effect.asVoid,
+        Effect.mapError(onUpdateError),
+      ),
     pinHead: (id: ThreadId, origin: InputId, head: string) =>
       sql<{ readonly head: string }>`
         UPDATE remote_thread_starts SET head = COALESCE(head, ${head})
         WHERE id = ${id} AND origin_input = ${origin} RETURNING head
       `.pipe(
-        Effect.flatMap((rows) => Effect.fromOption(Option.fromNullOr(rows[0]?.head))),
+        Effect.flatMap((rows) => Effect.fromOption(Option.fromNullishOr(rows[0]?.head))),
         Effect.mapError(onUpdateError),
       ),
     access: makeCoordination(filename).access,

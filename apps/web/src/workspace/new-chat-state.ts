@@ -24,7 +24,7 @@ import {
   uploadFailureText,
   PickedImages,
 } from './attachment-draft.ts'
-import { accountGuidance, checkoutCopy } from './checkout-failure.ts'
+import { accountGuidance, projectFailureCopy, checkoutCopy } from './checkout-failure.ts'
 import { openDrawer, ShownRow } from './components/ComposerDrawer.ts'
 import { CommandName, commandRows } from './composer-commands.ts'
 import type { ComposerCommand } from './composer-commands.ts'
@@ -132,6 +132,7 @@ export const initialNewChat = (draft: NewChatDraft, project: string | null): New
 export const failureCopy = {
   ...attachmentFailureCopy,
   ...checkoutCopy,
+  ...projectFailureCopy,
   WorkingDirectoryMissing: 'The working folder is missing. Choose an existing project.',
   WorktreeMissing: 'That worktree is missing. Choose another checkout.',
   BranchMissing: 'That branch is missing. Choose an available branch.',

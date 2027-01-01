@@ -37,7 +37,10 @@ case "$1" in
     [ "$GH_TOKEN" = node-token ] && [ "$3" = https://github.com/team/atlas.git ] || exit 1
     GIT_ALLOW_PROTOCOL=file git clone -q --no-local "$dir/upstream" "$4"
     git -C "$4" config core.sshCommand "$dir/upload"
-    git -C "$4" remote set-url origin git@github.com:team/atlas.git ;;
+    git -C "$4" remote set-url origin git@github.com:team/atlas.git
+    if [ -e "$dir/mirror" ]; then
+      git -C "$4" config url.https://mirror.invalid/.insteadOf git@github.com:
+    fi ;;
   *) exit 1 ;;
 esac
 `

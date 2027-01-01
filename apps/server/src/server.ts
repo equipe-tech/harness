@@ -32,6 +32,7 @@ import {
   mintSession,
   NodeSession,
   pairingCodes,
+  pairingGrant,
   pairingLink,
   sessionCrypto,
   sessionKey,
@@ -180,13 +181,13 @@ const browserSessions = (bytes: Uint8Array, url: URL, cli: string, id?: Environm
 
     const issue = Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest
-      const expected = request.headers[environmentHeader]
+      const grant = pairingGrant(request.headers, id)
 
-      if (request.headers.authorization !== cli || (expected !== undefined && expected !== id)) {
+      if (request.headers.authorization !== cli || !grant) {
         return denied(403)
       }
 
-      return HttpServerResponse.text(yield* link(expected === undefined ? 'Local' : 'Node'))
+      return HttpServerResponse.text(yield* link(grant.purpose), { headers: grant.headers })
     })
 
     return { verify, pair, link: link('Local'), issue, ...http }

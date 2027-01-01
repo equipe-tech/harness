@@ -144,7 +144,7 @@ export const workspaceHandlers = (
         const createThread = Effect.fnUntraced(function* (request: CreateThread) {
           const node = yield* NodeSession
 
-          if (node !== (request.remoteProject !== undefined)) {
+          if (node && !request.remoteProject) {
             return yield* new WorkspaceError({ reason: 'Unauthorized' })
           }
 
@@ -152,9 +152,9 @@ export const workspaceHandlers = (
             return yield* new WorkspaceError({ reason: 'InvalidInput' })
           }
 
-          return yield* creation
-            .create(request)
-            .pipe(Effect.tap(restoreThreadProject), Effect.tap(changed))
+          const create = !node && request.remoteProject ? creation.retryRemote : creation.create
+
+          return yield* create(request).pipe(Effect.tap(restoreThreadProject), Effect.tap(changed))
         })
 
         const published = () => Effect.sync(() => execution.changes.publishWorkspace())
@@ -328,9 +328,17 @@ export const workspaceHandlers = (
           BrowseFolders: ({ path }) => folders.browse(path),
           AddProject: live
             ? ({ path, expectedOrigin }) =>
-                folders
-                  .add(path, expectedOrigin)
-                  .pipe(Effect.tap(published), Effect.ensuring(rooms.refresh))
+                Effect.gen(function* () {
+                  if (!(yield* NodeSession)) {
+                    return yield* folders.add(path, expectedOrigin)
+                  }
+
+                  if (!expectedOrigin) {
+                    return yield* new WorkspaceError({ reason: 'InvalidInput' })
+                  }
+
+                  return yield* repositories.adopt(path, expectedOrigin)
+                }).pipe(Effect.tap(published), Effect.ensuring(rooms.refresh))
             : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
           ListProjects: () => folders.list,
           RenameProject: live
@@ -359,6 +367,12 @@ export const workspaceHandlers = (
           GetProjectCheckout: ({ project }) => folders.checkout(project),
           SearchFiles: sources.searchFiles,
           ListSkills: sources.listSkills,
+          GetRemoteThreadStart: (request) =>
+            Effect.flatMap(NodeSession, (node) =>
+              node && request.remoteProject
+                ? creation.remoteOrigin(request)
+                : Effect.fail(new WorkspaceError({ reason: 'Unauthorized' })),
+            ),
           CreateThread: createThread,
           CreateThreadInGroup: createThread,
           ArchiveThread: ({ id }) =>
@@ -455,7 +469,10 @@ export const workspaceHandlers = (
           GrantGitHubAccess: ({ login }) => github.grant(login),
           UpdateGitHubCli: () => Stream.fromEffect(gitHubCli.update),
           CloneRepository: live
-            ? (request) => repositories.clone(request).pipe(Stream.ensuring(rooms.refresh))
+            ? (request) =>
+                Stream.unwrap(
+                  Effect.map(NodeSession, (node) => repositories.clone(request, node)),
+                ).pipe(Stream.ensuring(rooms.refresh))
             : () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
           CreateProject: live
             ? (request) => projects.create(request).pipe(Stream.ensuring(rooms.refresh))

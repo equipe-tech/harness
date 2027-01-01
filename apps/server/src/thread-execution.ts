@@ -94,7 +94,7 @@ export class ThreadExecution extends Context.Service<
     EnvironmentAccess & {
       readonly changes: ThreadChanges
       readonly tail: (id: ThreadId) => ThreadTail | undefined
-      readonly acceptedInput: (request: SubmitThreadInput) => Effect.Effect<boolean, WorkspaceError>
+      readonly inputReceipt: (request: SubmitThreadInput) => ReturnType<typeof savedReceipt>
       readonly submit: (
         request: SubmitThreadInput,
         mentions?: ReadonlyArray<Mention>,
@@ -441,11 +441,7 @@ export const threadExecutionLayer = <E>(
           command(queueNotice(id, notice, guard, RcMap.get(ownerTurns, id))).pipe(
             Effect.tap(() => tasks.wake),
           ),
-        acceptedInput: (request) =>
-          savedReceipt(database, request).pipe(
-            command,
-            Effect.map((receipt) => Option.isSome(receipt) && receipt.value.resume === undefined),
-          ),
+        inputReceipt: (request) => command(savedReceipt(database, request)),
         submit: (request, mentions, options) =>
           submitFromClient(request, mentions, options).pipe(
             command,

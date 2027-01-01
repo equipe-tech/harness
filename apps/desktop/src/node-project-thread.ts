@@ -90,14 +90,14 @@ export const projectState = (
   const key = { environmentId, inputId: request.inputId, threadId }
   const unknown = { ...key, acceptance: 'Unknown' } as const
 
-  if (thread.id !== threadId || thread.project !== request.project) {
+  if (thread.id !== threadId) {
     return unknown
   }
 
   const { startup, status, sequence, branch, cwd } = thread
 
   if (startup) {
-    if (!sameRequest(startup.request, request)) {
+    if (thread.project !== request.project || !sameRequest(startup.request, request)) {
       return unknown
     }
 

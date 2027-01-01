@@ -4,13 +4,14 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { Checkout, CreateThread } from '@harness/contracts/workspace-rpc'
 import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import { Effect, Option } from 'effect'
+import { Effect, Option, Redacted } from 'effect'
 
-import { fetchCheckoutBranch } from './checkout-fetch.ts'
+import { pristineBranch } from './automatic-branch.ts'
 import type { PublishFetch } from './checkout-fetch.ts'
 import { gitHubCheckout, repositoryKey } from './checkout-refs.ts'
-import { isOid, localGit } from './checkout-repair-path.ts'
+import { conflict, localGit } from './checkout-repair-path.ts'
 import { listedProject } from './project-folders.ts'
+import { reserveRemoteCommit } from './remote-start-pin.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { intactPlacement } from './worktree-allocation.ts'
 import type { WorktreeReclaim } from './worktree-reclaim.ts'
@@ -48,6 +49,9 @@ export const checkRemoteSource = Effect.fnUntraced(function* (
   }
 })
 
+const repositoryTransport = (url: Redacted.Redacted<string>) =>
+  /^(?:(?:https|ssh):\/\/|(?:[^@/:\s]+@)?github\.com:)/u.test(Redacted.value(url))
+
 const boundStart = Effect.fnUntraced(function* (
   catalog: ThreadCatalog['Service'],
   id: ThreadId | undefined,
@@ -68,8 +72,12 @@ const boundStart = Effect.fnUntraced(function* (
 
   const origin = yield* gitHubCheckout(request.project)
 
-  if (!origin || origin.key !== key) {
+  if (!origin || origin.key !== key || !repositoryTransport(origin.url)) {
     return yield* new WorkspaceError({ reason: 'RemoteMissing' })
+  }
+
+  if (yield* localGit(request.project, ['replace', '--list'])) {
+    return yield* conflict()
   }
 
   return { ...found.value, id, url: origin.url }
@@ -83,24 +91,7 @@ export const prepareRemoteBase = Effect.fnUntraced(function* (
 ) {
   const start = yield* boundStart(catalog, id, request)
 
-  const head =
-    start.head ??
-    (yield* fetchCheckoutBranch(
-      request.project,
-      'next',
-      { remote: 'origin', url: start.url },
-      publish,
-    ).pipe(
-      Effect.flatMap((commit) =>
-        catalog.starts
-          .pinHead(start.id, request.inputId, commit)
-          .pipe(Effect.mapError(unavailable)),
-      ),
-    ))
-
-  if (!isOid(head)) {
-    return yield* invalidRemoteStart()
-  }
+  const head = yield* reserveRemoteCommit(catalog.starts, request, start, publish)
 
   return { head, allocation: start.allocation }
 })
@@ -124,8 +115,26 @@ export const verifyRemotePlacement = Effect.fnUntraced(function* (
 
   const branch = yield* localGit(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD'])
 
+  const renamed = (token: string) =>
+    catalog.branches.find(cwd).pipe(
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.succeed(false),
+          onSome: (record) =>
+            record.owner === id &&
+            record.project === request.project &&
+            record.branch === branch &&
+            record.head === head &&
+            record.token === token
+              ? pristineBranch(record)
+              : Effect.succeed(false),
+        }),
+      ),
+      Effect.orElseSucceed(() => false),
+    )
+
   if (
-    !(yield* intactPlacement(request.project, cwd, branch, head, allocation).pipe(
+    !(yield* intactPlacement(request.project, cwd, branch, head, allocation, renamed).pipe(
       Effect.mapError(unavailable),
     ))
   ) {

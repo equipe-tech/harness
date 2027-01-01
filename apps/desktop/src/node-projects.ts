@@ -25,12 +25,7 @@ type Intent = Parameters<typeof projectRequest>[0]
 type Target = Effect.Success<ReturnType<typeof projectRequest>>
 
 class ProjectError extends Data.TaggedError('ProjectError')<{
-  readonly reason:
-    | 'AmbiguousProject'
-    | 'OriginMismatch'
-    | 'TargetExists'
-    | 'CloneFailed'
-    | 'CloneUnconfirmed'
+  readonly reason: 'TargetExists' | 'CloneFailed' | 'CloneUnconfirmed'
 }> {}
 
 const unavailable = () => Effect.fail(new WorkspaceError({ reason: 'Unavailable' }))
@@ -43,39 +38,23 @@ const listProjects = Effect.flatMap(WorkspaceClient, (client) =>
   requireServerSupport(client.ListProjects()),
 )
 
-const matches = (repository: GitHubRemote, path: string) =>
-  Effect.flatMap(WorkspaceClient, (client) =>
-    requireServerSupport(client.CheckGitHubProjectOrigin({ ...repository, path })),
-  )
-
-const verify = Effect.fnUntraced(function* (repository: GitHubRemote, path: string) {
-  if (!(yield* matches(repository, path))) {
-    return yield* new ProjectError({ reason: 'OriginMismatch' })
-  }
-
-  return path
-})
-
-const projectDestination = Effect.fnUntraced(function* (repository: GitHubRemote) {
+const adoptProject = Effect.fnUntraced(function* (expectedOrigin: GitHubRemote) {
   const client = yield* WorkspaceClient
   const { folder } = yield* requireServerSupport(client.GetProjectDefaults())
-  const path = `${folderOf(folder)}${repository.name}`
-  const { exists } = yield* requireServerSupport(client.InspectProjectTarget({ path }))
-
-  return { path, exists }
-})
-
-const adoptProject = Effect.fnUntraced(function* (expectedOrigin: GitHubRemote, path: string) {
-  const client = yield* WorkspaceClient
+  const path = `${folderOf(folder)}${expectedOrigin.name}`
 
   const added = yield* requireServerSupport(client.AddProject({ path, expectedOrigin })).pipe(
+    Effect.catchIf(
+      ({ reason }) => reason === 'NotFound',
+      () => Effect.succeed(undefined),
+    ),
     Effect.catchIf(
       ({ reason }) => reason === 'InvalidInput',
       () => Effect.fail(new ProjectError({ reason: 'TargetExists' })),
     ),
   )
 
-  return yield* verify(expectedOrigin, added.path)
+  return { path, project: added?.path }
 })
 
 const clone = Effect.fnUntraced(function* (request: CloneRepository) {
@@ -122,19 +101,7 @@ const findRepository = Effect.fnUntraced(function* (repository: GitHubRemote) {
     return yield* new WorkspaceError({ reason: 'NotFound' })
   }
 
-  return { project: row.project, login }
-})
-
-const listedProject = Effect.fnUntraced(function* (repository: GitHubRemote) {
-  const found = yield* Effect.filter(yield* listProjects, ({ path }) => matches(repository, path), {
-    concurrency: 4,
-  })
-
-  if (found.length > 1) {
-    return yield* new ProjectError({ reason: 'AmbiguousProject' })
-  }
-
-  return found[0]?.path
+  return login
 })
 
 const read = Effect.fnUntraced(function* (target: Target, threadId: ThreadId) {
@@ -147,14 +114,16 @@ const read = Effect.fnUntraced(function* (target: Target, threadId: ThreadId) {
   return projectState(target, threadId, thread)
 })
 
-const confirmation = Effect.fnUntraced(function* (target: Target, id: ThreadId) {
-  const watch = yield* ThreadWatch
-
-  const state = yield* watch(id).pipe(
+export const watchedConfirmation = (target: Target, id: ThreadId, watch: ThreadWatch['Service']) =>
+  watch(id).pipe(
     Stream.filter((thread) => !thread.retrying),
     Stream.map((thread) => projectState(target, id, thread)),
-    Stream.filter(({ acceptance }) => acceptance !== 'Reserved'),
+    Stream.filter(({ acceptance }) => acceptance === 'Accepted' || acceptance === 'Failed'),
     Stream.runHead,
+  )
+
+const confirmation = Effect.fnUntraced(function* (target: Target, id: ThreadId) {
+  const state = yield* watchedConfirmation(target, id, yield* ThreadWatch).pipe(
     Effect.timeoutOption('5 seconds'),
     Effect.map(Option.flatten),
   )
@@ -182,23 +151,13 @@ export const nodeProjects = (directory: string) => {
     let dispatched = false
 
     const select = Effect.gen(function* () {
-      const existing = yield* listedProject(remoteProject)
-
-      if (existing !== undefined) {
-        return existing
-      }
-
-      const { path, exists } = yield* projectDestination(remoteProject)
-
-      if (exists) {
-        return yield* adoptProject(remoteProject, path)
-      }
-
-      const { project, login } = yield* findRepository(remoteProject)
+      const { path, project } = yield* adoptProject(remoteProject)
 
       if (project) {
-        return yield* verify(remoteProject, project.path)
+        return project
       }
+
+      const login = yield* findRepository(remoteProject)
 
       const request = yield* Schema.decodeUnknownEffect(CloneRepository)({
         ...remoteProject,
@@ -208,7 +167,7 @@ export const nodeProjects = (directory: string) => {
 
       dispatched = true
 
-      return yield* verify(remoteProject, yield* clone(request))
+      return yield* clone(request)
     })
 
     const project = yield* nodes.projects(environmentId, select).pipe(
@@ -229,8 +188,6 @@ export const nodeProjects = (directory: string) => {
 
     const submit = Effect.gen(function* () {
       const client = yield* WorkspaceClient
-
-      yield* verify(request.remoteProject, request.project)
 
       dispatched = true
 
@@ -258,7 +215,18 @@ export const nodeProjects = (directory: string) => {
   const status = Effect.fnUntraced(function* (intent: Intent, threadId: ThreadId) {
     const target = yield* projectRequest(intent)
 
-    return yield* nodes.projects(target.environmentId, read(target, threadId))
+    const lookup = Effect.gen(function* () {
+      const client = yield* WorkspaceClient
+      const bound = yield* requireServerSupport(client.GetRemoteThreadStart(target.request))
+
+      if (bound !== threadId) {
+        return yield* new WorkspaceError({ reason: 'NotFound' })
+      }
+
+      return yield* read(target, bound)
+    })
+
+    return yield* nodes.projects(target.environmentId, lookup)
   })
 
   return { list, prepare, intent: projectIntent, start, status }

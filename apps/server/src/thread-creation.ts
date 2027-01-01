@@ -29,6 +29,7 @@ import {
 import { listedProject } from './project-folders.ts'
 import { startCommit } from './remote-base.ts'
 import { verifyRemotePlacement } from './remote-project.ts'
+import { releaseRemotePins } from './remote-start-pin.ts'
 import { skillCatalog } from './skill-catalog.ts'
 import { skillMentionsBeforeCheckout } from './skills.ts'
 import { ThreadExecution } from './thread-execution.ts'
@@ -44,6 +45,8 @@ export class ThreadCreation extends Context.Service<
   ThreadCreation,
   {
     readonly create: (request: CreateThread) => Effect.Effect<ThreadId, WorkspaceError>
+    readonly retryRemote: (request: CreateThread) => Effect.Effect<ThreadId, WorkspaceError>
+    readonly remoteOrigin: (request: CreateThread) => Effect.Effect<ThreadId, WorkspaceError>
     readonly checkAgent: (
       request: CreateThread,
       source?: ThreadId,
@@ -65,6 +68,8 @@ export class ThreadCreation extends Context.Service<
 >()('@harness/server/ThreadCreation') {
   static readonly readOnly = Layer.succeed(ThreadCreation, {
     create: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    retryRemote: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    remoteOrigin: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     checkAgent: () => Effect.fail(refusedStart('This workspace is read-only.')),
     fetchAgentBase: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     placeAgent: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
@@ -79,6 +84,9 @@ type CreatedThread = {
 }
 
 const rejected = (reason: WorkspaceError['reason']) => () => new WorkspaceError({ reason })
+
+const existingSubmission = (request: CreateThread, startId?: ThreadId) =>
+  startId === undefined && request.group === undefined && !request.remoteProject
 
 const firstInput = (id: ThreadId, request: CreateThread) => ({
   id,
@@ -328,6 +336,10 @@ export const threadCreationLayer = <E>(
               })
               .pipe(Effect.mapError(placementError))
 
+            if (request.remoteProject) {
+              yield* releaseRemotePins(catalog.starts, id)
+            }
+
             if (agent || !nameBranch || !automaticBranch || !request.text.trim()) {
               return { id, mentions, cwd }
             }
@@ -372,7 +384,7 @@ export const threadCreationLayer = <E>(
         id: ThreadId,
         startId?: ThreadId,
       ) {
-        if (startId === undefined && request.group === undefined && !request.remoteProject) {
+        if (existingSubmission(request, startId)) {
           return 'Submit'
         }
 
@@ -380,11 +392,15 @@ export const threadCreationLayer = <E>(
           return yield* new WorkspaceError({ reason: 'InvalidInput' })
         }
 
-        if (yield* execution.acceptedInput(firstInput(id, request))) {
+        const receipt = Option.getOrUndefined(
+          yield* execution.inputReceipt(firstInput(id, request)),
+        )
+
+        if (receipt && receipt.resume === undefined) {
           return 'Accepted'
         }
 
-        if (startId === undefined && request.remoteProject) {
+        if (startId === undefined && request.remoteProject && receipt?.resume !== 'Queued') {
           return yield* new WorkspaceError({ reason: 'InvalidInput' })
         }
 
@@ -428,6 +444,8 @@ export const threadCreationLayer = <E>(
 
           return id
         }).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.scoped)
+
+      yield* releaseRemotePins(catalog.starts).pipe(Effect.forkIn(scope))
 
       yield* releasePlacementLocks(catalog, reclaim).pipe(
         Effect.catch((error) =>

@@ -55,7 +55,7 @@ const unmovedRef = ({
 
 const placementToken = (owner: string = crypto.randomUUID()) => `harness-placement-${owner}`
 
-const unchangedCheckout = (allocation: Allocation) =>
+const unchangedCheckout = (allocation: Allocation, renamed = Effect.succeed(false)) =>
   Effect.gen(function* () {
     const status = yield* git(allocation.real, [
       ...withoutMonitor,
@@ -73,7 +73,8 @@ const unchangedCheckout = (allocation: Allocation) =>
     const index = yield* git(allocation.real, ['ls-files', '-v', '-z'])
 
     return (
-      !index.split('\0').some((entry) => /^[a-zS] /u.test(entry)) && (yield* unmovedRef(allocation))
+      !index.split('\0').some((entry) => /^[a-zS] /u.test(entry)) &&
+      ((yield* unmovedRef(allocation)) || (yield* renamed))
     )
   })
 
@@ -83,16 +84,20 @@ export const intactPlacement = (
   branch: string,
   head: string,
   owner: string,
+  renamed: (token: string) => Effect.Effect<boolean>,
 ) =>
-  unchangedCheckout({
-    project,
-    real,
-    path: real,
-    ref: `refs/heads/${branch}`,
-    head,
-    token: placementToken(owner),
-    claim: 'Created',
-  })
+  unchangedCheckout(
+    {
+      project,
+      real,
+      path: real,
+      ref: `refs/heads/${branch}`,
+      head,
+      token: placementToken(owner),
+      claim: 'Created',
+    },
+    renamed(placementToken(owner)),
+  )
 
 const ownsLock = Effect.fnUntraced(function* (real: string, token: string) {
   const fs = yield* FileSystem.FileSystem

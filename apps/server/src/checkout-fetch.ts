@@ -39,12 +39,25 @@ export const fetchCheckoutBranch = Effect.fnUntraced(
     branch: string,
     { remote, url }: Omit<Source, 'identity'>,
     publish: PublishFetch = (update) => update,
+    retain?: (commit: string) => Effect.Effect<void, WorkspaceError>,
   ) {
     const alias = `harness-fetch-${crypto.randomUUID()}:`
     const env: NodeJS.ProcessEnv = gitProcess(project).env
     const index = Number(env.GIT_CONFIG_COUNT ?? 0)
     const tracking = `refs/remotes/${remote}/${branch}`
     const fetched = `refs/harness/fetches/${crypto.randomUUID()}`
+
+    const secure = retain
+      ? {
+          GIT_ALLOW_PROTOCOL: 'https:ssh',
+          GIT_NO_REPLACE_OBJECTS: '1',
+          GIT_SSL_NO_VERIFY: undefined,
+          [`GIT_CONFIG_KEY_${index + 1}`]: 'http.followRedirects',
+          [`GIT_CONFIG_VALUE_${index + 1}`]: 'false',
+          [`GIT_CONFIG_KEY_${index + 2}`]: 'http.sslVerify',
+          [`GIT_CONFIG_VALUE_${index + 2}`]: 'true',
+        }
+      : {}
 
     const previous = yield* git(project, ['rev-parse', '--verify', '--quiet', tracking]).pipe(
       Effect.orElseSucceed(() => ''),
@@ -82,7 +95,8 @@ export const fetchCheckoutBranch = Effect.fnUntraced(
               env: {
                 ...env,
                 LC_ALL: 'C',
-                GIT_CONFIG_COUNT: String(index + 1),
+                ...secure,
+                GIT_CONFIG_COUNT: String(index + (retain ? 3 : 1)),
                 [`GIT_CONFIG_KEY_${index}`]: `url.${Redacted.value(url)}.insteadOf`,
                 [`GIT_CONFIG_VALUE_${index}`]: alias,
               },
@@ -104,9 +118,16 @@ export const fetchCheckoutBranch = Effect.fnUntraced(
         : unreachable()
     }
 
-    const commit = yield* git(project, ['rev-parse', '--verify', `${fetched}^{commit}`])
+    const commit = yield* git(project, [
+      ...(retain ? ['--no-replace-objects'] : []),
+      'rev-parse',
+      '--verify',
+      `${fetched}^{commit}`,
+    ])
 
-    yield* publish(readGitOutput(project, ['update-ref', '--no-deref', tracking, commit, previous]))
+    const update = readGitOutput(project, ['update-ref', '--no-deref', tracking, commit, previous])
+
+    yield* publish(retain ? Effect.andThen(update, retain(commit)) : Effect.asVoid(update))
 
     return commit
   },

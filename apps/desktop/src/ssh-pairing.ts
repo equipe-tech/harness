@@ -5,7 +5,11 @@ import {
   NodeSessionToken,
   WorkspaceEnvironment,
 } from '@harness/contracts/workspace-environment'
-import { localDatabase, publishedServer, requestPairingAt } from '@harness/server/local-connection'
+import {
+  localDatabase,
+  publishedServer,
+  requestNodePairingAt,
+} from '@harness/server/local-connection'
 import { readPrivateFile, requirePrivateDirectory } from '@harness/server/private-file'
 import { ByteSize, Data, Effect, FileSystem, Redacted, Schema, Stream } from 'effect'
 
@@ -144,7 +148,7 @@ export const pairSshWorkspace = (output: string) =>
       return yield* new SshError({ reason: 'Pairing' })
     }
 
-    const { link } = yield* requestPairingAt(socket, environment.id)
+    const { link } = yield* requestNodePairingAt(socket, environment.id)
     const url = new URL(Redacted.value(link))
     const code = Redacted.make(new URLSearchParams(url.hash.slice(1)).get('token') ?? '')
     const server = yield* redeemPairing(socket, url, code)

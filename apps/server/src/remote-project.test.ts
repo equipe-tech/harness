@@ -11,34 +11,10 @@ import {
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { git, localBranches } from './git-checkout.ts'
-import { remoteOrigin, remoteStart } from './remote-project.fixture.ts'
+import { remote, remoteOrigin, remoteStart } from './remote-project.fixture.ts'
 import { pollUntil, run, tagged } from './scenario.test-utils.ts'
 import { requestServer, runsEnded } from './thread-requests.fixture.ts'
-import { localWorkspace, WorkspaceReader } from './workspace.ts'
-import { commit, placement, restart } from './worktree-placement.fixture.ts'
-
-const remote = Effect.fnUntraced(function* (options?: Parameters<typeof placement>[0]) {
-  const scenario = yield* placement(options)
-  const { database, authority, request, fs } = scenario
-  const project = yield* fs.realPath(scenario.project)
-
-  yield* scenario.threads.addProject(project)
-
-  const directory = yield* fs.realPath(join(project, '..'))
-  const upstream = yield* remoteOrigin(directory)
-
-  yield* upstream.attach(project)
-
-  const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database, authority)))
-
-  return {
-    ...scenario,
-    ...upstream,
-    reader,
-    project,
-    input: { ...request, project, ...remoteStart },
-  }
-})
+import { commit, restart } from './worktree-placement.fixture.ts'
 
 test('a retry after placement failure and restart keeps the fetched commit and the entire intent', () =>
   run(

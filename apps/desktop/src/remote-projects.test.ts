@@ -29,7 +29,20 @@ const enroll = Effect.fnUntraced(function* (registry: string, loseReply: boolean
 
   const projects = nodeProjects(registry)
 
-  if (!loseReply) {
+  if (loseReply) {
+    const marker = join(home, 'mirror')
+
+    yield* fs.writeFileString(marker, '')
+
+    expect((yield* projects.prepare(id, 'team', 'atlas').pipe(Effect.flip)).reason).toBe(
+      'OriginMismatch',
+    )
+
+    expect(yield* fs.exists(join(home, 'atlas'))).toBe(false)
+    expect((yield* projects.list(id)).projects).toEqual([])
+
+    yield* fs.remove(marker)
+  } else {
     const target = join(home, 'atlas')
 
     yield* git(home, [
@@ -110,8 +123,40 @@ const scenario = Effect.gen(function* () {
 
   const history = yield* runsEnded(left.server, id, 1)
   const otherHistory = yield* runsEnded(right.server, other, 1)
-  const status = yield* projects.status(intent, id)
+
+  yield* git(project, ['remote', 'set-url', 'origin', 'git@github.com:another/atlas.git'])
+
+  const replay = yield* projects.start(intent)
   const cwd = Option.getOrThrow(yield* left.server.catalog.find(id)).cwd
+  const moved = join(left.home, 'moved')
+
+  yield* fs.rename(project, moved)
+
+  yield* git(moved, ['worktree', 'repair', cwd])
+
+  yield* left.server.catalog.storage.reconnect({
+    id,
+    path: cwd,
+    project,
+    nextProject: moved,
+    nextPath: cwd,
+  })
+
+  const status = yield* projects.status(intent, id)
+  const movedReplay = yield* projects.start(intent)
+
+  const wrong = yield* projects.status(intent, other).pipe(Effect.flip)
+
+  const refused = yield* nodes.projects(
+    left.id,
+    WorkspaceClient.use((rpc) =>
+      Effect.all([
+        rpc.AddProject({ path: left.home }).pipe(Effect.flip),
+        rpc.GetRemoteThreadStart({ ...request, text: 'Different' }).pipe(Effect.flip),
+      ]),
+    ),
+  )
+
   const otherPath = Option.getOrThrow(yield* right.server.catalog.find(other)).cwd
 
   const denied = yield* nodes.projects(
@@ -154,6 +199,10 @@ const scenario = Effect.gen(function* () {
     again,
     listed,
     accepted,
+    replay,
+    movedReplay,
+    refused: refused.map((error) => error.reason),
+    wrong: wrong.reason,
     status,
     project,
     cwd,
@@ -162,8 +211,8 @@ const scenario = Effect.gen(function* () {
     head: yield* git(cwd, ['rev-parse', 'HEAD']),
     otherHead: yield* git(otherPath, ['rev-parse', 'HEAD']),
     rightExpected: right.first,
-    original: yield* git(project, ['rev-parse', 'HEAD']),
-    dirty: yield* fs.readFileString(marker),
+    original: yield* git(moved, ['rev-parse', 'HEAD']),
+    dirty: yield* fs.readFileString(join(moved, 'unfinished')),
     preserved: yield* fs.readFileString(join(right.selection.project, 'keep')),
     copied: yield* fs.exists(join(cwd, 'unfinished')),
     messages: tagged(history, 'InputQueued'),
@@ -224,6 +273,10 @@ describe.if(process.env.HARNESS_TEST_SSHD === '1')(
         status: 'Done',
       })
 
+      expect(observed.replay).toEqual(status)
+      expect(observed.movedReplay).toEqual(status)
+      expect(observed.wrong).toBe('NotFound')
+      expect(observed.refused).toEqual(['InvalidInput', 'NotFound'])
       expect(calls).toEqual([id])
 
       expect(denied).toEqual([

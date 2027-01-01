@@ -47,7 +47,7 @@ export const gitHubRepository = (url: string) => {
 
 export const repositoryKey = ({ owner, name }: GitHubRemote) => `${owner}/${name}`.toLowerCase()
 
-export const gitHubCheckout = (path: string) =>
+const checkoutOrigin = (path: string, urls: 'First' | 'Only') =>
   Effect.gen(function* () {
     const root = yield* git(path, ['rev-parse', '--show-toplevel'])
 
@@ -55,11 +55,22 @@ export const gitHubCheckout = (path: string) =>
       return undefined
     }
 
-    const url = yield* git(path, ['remote', 'get-url', '--all', 'origin'])
+    const url = yield* git(path, [
+      'remote',
+      'get-url',
+      ...(urls === 'Only' ? ['--all'] : []),
+      'origin',
+    ])
+
     const remote = gitHubRepository(url)
 
     return remote === null ? undefined : { key: repositoryKey(remote), url: Redacted.make(url) }
   }).pipe(Effect.orElseSucceed(() => undefined))
+
+export const gitHubCheckout = (path: string) => checkoutOrigin(path, 'Only')
+
+export const localGitHubOrigin = (path: string) =>
+  Effect.map(checkoutOrigin(path, 'First'), (origin) => origin?.key)
 
 export const hasWorktreeConfig = (cwd: string) =>
   readGit(cwd, ['config', '--type=bool', '--get', 'extensions.worktreeConfig']).pipe(

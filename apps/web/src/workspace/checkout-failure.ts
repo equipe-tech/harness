@@ -17,6 +17,11 @@ export const checkoutCopy: Record<CheckoutFailure, string> = {
     'This model is unavailable. Check Settings > Providers or choose another model.',
 }
 
+export const projectFailureCopy = {
+  AmbiguousProject: 'More than one project points to this repository.',
+  OriginMismatch: 'The project’s origin does not match the selected repository.',
+}
+
 export const accountGuidance =
   'This account is disconnected. Reconnect it in Settings > Providers or choose another account.'
 

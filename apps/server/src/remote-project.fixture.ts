@@ -3,7 +3,8 @@ import { join } from 'node:path'
 import { Effect, FileSystem } from 'effect'
 
 import { git } from './git-checkout.ts'
-import { commit } from './worktree-placement.fixture.ts'
+import { localWorkspace, WorkspaceReader } from './workspace.ts'
+import { commit, placement } from './worktree-placement.fixture.ts'
 
 const repository = { owner: 'team', name: 'atlas' }
 
@@ -49,4 +50,27 @@ exec git-upload-pack "$(dirname "$0")/upstream"
     })
 
   return { origin, first, upload, advance, attach }
+})
+
+export const remote = Effect.fnUntraced(function* (options?: Parameters<typeof placement>[0]) {
+  const scenario = yield* placement(options)
+  const { database, authority, request, fs } = scenario
+  const project = yield* fs.realPath(scenario.project)
+
+  yield* scenario.threads.addProject(project)
+
+  const directory = yield* fs.realPath(join(project, '..'))
+  const upstream = yield* remoteOrigin(directory)
+
+  yield* upstream.attach(project)
+
+  const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database, authority)))
+
+  return {
+    ...scenario,
+    ...upstream,
+    reader,
+    project,
+    input: { ...request, project, ...remoteStart },
+  }
 })

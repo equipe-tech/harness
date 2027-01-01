@@ -31,30 +31,35 @@ const scenario = Effect.gen(function* () {
     repositories: Layer.succeed(GitHubRepositories, {
       list: () => Effect.succeed({ listedAt: 0, repositories: [] }),
       organizations: () => Effect.succeed([]),
+      adopt: () => Effect.never,
       clone: () => Stream.empty,
       checkOrigin: () => NodeSession,
     }),
   })
 
-  const issue = (token: string, node: boolean) =>
+  const bound = { [environmentHeader]: id }
+  const capability = 'x-harness-pairing-capability'
+  const projects = { [capability]: 'node-projects' }
+  const nodeRequest = { ...bound, ...projects }
+
+  const issue = (token: string, headers: Record<string, string>) =>
     fetch(new URL('/pairing', url), {
       method: 'POST',
-      headers: {
-        origin: url.origin,
-        authorization: `Bearer ${token}`,
-        ...(node && { [environmentHeader]: id }),
-      },
+      headers: { origin: url.origin, authorization: `Bearer ${token}`, ...headers },
     })
 
-  const redeem = (node: boolean) =>
+  const status = (token: string, headers: Record<string, string>) =>
+    Effect.promise(async () => (await issue(token, headers)).status)
+
+  const redeem = (headers: Record<string, string>) =>
     Effect.promise(async () => {
-      const grant = await issue(cli, node)
+      const grant = await issue(cli, headers)
 
       const link = new URL(await grant.text())
 
       const response = await fetch(new URL('/session', url), {
         method: 'POST',
-        headers: { origin: url.origin, ...(!node && { [environmentHeader]: id }) },
+        headers: { origin: url.origin, ...nodeRequest },
         body: new URLSearchParams(link.hash.slice(1)).get('token'),
       })
 
@@ -71,19 +76,24 @@ const scenario = Effect.gen(function* () {
 
     return yield* client.rpc.CheckGitHubProjectOrigin(
       { owner: 'team', name: 'project', path: '/project' },
-      { headers: { [environmentHeader]: id } },
+      { headers: nodeRequest },
     )
   })
 
-  const node = yield* redeem(true)
-  const browser = yield* redeem(false)
+  const node = yield* redeem(nodeRequest)
+  const monitor = yield* redeem(bound)
+  const browser = yield* redeem({})
 
   return {
     node: yield* inspect(node.session),
+    monitor: yield* inspect(monitor.session),
     browser: yield* inspect(browser.session),
     nodeScope: node.scope,
-    reissue: (yield* Effect.promise(() => issue(node.session, false))).status,
-    elevate: (yield* Effect.promise(() => issue(browser.session, true))).status,
+    reissue: yield* status(node.session, {}),
+    elevate: yield* status(browser.session, nodeRequest),
+    unbound: yield* status(cli, projects),
+    wrong: yield* status(cli, { ...projects, [environmentHeader]: crypto.randomUUID() }),
+    unknown: yield* status(cli, { ...bound, [capability]: 'unknown' }),
   }
 })
 
@@ -97,6 +107,16 @@ test('the RPC sees the CLI grant rather than a redemption or RPC header', () => 
   expect(observed.node).toBe(true)
   expect(observed.browser).toBe(false)
   expect(observed.nodeScope).toBeNull()
+})
+
+test('an environment-only monitor cannot opt in to the node purpose at redemption', () => {
+  expect(observed.monitor).toBe(false)
+})
+
+test('a capability requires a matching environment and an explicitly supported purpose', () => {
+  expect(observed.unbound).toBe(403)
+  expect(observed.wrong).toBe(403)
+  expect(observed.unknown).toBe(403)
 })
 
 test('neither a node nor a browser can issue a pairing code for another purpose', () => {

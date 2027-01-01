@@ -1,11 +1,14 @@
 import type { EnvironmentId } from '@harness/contracts/ids'
 import {
   EnvironmentChallenge,
+  environmentHeader,
   nodeProjectsCapability,
+  pairingCapabilityHeader,
 } from '@harness/contracts/workspace-environment'
 import { Context, Duration, Effect, Layer, Option, Result, Schema } from 'effect'
 import { Mac, SecureRandom } from 'effect/crypto'
 import { Base64Url } from 'effect/encoding'
+import type { Headers } from 'effect/http'
 
 type SessionKey = Mac.Key
 
@@ -52,6 +55,23 @@ export const pairingLink = (server: URL, code: string) => {
   link.hash = new URLSearchParams({ token: code }).toString()
 
   return link.href
+}
+
+export const pairingGrant = (headers: Headers.Headers, id?: EnvironmentId) => {
+  const expected = headers[environmentHeader]
+  const capability = headers[pairingCapabilityHeader]
+
+  if (expected !== undefined && expected !== id) {
+    return
+  }
+
+  if (capability === undefined) {
+    return { purpose: 'Local', headers: {} } as const
+  }
+
+  if (expected !== undefined && capability === nodeProjectsCapability) {
+    return { purpose: 'Node', headers: { [pairingCapabilityHeader]: capability } } as const
+  }
 }
 
 export const pairingCodes = () => {

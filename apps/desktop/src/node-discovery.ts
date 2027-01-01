@@ -1,4 +1,5 @@
 import type { EnvironmentId } from '@harness/contracts/ids'
+import { nodeProjectsCapability } from '@harness/contracts/workspace-environment'
 import { ByteSize, Effect, Schema, Stream } from 'effect'
 import type { ChildProcess } from 'effect/process'
 
@@ -72,7 +73,7 @@ const errors = new Map<number, SshError['reason']>([
 
 export const discoverNode = Effect.fnUntraced(
   function* (ssh: typeof SshRoute.Type, pair?: EnvironmentId) {
-    const command = pair ? `${lookup} --pair ${pair}` : lookup
+    const command = pair ? `${lookup} --pair ${pair} --${nodeProjectsCapability}` : lookup
     const { output, exit } = yield* nodeCommand(ssh, command)
 
     if (exit !== 0) {
