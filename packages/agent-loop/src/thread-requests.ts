@@ -73,6 +73,12 @@ type RequestState = RequestOutcome | { readonly _tag: 'Queued' } | RunningReques
 
 type Accepted = Extract<ThreadEvent, { _tag: 'InputAccepted' }>
 
+type RequestPolicy = 'Shared' | 'Exclusive'
+
+const startsRun = (accepted: Accepted, events: ReadonlyArray<ThreadEvent>) =>
+  events.find((event) => event._tag === 'InputAccepted' && event.runId === accepted.runId) ===
+  accepted
+
 const running = ({ inputId, runId }: Accepted, shared: boolean): RunningRequest => ({
   _tag: 'Running',
   inputId,
@@ -127,11 +133,23 @@ const followRun = (
   return answer ? { ...closed, answer } : closed
 }
 
+const resumeWait = (state: HeldRequest, event: Accepted, events: ReadonlyArray<ThreadEvent>) => {
+  const input = submittedInput(events, event.inputId)
+  const { origin, background } = input?._tag === 'InputQueued' ? input : {}
+
+  if (background?.some(({ id }) => state.waits.includes(id))) {
+    return running(event, state.shared || background.some(({ id }) => !state.waits.includes(id)))
+  }
+
+  return origin || background ? state : undefined
+}
+
 const followWait = (
   state: HeldRequest,
   request: InputId,
   events: ReadonlyArray<ThreadEvent>,
   event: ThreadEvent,
+  policy: RequestPolicy,
 ): RequestState => {
   const takenOver = {
     _tag: 'ThreadRequestClosed',
@@ -148,20 +166,24 @@ const followWait = (
     return state
   }
 
-  const input = submittedInput(events, event.inputId)
-  const { origin, background } = input?._tag === 'InputQueued' ? input : {}
+  const next = resumeWait(state, event, events)
 
-  if (background?.some(({ id }) => state.waits.includes(id))) {
-    return running(event, state.shared || background.some(({ id }) => !state.waits.includes(id)))
+  if (
+    policy === 'Exclusive' &&
+    next?._tag === 'Running' &&
+    (next.shared || !startsRun(event, events))
+  ) {
+    return takenOver
   }
 
-  return origin || background ? state : takenOver
+  return next ?? takenOver
 }
 
 const followBound = (
   accepted: Accepted,
   events: ReadonlyArray<ThreadEvent>,
   start: number,
+  policy: RequestPolicy,
 ): RequestState => {
   const { inputId: request } = accepted
   const runs = new Set([accepted.runId])
@@ -173,7 +195,7 @@ const followBound = (
     if (event && state._tag === 'Running') {
       state = followRun(state, request, events, index, event, runs)
     } else if (event && state._tag === 'Held') {
-      state = followWait(state, request, events, event)
+      state = followWait(state, request, events, event, policy)
 
       if (state._tag === 'Running') {
         runs.add(state.runId)
@@ -189,6 +211,7 @@ const followBound = (
 export const followRequest = (
   request: InputId,
   events: ReadonlyArray<ThreadEvent>,
+  policy: RequestPolicy = 'Shared',
 ): RequestState => {
   const index = events.findIndex(
     (event) =>
@@ -207,10 +230,9 @@ export const followRequest = (
   }
 
   const { runId: targetRun } = bound
-  const first = events.find((event) => event._tag === 'InputAccepted' && event.runId === targetRun)
 
-  return first === bound
-    ? followBound(bound, events, index + 1)
+  return startsRun(bound, events)
+    ? followBound(bound, events, index + 1, policy)
     : { _tag: 'ThreadRequestClosed', request, targetRun, status: 'taken_over' }
 }
 

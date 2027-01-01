@@ -353,6 +353,10 @@ _Avoid_: Memory, retrieval
 An agent that delegates tasks to workers, answers their questions, and continues its run with their replies.
 _Avoid_: Orchestrator, parent, lead
 
+**Participant**:
+An independent coordinator that the user adds to an existing thread. The link lets the user direct messages to the participant and follow their results from that thread. It grants neither agent access to the other's history.
+_Avoid_: Worker, side chat, group member
+
 **Thread request**:
 Work one coordinator asks another coordinator in the same project to do. The request identifies one input and at most one outcome. It stays open while a background wait of its work will continue the recipient. The sender ends its turn, and the outcome wakes it unless the request turned `notify` off. The request does not transfer control of either thread.
 

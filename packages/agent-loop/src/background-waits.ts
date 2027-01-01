@@ -7,12 +7,15 @@ import { SqlSchema } from 'effect/sql'
 import type { SqlClient, Statement } from 'effect/sql'
 
 import { wakeDecision } from './outcome-wakes.ts'
+import { inputKey, settlement } from './participant-event-indexes.ts'
+import { recoverContinuations } from './participant-wait-recovery.ts'
 import {
   derivedNamesSql,
   hasRequestWait,
   insertedField as field,
   peerNamesSql,
 } from './request-waits.ts'
+import { savedAccepted, savedLifecycle, savedReceipt } from './thread-event-filters.ts'
 
 const table = 'background_waits'
 
@@ -27,25 +30,131 @@ const tableSql = `CREATE TABLE ${table} (
   PRIMARY KEY (thread_id, id)
 ) STRICT, WITHOUT ROWID`
 
+const continuations = 'background_wait_continuations'
+
+const continuationsSql = `CREATE TABLE ${continuations} (
+  thread_id TEXT NOT NULL,
+  id INTEGER NOT NULL,
+  run_id TEXT NOT NULL,
+  admitted INTEGER,
+  queued INTEGER,
+  PRIMARY KEY (thread_id, id, run_id)
+) STRICT, WITHOUT ROWID`
+
+const pendingSql = `CREATE INDEX ${continuations}_pending ON ${continuations} (thread_id)
+  WHERE admitted IS NULL`
+
+const followUpSql = `CREATE INDEX ${continuations}_follow_up ON ${continuations} (thread_id, admitted, queued, id)
+  WHERE queued IS NOT NULL`
+
+const firstSettlement = `NOT EXISTS (
+    SELECT 1 FROM thread_events INDEXED BY thread_events_input_settlement
+    WHERE thread_id = NEW.thread_id AND ${settlement('payload')}
+      AND ${inputKey('payload')} IN (input, '') AND sequence > submitted AND sequence < acceptance
+  )`
+
+const finishedExclusively = `(
+    SELECT CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'RunEnded'
+      AND json_type(payload, '$.failure') IS NULL END
+    FROM thread_events INDEXED BY thread_events_lifecycle
+    WHERE thread_id = NEW.thread_id AND sequence > acceptance AND ${savedLifecycle}
+      AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$.runId') = NEW.run_id
+        AND json_extract(payload, '$._tag') IN ('InputAccepted', 'QuestionAnswered', 'RunEnded', 'RunCancelled', 'RunPaused')
+      ELSE 1 END
+    ORDER BY sequence LIMIT 1
+  )`
+
+const owned = `SELECT CASE WHEN COUNT(*) = 1 AND json_type(receipt, '$.origin') IS NULL AND (
+    (json_type(receipt, '$.conversation') = 'text' AND json_type(receipt, '$.continuation') IS NULL
+      AND json_type(receipt, '$.background') IS NULL)
+    OR (json_array_length(receipt, '$.background') > 0 AND NOT EXISTS (
+      SELECT 1 FROM json_each(receipt, '$.background') report WHERE NOT EXISTS (
+        SELECT 1 FROM ${continuations} INDEXED BY ${continuations}_follow_up
+        WHERE thread_id = NEW.thread_id AND admitted = acceptance AND queued = submitted
+          AND id = json_extract(report.value, '$.id')
+      )
+    ))
+  ) THEN ${firstSettlement} AND ${finishedExclusively} END
+  FROM (
+    SELECT sequence AS acceptance, json_extract(payload, '$.inputId') AS input
+    FROM thread_events INDEXED BY thread_events_accepted_run
+    WHERE thread_id = NEW.thread_id AND ${savedAccepted} AND json_extract(payload, '$.runId') = NEW.run_id
+  ) LEFT JOIN (
+    SELECT sequence AS submitted, payload AS receipt
+    FROM thread_events INDEXED BY thread_events_input_receipt
+    WHERE thread_id = NEW.thread_id AND ${savedReceipt} AND json_extract(payload, '$._tag') = 'InputQueued'
+  ) ON submitted < acceptance AND json_extract(receipt, '$.inputId') = input`
+
+const scopeSql = `CREATE TRIGGER ${continuations}_scope BEFORE INSERT ON ${continuations}
+  WHEN NOT EXISTS (
+    SELECT 1 FROM ${continuations}
+    WHERE thread_id = NEW.thread_id AND id = NEW.id AND run_id = NEW.run_id
+  ) AND (${owned}) IS NOT 1
+  BEGIN
+    SELECT RAISE(IGNORE);
+  END`
+
+const releaseSql = `CREATE TRIGGER ${continuations}_release AFTER DELETE ON ${table}
+  BEGIN
+    DELETE FROM ${continuations}
+    WHERE thread_id = OLD.thread_id AND id = OLD.id AND run_id = OLD.run_id AND admitted IS NULL;
+  END`
+
+const forgetSql = `CREATE TRIGGER ${continuations}_forget AFTER DELETE ON thread_events
+  WHEN CASE WHEN json_valid(OLD.payload) THEN json_type(OLD.payload, '$.waits') = 'array' END
+  BEGIN
+    DELETE FROM ${continuations}
+    WHERE thread_id = OLD.thread_id AND run_id = json_extract(OLD.payload, '$.runId')
+      AND id IN (SELECT json_extract(value, '$.id') FROM json_each(OLD.payload, '$.waits'));
+  END`
+
 const when = (tag: string) => `${field('_tag')} = '${tag}'`
 
 const resume = `${field('background.completion')} = 'resume'`
 
 const hasWait = `EXISTS (SELECT 1 FROM ${table} WHERE thread_id = NEW.thread_id)`
 
+const pending = `${continuations} INDEXED BY ${continuations}_pending`
+
+const hasHeld = `EXISTS (SELECT 1 FROM ${pending} WHERE thread_id = NEW.thread_id AND admitted IS NULL)`
+
+const recordAdmission = `INSERT INTO ${continuations} (thread_id, id, run_id, admitted, queued)
+    SELECT thread_id, id, run_id, NEW.sequence, CASE WHEN receipt.reports IS NOT NULL THEN receipt.sequence END
+    FROM ${pending} LEFT JOIN (
+      SELECT sequence, json_type(payload, '$.origin') AS origin,
+        json_extract(payload, '$.background') AS reports
+      FROM thread_events INDEXED BY thread_events_input_receipt
+      WHERE ${when('InputAccepted')} AND thread_id = NEW.thread_id AND ${savedReceipt}
+        AND json_extract(payload, '$.inputId') = ${field('inputId')}
+        AND json_extract(payload, '$._tag') = 'InputQueued' AND sequence < NEW.sequence
+      ORDER BY sequence LIMIT 1
+    ) receipt ON 1
+    WHERE ${field('_tag')} IN ('InputAccepted', 'QuestionAnswered')
+      AND thread_id = NEW.thread_id AND admitted IS NULL
+      AND ((receipt.origin IS NULL AND receipt.reports IS NULL)
+        OR id IN (SELECT json_extract(value, '$.id') FROM json_each(receipt.reports)))
+    ON CONFLICT DO UPDATE SET admitted = excluded.admitted, queued = excluded.queued;`
+
 const triggerSql = `CREATE TRIGGER ${table}_track AFTER INSERT ON thread_events
   WHEN CASE WHEN json_valid(NEW.payload) THEN
     CASE ${field('_tag')}
       WHEN 'CommandSessionOpened' THEN ${resume}
       WHEN 'InputQueued' THEN json_type(NEW.payload, '$.background') IS NOT NULL
-      WHEN 'InputAccepted' THEN ${hasWait}
+      WHEN 'InputAccepted' THEN ${hasWait} OR ${hasHeld}
+      WHEN 'QuestionAnswered' THEN ${hasHeld}
       WHEN 'InputWithdrawn' THEN ${hasWait}
-      WHEN 'RunEnded' THEN ${hasWait}
+      WHEN 'RunEnded' THEN ${hasWait} OR json_type(NEW.payload, '$.waits') = 'array'
       WHEN 'RunCancelled' THEN ${hasWait}
       WHEN 'CommandSessionClosed' THEN ${hasWait}
     END
   END
   BEGIN
+    INSERT OR IGNORE INTO ${continuations} (thread_id, id, run_id)
+      SELECT NEW.thread_id, json_extract(value, '$.id'), ${field('runId')}
+      FROM json_each(NEW.payload, '$.waits')
+      WHERE ${when('RunEnded')} AND json_type(NEW.payload, '$.failure') IS NULL
+        AND json_extract(value, '$.runId') = ${field('runId')};
+    ${recordAdmission}
     INSERT OR IGNORE INTO ${table} (thread_id, id, run_id, name)
       SELECT NEW.thread_id, ${field('sessionId')}, ${field('runId')}, ${field('background.name')}
       WHERE ${when('CommandSessionOpened')} AND ${resume};
@@ -66,33 +175,57 @@ const triggerSql = `CREATE TRIGGER ${table}_track AFTER INSERT ON thread_events
     END;
   END`
 
+const definitions = [
+  { kind: 'TABLE', name: table, definition: tableSql },
+  { kind: 'TABLE', name: continuations, definition: continuationsSql },
+  { kind: 'INDEX', name: `${continuations}_pending`, definition: pendingSql },
+  { kind: 'INDEX', name: `${continuations}_follow_up`, definition: followUpSql },
+  { kind: 'TRIGGER', name: `${continuations}_scope`, definition: scopeSql },
+  { kind: 'TRIGGER', name: `${continuations}_release`, definition: releaseSql },
+  { kind: 'TRIGGER', name: `${continuations}_forget`, definition: forgetSql },
+  { kind: 'TRIGGER', name: `${table}_track`, definition: triggerSql },
+]
+
 const savedDefinitions = (sql: SqlClient.SqlClient) =>
   Effect.map(
     sql<{ readonly definition: string }>`
-      SELECT sql AS definition FROM sqlite_schema WHERE tbl_name IN (${table}, 'thread_events')
-        AND name IN (${table}, ${`${table}_track`})
+      SELECT sql AS definition FROM sqlite_schema WHERE name IN ${sql.in(definitions.map(({ name }) => name))}
     `,
     (rows) => new Set(rows.map(({ definition }) => definition)),
   )
 
 export const backgroundWaitsReady = (sql: SqlClient.SqlClient) =>
   Effect.map(savedDefinitions(sql), (saved) =>
-    [tableSql, triggerSql].every((definition) => saved.has(definition)),
+    definitions.every(({ definition }) => saved.has(definition)),
   )
 
 export const installBackgroundWaits = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   const saved = yield* savedDefinitions(sql)
 
   if (!saved.has(tableSql)) {
-    yield* sql.unsafe(`DROP TABLE IF EXISTS ${table}`)
-
-    yield* sql.unsafe(tableSql)
+    saved.delete(releaseSql)
   }
 
-  if (!saved.has(triggerSql)) {
-    yield* sql.unsafe(`DROP TRIGGER IF EXISTS ${table}_track`)
+  if (!saved.has(continuationsSql)) {
+    saved.delete(pendingSql)
 
-    yield* sql.unsafe(triggerSql)
+    saved.delete(followUpSql)
+
+    saved.delete(scopeSql)
+  }
+
+  for (const { kind, name, definition } of definitions) {
+    if (!saved.has(definition)) {
+      yield* sql.unsafe(`DROP ${kind} IF EXISTS ${name}`)
+
+      yield* sql.unsafe(definition)
+    }
+  }
+
+  if (![continuationsSql, triggerSql, releaseSql].every((definition) => saved.has(definition))) {
+    yield* recoverContinuations(sql, 'History')
+  } else if (!saved.has(scopeSql)) {
+    yield* recoverContinuations(sql, 'Registered')
   }
 })
 

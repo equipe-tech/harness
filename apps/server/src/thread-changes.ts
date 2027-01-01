@@ -176,6 +176,17 @@ export const makeThreadChanges = (
     }
   }
 
+  const changesFor = (
+    accepts: (id: ThreadId, change: ThreadChange) => boolean,
+    ids: ReadonlyArray<ThreadId | undefined>,
+  ) =>
+    Effect.acquireRelease(
+      Effect.tap(subscribedInbox(ids), (inbox) =>
+        Effect.sync(() => workspaceWatchers.set(inbox, accepts)),
+      ),
+      (inbox) => Effect.sync(() => workspaceWatchers.delete(inbox)),
+    )
+
   return {
     publish,
     startup: makeStartupProgress((id) => wakeThread(id, 'Interactive')),
@@ -195,17 +206,12 @@ export const makeThreadChanges = (
         wakeThread(id, 'Interactive')
       }
     },
+    subscribeRelated: (accepts: (id: ThreadId, change: ThreadChange) => boolean) =>
+      changesFor(accepts, []),
     subscribeWorkspace: (unread: (id: ThreadId) => boolean, ids?: ReadonlyArray<ThreadId>) =>
-      Effect.acquireRelease(
-        Effect.tap(subscribedInbox(ids ?? [undefined]), (inbox) =>
-          Effect.sync(() =>
-            workspaceWatchers.set(
-              inbox,
-              (id, change) => (!ids || ids.includes(id)) && (change !== 'Read' || unread(id)),
-            ),
-          ),
-        ),
-        (inbox) => Effect.sync(() => workspaceWatchers.delete(inbox)),
+      changesFor(
+        (id, change) => (!ids || ids.includes(id)) && (change !== 'Read' || unread(id)),
+        ids ?? [undefined],
       ),
     subscribe: (id: ThreadId) =>
       Effect.acquireRelease(

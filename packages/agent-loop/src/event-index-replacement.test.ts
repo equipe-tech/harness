@@ -59,8 +59,12 @@ const events = [
   ['open', 2, '{"_tag":"InputWithdrawn","inputId":"input"}'],
 ]
 
-const open = (filename: string) =>
-  openEventDatabase(filename).pipe(Effect.provide(threadDatabaseWorkers(filename)), Effect.scoped)
+const withOpenDatabase = <A>(filename: string, use: () => A) =>
+  openEventDatabase(filename).pipe(
+    Effect.map(use),
+    Effect.provide(threadDatabaseWorkers(filename)),
+    Effect.scoped,
+  )
 
 const inspect = (db: Database) => ({
   schema: db.query('PRAGMA schema_version').values(),
@@ -115,11 +119,10 @@ const upgrade = Effect.fnUntraced(function* (
   taskTriggers: (typeof replacedTaskTriggers)[number],
   dropped: ReadonlyArray<string>,
 ) {
-  yield* open(filename)
-
   using db = new Database(filename)
 
-  const { triggers } = inspect(db)
+  const snapshot = () => withOpenDatabase(filename, () => inspect(db))
+  const { triggers } = yield* snapshot()
 
   restoreEarlier(db, taskTriggers, dropped)
 
@@ -127,26 +130,21 @@ const upgrade = Effect.fnUntraced(function* (
     BEGIN SELECT RAISE(ABORT, 'stopped'); END`)
 
   const saved = inspect(db)
-  const { _tag } = yield* Effect.exit(open(filename))
+  const attempt = yield* Effect.result(snapshot())
   const stopped = inspect(db)
 
   db.run('DROP TRIGGER stop_update')
 
-  yield* open(filename)
+  const upgraded = yield* snapshot()
+  const reopened = yield* snapshot()
 
-  const upgraded = inspect(db)
-
-  yield* open(filename)
-
-  return { _tag, triggers, saved, stopped, upgraded, reopened: inspect(db) }
+  return { attempt, triggers, saved, stopped, upgraded, reopened }
 })
 
 const upgradeInline = Effect.fnUntraced(function* (filename: string) {
-  yield* open(filename)
-
   using db = new Database(filename)
 
-  db.exec(earlierIndexes)
+  yield* withOpenDatabase(filename, () => db.exec(earlierIndexes))
 
   yield* Effect.scoped(openEventDatabase(filename))
 
@@ -171,11 +169,7 @@ const readEarlier = Effect.fnUntraced(function* (filename: string) {
   return yield* readOpenTaskRuns(filename).pipe(Effect.provide(threadDatabaseWorkers(filename)))
 })
 
-const temporaryTables = Effect.fnUntraced(function* (filename: string) {
-  yield* open(filename)
-
-  using saved = new Database(filename)
-
+const temporaryTables = (saved: Database) => {
   const definition = saved.query<{ readonly sql: string }, [string]>(
     'SELECT sql FROM sqlite_schema WHERE name = ?',
   )
@@ -194,11 +188,12 @@ const temporaryTables = Effect.fnUntraced(function* (filename: string) {
       .all()
       .filter(({ opcode }) => opcode === 'OpenEphemeral').length
   })
-})
+}
 
 const scenario = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const directory = yield* fs.makeTempDirectoryScoped()
+  const temporary = join(directory, 'temporary.sqlite')
 
   return yield* Effect.all(
     {
@@ -208,7 +203,11 @@ const scenario = Effect.gen(function* () {
       both: upgrade(join(directory, 'both.sqlite'), [], []),
       inline: upgradeInline(join(directory, 'inline.sqlite')),
       earlier: readEarlier(join(directory, 'earlier.sqlite')),
-      temporary: temporaryTables(join(directory, 'temporary.sqlite')),
+      temporary: withOpenDatabase(temporary, () => {
+        using saved = new Database(temporary)
+
+        return temporaryTables(saved)
+      }),
     },
     { concurrency: 'unbounded' },
   )
@@ -261,8 +260,12 @@ test('an upgrade outside the server also removes indexes that an earlier version
 })
 
 test('a failed upgrade leaves the earlier schema for the next open', () => {
-  for (const { _tag, saved, stopped } of [...observed.upgrades, observed.both]) {
-    expect(_tag).toBe('Failure')
+  for (const { attempt, saved, stopped } of [...observed.upgrades, observed.both]) {
+    expect(attempt).toMatchObject({
+      _tag: 'Failure',
+      failure: { reason: { cause: { code: 'SQLITE_CONSTRAINT_TRIGGER' } } },
+    })
+
     expect(stopped).toEqual(saved)
   }
 })
@@ -307,9 +310,7 @@ const earlierTasks = Effect.fnUntraced(function* (
   db: Database,
   triggers: (typeof replacedTaskTriggers)[number],
 ) {
-  yield* open(filename)
-
-  restoreEarlier(db, triggers, currentIndexes)
+  yield* withOpenDatabase(filename, () => restoreEarlier(db, triggers, currentIndexes))
 
   db.run(`INSERT INTO thread_events (thread_id, sequence, payload)
     VALUES ('projected', 1, '{"_tag":"InputWithdrawn","inputId":"input"}')`)

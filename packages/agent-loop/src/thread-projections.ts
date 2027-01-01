@@ -1,4 +1,4 @@
-import type { InputId, ResponseId, RunId } from '@harness/contracts/ids'
+import type { InputId, ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type {
   ResponseDecision,
   ThreadEvent,
@@ -6,7 +6,7 @@ import type {
   ThreadOrigin,
 } from '@harness/contracts/thread-event'
 import type { TurnItem } from '@harness/contracts/turn-item'
-import { HashMap, Option } from 'effect'
+import { Array as Arr, HashMap, Option } from 'effect'
 
 import { recoveredCalls } from './call-recovery.ts'
 import { callKey, cellInventory } from './cell-collection.ts'
@@ -164,20 +164,39 @@ export const waitsForNewInput = (events: ReadonlyArray<ThreadEvent>) =>
 export const hasQueuedUserInput = (events: ReadonlyArray<ThreadEvent>) =>
   queuedInputs(events).some((entry) => !entry.origin)
 
-export const pendingInput = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<PendingInput> => {
+type DirectedReceipt = { readonly conversation: ThreadId; readonly inputId: InputId }
+
+export const pendingInput = (
+  events: ReadonlyArray<ThreadEvent>,
+  receipt?: DirectedReceipt,
+): ReadonlyArray<PendingInput> => {
   const { queued, accountChange } = queuedInput(events)
-  const pending = [...queued.values()]
+
+  if (receipt) {
+    const input = queued.get(receipt.inputId)
+
+    return input?.conversation === receipt.conversation && input.sequence > accountChange
+      ? [input]
+      : []
+  }
+
+  const pending = Arr.filter(queued.values(), (input) => input.conversation === undefined)
 
   return pending.some(({ sequence }) => sequence > accountChange) ? pending : []
 }
 
-export type RunAdmission = 'NonAgent' | { readonly agent: ReadonlyArray<InputId> }
+export type RunAdmission = 'NonAgent' | { readonly agent: ReadonlyArray<InputId> } | DirectedReceipt
 
 export const initialRunInput = (events: ReadonlyArray<ThreadEvent>, admission?: RunAdmission) => {
   if (typeof admission === 'object') {
+    if ('conversation' in admission) {
+      return pendingInput(events, admission)
+    }
+
     const queued = queuedInputs(events)
 
-    return waitsForNewInput(events) || queued.some((entry) => !entry.origin)
+    return waitsForNewInput(events) ||
+      queued.some((entry) => !entry.origin || entry.conversation !== undefined)
       ? []
       : queued.filter(({ inputId }) => admission.agent.includes(inputId))
   }

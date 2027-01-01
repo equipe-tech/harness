@@ -18,6 +18,7 @@ export const StoredThread = Schema.Struct({
 
 type Placement = Omit<typeof StoredThread.Type, 'account'> & {
   readonly startId?: ThreadId | undefined
+  readonly title?: string | undefined
   readonly account?: string | undefined
   readonly automaticBranch?: AutomaticBranch | undefined
   readonly project?: string | undefined
@@ -86,6 +87,7 @@ export const storedThreadPlacement = (
 
   return ({
     startId,
+    title,
     project,
     group,
     origin,
@@ -96,8 +98,6 @@ export const storedThreadPlacement = (
   }: Placement) => {
     const id = startId ?? ThreadId.make(crypto.randomUUID())
 
-    const { title, allocation } = agent ?? { title: null, allocation: null }
-
     const save = (threadGroup: string | null) =>
       insert({
         id,
@@ -107,8 +107,8 @@ export const storedThreadPlacement = (
         group: group ?? null,
         threadGroup,
         origin: origin ?? null,
-        title: title ?? null,
-        allocation,
+        title: agent?.title ?? title ?? null,
+        allocation: agent?.allocation ?? null,
       })
 
     const create =

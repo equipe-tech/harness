@@ -34,6 +34,7 @@ import { GitHubPreviews } from './github-previews.ts'
 import { GitHubRepositories } from './github-repositories.ts'
 import { MentionSources } from './mention-sources.ts'
 import { NamingStore } from './naming-settings.ts'
+import { Participants } from './participants.ts'
 import { ProjectCreation } from './project-creation.ts'
 import type { ProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
@@ -251,6 +252,7 @@ type ServeOptions = {
   readonly lifecycle?: Layer.Layer<ThreadLifecycleStore, never, ThreadExecution | PullRequests>
   readonly threadGroups?: Layer.Layer<ThreadGroupStore>
   readonly rooms?: Layer.Layer<Rooms>
+  readonly participants?: Layer.Layer<Participants>
   readonly workerLimit?: Layer.Layer<WorkerLimitStore>
   readonly sources?: Layer.Layer<MentionSources>
   readonly execution?: Layer.Layer<ThreadExecution>
@@ -291,6 +293,7 @@ const commandLayers = (options: ServeOptions, live: boolean) => {
     lifecycle: choose(options.lifecycle, ThreadLifecycleStore.readOnly),
     threadGroups: choose(options.threadGroups, ThreadGroupStore.readOnly),
     rooms: options.rooms ? (live ? options.rooms : Rooms.preview(options.rooms)) : Rooms.readOnly,
+    participants: choose(options.participants, Participants.readOnly),
     workerLimit: choose(options.workerLimit, WorkerLimitStore.readOnly),
     accounts: choose(options.accounts, ProviderAccounts.readOnly),
     github: options.github ?? GitHubConnection.readOnly(GitHubStatus.cases.SignedOut.make({})),
@@ -384,6 +387,7 @@ export const serveWorkspace = (options: ServeOptions) =>
         layers.memory,
         layers.threadGroups,
         layers.rooms,
+        layers.participants,
         layers.workerLimit,
         accounts,
         github,

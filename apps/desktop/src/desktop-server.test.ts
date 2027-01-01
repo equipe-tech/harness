@@ -11,11 +11,9 @@ import { disposableDatabase } from './disposable-database.fixture.ts'
 import { readReply } from './update-reply.fixture.ts'
 
 const slowUpdate = Effect.gen(function* () {
-  yield* withLocalServer(() => Effect.void)
-
   using other = new Database(yield* localDatabase)
 
-  other.run('DROP INDEX thread_events_requests')
+  yield* withLocalServer(() => Effect.sync(() => other.run('DROP INDEX thread_events_requests')))
 
   other.run('BEGIN IMMEDIATE')
 

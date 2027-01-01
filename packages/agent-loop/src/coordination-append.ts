@@ -4,6 +4,7 @@ export type CoordinationGuard = {
   readonly coordination: {
     readonly source: ThreadId
     readonly target?: ThreadId | ReadonlyArray<ThreadId> | undefined
+    readonly participantAnswer?: true
   }
 }
 

@@ -154,9 +154,20 @@ export const withdrawInput = (
   store: ThreadStore['Service'],
   threadId: ThreadId,
   inputId: InputId,
+  conversation?: ThreadId,
 ) =>
   Effect.gen(function* () {
-    if (isQueuedInput(yield* store.read(threadId), inputId)) {
+    const events = yield* store.read(threadId)
+
+    if (conversation !== undefined) {
+      const saved = submittedInput(events, inputId)
+
+      if (saved?._tag !== 'InputQueued' || saved.conversation !== conversation) {
+        return
+      }
+    }
+
+    if (isQueuedInput(events, inputId)) {
       yield* store.append(threadId, { _tag: 'InputWithdrawn', inputId })
     }
   })
@@ -405,6 +416,14 @@ const claim = (store: ThreadStore['Service'], threadId: ThreadId, inputId: Input
     const joined = inputRun(events, inputId)
 
     if (Option.isSome(joined) || !isQueuedInput(events, inputId)) {
+      return { joined, events }
+    }
+
+    const queued = submittedInput(events, inputId)
+
+    if (queued?._tag === 'InputQueued' && queued.conversation !== undefined) {
+      yield* store.append(threadId, { _tag: 'InputWithdrawn', inputId })
+
       return { joined, events }
     }
 

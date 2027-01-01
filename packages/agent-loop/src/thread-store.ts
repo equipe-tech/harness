@@ -16,13 +16,13 @@ import {
 import type { SavedWait } from './background-waits.ts'
 import { storedCells } from './cell-persistence.ts'
 import type { CellPersistence } from './cell-persistence.ts'
-import { coordinationAccessSql, coordinationBindings } from './coordination-append.ts'
 import type { AppendGuard } from './database-protocol.ts'
 import { openEventDatabase } from './event-schema.ts'
 import { eventWriter } from './event-writer.ts'
 import { besideNotices, receiptSource } from './input-receipt.ts'
 import { projectedTasks, taskProgress } from './open-task-runs.ts'
 import { wakesOnOutcome } from './outcome-wakes.ts'
+import { coordinationAppend } from './participant-delivery.ts'
 import { awaitedRequests } from './request-waits.ts'
 import { loadEvidence, saveOutput } from './retained-output.ts'
 import type { RetainedOutput } from './retained-output.ts'
@@ -51,6 +51,7 @@ export { activateLifecycle, installLifecycleEvents } from './thread-lifecycle-ev
 
 export {
   deliverySettlement,
+  participantKey,
   receiptEvent,
   requestedEvent,
   settlementEvents,
@@ -335,11 +336,11 @@ const makeStore = (
     return true
   })
 
-  const superseded = (guard: AppendGuard) => {
-    if ('coordination' in guard) {
-      return sql
-        .unsafe(coordinationAccessSql, coordinationBindings(guard))
-        .pipe(Effect.map((rows) => rows.length === 0))
+  const superseded = (destination: ThreadId, guard: AppendGuard) => {
+    if ('conversation' in guard || 'coordination' in guard) {
+      const { query, bindings } = coordinationAppend(destination, guard)
+
+      return sql.unsafe(query, bindings).pipe(Effect.map((rows) => rows.length === 0))
     }
 
     if ('room' in guard) {
@@ -398,7 +399,7 @@ const makeStore = (
         )
       : sql.withTransaction(
           Effect.gen(function* () {
-            if (unless && (yield* superseded(unless))) {
+            if (unless && (yield* superseded(threadId, unless))) {
               return []
             }
 

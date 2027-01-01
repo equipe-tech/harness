@@ -1,5 +1,8 @@
 import type { AgentLoop } from '@harness/agent-loop/agent-loop'
+import { checkDeferredInput, isAgentInputDenied } from '@harness/agent-loop/thread-input'
 import type { InputRejection, Submission } from '@harness/agent-loop/thread-input'
+import { pendingInput } from '@harness/agent-loop/thread-projections'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { ThreadStoreError } from '@harness/agent-loop/thread-store'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { Mention } from '@harness/contracts/mention'
@@ -23,13 +26,59 @@ const rejectInput = <A>(submission: Effect.Effect<A, ThreadStoreError | InputRej
       AnswerRejected: invalidInput,
       InvalidMentions: invalidInput,
       ContinuationRejected: invalidInput,
-      DeferredInputRefused: ({ reason }) =>
-        reason === 'DeliveryChanged'
+      DeferredInputRefused: ({ reason }) => {
+        if (reason === 'Busy') {
+          return Effect.fail(new WorkspaceError({ reason }))
+        }
+
+        return reason === 'DeliveryChanged'
           ? Effect.fail(new WorkspaceError({ reason: 'NotFound' }))
-          : invalidInput(),
+          : invalidInput()
+      },
       AttachmentError: (error) => Effect.fail(attachmentRejection(error)),
     }),
   )
+
+export const checkQueuedInput = (
+  database: string,
+  { id, inputId }: SubmitThreadInput,
+  deferred: Submission['deferred'],
+) =>
+  Effect.gen(function* () {
+    const store = yield* ThreadStore
+    const events = yield* store.read(id)
+
+    const receipt =
+      deferred?.conversation === undefined
+        ? undefined
+        : { conversation: deferred.conversation, inputId }
+
+    if (!pendingInput(events, receipt).some((input) => input.inputId === inputId)) {
+      return yield* new WorkspaceError({ reason: 'InvalidAccount' })
+    }
+
+    if (deferred?.conversation !== undefined) {
+      yield* rejectInput(checkDeferredInput(store, id, events, deferred, inputId))
+    }
+  }).pipe(Effect.provide(ThreadStore.sqlite(database)))
+
+export const runQueuedInput = (
+  loop: AgentLoop['Service'],
+  { id, inputId }: SubmitThreadInput,
+  deferred: Submission['deferred'],
+) => {
+  if (deferred?.conversation === undefined) {
+    return loop.run(id, 'NonAgent')
+  }
+
+  return loop
+    .run(id, { conversation: deferred.conversation, inputId })
+    .pipe(
+      Effect.catchIf(isAgentInputDenied, () =>
+        Effect.fail(new WorkspaceError({ reason: 'Unauthorized' })),
+      ),
+    )
+}
 
 export const inputMentions = (
   fs: FileSystem.FileSystem,

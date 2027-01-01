@@ -4,8 +4,7 @@ import { CheckoutFailure } from '@harness/contracts/workspace-repair'
 import type { CheckoutReport, RepairCheckout } from '@harness/contracts/workspace-repair'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import { Effect, Option, Schema } from 'effect'
-import type { FileSystem } from 'effect'
+import { Effect, FileSystem, Option, Schema } from 'effect'
 
 import { fetchCheckoutBranch, fetchSource } from './checkout-fetch.ts'
 import type { PlacedThread } from './checkout-registration.ts'
@@ -26,6 +25,7 @@ import {
   recoveryRefs,
 } from './checkout-repair-refs.ts'
 import { registrations } from './checkout-repair-registrations.ts'
+import { readCheckout } from './git-checkout.ts'
 import { jsonDigest } from './json-digest.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { placementRoot } from './worktree-root.ts'
@@ -66,7 +66,7 @@ const assessment = (
   return { report: { ...report, revision }, recovery }
 }
 
-const checkoutOwner = Effect.fnUntraced(function* (catalog: Catalog, thread: PlacedThread) {
+const checkoutCoordinator = Effect.fnUntraced(function* (catalog: Catalog, thread: PlacedThread) {
   if (thread.coordinator === null) {
     return thread.id
   }
@@ -111,8 +111,17 @@ const recoverySource = Effect.fnUntraced(function* (
   thread: PlacedThread,
   { ownership, latest }: Records,
 ) {
-  if (ownership && ownership.owner !== (yield* checkoutOwner(catalog, thread))) {
-    return yield* conflict()
+  if (ownership) {
+    const coordinator = yield* checkoutCoordinator(catalog, thread)
+
+    if (
+      ownership.owner !== coordinator &&
+      !(yield* catalog.branches
+        .sharesCheckout(coordinator, ownership)
+        .pipe(Effect.mapError(unavailable)))
+    ) {
+      return yield* conflict()
+    }
   }
 
   const reclaimed = Option.getOrUndefined(
@@ -307,7 +316,39 @@ export const makeCheckoutRepair = (
       return assessment(thread, 'WorktreeConflict', { alternate })
     }
 
-    return assessment(thread, null, { branch: current.branch, head: current.head })
+    return {
+      ...assessment(thread, null, { branch: current.branch, head: current.head }),
+      ownership: history.ownership,
+    }
+  })
+
+  const participantSnapshot = Effect.fn('CheckoutRepair.participantSnapshot')(function* (
+    thread: PlacedThread,
+  ) {
+    const state = yield* examine(thread)
+
+    if (state.report.failure) {
+      return yield* new WorkspaceError({ reason: state.report.failure })
+    }
+
+    const identity = yield* directoryIdentity(fs, thread.cwd)
+
+    if ('ownership' in state) {
+      const { branch, head } = state.report
+      const allocation = state.ownership?.branch === branch ? state.ownership : undefined
+
+      return { identity, branch, head, allocation }
+    }
+
+    const { git, branch } = yield* readCheckout(thread.cwd).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+    )
+
+    const head = git
+      ? yield* localGit(thread.cwd, ['rev-parse', '--revs-only', 'HEAD^{commit}'])
+      : null
+
+    return { identity, branch, head, allocation: undefined }
   })
 
   const ensure = Effect.fn('CheckoutRepair.ensure')(function* (thread: PlacedThread) {
@@ -361,5 +402,5 @@ export const makeCheckoutRepair = (
     yield* recreate(fs, state, request.action._tag)
   })
 
-  return { ensure, inspect, repair }
+  return { ensure, inspect, participantSnapshot, repair }
 }

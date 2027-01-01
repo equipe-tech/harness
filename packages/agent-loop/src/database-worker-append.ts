@@ -10,7 +10,6 @@ import {
   roomWatchClaimSql,
   roomWatchRefundSql,
 } from './background-waits.ts'
-import { coordinationAccessSql, coordinationBindings } from './coordination-append.ts'
 import { serializeSqlError } from './database-protocol.ts'
 import type {
   AppendGuard,
@@ -20,6 +19,7 @@ import type {
   CommittedRow,
 } from './database-protocol.ts'
 import { applyCell } from './database-worker-cell.ts'
+import { coordinationAppend } from './participant-delivery.ts'
 import { insertOutput, linkOutput, packOutput } from './retained-output.ts'
 import { roomDeliveryBindings, roomDeliverySql } from './room-deliveries.ts'
 import type { SavedRow } from './saved-thread-history.ts'
@@ -222,9 +222,11 @@ const roomWatchChanged = (db: Database, thread: ThreadId, id: number) => {
   return true
 }
 
-const superseded = (db: Database, guard: AppendGuard) => {
-  if ('coordination' in guard) {
-    return !db.query(coordinationAccessSql).get(...coordinationBindings(guard))
+const superseded = (db: Database, destination: ThreadId, guard: AppendGuard) => {
+  if ('conversation' in guard || 'coordination' in guard) {
+    const { query, bindings } = coordinationAppend(destination, guard)
+
+    return !db.query(query).get(...bindings)
   }
 
   if ('room' in guard) {
@@ -248,7 +250,9 @@ const guardedInsert = (
 ): AppendResult => {
   const guard = member.write.unless
 
-  return guard && superseded(db, guard) ? { _tag: 'Superseded' } : insertBatch(db, member)
+  return guard && superseded(db, member.write.threadId, guard)
+    ? { _tag: 'Superseded' }
+    : insertBatch(db, member)
 }
 
 const saveMember = (db: Database, member: ReturnType<typeof prepare>, shared: boolean) => {

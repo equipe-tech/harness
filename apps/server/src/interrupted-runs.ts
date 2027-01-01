@@ -1,3 +1,4 @@
+import { eventWriter } from '@harness/agent-loop/event-writer'
 import { runInputs } from '@harness/agent-loop/run-authority'
 import { taskContinuation } from '@harness/agent-loop/task-delegation'
 import {
@@ -7,7 +8,7 @@ import {
 } from '@harness/agent-loop/thread-database'
 import { projectThreadStatus } from '@harness/agent-loop/thread-status'
 import { readOpenTaskRuns, ThreadStore } from '@harness/agent-loop/thread-store'
-import { ThreadId } from '@harness/contracts/ids'
+import { InputId, ThreadId } from '@harness/contracts/ids'
 import type { RunId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Clock, Context, Duration, Effect, Layer, Schema } from 'effect'
@@ -19,6 +20,23 @@ import type { ThreadExecution } from './thread-execution.ts'
 
 const attemptLimit = 5
 const resumableAge = Duration.toMillis('1 hour')
+
+const withdrawOrphanedParticipantInputs = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
+  const write = eventWriter(sql)
+
+  const pending = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: Schema.Struct({ threadId: ThreadId, inputId: Schema.fromJsonString(InputId) }),
+    execute: () => sql`
+      SELECT thread_id AS threadId, json_quote(input_id) AS inputId
+      FROM pending_participant_inputs
+    `,
+  })
+
+  for (const { threadId, inputId } of yield* pending()) {
+    yield* write(threadId, { _tag: 'InputWithdrawn', inputId })
+  }
+})
 
 const readRecent = Effect.fnUntraced(function* (since: number) {
   const sql = yield* SqlClient.SqlClient
@@ -84,9 +102,9 @@ export const makeInterruptedRuns = Effect.fnUntraced(function* (
     ) STRICT, WITHOUT ROWID
   `
 
-  const recentRuns = Effect.gen(function* () {
-    yield* Effect.provide(ThreadStore, ThreadStore.sqlite(database))
+  yield* Effect.provide(ThreadStore, ThreadStore.sqlite(database)).pipe(Effect.scoped)
 
+  const recentRuns = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis
 
     return yield* readRecent(now - resumableAge)
@@ -97,6 +115,8 @@ export const makeInterruptedRuns = Effect.fnUntraced(function* (
       Effect.as(Effect.logWarning('Could not read the interrupted runs.', { error }), []),
     ),
   )
+
+  yield* sql.withTransaction(withdrawOrphanedParticipantInputs(sql))
 
   const claim = (id: ThreadId, input: number) =>
     Effect.map(

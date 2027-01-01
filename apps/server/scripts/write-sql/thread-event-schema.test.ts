@@ -92,3 +92,69 @@ test('an arm without triggers keeps every index and stops the projection', () =>
     totals: [],
   })
 })
+
+const projected = (arm: Arm) => {
+  using db = database()
+
+  db.run(`
+    CREATE TRIGGER check_total BEFORE INSERT ON totals
+    WHEN EXISTS (
+      SELECT 1 FROM thread_events INDEXED BY ended
+      WHERE thread_id = NEW.thread_id AND json_extract(payload, '$.tag') = 'Ended'
+    )
+    BEGIN INSERT INTO log VALUES ('checked'); END
+  `)
+
+  applyArm(db, arm)
+
+  db.run("INSERT INTO thread_events VALUES ('a', 1, json_object('tag', 'Ended'))")
+
+  db.run("INSERT INTO totals VALUES ('a', 2) ON CONFLICT DO NOTHING")
+
+  return {
+    hinted: readCensus(db).indexes.find(({ name }) => name === 'ended')?.hinted_by,
+    hints: db
+      .query("SELECT instr(sql, 'INDEXED BY') > 0 FROM sqlite_schema WHERE name = 'check_total'")
+      .values(),
+    checks: db.query("SELECT COUNT(*) FROM log WHERE note = 'checked'").values(),
+  }
+}
+
+test('all factorial arms remove hints on projection triggers without disabling them', () => {
+  expect(projected('unhinted')).toEqual({ hinted: [], hints: [[0]], checks: [[2]] })
+  expect(projected('no-indexes')).toEqual({ hinted: undefined, hints: [[0]], checks: [[2]] })
+  expect(projected('no-triggers')).toEqual({ hinted: [], hints: [[0]], checks: [[1]] })
+  expect(projected('neither')).toEqual({ hinted: undefined, hints: [[0]], checks: [[1]] })
+})
+
+test('both product arms preserve and report hints from projection triggers', () => {
+  for (const arm of ['product', 'product-repeat'] as const) {
+    expect(projected(arm)).toEqual({
+      hinted: ['count_ended', 'check_total'],
+      hints: [[1]],
+      checks: [[2]],
+    })
+  }
+})
+
+test('a required index left in a view rejects the arm and rolls back the schema', () => {
+  using db = database()
+
+  db.run(`CREATE VIEW completed AS SELECT * FROM thread_events INDEXED BY ended
+    WHERE json_extract(payload, '$.tag') = 'Ended'`)
+
+  expect(() => applyArm(db, 'no-indexes')).toThrow('Dropped index required by completed')
+
+  expect(readCensus(db).indexes.find(({ name }) => name === 'ended')?.hinted_by).toEqual([
+    'count_ended',
+  ])
+})
+
+test('removing hints never conceals a missing projection index in the capture', () => {
+  using db = database()
+
+  db.run(`CREATE TRIGGER missing_index AFTER INSERT ON totals
+    BEGIN SELECT 1 FROM thread_events INDEXED BY absent; END`)
+
+  expect(() => applyArm(db, 'unhinted')).toThrow('Dropped index required by missing_index')
+})

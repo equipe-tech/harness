@@ -46,6 +46,13 @@ export const acceptedEvent = (
 
 export const eventTag = (sql: SqlClient.SqlClient) => sql`json_extract(payload, '$._tag')`
 
+export const participantKey = (sql: SqlClient.SqlClient) => sql`
+  CASE WHEN json_valid(payload) THEN CASE json_extract(payload, '$._tag')
+    WHEN 'InputQueued' THEN json_extract(payload, '$.conversation')
+    WHEN 'ThreadNoticeQueued' THEN json_extract(payload, '$.notice')
+  END END
+`
+
 export const requestedEvent = (sql: SqlClient.SqlClient) => sql`
   CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'ThreadRequested' END
 `

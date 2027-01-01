@@ -1,19 +1,15 @@
 import { homedir } from 'node:os'
 
-import { ModelProvider } from '@harness/agent-loop/model-provider'
+import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { Mention } from '@harness/contracts/mention'
+import type { AddParticipant } from '@harness/contracts/participants'
 import { startupSteps } from '@harness/contracts/thread-startup'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { CreateThread } from '@harness/contracts/workspace-rpc'
 import { makeProjectPrompt, personalInstructions } from '@harness/thread-runtime/project-prompt'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import {
-  resolveModelSettings,
-  resolveStoredModelSettings,
-  resolveThreadAccount,
-} from '@harness/thread-runtime/thread-settings'
 import { Context, Effect, Exit, Fiber, FileSystem, Layer, Option } from 'effect'
 
 import { agentBaseFetch } from './agent-base.ts'
@@ -29,16 +25,19 @@ import {
   readCheckout,
   switchBranch,
 } from './git-checkout.ts'
+import { creationSettings, participantCreation } from './participant-creation.ts'
 import { listedProject } from './project-folders.ts'
 import { baseExists, fetchBase, startCommit } from './remote-base.ts'
 import { skillCatalog } from './skill-catalog.ts'
-import { skillMentionsBeforeCheckout } from './skills.ts'
+import { listSkills, skillMentionsBeforeCheckout } from './skills.ts'
+import type { SkillListing } from './skills.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { automaticBranchName } from './thread-naming.ts'
 import type { NameSuggestion } from './thread-naming.ts'
 import { recoverThreadCheckout, releasePlacementLocks } from './thread-recovery.ts'
 import { placementError, threadStartup } from './thread-startup.ts'
 import type { AgentBase } from './thread-startup.ts'
+import { readOnly } from './workspace-unavailable.ts'
 import { allocateWorktree, unlockPlacedWorktree } from './worktree-allocation.ts'
 import { WorktreeReclaim, worktreeRoot } from './worktree-reclaim.ts'
 
@@ -46,6 +45,7 @@ export class ThreadCreation extends Context.Service<
   ThreadCreation,
   {
     readonly create: (request: CreateThread) => Effect.Effect<ThreadId, WorkspaceError>
+    readonly addParticipant: (request: AddParticipant) => Effect.Effect<ThreadId, WorkspaceError>
     readonly checkAgent: (request: CreateThread) => Effect.Effect<CreateThread, ToolFailure>
     readonly fetchAgentBase: (
       target: ThreadId,
@@ -63,10 +63,11 @@ export class ThreadCreation extends Context.Service<
   }
 >()('@harness/server/ThreadCreation') {
   static readonly readOnly = Layer.succeed(ThreadCreation, {
-    create: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    create: readOnly,
+    addParticipant: readOnly,
     checkAgent: () => Effect.fail(refusedStart('This workspace is read-only.')),
-    fetchAgentBase: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-    placeAgent: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    fetchAgentBase: readOnly,
+    placeAgent: readOnly,
     ensureReady: () => Effect.void,
   })
 }
@@ -221,6 +222,62 @@ export const threadCreationLayer = <E>(
           return { cwd: project, automaticBranch: undefined }
         })
 
+      const settings = creationSettings(providers, execution)
+
+      const unreadable = Effect.tapError((error: unknown) =>
+        Effect.logWarning('Could not read instructions for a new thread.', { error }),
+      )
+
+      const readPersonal = personalInstructions(home).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        unreadable,
+        Effect.mapError(rejected('InvalidSettings')),
+      )
+
+      const prompt = Effect.fnUntraced(function* (
+        cwd: string,
+        personal: string,
+        available: SkillListing,
+        { models, chosen }: Effect.Success<ReturnType<typeof settings>>,
+        policy: string,
+      ) {
+        const { instructions, skills, agents } = yield* Effect.all(
+          {
+            instructions: projectPrompt(cwd, personal).pipe(
+              unreadable,
+              Effect.mapError(rejected('InvalidSettings')),
+            ),
+            skills: skillCatalog(available, cwd, home),
+            agents: agentCatalog(fs, cwd, home, models, chosen),
+          },
+          { concurrency: 3 },
+        )
+
+        return [instructions, policy, skills, agents].filter(Boolean).join('\n\n')
+      })
+
+      const addParticipant = participantCreation(
+        catalog,
+        execution,
+        reclaim,
+        Effect.fnUntraced(function* (request, project, cwd) {
+          if (project !== cwd) {
+            yield* existingWorktree(catalog, reclaim, project, cwd)
+          }
+
+          const selection = yield* settings(cwd, request)
+          const personal = yield* readPersonal
+
+          return yield* prompt(
+            cwd,
+            personal,
+            listSkills(fs, cwd, home),
+            selection,
+            branchPolicy(false, project !== cwd),
+          )
+        }),
+      )
+
       const make = (
         request: CreateThread,
         startId?: ThreadId,
@@ -239,44 +296,8 @@ export const threadCreationLayer = <E>(
             yield* checkGroup(request)
           }
 
-          const { models, ...chosen } = yield* Effect.gen(function* () {
-            const resolveSettings = recovering ? resolveStoredModelSettings : resolveModelSettings
-
-            const selection = yield* resolveSettings(request).pipe(
-              Effect.mapError(rejected('InvalidSettings')),
-            )
-
-            const { models } = yield* ModelProvider
-
-            yield* execution.validateSubmission(
-              {
-                text: request.text,
-                attachmentIds: request.attachmentIds ?? [],
-                mentions: request.mentions ?? [],
-              },
-              models.some((model) => model.id === selection.model && model.imageInput),
-            )
-
-            const account = yield* resolveThreadAccount(
-              selection.model,
-              request.account ?? null,
-            ).pipe(Effect.mapError(rejected('InvalidAccount')))
-
-            return { ...selection, models, ...(account !== null && { account }) }
-          }).pipe(
-            Effect.provide(providers(request.project)),
-            Effect.mapError((error) =>
-              error instanceof WorkspaceError
-                ? error
-                : new WorkspaceError({ reason: 'InvalidSettings' }),
-            ),
-          )
-
-          const unreadable = Effect.tapError((error: unknown) =>
-            Effect.logWarning('Could not read instructions for a new thread.', { error }),
-          )
-
           const { project, checkout: choice } = request
+          const selection = yield* settings(project, request, recovering)
 
           const baseCommit = yield* Effect.gen(function* () {
             if (choice._tag === 'NewWorktree' && !(yield* baseExists(project, choice))) {
@@ -299,10 +320,7 @@ export const threadCreationLayer = <E>(
           yield* enter(startId, 'Checkout')
 
           const placed = Effect.gen(function* () {
-            const personal = yield* personalInstructions(home).pipe(
-              unreadable,
-              Effect.mapError(rejected('InvalidSettings')),
-            )
+            const personal = yield* readPersonal
 
             const located = yield* skillMentionsBeforeCheckout(
               fs,
@@ -326,21 +344,8 @@ export const threadCreationLayer = <E>(
 
             const { mentions, available } = yield* located(cwd)
 
-            const { instructions, skills, agents } = yield* Effect.all(
-              {
-                instructions: projectPrompt(cwd, personal).pipe(
-                  unreadable,
-                  Effect.mapError(rejected('InvalidSettings')),
-                ),
-                skills: skillCatalog(available, cwd, home),
-                agents: agentCatalog(fs, cwd, home, models, chosen),
-              },
-              { concurrency: 3 },
-            )
-
             const policy = branchPolicy(automaticBranch !== undefined, cwd !== request.project)
-
-            const systemPrompt = [instructions, policy, skills, agents].filter(Boolean).join('\n\n')
+            const systemPrompt = yield* prompt(cwd, personal, available, selection, policy)
 
             const id = yield* catalog
               .create({
@@ -349,7 +354,7 @@ export const threadCreationLayer = <E>(
                 cwd,
                 systemPrompt,
                 automaticBranch,
-                ...chosen,
+                ...selection.chosen,
                 origin: request.inputId,
                 group: request.group,
                 project: cwd === request.project ? undefined : request.project,
@@ -481,6 +486,7 @@ export const threadCreationLayer = <E>(
 
       return {
         ...startup,
+        addParticipant,
         checkAgent: agentStartCheck(providers),
         fetchAgentBase: agentBaseFetch(catalog),
       }

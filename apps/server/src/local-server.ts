@@ -49,6 +49,7 @@ import { displaySleep, keepAwake, systemSleep } from './keep-awake.ts'
 import { localDatabase } from './local-connection.ts'
 import { mentionSourcesLayer } from './mention-sources.ts'
 import { NamingStore } from './naming-settings.ts'
+import { Participants } from './participants.ts'
 import { readPrivateFile, requirePrivateDirectory } from './private-file.ts'
 import { ProjectCreation } from './project-creation.ts'
 import { localProjectFolders } from './project-folders.ts'
@@ -329,6 +330,10 @@ const serve = Effect.fnUntraced(function* (
 
   const rooms = yield* requests.connect().pipe(Effect.provideContext(runtime))
 
+  const participants = yield* Layer.build(Participants.layer(database)).pipe(
+    Effect.provideContext(runtime),
+  )
+
   const server = yield* serveWorkspace({
     port,
     loopback,
@@ -346,6 +351,7 @@ const serve = Effect.fnUntraced(function* (
     lifecycle: ThreadLifecycleStore.layer(database, authority),
     threadGroups: ThreadGroupStore.sqlite(database),
     rooms: Layer.succeed(Rooms, rooms),
+    participants: Layer.succeedContext(participants),
     workerLimit: WorkerLimitStore.sqlite(database),
     sources: mentionSourcesLayer(homedir()).pipe(
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),

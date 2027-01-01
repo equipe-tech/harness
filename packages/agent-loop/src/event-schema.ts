@@ -16,6 +16,11 @@ import {
   workerProgress,
   workerProgressIndex,
 } from './open-task-runs.ts'
+import {
+  installParticipantEventIndexes,
+  participantEventIndexesReady,
+} from './participant-event-indexes.ts'
+import { installParticipantReceipts, participantReceiptsReady } from './participant-receipts.ts'
 import { installProjectionRevisions, projectionRevisionsReady } from './projection-revisions.ts'
 import { installRequestWaits, requestWaitsReady } from './request-waits.ts'
 import { installRetainedOutputs, retainedOutputsReady } from './retained-output.ts'
@@ -28,6 +33,7 @@ import {
   assistantText,
   deliverySettlement,
   lifecycleEvent,
+  participantKey,
   receiptEvent,
   requestedEvent,
 } from './thread-event-filters.ts'
@@ -48,6 +54,7 @@ const accountBinding = (sql: SqlClient.SqlClient) => sql`
 const storeIndexes = [
   'thread_events_account_binding',
   'thread_events_input_receipt',
+  'thread_events_conversation',
   'thread_events_accepted_run',
   'thread_events_requests',
   'thread_events_delivery_settled_case',
@@ -78,6 +85,8 @@ const missesIndex = (reader: SqlClient.SqlClient, names: ReadonlyArray<string>) 
   )
 
 const storageChecks = [
+  participantEventIndexesReady,
+  participantReceiptsReady,
   workspaceStateReady,
   backgroundWaitsReady,
   requestWaitsReady,
@@ -149,6 +158,12 @@ const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
     `
 
       yield* sql`
+      CREATE INDEX IF NOT EXISTS thread_events_conversation
+      ON thread_events (${participantKey(sql)}, recorded_at DESC, sequence DESC, thread_id DESC)
+      WHERE ${participantKey(sql)} IS NOT NULL
+    `
+
+      yield* sql`
       CREATE INDEX IF NOT EXISTS thread_events_accepted_run
       ON thread_events (thread_id, json_extract(payload, '$.runId'), sequence, json_extract(payload, '$.inputId'))
       WHERE ${acceptedEvent(sql)}
@@ -186,6 +201,10 @@ const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
       yield* installLifecycleEvents(sql)
 
       yield* installOpenTaskRuns(sql)
+
+      yield* installParticipantEventIndexes(sql)
+
+      yield* installParticipantReceipts(sql)
 
       yield* installWorkspaceState(sql)
 
@@ -228,7 +247,10 @@ const updateEvents = Effect.fnUntraced(function* (
     return yield* migration
   }
 
-  if (!(yield* missesIndex(reader, historyIndexes))) {
+  if (
+    !(yield* missesIndex(reader, historyIndexes)) &&
+    (yield* participantEventIndexesReady(reader))
+  ) {
     return yield* reportUpdate(migration)
   }
 

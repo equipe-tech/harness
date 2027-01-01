@@ -3,7 +3,7 @@ import { inputRun, withdrawSavedInput } from '@harness/agent-loop/run-cancellati
 import { ThreadReadPolicy } from '@harness/agent-loop/thread-database'
 import { matchInput, sameAnswer, sameAttachmentIds } from '@harness/agent-loop/thread-input'
 import type { Submission } from '@harness/agent-loop/thread-input'
-import { pendingInput, submittedInput } from '@harness/agent-loop/thread-projections'
+import { submittedInput } from '@harness/agent-loop/thread-projections'
 import { projectPendingQuestion } from '@harness/agent-loop/thread-status'
 import { readInputReceiptEvents, ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
@@ -24,7 +24,13 @@ import {
   wakesOnSavedOutcome,
 } from './agent-delivery.ts'
 import type { AgentAttempt, AgentWake } from './agent-delivery.ts'
-import { inputMentions, invalidInput, submitInput } from './thread-input-delivery.ts'
+import {
+  checkQueuedInput,
+  inputMentions,
+  invalidInput,
+  runQueuedInput,
+  submitInput,
+} from './thread-input-delivery.ts'
 import type { ThreadLookup } from './thread-lookup.ts'
 import { workerAccount } from './worker-account.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -167,16 +173,24 @@ export const takesSteering = (current: Attempt, { inputId }: SubmitThreadInput) 
   current._tag !== 'Input' ||
   (current.request.inputId !== inputId && Deferred.isDoneUnsafe(current.accepted))
 
-export const joinAttempt = (current: Attempt, request: SubmitThreadInput) => {
+const sameInput = (left: SubmitThreadInput, right: SubmitThreadInput) =>
+  left.text === right.text &&
+  left.continuation === right.continuation &&
+  sameAttachmentIds(left.attachmentIds, right.attachmentIds) &&
+  sameMentions(left.mentions ?? [], right.mentions ?? []) &&
+  sameAnswer(left.answer, right.answer)
+
+export const joinAttempt = (
+  current: Attempt,
+  request: SubmitThreadInput,
+  deferred?: Submission['deferred'],
+) => {
   if (current._tag !== 'Input' || current.request.inputId !== request.inputId) {
     return Effect.fail(new WorkspaceError({ reason: 'Busy' }))
   }
 
-  return current.request.text === request.text &&
-    current.request.continuation === request.continuation &&
-    sameAttachmentIds(current.request.attachmentIds, request.attachmentIds) &&
-    sameMentions(current.request.mentions ?? [], request.mentions ?? []) &&
-    sameAnswer(current.request.answer, request.answer)
+  return current.deferred?.conversation === deferred?.conversation &&
+    sameInput(current.request, request)
     ? Deferred.await(current.accepted)
     : Effect.fail(new WorkspaceError({ reason: 'InvalidInput' }))
 }
@@ -301,7 +315,11 @@ const receiptResume = (
     : undefined
 }
 
-export const savedReceipt = (database: string, request: SubmitThreadInput) =>
+export const savedReceipt = (
+  database: string,
+  request: SubmitThreadInput,
+  deferred?: Submission['deferred'],
+) =>
   Effect.gen(function* () {
     const events = yield* readInputReceiptEvents(database, request.id, request.inputId).pipe(
       Effect.mapError(unavailable),
@@ -319,6 +337,7 @@ export const savedReceipt = (database: string, request: SubmitThreadInput) =>
       mentions: request.mentions ?? [],
       answer: request.answer,
       continuation: request.continuation,
+      deferred,
     }
 
     const last = events.at(-1)
@@ -367,15 +386,11 @@ export const submitReply = (
 const resumeQueuedInput = Effect.fnUntraced(function* (
   database: string,
   loop: AgentLoop['Service'],
-  { request, accepted }: Extract<Attempt, { readonly _tag: 'Input' }>,
+  { request, accepted, deferred }: Extract<Attempt, { readonly _tag: 'Input' }>,
 ) {
-  const events = yield* savedEvents(database, request.id)
+  yield* checkQueuedInput(database, request, deferred)
 
-  if (!pendingInput(events).some(({ inputId }) => inputId === request.inputId)) {
-    return yield* new WorkspaceError({ reason: 'InvalidAccount' })
-  }
-
-  yield* loop.run(request.id, 'NonAgent')
+  yield* runQueuedInput(loop, request, deferred)
 
   if (!Deferred.isDoneUnsafe(accepted)) {
     return yield* new WorkspaceError({ reason: 'Busy' })
@@ -435,7 +450,7 @@ export const runAttempt =
       const { request, accepted, account, model } = current
       const held = current.hold ? yield* current.hold : false
 
-      const prior = yield* savedReceipt(database, request)
+      const prior = yield* savedReceipt(database, request, current.deferred)
 
       if (Option.isSome(prior)) {
         if (prior.value.resume === 'Queued' && !isWorker(thread) && !held) {
@@ -463,6 +478,6 @@ export const runAttempt =
       yield* Deferred.succeed(accepted, id)
 
       if (!held) {
-        yield* loop.run(request.id, 'NonAgent')
+        yield* runQueuedInput(loop, request, current.deferred)
       }
     })
