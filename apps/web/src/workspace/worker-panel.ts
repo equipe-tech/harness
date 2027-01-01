@@ -31,6 +31,7 @@ const PanelView = Schema.Literals([
   'Preview',
   'SideChat',
   'Room',
+  'Participants',
 ])
 
 const ShownSideChat = Schema.Struct({ id: ThreadId, parent: ThreadId })
@@ -64,6 +65,8 @@ export const WorkerPanel = Schema.Struct({
   composer: ComposerOwner,
   claimsFocus: Schema.Boolean,
   sidePlaces: Schema.Record(Schema.String, SidePlace),
+  participants: Schema.NullOr(ThreadId),
+  leftParticipants: Schema.Array(ThreadId),
 })
 
 export type WorkerPanel = typeof WorkerPanel.Type
@@ -87,6 +90,8 @@ export const closedWorkerPanel: WorkerPanel = {
   composer: 'Parent',
   claimsFocus: false,
   sidePlaces: {},
+  participants: null,
+  leftParticipants: [],
 }
 
 const withoutPlace = ({ sidePlaces, sideChat }: WorkerPanel) => {
@@ -120,18 +125,50 @@ const leftPlaces = (panel: WorkerPanel) => {
       }
 }
 
+export const shownParticipants = ({ open, view, participants }: WorkerPanel) =>
+  open && view === 'Participants' ? participants : null
+
+const withoutParticipants = ({ participants, leftParticipants }: WorkerPanel) =>
+  leftParticipants.filter((conversation) => conversation !== participants)
+
+const keptParticipants = (panel: WorkerPanel) => {
+  const shown = shownParticipants(panel)
+
+  return shown === null ? withoutParticipants(panel) : [...withoutParticipants(panel), shown]
+}
+
+export const openedParticipants = (panel: WorkerPanel, participants: ThreadId): WorkerPanel => ({
+  ...panel,
+  tray: null,
+  open: true,
+  view: 'Participants',
+  participants,
+})
+
 export const closedPanel = (panel: WorkerPanel): WorkerPanel => ({
   ...closedWorkerPanel,
   width: panel.width,
   splitDiff: panel.splitDiff,
   sidePlaces: leftPlaces(panel),
+  leftParticipants: keptParticipants(panel),
 })
 
 export const dismissedPanel = (panel: WorkerPanel): WorkerPanel => ({
   ...closedPanel(panel),
   tray: panel.tray,
   sidePlaces: withoutPlace(panel),
+  leftParticipants: withoutParticipants(panel),
 })
+
+const rememberedPanel = (panel: WorkerPanel, parent: ThreadId | null) => {
+  const closed = closedPanel(panel)
+  const place = parent === null ? undefined : closed.sidePlaces[parent]
+
+  return {
+    place,
+    remembered: parent && place ? { ...closed, sideChat: { id: place.id, parent } } : closed,
+  }
+}
 
 export const returnedPanel = (
   panel: WorkerPanel,
@@ -146,16 +183,21 @@ export const returnedPanel = (
     readonly room?: RoomSummary | null
   },
 ): WorkerPanel => {
-  const closed = closedPanel(panel)
-  const place = parent === null ? undefined : closed.sidePlaces[parent]
+  const { place, remembered } = rememberedPanel(panel, parent)
 
-  const remembered = parent && place ? { ...closed, sideChat: { id: place.id, parent } } : closed
+  if (overlaid) {
+    return remembered
+  }
 
-  if (room && !overlaid) {
+  if (room) {
     return { ...remembered, open: true, view: 'Room', room, focusedRow: panel.focusedRow }
   }
 
-  return place?.shown && !overlaid
+  if (parent && remembered.leftParticipants.includes(parent)) {
+    return openedParticipants(remembered, parent)
+  }
+
+  return place?.shown
     ? {
         ...remembered,
         open: true,

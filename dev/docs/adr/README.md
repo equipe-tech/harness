@@ -141,7 +141,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0137](0137-share-a-room-between-the-threads-of-a-group.md) | Share a room between the threads of a group | Proposed |
 | [0138](0138-give-each-project-a-captain.md) | Give each project a captain that plans and delegates | Proposed |
 | [0141](0141-show-the-images-an-agent-viewed.md) | Show the images an agent viewed | Accepted |
-| [0142](0142-add-participants-to-any-thread.md) | Add participants to any thread | Proposed |
+| [0142](0142-add-participants-to-any-thread.md) | Add participants to any thread | Accepted |
 
 ## When to write an ADR
 

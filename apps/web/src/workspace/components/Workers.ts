@@ -19,7 +19,7 @@ import { activityRow, finishedToggle, overviewHeading, trayHeading } from './Act
 import { commandDetail, commandOverview } from './BackgroundCommands.ts'
 import { conversation } from './Conversation.ts'
 import { panelFrame } from './PanelFrame.ts'
-import { activityTab, closeTab, roomTab, sideChatsTab } from './PanelTabs.ts'
+import { activityTab, closeTab, participantsTab, roomTab, sideChatsTab } from './PanelTabs.ts'
 import type { SideChatsView } from './PanelTabs.ts'
 import { previewPanel } from './PreviewPanel.ts'
 import type { ShownPreview } from './PreviewPanel.ts'
@@ -205,6 +205,7 @@ export type PanelView<M, R> = {
   readonly terminal?: TerminalTab<M, R> | undefined
   readonly room?: M | undefined
   readonly sideChats?: SideChatsView<M, R> | undefined
+  readonly participants?: SideChatsView<M, R> | undefined
 }
 
 const workerView = <M, R>(h: Html.H<M>, view: PanelView<M, R>, id: ThreadId) => {
@@ -241,10 +242,26 @@ const workerHeader = <M, R>(
 
 type Tabs<M, R> = Pick<
   PanelView<M, R>,
-  'panel' | 'list' | 'workers' | 'pullRequest' | 'terminal' | 'preview' | 'sideChats' | 'room'
+  | 'panel'
+  | 'list'
+  | 'workers'
+  | 'pullRequest'
+  | 'terminal'
+  | 'preview'
+  | 'sideChats'
+  | 'participants'
+  | 'room'
 >
 
-const openedTab = <M, R>({ panel, pullRequest, terminal, preview, sideChats }: Tabs<M, R>) => ({
+const openedTab = <M, R>({
+  panel,
+  pullRequest,
+  terminal,
+  preview,
+  sideChats,
+  participants,
+}: Tabs<M, R>) => ({
+  participants: panel.view === 'Participants' ? participants : undefined,
   sideChats: panel.view === 'SideChat' ? sideChats : undefined,
   pullRequest: showsPullRequest(panel) ? pullRequest : undefined,
   terminal: showsTerminals(panel) ? terminal : undefined,
@@ -276,6 +293,7 @@ const panelBody = <M, R>(
     terminal,
     preview,
     sideChats,
+    participants,
   }: ReturnType<typeof panelSelection<M, R>>,
   actions: WorkerActions<M>,
 ) => {
@@ -291,7 +309,9 @@ const panelBody = <M, R>(
     return workerView(h, view, shown.id)
   }
 
-  return (pullRequest ?? terminal ?? sideChats)?.body() ?? overview(h, view, actions)
+  return (
+    (pullRequest ?? terminal ?? sideChats ?? participants)?.body() ?? overview(h, view, actions)
+  )
 }
 
 const previewTab = <M>(
@@ -316,6 +336,7 @@ const panelTabs = <M, R>(
     terminal: terminals,
     preview: docked,
     sideChats: chats,
+    participants: people,
     room,
   }: Tabs<M, R>,
   {
@@ -327,6 +348,7 @@ const panelTabs = <M, R>(
     preview,
     overview,
     sideChats,
+    participants,
   }: ReturnType<typeof panelSelection<M, R>>,
   actions: WorkerActions<M>,
 ) =>
@@ -348,6 +370,7 @@ const panelTabs = <M, R>(
           .class('worker-tab pull-request-tab')
           .children(panelTab(h, terminal !== undefined, terminals.opened).children('Terminal')),
       chats && sideChatsTab(h, chats, sideChats !== undefined),
+      people && participantsTab(h, people, participants !== undefined),
       room !== undefined && roomTab(h, room, panel.view === 'Room'),
       docked && previewTab(h, docked, preview !== undefined, actions),
       worker &&

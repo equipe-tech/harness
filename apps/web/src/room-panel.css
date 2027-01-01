@@ -21,13 +21,13 @@
   }
 }
 
-.worker-tabs:has(.room-tab) {
+.worker-tabs:has(:is(.room-tab, .participants-tab)) {
   height: auto;
   min-height: var(--title-bar);
   padding-block: var(--space-2);
 }
 
-.worker-tabs > .worker-tab-list:has(> .room-tab) {
+.worker-tabs > .worker-tab-list:has(> :is(.room-tab, .participants-tab)) {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-0-5);
@@ -35,24 +35,24 @@
 }
 
 @container workers (width <= 440px) {
-  .worker-tabs:has(.room-tab) .worker-tab-select {
+  .worker-tabs:has(:is(.room-tab, .participants-tab)) .worker-tab-select {
     padding-inline: var(--space-1);
   }
 }
 
 @container workers (width <= 395px) {
-  .worker-tabs > .worker-tab-list:has(> .room-tab) {
+  .worker-tabs > .worker-tab-list:has(> :is(.room-tab, .participants-tab)) {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     flex: 1;
   }
 
-  .worker-tab-list:has(> .room-tab) > .worker-tab:first-child {
+  .worker-tab-list:has(> :is(.room-tab, .participants-tab)) > .worker-tab:first-child {
     grid-column: auto;
     justify-self: stretch;
   }
 
-  .worker-tab-list:has(> .room-tab) .worker-tab-select {
+  .worker-tab-list:has(> :is(.room-tab, .participants-tab)) .worker-tab-select {
     justify-content: center;
     flex: 1;
     overflow: hidden;

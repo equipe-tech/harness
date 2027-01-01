@@ -6,6 +6,7 @@ import { selectedId } from './app-queries.ts'
 import { focusThreadInput } from './app-side-chats.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import { ParticipantOpener } from './workspace/components/ParticipantOpener.ts'
 import { RoomOpener } from './workspace/components/RoomOpener.ts'
 import { PanelOpener } from './workspace/components/WorkerBadges.ts'
 import { savedPanelWidth, savedRail } from './workspace/shell-layout.ts'
@@ -23,6 +24,7 @@ import {
   focusedSideChat,
   leftRoom,
   movedResize,
+  shownParticipants,
   shownRoom,
   nudgedWidth,
   startedResize,
@@ -85,6 +87,9 @@ const closedWorkerPanel = AppDef.update('ClosedWorkerPanel', ($) => {
   return closed.run(
     ...(panel.resize === null ? [] : [savedPanelWidth(next)]),
     ...(room ? [focusRoomOpener($)] : []),
+    ...(shownParticipants(panel)
+      ? [HtmlCommand.focus(ParticipantOpener, () => Component.noop)]
+      : []),
     ...(focusedSideChat(panel) === null
       ? []
       : [HtmlCommand.focus(PanelOpener, () => Component.noop)]),

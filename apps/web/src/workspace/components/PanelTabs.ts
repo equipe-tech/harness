@@ -60,6 +60,23 @@ export const sideChatsTab = <M, R>(
         .children('Chats', count > 0 && h.span.class('pull-request-count').children(String(count))),
     )
 
+export const participantsTab = <M, R>(
+  h: Html.H<M>,
+  { opened, count }: SideChatsView<M, R>,
+  active: boolean,
+) =>
+  h.div
+    .key('participants')
+    .class('worker-tab participants-tab')
+    .children(
+      panelTab(h, active, opened)
+        .attr('aria-label', count > 0 ? `Participants, ${count}` : 'Participants')
+        .children(
+          'Participants',
+          count > 0 && h.span.class('pull-request-count').children(String(count)),
+        ),
+    )
+
 export const roomTab = <M>(h: Html.H<M>, opened: M, active: boolean) =>
   h.div
     .key('room')

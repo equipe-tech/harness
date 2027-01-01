@@ -112,7 +112,13 @@ const bodyParts = <M>(
   return parts
 }
 
-export const roomPostBody = <M>(h: Html.H<M>, key: string, text: string, marked?: Marked<M>) => {
+export const roomPostBody = <M>(
+  h: Html.H<M>,
+  key: string,
+  text: string,
+  marked?: Marked<M>,
+  copyLabel = 'Copy post',
+) => {
   const limit = previewEnd(text)
 
   const content = (id?: string, end?: number) =>
@@ -135,7 +141,7 @@ export const roomPostBody = <M>(h: Html.H<M>, key: string, text: string, marked?
                 .children(expanded ? 'Show less' : 'Show more'),
             ),
         }),
-    CopyButton(h, { key: `copy-${key}`, props: { text, label: 'Copy post' } }),
+    CopyButton(h, { key: `copy-${key}`, props: { text, label: copyLabel } }),
   )
 }
 

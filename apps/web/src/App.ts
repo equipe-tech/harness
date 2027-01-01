@@ -34,6 +34,7 @@ import { content, navigation } from './app-navigation.ts'
 import { acceptedGroupChat } from './app-new-chat-drafts.ts'
 import { notificationUpdates } from './app-notifications.ts'
 import { appPalette, paletteUpdates } from './app-palette.ts'
+import { participantUpdates } from './app-participants.ts'
 import {
   addedProject,
   appProjectDialog,
@@ -114,11 +115,13 @@ import {
 import { UploadImage } from './workspace/components/UploadImage.ts'
 import { shownThreadPrompt } from './workspace/deletion-prompts.ts'
 import { uploadedChipImage, withChipsOfImages } from './workspace/image-chips.ts'
+import { participantLayers } from './workspace/participant-commands.ts'
 import { pullRequestLayers } from './workspace/pull-request-commands.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { roomCommandLayer } from './workspace/room-commands.ts'
 import { idleStop } from './workspace/run-stop-state.ts'
 import { restoredDrafts, SaveDraft, SaveNewChatDraft } from './workspace/saved-drafts.ts'
+import { restoredParticipantDrafts } from './workspace/saved-participant-drafts.ts'
 import { restoredRoomDrafts, SaveRoomDraft } from './workspace/saved-room-drafts.ts'
 import { TerminalInput } from './workspace/services/TerminalInput.ts'
 import { TimelinePositions } from './workspace/services/TimelinePositions.ts'
@@ -148,6 +151,7 @@ export const AppNoDeps = AppDef.make({
       $.props.initialNewChatDraft,
       $.props.initialGroupDrafts,
       restoredRoomDrafts($.props.initialRoomDrafts ?? []),
+      restoredParticipantDrafts($.props.initialParticipantDrafts ?? []),
     ),
     ...restoredShell($.props.initialLayout ?? null),
     focused: $.props.initialFocus ?? true,
@@ -229,6 +233,7 @@ export const AppNoDeps = AppDef.make({
     ...sideChatUpdates,
     ...sideChatChangeUpdates,
     ...roomUpdates,
+    ...participantUpdates,
     MovedCaret: movedCaret,
     HighlightedDrawerRow: highlightedDrawerRow,
     ClosedDrawer: closedDrawer,
@@ -469,6 +474,7 @@ export const App = AppNoDeps.pipe(
       ...threadOrganizationLayers,
       ...pullRequestLayers,
       ...sideChatLayers,
+      ...participantLayers,
       settingsLayer,
     ).pipe(
       Layer.provideMerge(TerminalInput.layer),

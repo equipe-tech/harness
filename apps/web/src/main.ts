@@ -19,6 +19,7 @@ import { applyWindow, systemDark, systemMotion } from './settings/window-appeara
 import { RememberThread } from './workspace/remember-thread.ts'
 import { keepRowFocus } from './workspace/row-focus.ts'
 import { loadGroupDrafts, loadNewChatDraft, loadSavedDrafts } from './workspace/saved-drafts.ts'
+import { loadParticipantDrafts } from './workspace/saved-participant-drafts.ts'
 import { loadRoomDrafts } from './workspace/saved-room-drafts.ts'
 import { openedSocketLayer } from './workspace/services/opened-socket.ts'
 import { workspaceRecoveryReports } from './workspace/services/workspace-recovery.ts'
@@ -108,6 +109,7 @@ if (container) {
     const initialPreferences = yield* loadPreferences
     const initialDrafts = yield* loadSavedDrafts
     const initialRoomDrafts = yield* loadRoomDrafts
+    const initialParticipantDrafts = yield* loadParticipantDrafts
     const initialNewChatDraft = yield* loadNewChatDraft
     const initialGroupDrafts = yield* loadGroupDrafts
     const initialLayout = yield* loadShellLayout
@@ -132,6 +134,7 @@ if (container) {
         initialPreferences,
         initialDrafts,
         initialRoomDrafts,
+        initialParticipantDrafts,
         initialNewChatDraft,
         initialGroupDrafts,
         initialLayout,

@@ -13,6 +13,8 @@ import { escapeMessage, focusedChat } from './app-escape.ts'
 import { answeredSubscription, expiredPreview } from './app-inbox.ts'
 import { lifecycleNoticeSubscription } from './app-lifecycle.ts'
 import { retiredAlerts, threadStatusSubscription } from './app-notifications.ts'
+import { participantSaveSubscription } from './app-participant-drafts.ts'
+import { participantSubscription } from './app-participant-watch.ts'
 import { pullRequestSubscriptions } from './app-pull-request-watch.ts'
 import { selectedId, startingThread, threadListed } from './app-queries.ts'
 import { roomSubscriptions } from './app-room-subscriptions.ts'
@@ -197,6 +199,8 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
   staleSelectionMenu({ model, props, queries }),
   draftSaveSubscription(model),
   roomSaveSubscription(model.rooms),
+  participantSaveSubscription(model.participants),
+  participantSubscription({ model, props, queries }),
   repeatedClicks,
   draftConnectionSubscription(model, queries),
   draftEchoSubscription(model, queries.thread),

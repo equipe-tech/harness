@@ -5,6 +5,7 @@ import { Array as Arr, Context, Effect, Layer, Schema, Stream } from 'effect'
 import type { Schedule } from 'effect'
 
 import { roomPostIndex } from '../room-post-index.ts'
+import { unavailable } from './workspace-recovery.ts'
 import type { OpenWatch } from './WorkspaceClient.ts'
 
 const reconnecting = Schema.optionalKey(Schema.Literal(true))
@@ -146,8 +147,6 @@ const followedRoom = (held: WatchedRoom | undefined, frame: RoomFrame): WatchedR
       return appendedPosts(held, frame)
   }
 }
-
-const unavailable = () => new WorkspaceError({ reason: 'Unavailable' })
 
 export const roomWatch = (
   open: OpenWatch,

@@ -11,6 +11,7 @@ import { renderDraft } from './app-draft-controls.ts'
 import type { ChatMentions } from './app-draft-controls.ts'
 import type { Triage } from './app-inbox-view.ts'
 import { newChat } from './app-new-chat.ts'
+import type { ParticipantEntry } from './app-participant-view.ts'
 import { questionArea } from './app-question.ts'
 import { retainedEditor } from './app-retained-thread.ts'
 import { sheetHeader } from './app-sheet-header.ts'
@@ -405,6 +406,7 @@ export const sheet = (
   state: AppModel,
   sources: MentionSources,
   triage: Triage,
+  participants?: ParticipantEntry,
 ) => {
   const summary = listedSummary(workspace, state.selected)
 
@@ -443,6 +445,7 @@ export const sheet = (
           ? memberRoom(workspace.value.rooms, summary, state)
           : undefined,
         pullRequest: titledPullRequest(state, summary ?? detail),
+        participants,
       },
       current !== undefined,
       isLive(workspace, thread),

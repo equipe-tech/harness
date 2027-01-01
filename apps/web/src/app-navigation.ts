@@ -6,6 +6,7 @@ import { AsyncResult } from 'effect/reactivity'
 
 import type { MentionSources } from './app-commands.ts'
 import { inboxSheet, noTriage, triage } from './app-inbox-view.ts'
+import { participantEntry } from './app-participant-view.ts'
 import { liveSidebar, triageQueue } from './app-queries.ts'
 import { appSettingsMenu, appUsage, settingsSheet } from './app-settings.ts'
 import { isComposing, sheet } from './app-sheet.ts'
@@ -219,7 +220,7 @@ export const content = (
   const controls = composing || inbox ? noTriage : triage(h, workspace, queue, state)
 
   return [
-    sheet(h, workspace, shown, state, sources, controls)
+    sheet(h, workspace, shown, state, sources, controls, participantEntry(workspace, state))
       .key('sheet')
       .attr('hidden', maximized || inbox || settings !== null ? '' : undefined),
     inbox &&

@@ -16,6 +16,7 @@ import {
   submissionOutbox,
 } from './app-draft-outbox.ts'
 import { newChatDraftUpdates, saveChatDrafts, settledNewChatSave } from './app-new-chat-drafts.ts'
+import { erasedParticipantDraft, saveDirtyParticipants } from './app-participant-drafts.ts'
 import { composerThread, openThread } from './app-sheet.ts'
 import type { ThreadResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
@@ -295,17 +296,18 @@ const saveDirtyRooms = AppDef.update(($) => {
       )
 })
 
-const finishDraftFlush = AppDef.update(($) => {
+export const finishDraftFlush = AppDef.update(($) => {
   if (!$.model.flushingDrafts) {
     return $.model
   }
 
-  return $.combine(saveDirtyDrafts, saveDirtyRooms, ($) => {
-    const { savingEditors, failedEditorSaves, newChatSave, groupDrafts, rooms } = $.model
+  return $.combine(saveDirtyDrafts, saveDirtyRooms, saveDirtyParticipants, ($) => {
+    const { savingEditors, failedEditorSaves, newChatSave, groupDrafts } = $.model
+    const panels = [$.model.rooms, $.model.participants]
 
     if (
       savingEditors > 0 ||
-      rooms.saving > 0 ||
+      panels.some(({ saving }) => saving > 0) ||
       newChatSave === 'Saving' ||
       Record.some(groupDrafts, ({ save }) => save === 'Saving' || save === 'Discarding')
     ) {
@@ -314,7 +316,7 @@ const finishDraftFlush = AppDef.update(($) => {
 
     const saved =
       failedEditorSaves.length === 0 &&
-      rooms.failedSaves.length === 0 &&
+      panels.every(({ failedSaves }) => failedSaves.length === 0) &&
       newChatSave === 'Saved' &&
       Record.every(groupDrafts, ({ save }) => save === 'Saved')
 
@@ -466,18 +468,20 @@ export const savedDraftUpdates = {
       : $.model
   }),
   DeletedThread: AppDef.update('DeletedThread', ($, { id, worktree }) =>
-    $.evolve({
-      ...clearedThreadChanges($, id),
-      deletions: (prompts) => deletedThread(prompts, id, worktree),
-      selected: (selected) => (selected === id ? null : selected),
-      workerPanel: (panel) => leftParent(panel, id),
-      drafts: ({ [id]: _draft, ...drafts }) => drafts,
-      savingEditors: (count) => count + 1,
-      pullRequests: (panel) => ({ ...panel, deliveries: Record.remove(panel.deliveries, id) }),
-      unsavedDrafts: (unsaved) => withoutUnsaved(unsaved, id),
-      archives: ({ [id]: _archive, ...archives }) => archives,
-      archiveNotice: (notice) => withoutNoticed(notice, id),
-    }).run(saveEditor(id, blankDraft)),
+    $.combine(erasedParticipantDraft(id), ($) =>
+      $.evolve({
+        ...clearedThreadChanges($, id),
+        deletions: (prompts) => deletedThread(prompts, id, worktree),
+        selected: (selected) => (selected === id ? null : selected),
+        workerPanel: (panel) => leftParent(panel, id),
+        drafts: ({ [id]: _draft, ...drafts }) => drafts,
+        savingEditors: (count) => count + 1,
+        pullRequests: (panel) => ({ ...panel, deliveries: Record.remove(panel.deliveries, id) }),
+        unsavedDrafts: (unsaved) => withoutUnsaved(unsaved, id),
+        archives: ({ [id]: _archive, ...archives }) => archives,
+        archiveNotice: (notice) => withoutNoticed(notice, id),
+      }).run(saveEditor(id, blankDraft)),
+    ),
   ),
   ...newChatDraftUpdates,
   ElapsedDraftSaveDelay: saveDirtyDrafts,

@@ -7,6 +7,7 @@ import { resizer } from '#components/Resizer'
 import { workerActions } from './app-activity.ts'
 import type { MentionSources } from './app-commands.ts'
 import { environmentSections } from './app-environment.ts'
+import { participantsView } from './app-participant-view.ts'
 import type { PageQueries } from './app-pull-request-page-view.ts'
 import { pullRequestTabs } from './app-pull-request-view.ts'
 import { isComposing, openThread, usesGlass } from './app-sheet.ts'
@@ -113,6 +114,7 @@ const dockViews = (
   pullRequest: pullRequestTabs(h, workspace, coordinator, state, pullRequest),
   terminal: terminalTab(h, workspace, coordinator, state),
   sideChats: sideChatsView(h, { workspace, thread, sideChat }, coordinator, state, sources),
+  participants: participantsView(h, workspace, coordinator.id, state),
 })
 
 export const roomTabs = (room: typeof AppMessage.Type, ...views: Parameters<typeof dockViews>) =>
