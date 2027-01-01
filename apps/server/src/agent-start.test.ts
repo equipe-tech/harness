@@ -673,7 +673,7 @@ test('an offline restart recovers the worktree that a stopped start left behind'
         checkout: { ...remoteCheckout, name: 'fix/late' },
       }
 
-      const reserved = yield* threads.starts.reserveAgent(target, input)
+      const reserved = yield* threads.starts.reserveAgent(target, input, source)
 
       if (reserved._tag !== 'Start') {
         return yield* Effect.die('Expected a new reservation')

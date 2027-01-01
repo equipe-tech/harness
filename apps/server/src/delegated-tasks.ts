@@ -18,6 +18,7 @@ import { isWorker, readOpenWorkers, ThreadCatalog } from '@harness/thread-runtim
 import { Clock, Effect, Option, Queue, RcMap, Semaphore } from 'effect'
 import type { Layer } from 'effect'
 
+import { makeWorkerWithdrawals } from './board-worker-withdrawals.ts'
 import { RunHolds } from './interrupted-runs.ts'
 import { makeCanResume, parkedResumption } from './parked-resumption.ts'
 import type { ParkedResumption } from './parked-resumption.ts'
@@ -30,7 +31,8 @@ import type { Cancellation, WorkerCancellation } from './worker-stops.ts'
 import { makeWorktreeSetups } from './worktree-setups.ts'
 
 type TaskExecution = WorkerCancellation & {
-  readonly checkouts: Pick<TaskWorktrees, 'place' | 'begin' | 'recover'>
+  readonly checkouts: Pick<TaskWorktrees, 'place' | 'begin' | 'recover'> &
+    Partial<Pick<TaskWorktrees, 'startFailure'>>
   readonly submit: (
     request: SubmitThreadInput,
     account?: string,
@@ -87,6 +89,7 @@ export const makeDelegatedTasks = <E>(
     }
 
     const setups = yield* makeWorktreeSetups(execution.checkouts.begin, notify)
+    const withdrawals = makeWorkerWithdrawals(database, execution.checkouts, setups, read)
 
     const prepare = Effect.fnUntraced(function* (coordinator: ThreadId, call: DelegatedTask) {
       const checkout = call.isolation
@@ -208,6 +211,8 @@ export const makeDelegatedTasks = <E>(
       Effect.gen(function* () {
         const events = yield* read(id)
 
+        yield* withdrawals(id, events)
+
         const paused = isFailedRun(events)
 
         const pending = deliverableCalls(events)
@@ -272,6 +277,8 @@ export const makeDelegatedTasks = <E>(
 
         if (run !== undefined) {
           yield* stopWorkers(id, events, run)
+
+          yield* withdrawals(id, events)
         }
       }).pipe(withCoordinator(id))
 

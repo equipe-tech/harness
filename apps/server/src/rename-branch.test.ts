@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, Layer, Option } from 'effect'
+import { Context, Effect, Exit, Fiber, Layer, Option } from 'effect'
 
 import { git, localBranches, readCheckout } from './git-checkout.ts'
 import { makeRenameBranch, renameAutomaticBranch } from './rename-branch.ts'
@@ -15,14 +15,7 @@ import { commit, waitingForName } from './worktree-placement.fixture.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 import { archivedCheckout } from './worktree-storage-inspection.ts'
 
-const scenario = Effect.gen(function* () {
-  const { fs, directory, database, cwd: project } = yield* threadProject
-  const root = join(directory, 'worktrees')
-
-  yield* git(project, ['init', '--quiet', '--initial-branch=main'])
-
-  yield* git(project, [...commit, '--allow-empty', '-m', 'Base'])
-
+const openBranchCatalog = Effect.fnUntraced(function* (database: string, root: string) {
   const services = yield* Layer.build(
     worktreeReclaimLayer(() => root).pipe(
       Layer.provideMerge(threadCatalogLayer(database)),
@@ -32,6 +25,19 @@ const scenario = Effect.gen(function* () {
 
   const catalog = Context.get(services, ThreadCatalog)
   const reclaim = Context.get(services, WorktreeReclaim)
+
+  return { catalog, reclaim }
+})
+
+const scenario = Effect.gen(function* () {
+  const { fs, directory, database, cwd: project } = yield* threadProject
+  const root = join(directory, 'worktrees')
+
+  yield* git(project, ['init', '--quiet', '--initial-branch=main'])
+
+  yield* git(project, [...commit, '--allow-empty', '-m', 'Base'])
+
+  const { catalog, reclaim } = yield* openBranchCatalog(database, root)
   const tool = makeRenameBranch(catalog, reclaim)
 
   const { path, owner } = yield* Effect.scoped(
@@ -80,8 +86,132 @@ const scenario = Effect.gen(function* () {
 
   const restore = reclaim.restore(thread, catalog.archives.unarchive(owner))
 
-  return { project, path, fs, rename, archive, restore, catalog, reclaim, owner }
+  return {
+    project,
+    path,
+    fs,
+    rename,
+    archive,
+    restore,
+    catalog,
+    reclaim,
+    owner,
+    database,
+    root,
+    thread,
+  }
 })
+
+const originalName = 'chore/investigate'
+const destination = 'chore/investigate-2'
+
+const cancelledRestore = Effect.fnUntraced(function* (advance: boolean) {
+  const { archive, database, fs, path, project, root, thread, reclaim } = yield* scenario
+  const original = yield* git(path, ['rev-parse', 'HEAD'])
+
+  expect((yield* archive)._tag).toBe('Removed')
+
+  if (advance) {
+    yield* git(project, [...commit, '--allow-empty', '-m', 'New base'])
+  }
+
+  yield* git(project, ['branch', originalName])
+
+  const other = yield* git(project, ['rev-parse', originalName])
+
+  const fiber = yield* Effect.forkChild(reclaim.restore(thread, Effect.interrupt))
+
+  expect(Exit.hasInterrupts(yield* Fiber.await(fiber))).toBe(true)
+
+  expect(yield* fs.exists(path)).toBe(false)
+
+  const { catalog, reclaim: reopened } = yield* openBranchCatalog(database, root)
+  const retry = reopened.restore(thread, catalog.archives.unarchive(thread.id))
+
+  return { retry, catalog, thread, project, path, original, other, fs }
+})
+
+test.each([
+  { reuse: 'same commit', advance: false },
+  { reuse: 'later commit', advance: true },
+])(
+  'retries a cancelled automatic restore after restart with a reused name: $reuse',
+  ({ advance }) =>
+    run(
+      Effect.gen(function* () {
+        const { retry, catalog, thread, project, path, original, other } =
+          yield* cancelledRestore(advance)
+
+        yield* retry
+
+        expect((yield* readCheckout(path)).branch).toBe(destination)
+        expect(yield* git(path, ['rev-parse', 'HEAD'])).toBe(original)
+        expect(yield* git(project, ['rev-parse', originalName])).toBe(other)
+        expect(Option.getOrThrow(yield* catalog.find(thread.id)).archivedAt).toBeNull()
+        expect(yield* catalog.archives.reclaimed(path)).toEqual(Option.none())
+      }),
+    ),
+)
+
+test.each(['replaced', 'advanced', 'foreign checkout', 'held elsewhere'])(
+  'rejects a changed retry destination: %s',
+  (mode) =>
+    run(
+      Effect.gen(function* () {
+        const { retry, catalog, thread, project, path, other, fs } = yield* cancelledRestore(false)
+
+        if (mode === 'foreign checkout') {
+          yield* git(project, ['worktree', 'add', '-q', path, originalName])
+        } else if (mode === 'held elsewhere') {
+          yield* git(project, ['switch', destination])
+        } else {
+          yield* git(project, ['branch', '-D', destination])
+
+          if (mode === 'advanced') {
+            yield* git(project, [...commit, '--allow-empty', '-m', 'Another owner'])
+          }
+
+          yield* git(project, ['branch', destination])
+        }
+
+        const branches = yield* git(project, ['show-ref', '--heads'])
+        const present = yield* fs.exists(path)
+
+        expect(yield* Effect.flip(retry)).toMatchObject({ cause: { reason: 'WorktreeConflict' } })
+        expect(yield* fs.exists(path)).toBe(present)
+        expect(yield* git(project, ['show-ref', '--heads'])).toBe(branches)
+        expect(yield* git(project, ['rev-parse', originalName])).toBe(other)
+        expect(Option.getOrThrow(yield* catalog.find(thread.id)).archivedAt).toBe(1)
+      }),
+    ),
+)
+
+test('restores a manual branch switch at the allocation commit without claiming it', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, root, path, archive, thread } = yield* scenario
+
+      yield* git(path, ['switch', '-c', 'manual'])
+
+      expect((yield* archive)._tag).toBe('Removed')
+
+      using db = new Database(database)
+
+      db.run('ALTER TABLE reclaimed_worktrees DROP COLUMN restore_token')
+
+      const { catalog, reclaim } = yield* openBranchCatalog(database, root)
+
+      expect(Option.getOrThrow(yield* catalog.archives.reclaimed(path))).toMatchObject({
+        branch: 'manual',
+        restoreToken: null,
+      })
+
+      yield* reclaim.restore(thread, catalog.archives.unarchive(thread.id))
+
+      expect((yield* readCheckout(path)).branch).toBe('manual')
+      expect(Option.getOrThrow(yield* catalog.branches.find(path)).branch).toBe(originalName)
+    }),
+  ))
 
 test('restores the owned branch when SQLite rejects a suggested rename', async () => {
   await run(

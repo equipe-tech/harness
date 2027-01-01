@@ -7,6 +7,7 @@ import { Data, Effect, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
+import { requireUnprotectedGroup, reserveBoardChange } from './board-admission.ts'
 import { authorizeOrganization } from './coordination.ts'
 import { onFindError, onUpdateError } from './thread-catalog-error.ts'
 import type { ThreadCatalogError } from './thread-catalog-error.ts'
@@ -38,9 +39,18 @@ export const migrateThreadArchives = (sql: SqlClient.SqlClient) =>
         path TEXT PRIMARY KEY NOT NULL,
         project TEXT NOT NULL,
         branch TEXT,
-        head TEXT NOT NULL
+        head TEXT NOT NULL,
+        restore_token TEXT
       ) WITHOUT ROWID
     `
+
+    const [receipt] = yield* sql`
+      SELECT 1 FROM pragma_table_info('reclaimed_worktrees') WHERE name = 'restore_token'
+    `
+
+    if (!receipt) {
+      yield* sql`ALTER TABLE reclaimed_worktrees ADD COLUMN restore_token TEXT`
+    }
 
     yield* sql`
       CREATE TABLE IF NOT EXISTS discarded_worktrees (
@@ -63,9 +73,13 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
 
   const reclaimed = SqlSchema.findOneOption({
     Request: Schema.String,
-    Result: WorktreeRevision,
+    Result: Schema.Struct({
+      ...WorktreeRevision.fields,
+      restoreToken: Schema.NullOr(Schema.NonEmptyString),
+    }),
     execute: (path) =>
-      sql`SELECT path, project, branch, head FROM reclaimed_worktrees WHERE path = ${path}`,
+      sql`SELECT path, project, branch, head, restore_token AS restoreToken
+        FROM reclaimed_worktrees WHERE path = ${path}`,
   })
 
   const clearRestored = SqlSchema.findOne({
@@ -184,6 +198,8 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
               : onUpdateError(cause),
           ),
         ),
+    checkUnarchive: (id: ThreadId) => requireUnprotectedGroup(sql, { thread: id }),
+    reserveRestore: (id: ThreadId) => reserveBoardChange(sql, id, 'Restore'),
     unarchive: (id: ThreadId) =>
       sql`UPDATE threads SET archived_at = NULL, archived_checkout = NULL WHERE id = ${id} OR coordinator = ${id}`.pipe(
         Effect.asVoid,
@@ -196,7 +212,7 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
         INSERT INTO reclaimed_worktrees (path, project, branch, head)
         VALUES (${path}, ${project}, ${branch}, ${head})
         ON CONFLICT (path) DO UPDATE SET project = excluded.project, branch = excluded.branch,
-          head = excluded.head
+          head = excluded.head, restore_token = NULL
       `.pipe(Effect.asVoid, Effect.mapError(onUpdateError)),
     reclaimed: (path: string) => reclaimed(path).pipe(Effect.mapError(onFindError)),
     reclaimedRevision: ({

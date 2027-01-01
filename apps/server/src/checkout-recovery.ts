@@ -312,15 +312,8 @@ export const makeCheckoutRecovery = Effect.fnUntraced(function* (
     inspect: engine.inspect,
     ensure: (thread: PlacedThread) => locked(thread, prepare(thread).pipe(audit(thread.cwd))),
     restoreMissing: (thread: PlacedThread) =>
-      locked(
-        thread,
-        engine
-          .ensure(thread)
-          .pipe(
-            Effect.andThen(log(thread.cwd, 'Restored', 'Recovered archived branch')),
-            audit(thread.cwd),
-          ),
-      ),
+      locked(thread, engine.ensure(thread).pipe(audit(thread.cwd))),
+    logRecovery: (path: string) => log(path, 'Restored', 'Recovered archived branch'),
     observe,
     repair,
   }

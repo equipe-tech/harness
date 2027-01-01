@@ -33,7 +33,7 @@ export const checkRepository = Effect.fnUntraced(function* (
   return yield* linkedDirectory(fs, common, real)
 })
 
-const registrationIdentity = Effect.fnUntraced(function* (
+export const registrationIdentity = Effect.fnUntraced(function* (
   fs: FileSystem.FileSystem,
   real: string,
   admin: string,

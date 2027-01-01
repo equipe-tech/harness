@@ -1,6 +1,7 @@
 import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Option } from 'effect'
 
+import { conflict, localGit } from './checkout-repair-path.ts'
 import {
   createBranch,
   git,
@@ -120,7 +121,37 @@ export const forgetAutomaticBranch = (branches: Branches, project: string, path:
     }
   })
 
-export const reopenWorktree = (branches: Branches, saved: Parameters<typeof restoreWorktree>[0]) =>
+type Saved = Parameters<typeof restoreWorktree>[0]
+
+export const retryAutomaticRestore = Effect.fnUntraced(function* (
+  branches: Branches,
+  { path, project, head }: Saved,
+  token: string,
+  present: boolean,
+) {
+  const restored = Option.getOrUndefined(yield* branches.find(path))
+
+  if (
+    restored?.token !== token ||
+    restored.project !== project ||
+    restored.head !== head ||
+    !(yield* pristineBranch(restored))
+  ) {
+    return yield* conflict()
+  }
+
+  if (!present) {
+    yield* localGit(
+      project,
+      ['worktree', 'add', '--no-guess-remote', '--', path, restored.branch],
+      'WorktreeConflict',
+    )
+  }
+
+  return restored.branch
+})
+
+export const reopenWorktree = (branches: Branches, saved: Saved) =>
   Effect.gen(function* () {
     const { path, project, head } = saved
     const ownership = yield* branches.find(path)
@@ -128,6 +159,7 @@ export const reopenWorktree = (branches: Branches, saved: Parameters<typeof rest
     if (
       Option.isNone(ownership) ||
       ownership.value.project !== project ||
+      ownership.value.branch !== saved.branch ||
       ownership.value.head !== head
     ) {
       return yield* restoreWorktree(saved)
@@ -161,7 +193,7 @@ export const reopenWorktree = (branches: Branches, saved: Parameters<typeof rest
       Effect.tapError(() => removeUnusedRef(restored, 'rollback').pipe(Effect.ignore)),
     )
 
-    yield* branches.rename(path, token, name)
+    yield* branches.restore(ownership.value, name)
 
     yield* git(project, ['update-ref', '--no-deref', '-d', backup, head])
   }).pipe(Effect.uninterruptible)

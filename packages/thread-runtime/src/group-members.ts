@@ -3,6 +3,8 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
+import { requireUnprotectedGroup } from './board-admission.ts'
+
 export const invalidMembers = () => new WorkspaceError({ reason: 'InvalidSettings' })
 
 export const requireMembers = Effect.fnUntraced(function* (
@@ -86,6 +88,10 @@ export const placementGroup = Effect.fnUntraced(function* (
 
   if (!row) {
     return yield* invalidMembers()
+  }
+
+  if (member === undefined) {
+    yield* requireUnprotectedGroup(sql, { project, group })
   }
 
   return row.thread_group

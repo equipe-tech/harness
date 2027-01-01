@@ -1,9 +1,14 @@
+import type { ThreadId } from '@harness/contracts/ids'
 import type { CleanStorage, StorageEvent, StoragePolicy } from '@harness/contracts/workspace-repair'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { WorktreeOutcome } from '@harness/contracts/workspace-rpc'
 import { Clock, Effect, Equal, FileSystem, Option } from 'effect'
 
-import { releaseAutomaticBranch, reopenWorktree } from './automatic-branch.ts'
+import {
+  releaseAutomaticBranch,
+  reopenWorktree,
+  retryAutomaticRestore,
+} from './automatic-branch.ts'
 import type { BranchOwnership } from './automatic-branch.ts'
 import { reservedBranches, sweepMergedBranches } from './branch-sweep.ts'
 import type { Exclusive } from './branch-sweep.ts'
@@ -15,6 +20,7 @@ import { unavailable } from './workspace-unavailable.ts'
 import { backupBase, backupRef, restoreBackup, saveBackup } from './worktree-backup.ts'
 import type { WorktreeRemoval } from './worktree-removal.ts'
 import {
+  archivedCheckout,
   checkRepository,
   inspectStorage,
   storageCheckout,
@@ -29,6 +35,8 @@ type Saved = StorageTarget & {
   readonly head: string
   readonly branch: string | null
 }
+
+type Reclaim = Saved & { readonly restoreToken: string | null }
 
 const ownsRevision = (ownership: BranchOwnership | undefined, revision: Saved) =>
   ownership?.branch === revision.branch &&
@@ -85,25 +93,57 @@ export const makeWorktreeStorage = (
     }
   })
 
-  const restoreSnapshot = Effect.fnUntraced(function* (saved: Saved) {
+  const recreate = (target: Saved) =>
+    reopenWorktree(branches, target).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.andThen(archivedCheckout(fs, { project: target.project, cwd: target.path })),
+    )
+
+  const prepareRollback = (target: Saved, registration: string | null) => {
+    if (registration === null) {
+      return Effect.void
+    }
+
+    const { project, path, head, branch } = target
+
+    return Effect.gen(function* () {
+      if (
+        registration === 'Unverified' ||
+        (yield* archivedCheckout(fs, { project, cwd: path })) !== registration
+      ) {
+        return yield* conflict()
+      }
+
+      const { real } = yield* storageUsers(context, target)
+      const current = yield* storageCheckout(fs, target, real, false, head)
+
+      if (current.head !== head || current.branch !== branch) {
+        return yield* conflict()
+      }
+
+      yield* removal.remove(project, path, real, false, registration)
+    }).pipe(
+      Effect.catch(() =>
+        Effect.logWarning('Kept a checkout that could not be safely rolled back.', { path }),
+      ),
+    )
+  }
+
+  const restoreSnapshot = Effect.fnUntraced(function* (saved: Saved, thread: ThreadId) {
     const { project, path, head: ref, branch } = saved
     const base = yield* backupBase(fs, project, path, ref)
     const observation = { project, path, head: base, branch }
+    const present = yield* fs.exists(path)
 
-    if (!(yield* fs.exists(path))) {
-      if (branch !== null) {
-        if (yield* heldElsewhere(project, branch)) {
-          return yield* conflict()
-        }
-
-        yield* verifyTip(project, branch, base)
+    if (!present && branch !== null) {
+      if (yield* heldElsewhere(project, branch)) {
+        return yield* conflict()
       }
 
-      yield* reopenWorktree(branches, observation).pipe(
-        Effect.provideService(FileSystem.FileSystem, fs),
-      )
+      yield* verifyTip(project, branch, base)
     }
 
+    const registration = present ? null : yield* recreate(observation)
     const { real } = yield* storageUsers(context, saved)
 
     const read = storageCheckout(fs, saved, real, true, base).pipe(
@@ -114,18 +154,25 @@ export const makeWorktreeStorage = (
       ),
     )
 
-    yield* restoreBackup(fs, ref, yield* read, read)
+    const before = yield* read
 
-    return observation
+    return {
+      observation,
+      rollback: prepareRollback(observation, registration),
+      restoreFiles: archives.reserveRestore(thread).pipe(
+        Effect.andThen(restoreBackup(fs, ref, before, read)),
+        Effect.tapError(() =>
+          logFailure(path, 'Could not restore the snapshot. The archive record was kept.'),
+        ),
+      ),
+    }
   })
 
   const createClean = Effect.fnUntraced(function* (saved: Saved) {
     const { project, path, head, branch } = saved
 
     if (yield* isDisplaced(branches, saved)) {
-      return yield* reopenWorktree(branches, { ...saved, branch: null }).pipe(
-        Effect.provideService(FileSystem.FileSystem, fs),
-      )
+      return yield* recreate({ ...saved, branch: null })
     }
 
     yield* restoreRetiredBranch(branches, saved)
@@ -136,7 +183,7 @@ export const makeWorktreeStorage = (
       yield* verifyTip(project, branch, head)
     }
 
-    yield* reopenWorktree(branches, saved).pipe(Effect.provideService(FileSystem.FileSystem, fs))
+    return yield* recreate(saved)
   })
 
   const verifyDetached = Effect.fnUntraced(function* (
@@ -152,13 +199,23 @@ export const makeWorktreeStorage = (
     }
   })
 
-  const restoreClean = Effect.fnUntraced(function* (saved: Saved) {
-    const { project, path, head, branch } = saved
-    const present = yield* fs.exists(path)
+  const prepareClean = Effect.fnUntraced(function* (saved: Reclaim, present: boolean) {
+    const { restoreToken, project, path } = saved
 
-    if (!present) {
-      yield* createClean(saved)
+    if (restoreToken === null) {
+      return { branch: saved.branch, registration: present ? null : yield* createClean(saved) }
     }
+
+    const branch = yield* retryAutomaticRestore(branches, saved, restoreToken, present)
+    const registration = present ? null : yield* archivedCheckout(fs, { project, cwd: path })
+
+    return { branch, registration }
+  })
+
+  const restoreClean = Effect.fnUntraced(function* (saved: Reclaim) {
+    const { project, path, head } = saved
+    const present = yield* fs.exists(path)
+    const { branch, registration } = yield* prepareClean(saved, present)
 
     const { real } = yield* storageUsers(context, saved)
 
@@ -172,15 +229,19 @@ export const makeWorktreeStorage = (
     }
 
     const observation = { project, path, head, branch: current.branch }
+    const rollback = prepareRollback(observation, registration)
 
     if (current.branch === null && branch !== null) {
-      if ((yield* freeBranch(project, branch)) && !(yield* isDisplaced(branches, saved))) {
+      if (
+        saved.restoreToken !== null ||
+        ((yield* freeBranch(project, branch)) && !(yield* isDisplaced(branches, saved)))
+      ) {
         return yield* conflict()
       }
 
       yield* verifyDetached(current, present)
 
-      return observation
+      return { observation, rollback, restoreFiles: Effect.void }
     }
 
     const ownership = Option.getOrUndefined(yield* branches.find(path))
@@ -193,22 +254,26 @@ export const makeWorktreeStorage = (
       return yield* conflict()
     }
 
-    return observation
+    return { observation, rollback, restoreFiles: Effect.void }
   })
 
-  const reopenSaved = (saved: Saved) =>
-    (backupRef(saved.path, saved.head) !== null
-      ? restoreSnapshot(saved)
-      : restoreClean(saved)
-    ).pipe(
-      Effect.tapError(() =>
-        logFailure(
-          saved.path,
-          'Could not verify the restored checkout. The archive record was kept.',
+  const reopenSaved = Effect.fnUntraced(
+    function* (saved: Reclaim, thread: ThreadId) {
+      return backupRef(saved.path, saved.head) !== null
+        ? yield* restoreSnapshot(saved, thread)
+        : yield* restoreClean(saved)
+    },
+    (effect, saved) =>
+      effect.pipe(
+        Effect.tapError(() =>
+          logFailure(
+            saved.path,
+            'Could not verify the restored checkout. The archive record was kept.',
+          ),
         ),
+        Effect.uninterruptible,
       ),
-      Effect.uninterruptible,
-    )
+  )
 
   const logRestore = ({ path, head }: Saved) => log(path, 'Restored', backupRef(path, head) ?? '')
 
@@ -410,6 +475,7 @@ export const makeWorktreeStorage = (
     scheduled,
     clean,
     reclaim,
+    prepareRollback,
     reopenSaved,
     logRestore,
   }

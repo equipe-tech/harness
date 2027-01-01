@@ -31,6 +31,7 @@ import type { Policy } from './request-intent.ts'
 import { makeRequestTracker } from './request-reconciliation.ts'
 import type { RequestTracker } from './request-reconciliation.ts'
 import { Rooms } from './rooms.ts'
+import { makeTeamBoard } from './team-board.ts'
 import { ThreadArchive } from './thread-archive.ts'
 import { storedThread } from './thread-attempt.ts'
 import { ThreadCreation } from './thread-creation.ts'
@@ -250,6 +251,7 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
   stored: ThreadLookup = (id) => storedThread(database, id),
 ) {
   const policy = makeCoordination(database)
+  const board = yield* makeTeamBoard(database, authority)
   const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
 
   const reader = Context.get(
@@ -307,5 +309,5 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
     return rooms
   })
 
-  return { service, connect }
+  return { service, connect, board }
 })

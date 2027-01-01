@@ -1,0 +1,134 @@
+import { Schema } from 'effect'
+
+import { InputId, RoomId, RunId, ThreadId } from './ids.ts'
+import { ThreadTitle } from './thread-organization.ts'
+
+export const boardLimits = { starts: 8, tasks: 128, mutations: 32 }
+
+const key = Schema.NonEmptyString.check(Schema.isTrimmed(), Schema.isMaxLength(128))
+
+export const ObjectiveId = key.pipe(Schema.brand('ObjectiveId'))
+
+export type ObjectiveId = typeof ObjectiveId.Type
+
+export const BoardTaskId = key.pipe(Schema.brand('BoardTaskId'))
+
+export type BoardTaskId = typeof BoardTaskId.Type
+
+export const AttemptId = key.pipe(Schema.brand('AttemptId'))
+
+export type AttemptId = typeof AttemptId.Type
+
+const summary = Schema.NonEmptyString.check(Schema.isTrimmed(), Schema.isMaxLength(2000))
+
+const needs = Schema.Array(BoardTaskId).check(
+  Schema.isUnique(),
+  Schema.isMaxLength(boardLimits.tasks - 1),
+)
+
+export const BoardAudience = Schema.Struct({
+  project: Schema.NonEmptyString,
+  group: Schema.NonEmptyString,
+  room: RoomId,
+  members: Schema.NonEmptyArray(ThreadId).check(Schema.isUnique()),
+  sequence: Schema.Natural,
+  revision: Schema.Natural,
+})
+
+export type BoardAudience = typeof BoardAudience.Type
+
+export const BoardGoal = Schema.Struct({ goal: summary, criteria: summary })
+
+export type BoardGoal = typeof BoardGoal.Type
+
+const attempt = { attempt: AttemptId, member: ThreadId, run: RunId }
+
+export const BoardTask = Schema.Struct({
+  id: BoardTaskId,
+  author: ThreadId,
+  title: ThreadTitle,
+  expected: summary,
+  needs,
+  lastResolution: Schema.optionalKey(
+    Schema.Struct({ reason: summary, member: ThreadId, resolution: summary }),
+  ),
+  state: Schema.TaggedUnion({
+    Open: {},
+    Claimed: attempt,
+    Blocked: { reason: summary, member: ThreadId },
+    Suspended: attempt,
+    Completed: { ...attempt, result: summary, evidence: summary },
+    Cancelled: { reason: summary },
+  }),
+})
+
+export type BoardTask = typeof BoardTask.Type
+
+const claim = { task: BoardTaskId, attempt: AttemptId }
+
+export const BoardAction = Schema.TaggedUnion({
+  Create: { title: ThreadTitle, expected: summary, needs },
+  Link: { task: BoardTaskId, needs },
+  Claim: { task: Schema.optionalKey(BoardTaskId) },
+  Block: { ...claim, reason: summary },
+  Resolve: { task: BoardTaskId, resolution: summary },
+  Release: claim,
+  Complete: { ...claim, result: summary, evidence: summary },
+  Cancel: { task: BoardTaskId, reason: summary },
+})
+
+export type BoardAction = typeof BoardAction.Type
+
+export const BoardMutation = Schema.Struct({
+  objective: ObjectiveId,
+  revision: Schema.Natural,
+  action: BoardAction,
+})
+
+export type BoardMutation = typeof BoardMutation.Type
+
+export const BoardInvitation = Schema.Struct({
+  objective: ObjectiveId,
+  revision: Schema.Natural,
+  member: ThreadId,
+})
+
+export type BoardInvitation = typeof BoardInvitation.Type
+
+export const BoardReceipt = Schema.Struct({
+  objective: ObjectiveId,
+  revision: Schema.Natural,
+  task: Schema.optionalKey(BoardTaskId),
+  inputId: Schema.optionalKey(InputId),
+  attempt: Schema.optionalKey(AttemptId),
+})
+
+export type BoardReceipt = typeof BoardReceipt.Type
+
+export const BoardSnapshot = Schema.Struct({
+  objective: ObjectiveId,
+  revision: Schema.Natural,
+  ...BoardGoal.fields,
+  origin: ThreadId,
+  paused: Schema.Boolean,
+  tasks: Schema.Array(BoardTask),
+  ready: Schema.Array(BoardTaskId),
+})
+
+export type BoardSnapshot = typeof BoardSnapshot.Type
+
+export class BoardError extends Schema.TaggedError<BoardError>()('BoardError', {
+  reason: Schema.Literals([
+    'InvalidInput',
+    'Unavailable',
+    'Denied',
+    'Conflict',
+    'Changed',
+    'Limit',
+    'NotFound',
+    'NotReady',
+    'InvalidDependency',
+    'NotOwner',
+    'Busy',
+  ]),
+}) {}
