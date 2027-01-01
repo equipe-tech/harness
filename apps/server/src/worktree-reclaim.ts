@@ -25,7 +25,7 @@ import { releaseRetiredBranch } from './retired-branch.ts'
 import { makeWorktreeRemoval } from './worktree-removal.ts'
 import { placementRoot } from './worktree-root.ts'
 import { worktreeSnapshot } from './worktree-snapshot.ts'
-import { checkRepository } from './worktree-storage-inspection.ts'
+import { archivedCheckout, checkRepository } from './worktree-storage-inspection.ts'
 import { makeWorktreeStorage } from './worktree-storage.ts'
 
 export const worktreeRoot = (project: string) =>
@@ -189,7 +189,7 @@ export const worktreeReclaimLayer = (
           return yield* new WorktreeRestoreError({ path, cause: 'Changed checkout' })
         }
 
-        yield* recovery.restoreMissing({ ...stored, id })
+        return yield* recovery.restoreMissing({ ...stored, id })
       })
 
       const reopen = (project: string, thread: ArchivedCheckout) => {
@@ -203,9 +203,9 @@ export const worktreeReclaimLayer = (
               return yield* new WorktreeRestoreError({ path, cause: 'Foreign reclaim record' })
             }
 
-            const observation = yield* management.reopenSaved(saved.value)
+            const prepared = yield* management.reopenSaved(saved.value, thread.id)
 
-            return { saved: saved.value, observation }
+            return { saved: saved.value, ...prepared }
           }
 
           if (yield* fs.exists(path)) {
@@ -213,7 +213,14 @@ export const worktreeReclaimLayer = (
 
             yield* checkRepository(fs, project, real)
           } else {
-            yield* recoverArchived(thread)
+            const created = yield* recoverArchived(thread)
+
+            if (created) {
+              const registration = yield* archivedCheckout(fs, thread)
+              const observation = { project, path, head: created.head, branch: created.branch }
+
+              return { rollback: management.prepareRollback(observation, registration) }
+            }
           }
 
           return null
@@ -245,9 +252,15 @@ export const worktreeReclaimLayer = (
                 return yield* interruptible(activate)
               }
 
-              const { saved, observation } = restored
+              if (!('saved' in restored)) {
+                yield* interruptible(activate).pipe(Effect.onError(() => restored.rollback))
 
-              yield* archives
+                return yield* recovery.logRecovery(thread.cwd)
+              }
+
+              const { saved, observation, rollback, restoreFiles } = restored
+
+              const commit = archives
                 .commitRestore(
                   saved,
                   catalog.storage.remember(observation),
@@ -260,6 +273,13 @@ export const worktreeReclaimLayer = (
                       : new WorktreeRestoreError({ path: thread.cwd, cause }),
                   ),
                 )
+
+              yield* restoreFiles.pipe(
+                Effect.mapError((cause) => new WorktreeRestoreError({ path: thread.cwd, cause })),
+                Effect.andThen(commit),
+                Effect.scoped,
+                Effect.onError(() => rollback),
+              )
 
               yield* releaseRetiredBranch(archives, saved)
 

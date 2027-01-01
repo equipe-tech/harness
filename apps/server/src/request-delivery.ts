@@ -11,8 +11,7 @@ import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { CreateThread } from '@harness/contracts/workspace-rpc'
-import { Deferred, Effect, Exit, Semaphore } from 'effect'
-import type { Option } from 'effect'
+import { Deferred, Effect, Exit, Option, Semaphore } from 'effect'
 
 import type { AgentDelivery } from './agent-delivery.ts'
 import type { PublishFetch } from './checkout-fetch.ts'
@@ -119,12 +118,16 @@ export const makeRequestDelivery = (
     }
   })
 
-  const authorizeStart = (source: ThreadId, create: CreateThread) =>
-    Effect.andThen(policy.access(source), policy.checkStartAudience(source, create))
+  const authorizeStart = (
+    { source, intent: { request, target } }: Delivery,
+    create: CreateThread,
+  ) =>
+    request === create.inputId
+      ? policy.checkStartAudience(source, target, create)
+      : Effect.fail(denied())
 
   const prefetch = Effect.fnUntraced(function* (delivery: Delivery) {
     const {
-      source,
       base,
       ended,
       gate,
@@ -141,17 +144,23 @@ export const makeRequestDelivery = (
       return
     }
 
-    const authorize = authorizeStart(source, create)
+    const authorize = authorizeStart(delivery, create)
 
     const publish: PublishFetch = (update) =>
       gate.withPermit(
-        Effect.suspend(() =>
-          delivery.closed ? Effect.fail(denied()) : Effect.andThen(authorize, update),
-        ),
+        Effect.gen(function* () {
+          if (delivery.closed || (yield* authorize)) {
+            return yield* denied()
+          }
+
+          return yield* update
+        }),
       )
 
     const fetch = authorize.pipe(
-      Effect.andThen(() => fetchBase(target, create, publish)),
+      Effect.flatMap((saved) =>
+        saved ? Effect.succeed(Option.none<string>()) : fetchBase(target, create, publish),
+      ),
       Effect.exit,
       Effect.flatMap((fetched) =>
         Effect.sync(() => {
@@ -175,12 +184,12 @@ export const makeRequestDelivery = (
     }
 
     if (!delivery.placed && create) {
-      yield* authorizeStart(source, create)
+      yield* authorizeStart(delivery, create)
 
       yield* place(target, create, title, source, base).pipe(
         Effect.tapError(({ reason }) =>
           reason === 'InvalidSettings' || reason === 'Unavailable'
-            ? policy.checkStartAudience(source, create)
+            ? authorizeStart(delivery, create)
             : Effect.void,
         ),
         Effect.tapError((error) =>

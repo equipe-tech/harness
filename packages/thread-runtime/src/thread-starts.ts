@@ -4,6 +4,7 @@ import { Clock, Effect, Option, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 import { SqlSchema } from 'effect/sql'
 
+import { findAgentStart, savedPlacement } from './agent-starts.ts'
 import { requireUnprotectedGroup } from './board-admission.ts'
 import { makeCoordination } from './coordination.ts'
 import { placementGroup } from './group-members.ts'
@@ -73,25 +74,15 @@ export const storedThreadStarts = (
       ? Effect.void
       : placementGroup(sql, project, group, member).pipe(Effect.asVoid)
 
-  const agent = SqlSchema.findOneOption({
-    Request: Schema.Struct({ id: ThreadId, origin: InputId }),
-    Result: Schema.Struct({
-      id: ThreadId,
-      origin: InputId,
-      allocation: Schema.NullOr(Schema.String.check(Schema.isUUID(4))),
-      digest: Schema.NullOr(Schema.NonEmptyString),
-      placed: Schema.BooleanFromBit,
-    }),
-    execute: ({ id, origin }) => sql`
-      SELECT id, origin_input AS origin, allocation, request_digest AS digest,
-        EXISTS (SELECT 1 FROM threads WHERE id = ${id} AND origin_input = ${origin} AND coordinator IS NULL) AS placed
-      FROM agent_thread_starts
-      WHERE id = ${id} OR origin_input = ${origin}
-    `,
-  })
+  const agent = findAgentStart(sql)
+
+  const checkAgentGroup = (request: CreateThread, source: ThreadId) =>
+    request.group === undefined
+      ? requireUnprotectedGroup(sql, { thread: source })
+      : checkGroup(request)
 
   const reserveAgent = Effect.fnUntraced(
-    function* (id: ThreadId, request: CreateThread) {
+    function* (id: ThreadId, request: CreateThread, source: ThreadId) {
       const origin = request.inputId
       const previous = Option.getOrUndefined(yield* agent({ id, origin }))
 
@@ -105,7 +96,7 @@ export const storedThreadStarts = (
         }
 
         if (previous.digest === null) {
-          return previous.placed
+          return savedPlacement(previous, source, id, origin)
             ? ({ _tag: 'Saved', allocation: previous.allocation } as const)
             : ({ _tag: 'NotFound' } as const)
         }
@@ -129,6 +120,8 @@ export const storedThreadStarts = (
       if (!(yield* hasProject(request.project))) {
         return { _tag: 'NotFound' } as const
       }
+
+      yield* checkAgentGroup(request, source)
 
       const allocation = crypto.randomUUID()
 
@@ -207,8 +200,10 @@ export const storedThreadStarts = (
     openAllocation: (id: ThreadId, origin: InputId) =>
       agent({ id, origin }).pipe(
         Effect.map(
-          Option.flatMap(({ allocation, placed }) =>
-            placed ? Option.none() : Option.fromNullOr(allocation),
+          Option.flatMap((start) =>
+            start.id === id && start.origin === origin && start.digest !== null
+              ? Option.fromNullOr(start.allocation)
+              : Option.none(),
           ),
         ),
         Effect.mapError(onFindError),
@@ -220,7 +215,8 @@ export const storedThreadStarts = (
         Effect.mapError(onUpdateError),
       ),
     clientOrigin,
-    checkInheritedGroup: (source: ThreadId) => requireUnprotectedGroup(sql, { thread: source }),
+    checkAgentGroup: (request: CreateThread, source: ThreadId) =>
+      checkAgentGroup(request, source).pipe(Effect.mapError(onFindError)),
     checkGroup: (request: CreateThread, member?: ThreadId) =>
       checkGroup(request, member).pipe(Effect.mapError(onFindError)),
     sameRequest,

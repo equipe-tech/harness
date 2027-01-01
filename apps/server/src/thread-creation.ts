@@ -129,9 +129,10 @@ export const threadCreationLayer = <E>(
       const nameBranch = suggest && automaticBranchName(catalog, reclaim, execution, fs, suggest)
 
       const checkGroup = (request: CreateThread, source?: ThreadId) =>
-        source !== undefined && request.group === undefined
-          ? catalog.starts.checkInheritedGroup(source)
-          : catalog.starts.checkGroup(request).pipe(Effect.mapError(placementError))
+        (source === undefined
+          ? catalog.starts.checkGroup(request)
+          : catalog.starts.checkAgentGroup(request, source)
+        ).pipe(Effect.mapError(placementError))
 
       const checkout = (
         request: CreateThread,

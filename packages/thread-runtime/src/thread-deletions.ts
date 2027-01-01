@@ -9,7 +9,7 @@ import { Data, Effect, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
-import { requireUnprotectedGroup } from './board-admission.ts'
+import { reserveBoardChange } from './board-admission.ts'
 import type { InheritanceSummary } from './inheritance-summary.ts'
 import { endRooms, groupsOf, lastRoomOf } from './room-logs.ts'
 import { directInheritors, unsummarizedInheritors } from './side-chats.ts'
@@ -115,7 +115,7 @@ export const storedThreadDeletions = (
         ),
         Effect.mapError(onFindError),
       ),
-    checkRoomRemoval: (room: RoomLog['room']) => requireUnprotectedGroup(sql, { room }),
+    reserveDeparture: (id: ThreadId) => reserveBoardChange(sql, id, 'Delete'),
     failedStart: (id: ThreadId) =>
       sql`SELECT 1 FROM thread_starts WHERE id = ${id} AND failure IS NOT NULL`.pipe(
         Effect.map((rows) => rows.length > 0),

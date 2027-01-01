@@ -1,3 +1,4 @@
+import { installBoardReservations } from '@harness/thread-runtime/coordination'
 import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
@@ -49,7 +50,37 @@ const protectedRoom = 'EXISTS (SELECT 1 FROM team_boards WHERE room = OLD.id)'
 const replacesRoom =
   'EXISTS (SELECT 1 FROM team_boards WHERE room = NEW.id OR group_id = NEW.group_id)'
 
+const guardDeparture = `
+  SELECT RAISE(ABORT, 'Board requires a remaining holder') WHERE NOT EXISTS (
+    SELECT 1 FROM board_holders WHERE project = COALESCE(OLD.project, OLD.cwd)
+      AND group_id = ${groupId('OLD')}
+  );`
+
 const triggers = [
+  `CREATE TRIGGER IF NOT EXISTS board_restore_move BEFORE UPDATE OF ${membershipColumns} ON threads
+WHEN (${changedIdentity}) AND EXISTS (${boardOf('NEW')})
+  AND EXISTS (SELECT 1 FROM board_reservations WHERE thread_id = OLD.id AND action = 'Restore')
+BEGIN
+  SELECT RAISE(ABORT, 'Cannot move a restoring thread into a Board');
+END`,
+  `CREATE TRIGGER IF NOT EXISTS board_holder_update AFTER UPDATE OF ${membershipColumns} ON threads
+WHEN (NEW.coordinator IS NOT NULL OR ${changedIdentity}) AND ${heldBoard}
+BEGIN
+  ${guardDeparture}
+END`,
+  `CREATE TRIGGER IF NOT EXISTS board_holder_delete AFTER DELETE ON threads
+WHEN ${heldBoard}
+BEGIN
+  ${guardDeparture}
+END`,
+  `CREATE TRIGGER IF NOT EXISTS board_holder_open BEFORE INSERT ON team_boards
+WHEN NOT EXISTS (
+  SELECT 1 FROM board_holders WHERE project = NEW.project AND group_id = NEW.group_id
+  GROUP BY project, group_id HAVING max(restoring) = 0
+)
+BEGIN
+  SELECT RAISE(ABORT, 'Board requires a remaining holder');
+END`,
   `CREATE TRIGGER IF NOT EXISTS board_membership_insert BEFORE INSERT ON threads
 WHEN (${newReader}) OR EXISTS (${replacesHolder})
 BEGIN
@@ -95,6 +126,8 @@ END`,
 ]
 
 export const installBoardMembership = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
+  yield* installBoardReservations(sql)
+
   for (const trigger of triggers) {
     yield* sql.unsafe(trigger)
   }

@@ -12,7 +12,6 @@ import { Effect, Equal, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import type { BoardExecution } from './board-execution.ts'
-import { trackBoardAttempts } from './board-schema.ts'
 import { jsonDigest } from './json-digest.ts'
 
 type Sql = SqlClient.SqlClient
@@ -145,8 +144,6 @@ export const openObjective = Effect.fnUntraced(function* (
   if (!created.length) {
     return yield* new BoardError({ reason: 'Conflict' })
   }
-
-  yield* trackBoardAttempts(sql)
 
   yield* bindRun(sql, actor, objective)
 

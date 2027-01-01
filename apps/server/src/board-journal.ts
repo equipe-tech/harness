@@ -5,6 +5,7 @@ import { Effect, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { accessObjective } from './board-access.ts'
+import { checkWorkerWithdrawals } from './board-execution.ts'
 import type { BoardExecution } from './board-execution.ts'
 import { changeBoardTask } from './board-tasks.ts'
 
@@ -12,26 +13,37 @@ type Sql = SqlClient.SqlClient
 
 const receiptFromJson = Schema.decodeUnknownEffect(Schema.fromJsonString(BoardReceipt))
 
+type SavedOperation = {
+  readonly id: string
+  readonly command: string
+  readonly receipt: string
+}
+
+const formation = (sql: Sql, actor: BoardExecution) =>
+  sql<SavedOperation>`
+    SELECT p.id, p.command, p.receipt FROM board_operations p
+    JOIN board_objectives o ON o.id = p.objective
+    WHERE o.origin = ${actor.threadId} AND o.input_id = ${actor.inputId}
+      AND p.actor = o.origin AND p.run_id = ${actor.runId}
+      AND json_extract(p.command, '$[0]') = 'Open'
+    LIMIT 1
+  `.pipe(Effect.map(([row]) => row))
+
 export const recordedBoardChange = Effect.fnUntraced(function* (
   sql: Sql,
   actor: BoardExecution,
   command: string,
   forming: boolean,
 ) {
-  const [operation] = yield* sql<{ readonly command: string; readonly receipt: string }>`
-    SELECT command, receipt FROM board_operations WHERE id = ${actor.operation}
-    ${
-      forming
-        ? sql`UNION ALL
-      SELECT p.command, p.receipt FROM board_operations p
-      JOIN board_objectives o ON o.id = p.objective
-      WHERE o.origin = ${actor.threadId} AND o.input_id = ${actor.inputId}
-        AND p.actor = o.origin AND p.run_id = ${actor.runId}
-        AND json_extract(p.command, '$[0]') = 'Open'`
-        : sql``
-    }
-    LIMIT 1
+  const [bound] = yield* sql<SavedOperation>`
+    SELECT id, command, receipt FROM board_operations
+    WHERE id = COALESCE(
+      (SELECT operation FROM board_formation_replays WHERE id = ${actor.operation}),
+      ${actor.operation}
+    )
   `
+
+  const operation = bound ?? (forming ? yield* formation(sql, actor) : undefined)
 
   if (!operation) {
     return
@@ -43,6 +55,13 @@ export const recordedBoardChange = Effect.fnUntraced(function* (
 
   if (command !== operation.command) {
     return yield* new BoardError({ reason: 'Conflict' })
+  }
+
+  if (!bound) {
+    yield* sql`
+      INSERT INTO board_formation_replays(id, operation)
+      VALUES (${actor.operation}, ${operation.id})
+    `
   }
 
   return receipt
@@ -157,6 +176,8 @@ const settled = Effect.fnUntraced(function* (sql: Sql, actor: BoardExecution) {
   if (actor.outstanding || pending) {
     return yield* new BoardError({ reason: 'Busy' })
   }
+
+  yield* checkWorkerWithdrawals(sql, actor)
 })
 
 const storeTask = (sql: Sql, objective: ObjectiveId, position: number, task: BoardTask) => {

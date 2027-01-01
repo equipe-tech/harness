@@ -121,7 +121,6 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
   const transaction = <A, E>(
     identity: ToolCallIdentity,
     run: (actor: BoardExecution) => Effect.Effect<A, E>,
-    operation: 'SQL' | 'Room' = 'Room',
   ) =>
     execution(identity).pipe(
       Effect.flatMap((actor) =>
@@ -137,7 +136,7 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
               return yield* run(actor)
             }),
           )
-          .pipe(Effect.provideService(WriterOperation, operation)),
+          .pipe(Effect.provideService(WriterOperation, 'Room')),
       ),
       Effect.mapError(translate),
     )
@@ -157,10 +156,6 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
           'Open',
         )
       }),
-      'SQL',
-    ).pipe(
-      Effect.tap(() => Layer.build(ThreadStore.sqlite(database)).pipe(Effect.scoped)),
-      Effect.mapError(translate),
     )
 
   const invite = (identity: ToolCallIdentity, invitation: BoardInvitation) =>

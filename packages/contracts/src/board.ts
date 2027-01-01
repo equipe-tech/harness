@@ -49,6 +49,9 @@ export const BoardTask = Schema.Struct({
   title: ThreadTitle,
   expected: summary,
   needs,
+  lastResolution: Schema.optionalKey(
+    Schema.Struct({ reason: summary, member: ThreadId, resolution: summary }),
+  ),
   state: Schema.TaggedUnion({
     Open: {},
     Claimed: attempt,

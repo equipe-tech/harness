@@ -7,6 +7,7 @@ import { Data, Effect, Option, Semaphore } from 'effect'
 import { linkedDirectory, repository } from './checkout-repair-path.ts'
 import { git, removeWorktree, withoutMonitor } from './git-checkout.ts'
 import { optionalInfo } from './optional-path.ts'
+import { registrationIdentity } from './worktree-storage-inspection.ts'
 
 class ChangedWorktree extends Data.TaggedError('ChangedWorktree') {}
 
@@ -15,7 +16,18 @@ const detachedPrefix = '.harness-removed-'
 const isDetachedWorktree = (name: string) =>
   name.startsWith(detachedPrefix) && /^[0-9a-f-]{36}$/u.test(name.slice(detachedPrefix.length))
 
-const ensureUnchanged = Effect.fnUntraced(function* (admin: string, detached: string) {
+const ensureUnchanged = Effect.fnUntraced(function* (
+  fs: FileSystem.FileSystem,
+  admin: string,
+  detached: string,
+  restored?: string,
+) {
+  if (restored !== undefined) {
+    const { identity } = yield* registrationIdentity(fs, detached, admin)
+
+    yield* ensureSafe(identity === restored)
+  }
+
   const status = yield* git(detached, [
     '--no-optional-locks',
     `--git-dir=${admin}`,
@@ -24,6 +36,7 @@ const ensureUnchanged = Effect.fnUntraced(function* (admin: string, detached: st
     'status',
     '--porcelain',
     '--untracked-files=all',
+    ...(restored === undefined ? [] : ['--ignored']),
     '--ignore-submodules=none',
   ])
 
@@ -110,7 +123,13 @@ export const makeWorktreeRemoval = Effect.fnUntraced(function* (
   const restore = (move: Move) =>
     putBack(fs, move).pipe(Effect.andThen(journal.forget(move.detached)))
 
-  const remove = (project: string, original: string, path: string, force: boolean) =>
+  const remove = (
+    project: string,
+    original: string,
+    path: string,
+    force: boolean,
+    restored?: string,
+  ) =>
     Effect.gen(function* () {
       const admin = yield* linkedDirectory(fs, yield* repository(fs, project), path)
       const detached = join(dirname(path), `${detachedPrefix}${crypto.randomUUID()}`)
@@ -125,7 +144,7 @@ export const makeWorktreeRemoval = Effect.fnUntraced(function* (
 
       yield* fs.rename(path, detached)
 
-      yield* (force ? Effect.void : ensureUnchanged(admin, detached)).pipe(
+      yield* (force ? Effect.void : ensureUnchanged(fs, admin, detached, restored)).pipe(
         Effect.andThen(Effect.flatMap(optionalInfo(fs, path), (info) => ensureSafe(!info))),
         Effect.andThen(removeWorktree(project, path, force)),
         Effect.tapError(() => restore(move).pipe(Effect.ignore({ log: 'Warn' }))),

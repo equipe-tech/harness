@@ -132,8 +132,19 @@ test('rollback retains the snapshot if a restored file no longer matches', async
 test('activation, the restored checkout observation and reclaim deletion commit together', async () => {
   await run(
     Effect.gen(function* () {
-      const { database, path, project, id, catalog, reclaim, archive, restore, saved, pending } =
-        yield* checkout()
+      const {
+        fs,
+        database,
+        path,
+        project,
+        id,
+        catalog,
+        reclaim,
+        archive,
+        restore,
+        saved,
+        pending,
+      } = yield* checkout()
 
       const worker = ThreadId.make('worker')
 
@@ -165,6 +176,7 @@ test('activation, the restored checkout observation and reclaim deletion commit 
       expect((yield* saved()).archivedAt).toBeNumber()
       expect((yield* saved(worker)).archivedAt).toBeNumber()
       expect(yield* pending).toBe(true)
+      expect(yield* fs.exists(path)).toBe(false)
       expect(yield* catalog.storage.latest(path)).toEqual(Option.some(previous))
       expect((yield* catalog.storage.events).map((event) => event.action)).not.toContain('Restored')
 
@@ -185,6 +197,47 @@ test('activation, the restored checkout observation and reclaim deletion commit 
     }),
   )
 })
+
+test.each([
+  { mode: 'replaced', contents: null },
+  { mode: 'ignored', contents: 'only copy' },
+  { mode: 'untracked', contents: 'only copy' },
+])('keeps the checkout after a failed activation: $mode', ({ mode, contents }) =>
+  run(
+    Effect.gen(function* () {
+      const { fs, project, path, id, reclaim, archive, pending } = yield* checkout()
+
+      yield* archive
+
+      const fail = Effect.gen(function* () {
+        if (mode === 'replaced') {
+          yield* git(project, ['worktree', 'remove', path])
+
+          yield* git(project, ['worktree', 'add', path, 'feature'])
+        } else {
+          if (mode === 'ignored') {
+            yield* fs.writeFileString(join(project, '.git', 'info', 'exclude'), 'local\n')
+          }
+
+          yield* fs.writeFileString(join(path, 'local'), 'only copy')
+        }
+
+        return yield* Effect.fail('rejected')
+      })
+
+      const failure = yield* Effect.flip(reclaim.restore({ cwd: path, project, id }, fail))
+
+      expect(failure).toBe('rejected')
+      expect(yield* fs.exists(path)).toBe(true)
+      expect(yield* pending).toBe(true)
+      expect(yield* git(path, ['branch', '--show-current'])).toBe('feature')
+
+      const file = yield* Effect.option(fs.readFileString(join(path, 'local')))
+
+      expect(Option.getOrNull(file)).toBe(contents)
+    }),
+  ),
+)
 
 test('a detached snapshot restores its base after the last public ref disappears', async () => {
   await run(

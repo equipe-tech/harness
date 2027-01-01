@@ -1,16 +1,12 @@
 import { coordinationScope, runInputs, writtenByUser } from '@harness/agent-loop/run-authority'
 import type { CoordinationScope } from '@harness/agent-loop/run-authority'
 import { exclusiveAgentRun } from '@harness/agent-loop/run-cancellation'
-import {
-  projectStaleWork,
-  projectStoppedTasks,
-  workerInput,
-} from '@harness/agent-loop/task-delegation'
+import { projectStaleWork, workerInput } from '@harness/agent-loop/task-delegation'
 import { openCommandSessions } from '@harness/agent-loop/thread-projections'
 import type { PendingInput } from '@harness/agent-loop/thread-projections'
 import {
-  projectOpenTasks,
   projectPendingQuestion,
+  projectRunTasks,
   projectThreadRun,
 } from '@harness/agent-loop/thread-status'
 import type { ThreadStore } from '@harness/agent-loop/thread-store'
@@ -20,12 +16,19 @@ import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Effect } from 'effect'
+import type { SqlClient } from 'effect/sql'
 
 import { jsonDigest } from './json-digest.ts'
 
 type Origin =
   | { readonly kind: 'User'; readonly source: null }
   | { readonly kind: 'Invitation'; readonly source: ThreadId }
+
+type MissingReceipt = {
+  readonly worker: ThreadId
+  readonly inputId: InputId
+  readonly sequence: number
+}
 
 export type BoardExecution = Origin & {
   readonly threadId: ThreadId
@@ -34,6 +37,7 @@ export type BoardExecution = Origin & {
   readonly operation: string
   readonly sequence: number
   readonly outstanding: boolean
+  readonly missing?: ReadonlyArray<MissingReceipt>
 }
 
 const indirectPrefixes = ['room:', 'task:', 'message:']
@@ -67,14 +71,16 @@ const workerRunEnded = (
     !events.some(
       (event) =>
         event._tag === 'CommandSessionClosed' &&
-        event.runId === taken.runId &&
+        event.sequence > taken.sequence &&
         event.reason === 'Lost',
     )
   )
 }
 
-const settledWorkerInput = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) => {
-  const receipt = inputReceipt(events, inputId)
+const settledWorkerInput = (
+  events: ReadonlyArray<ThreadEvent>,
+  receipt: ReadonlyArray<ThreadEvent>,
+) => {
   const [first, last] = receipt
 
   if (receipt.length === 1 && first?._tag === 'QuestionAnswered') {
@@ -103,34 +109,51 @@ const uniqueWorkerInput = (
       workerInput(event).inputId === inputId,
   ).length === 1
 
-const pendingBoardWork = Effect.fnUntraced(
+const unsettledWorker = (events: ReadonlyArray<ThreadEvent>) => {
+  const stale = projectStaleWork(events, [])
+
+  return stale.run !== undefined || stale.inputs.length > 0 || openCommandSessions(events).size > 0
+}
+
+const boardWork = (
+  events: ReadonlyArray<ThreadEvent>,
+  runId: RunId,
+  authority: ThreadAuthority,
+) => {
+  const { open, closed } = projectRunTasks(events, runId)
+  const calls = closed.flatMap((task) => task.calls.map(workerInput))
+  const running = () => calls.some(({ worker }) => authority.running.has(worker))
+  const pending = open.length > 0 || openCommandSessions(events).size > 0 || running()
+
+  return { calls, running, pending }
+}
+
+const pendingWorkers = Effect.fnUntraced(
   function* (
     store: ThreadStore['Service'],
     events: ReadonlyArray<ThreadEvent>,
-    runId: RunId,
-    stopped: ReturnType<typeof projectStoppedTasks>,
+    closed: ReadonlyArray<ReturnType<typeof workerInput>>,
+    missing: Array<MissingReceipt>,
   ) {
-    if (
-      Array.from(openCommandSessions(events).values()).includes(runId) ||
-      projectOpenTasks(events, runId).length > 0
-    ) {
-      return true
-    }
-
-    for (const [worker, calls] of Map.groupBy(stopped, (call) => call.worker)) {
+    for (const [worker, calls] of Map.groupBy(closed, (call) => call.worker)) {
       const history = yield* store.read(worker)
-      const stale = projectStaleWork(history, [])
 
-      if (
-        stale.run !== undefined ||
-        stale.inputs.length > 0 ||
-        openCommandSessions(history).size > 0 ||
-        calls.some(
-          ({ inputId }) =>
-            !uniqueWorkerInput(events, worker, inputId) || !settledWorkerInput(history, inputId),
-        )
-      ) {
+      if (unsettledWorker(history)) {
         return true
+      }
+
+      for (const { inputId } of calls) {
+        if (!uniqueWorkerInput(events, worker, inputId)) {
+          return true
+        }
+
+        const receipt = inputReceipt(history, inputId)
+
+        if (!receipt.length) {
+          missing.push({ worker, inputId, sequence: history.at(-1)?.sequence ?? 0 })
+        } else if (!settledWorkerInput(history, receipt)) {
+          return true
+        }
       }
     }
 
@@ -139,12 +162,39 @@ const pendingBoardWork = Effect.fnUntraced(
   Effect.orElseSucceed(() => true),
 )
 
+export const checkWorkerWithdrawals = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  actor: BoardExecution,
+) {
+  if (!actor.missing) {
+    return
+  }
+
+  const [unconfirmed] = yield* sql`
+    SELECT 1 FROM json_each(${JSON.stringify(actor.missing)}) call
+    WHERE NOT EXISTS (
+      SELECT 1 FROM board_worker_withdrawals
+      WHERE thread_id = ${actor.threadId} AND run_id = ${actor.runId}
+        AND worker = json_extract(call.value, '$.worker')
+        AND input_id = json_extract(call.value, '$.inputId')
+    ) OR COALESCE((
+      SELECT MAX(sequence) FROM thread_events WHERE thread_id = json_extract(call.value, '$.worker')
+    ), 0) <> json_extract(call.value, '$.sequence')
+    LIMIT 1
+  `
+
+  if (unconfirmed || actor.outstanding) {
+    return yield* new BoardError({ reason: 'Busy' })
+  }
+})
+
 const admittedInput = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
   const inputs = runInputs(events, runId)
   const [input] = inputs
 
   if (
     inputs.length !== 1 ||
+    projectPendingQuestion(events, runId) ||
     input?._tag !== 'InputQueued' ||
     input.continuation ||
     input.background ||
@@ -193,12 +243,7 @@ export const makeBoardExecution = (store: ThreadStore['Service'], authority: Thr
 
     const latest = events.at(-1)
 
-    if (
-      !latest ||
-      !authority.running.has(threadId) ||
-      projectThreadRun(events).runId !== runId ||
-      projectPendingQuestion(events, runId)
-    ) {
+    if (!latest || !authority.running.has(threadId) || projectThreadRun(events).runId !== runId) {
       return yield* new BoardError({ reason: 'Denied' })
     }
 
@@ -209,9 +254,10 @@ export const makeBoardExecution = (store: ThreadStore['Service'], authority: Thr
       return yield* new BoardError({ reason: 'Denied' })
     }
 
-    const stopped = projectStoppedTasks(events, runId)
-    const workerRunning = () => stopped.some(({ worker }) => authority.running.has(worker))
-    const pending = workerRunning() || (yield* pendingBoardWork(store, events, runId, stopped))
+    const work = boardWork(events, runId, authority)
+    const missing: Array<MissingReceipt> = []
+
+    const pending = work.pending || (yield* pendingWorkers(store, events, work.calls, missing))
 
     return {
       ...origin,
@@ -225,8 +271,9 @@ export const makeBoardExecution = (store: ThreadStore['Service'], authority: Thr
         ...(nested ? [nested.cellId, nested.line] : []),
       ]),
       sequence: latest.sequence,
+      ...(missing.length > 0 && { missing }),
       get outstanding() {
-        return pending || workerRunning()
+        return pending || work.running()
       },
     }
   })

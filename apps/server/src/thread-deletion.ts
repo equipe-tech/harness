@@ -91,7 +91,7 @@ export const threadDeletionLayer = (authority: ThreadAuthority) =>
             worktree,
           }
 
-          return { members, chats, impact, pending, unplaced, room, ended }
+          return { members, chats, impact, pending, unplaced, room }
         })
 
       const impact = (id: ThreadId) => impactOf(id).pipe(Effect.map(({ impact }) => impact))
@@ -124,8 +124,9 @@ export const threadDeletionLayer = (authority: ThreadAuthority) =>
       const prepareRemoval = Effect.fnUntraced(function* (
         id: ThreadId,
         confirmed: ThreadDeletionImpact,
+        reserve: ReturnType<typeof catalog.deletions.reserveDeparture>,
       ) {
-        const { chats, unplaced, ended } = yield* confirmedImpact(id, confirmed)
+        const { chats, unplaced } = yield* confirmedImpact(id, confirmed)
 
         if (unplaced) {
           return []
@@ -135,9 +136,7 @@ export const threadDeletionLayer = (authority: ThreadAuthority) =>
 
         yield* ensureInheritorsIdle(id)
 
-        if (ended) {
-          yield* catalog.deletions.checkRoomRemoval(ended.id)
-        }
+        yield* reserve
 
         if (chats.length > 0) {
           yield* stopSideChats(catalog, execution, id)
@@ -209,9 +208,8 @@ export const threadDeletionLayer = (authority: ThreadAuthority) =>
       const removeOnce = Effect.fnUntraced(function* (
         id: ThreadId,
         confirmed: ThreadDeletionImpact,
+        readers: ReadonlyArray<ThreadId>,
       ) {
-        const readers = yield* prepareRemoval(id, confirmed)
-
         return yield* withWorkerLocks(
           authority,
           id,
@@ -232,13 +230,17 @@ export const threadDeletionLayer = (authority: ThreadAuthority) =>
         )
       })
 
-      const remove = (id: ThreadId, confirmed: ThreadDeletionImpact) =>
-        removeOnce(id, confirmed).pipe(
+      const remove = Effect.fnUntraced(function* (id: ThreadId, confirmed: ThreadDeletionImpact) {
+        const reserve = yield* Effect.cached(catalog.deletions.reserveDeparture(id))
+
+        return yield* prepareRemoval(id, confirmed, reserve).pipe(
+          Effect.flatMap((readers) => removeOnce(id, confirmed, readers)),
           Effect.repeat({ ...released, until: (outcome) => outcome !== undefined }),
           Effect.flatMap((outcome) =>
             outcome === undefined ? Effect.fail(inheritorOpenRun()) : Effect.succeed(outcome),
           ),
         )
+      }, Effect.scoped)
 
       return ThreadDeletion.of({ impact, remove })
     }),

@@ -268,6 +268,8 @@ test('a dependent stays blocked until both the command and delegated work settle
 
       const attempt = yield* Effect.fromNullishOr(receipt.attempt)
       const toolCallId = ToolCallId.make('delegate')
+      const worker = ThreadId.make('worker')
+      const workerRun = RunId.make('compile')
 
       yield* store.appendBatch(target, [
         { _tag: 'CommandSessionOpened', runId, sessionId: 42 },
@@ -275,7 +277,7 @@ test('a dependent stays blocked until both the command and delegated work settle
           _tag: 'TaskDelegated',
           runId,
           toolCallId,
-          worker: ThreadId.make('worker'),
+          worker,
           task: 'Compile',
         },
       ])
@@ -287,6 +289,11 @@ test('a dependent stays blocked until both the command and delegated work settle
       })
 
       expect(yield* Effect.flip(finish)).toMatchObject({ reason: 'Busy' })
+
+      yield* store.appendBatch(
+        worker,
+        startedInput(InputId.make('task:delegate'), workerRun, 'Compile'),
+      )
 
       yield* store.appendBatch(target, [
         { _tag: 'TaskFinished', runId, toolCallId },
@@ -311,6 +318,10 @@ test('a dependent stays blocked until both the command and delegated work settle
         sessionId: 42,
         reason: 'Exited',
       })
+
+      expect(yield* Effect.flip(finish)).toMatchObject({ reason: 'Busy' })
+
+      yield* store.append(worker, ended(workerRun))
 
       yield* finish
 

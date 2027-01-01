@@ -63,6 +63,20 @@ export const storedThreadBranches = (sql: SqlClient.SqlClient) => {
     `,
   })
 
+  const markRestore = SqlSchema.findOne({
+    Request: BranchOwnership,
+    Result: Schema.Unknown,
+    execute: ({ path, project, branch, head, token, owner }) => sql`
+      UPDATE reclaimed_worktrees SET restore_token = ${token}
+      WHERE path = ${path} AND project = ${project} AND branch = ${branch} AND head = ${head}
+        AND restore_token IS NULL AND EXISTS (
+          SELECT 1 FROM automatic_branches WHERE path = ${path} AND project = ${project}
+            AND branch = ${branch} AND head = ${head} AND owner = ${owner} AND token = ${token}
+        )
+      RETURNING 1
+    `,
+  })
+
   const pullRequestHeads = SqlSchema.findAll({
     Request: Schema.String,
     Result: Schema.Struct({ branch: Schema.NonEmptyString, head: Schema.NonEmptyString }),
@@ -84,6 +98,13 @@ export const storedThreadBranches = (sql: SqlClient.SqlClient) => {
       pullRequestHeads: (path: string) => pullRequestHeads(path).pipe(Effect.mapError(onFindError)),
       rename: (path: string, token: string, branch: string) =>
         rename({ path, token, branch }).pipe(Effect.asVoid, Effect.mapError(onUpdateError)),
+      restore: (original: typeof BranchOwnership.Type, branch: string) =>
+        markRestore(original).pipe(
+          Effect.andThen(rename({ path: original.path, token: original.token, branch })),
+          sql.withTransaction,
+          Effect.asVoid,
+          Effect.mapError(onUpdateError),
+        ),
       forget: (path: string) =>
         sql`DELETE FROM automatic_branches WHERE path = ${path}`.pipe(
           Effect.asVoid,

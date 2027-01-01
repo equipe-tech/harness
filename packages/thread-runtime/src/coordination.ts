@@ -9,10 +9,11 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { PlaceThreads } from '@harness/contracts/thread-placement'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { CreateThread } from '@harness/contracts/workspace-rpc'
-import { Data, Effect, Equal, Predicate, Schema } from 'effect'
+import { Data, Effect, Equal, Option, Predicate, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
 
+import { findAgentStart, savedPlacement } from './agent-starts.ts'
 import { requireUnprotectedGroup } from './board-admission.ts'
 import { directoryRows } from './coordination-directory.ts'
 import {
@@ -382,6 +383,8 @@ const manageGroup = Effect.fnUntraced(function* (
   return affected
 })
 
+export { installBoardReservations } from './board-admission.ts'
+
 export const makeCoordination = (database: string) => {
   const read = transaction(threadDatabaseReader(database))
   const write = transaction(threadDatabaseWriter(database))
@@ -417,13 +420,31 @@ export const makeCoordination = (database: string) => {
     recipient: (source: ThreadId, target: ThreadId) =>
       read((sql) => recipientState(sql, source, target)),
     access: (source: ThreadId, target?: ThreadId) => read((sql) => access(sql, source, target)),
-    checkStartAudience: (source: ThreadId, { project, group }: CreateThread) =>
+    checkStartAudience: (
+      source: ThreadId,
+      target: ThreadId,
+      { inputId, project, group }: CreateThread,
+    ) =>
       read((sql) =>
-        requireUnprotectedGroup(
-          sql,
-          group === undefined ? { thread: source } : { project, group },
-          'Unauthorized',
-        ),
+        Effect.gen(function* () {
+          const prior = yield* findAgentStart(sql)({ id: target, origin: inputId })
+
+          const saved = Option.exists(prior, (start) =>
+            savedPlacement(start, source, target, inputId),
+          )
+
+          yield* access(sql, source, saved ? target : undefined)
+
+          if (!saved) {
+            yield* requireUnprotectedGroup(
+              sql,
+              group === undefined ? { thread: source } : { project, group },
+              'Unauthorized',
+            )
+          }
+
+          return saved
+        }),
       ),
     checkGroup: (project: string, group: string) =>
       read((sql) => Effect.asVoid(placementGroup(sql, project, group))),

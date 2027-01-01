@@ -288,7 +288,7 @@ const reservation = Effect.fnUntraced(function* (branch = 'client') {
   const { input, project, threads, root } = scenario
   const checkout = branch === 'client' ? { ...input.checkout, name: branch } : input.checkout
   const request = { ...input, checkout }
-  const reserved = yield* threads.starts.reserveAgent(target, request)
+  const reserved = yield* threads.starts.reserveAgent(target, request, scenario.source)
 
   if (reserved._tag !== 'Start') {
     return yield* Effect.die('Expected a new reservation')
@@ -388,7 +388,7 @@ test.each([
 
       expect(yield* locks(project)).toEqual([...expected])
 
-      expect(yield* threads.starts.reserveAgent(target, request)).toEqual({
+      expect(yield* threads.starts.reserveAgent(target, request, scenario.source)).toEqual({
         _tag: 'Saved',
         allocation: null,
       })
@@ -423,7 +423,7 @@ test.each([
         yield* restart(scenario)
 
         yield* pollUntil(
-          threads.starts.reserveAgent(target, request),
+          threads.starts.reserveAgent(target, request, scenario.source),
           (start) => start._tag === 'Saved' && start.allocation === null,
         )
 

@@ -123,7 +123,9 @@ export const threadStartup = Effect.fnUntraced(function* (
       return yield* new WorkspaceError({ reason: 'InvalidInput' })
     }
 
-    const reserved = yield* starts.reserveAgent(target, request).pipe(Effect.mapError(unavailable))
+    const reserved = yield* starts
+      .reserveAgent(target, request, agent.source)
+      .pipe(Effect.mapError(placementError))
 
     if (reserved._tag === 'NotFound' || reserved._tag === 'Conflict') {
       return yield* new WorkspaceError({

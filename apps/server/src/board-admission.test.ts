@@ -107,16 +107,18 @@ test('checks the group inherited by an agent before allocating a checkout', () =
           }),
       })
 
-      const { source, creation, request } = scenario
+      const { source, creation, request, threads } = scenario
 
       yield* protect(scenario, source)
 
       const input = { ...request, checkout: { ...request.checkout, base: 'main' } }
-      const start = creation.placeAgent(ThreadId.make('peer'), input, undefined, source)
+      const peer = ThreadId.make('peer')
+      const start = creation.placeAgent(peer, input, undefined, source)
       const refusal = yield* Effect.flip(start)
 
       expect(allocated).toEqual([])
       expect(refusal.reason).toBe('InvalidSettings')
+      expect(yield* threads.starts.openAllocation(peer, input.inputId)).toEqual(Option.none())
     }),
   ))
 

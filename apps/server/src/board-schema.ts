@@ -57,17 +57,28 @@ const tables = [
     receipt TEXT NOT NULL CHECK (json_valid(receipt))
   ) STRICT, WITHOUT ROWID`,
   'CREATE INDEX IF NOT EXISTS board_operation_actor ON board_operations(actor, run_id)',
+  `CREATE TABLE IF NOT EXISTS board_formation_replays (
+    id TEXT PRIMARY KEY NOT NULL,
+    operation TEXT NOT NULL REFERENCES board_operations(id)
+  ) STRICT, WITHOUT ROWID`,
+  `CREATE TABLE IF NOT EXISTS board_worker_withdrawals (
+    thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    run_id TEXT NOT NULL,
+    worker TEXT NOT NULL,
+    input_id TEXT NOT NULL,
+    PRIMARY KEY (thread_id, run_id, worker, input_id)
+  ) STRICT, WITHOUT ROWID`,
 ]
 
-const suspendAttempt = `CREATE TRIGGER IF NOT EXISTS board_suspend_attempt AFTER INSERT ON thread_events
+const suspendAttempt = `CREATE TRIGGER board_suspend_attempt AFTER INSERT ON thread_events
 WHEN EXISTS (SELECT 1 FROM board_tasks WHERE owner = NEW.thread_id
         AND json_extract(body, '$.state._tag') = 'Claimed'
         AND CASE WHEN json_valid(NEW.payload) THEN
           json_extract(NEW.payload, '$._tag') = 'InputAccepted'
+          OR (json_extract(NEW.payload, '$._tag') = 'CommandSessionClosed'
+            AND json_extract(NEW.payload, '$.reason') = 'Lost')
           OR (json_extract(body, '$.state.run') = json_extract(NEW.payload, '$.runId')
-            AND (json_extract(NEW.payload, '$._tag') IN ('RunPaused', 'RunEnded', 'RunCancelled')
-              OR (json_extract(NEW.payload, '$._tag') = 'CommandSessionClosed'
-                AND json_extract(NEW.payload, '$.reason') = 'Lost')))
+            AND json_extract(NEW.payload, '$._tag') IN ('RunPaused', 'RunEnded', 'RunCancelled'))
         END)
 BEGIN
   UPDATE team_boards SET revision = revision + 1
@@ -79,8 +90,6 @@ BEGIN
     WHERE owner = NEW.thread_id;
 END`
 
-export const trackBoardAttempts = (sql: SqlClient.SqlClient) => sql.unsafe(suspendAttempt)
-
 export const installBoardSchema = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   yield* sql.withTransaction(
     Effect.gen(function* () {
@@ -90,8 +99,14 @@ export const installBoardSchema = Effect.fnUntraced(function* (sql: SqlClient.Sq
 
       yield* installBoardMembership(sql)
 
-      if ((yield* sql`SELECT 1 FROM team_boards LIMIT 1`).length) {
-        yield* trackBoardAttempts(sql)
+      const [current] = yield* sql`
+        SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = 'board_suspend_attempt'
+      `
+
+      if (current?.sql !== suspendAttempt) {
+        yield* sql`DROP TRIGGER IF EXISTS board_suspend_attempt`
+
+        yield* sql.unsafe(suspendAttempt)
       }
     }),
   )

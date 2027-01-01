@@ -250,6 +250,8 @@ const recreate = Effect.fnUntraced(function* (
   if (actual.branch === null) {
     yield* confirmDetached(fs, actual)
   }
+
+  return actual
 }, Effect.uninterruptible)
 
 export const makeCheckoutRepair = (
@@ -313,9 +315,7 @@ export const makeCheckoutRepair = (
   const ensure = Effect.fn('CheckoutRepair.ensure')(function* (thread: PlacedThread) {
     const state = yield* examine(thread)
 
-    if (state.report.failure !== null) {
-      yield* recreate(fs, state, 'Restore')
-    }
+    return state.report.failure === null ? undefined : yield* recreate(fs, state, 'Restore')
   })
 
   const inspect = Effect.fn('CheckoutRepair.inspect')(function* (

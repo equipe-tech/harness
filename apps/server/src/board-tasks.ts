@@ -174,7 +174,15 @@ export const changeBoardTask = (
       return planTask(tasks, { ...task, needs: action.needs })
     case 'Resolve':
       return task.state._tag === 'Blocked'
-        ? Effect.succeed<BoardTask>({ ...task, state: { _tag: 'Open' } })
+        ? Effect.succeed<BoardTask>({
+            ...task,
+            lastResolution: {
+              reason: task.state.reason,
+              member: actor.threadId,
+              resolution: action.resolution,
+            },
+            state: { _tag: 'Open' },
+          })
         : rejectTaskChange('NotReady')
     case 'Cancel':
       return cancelBoardTask(task, action.reason, actor)
