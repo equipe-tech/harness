@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import { accessTokenFile, serverStateFile } from '@harness/contracts/server-state'
 import { localDatabase } from '@harness/server/local-connection'
-import { ConfigProvider, Deferred, Effect, FileSystem, Redacted, Stream } from 'effect'
+import { ConfigProvider, Deferred, Effect, Fiber, FileSystem, Redacted, Stream } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
 import { node } from '../../server/src/environment-node.fixture.ts'
@@ -12,7 +12,12 @@ import { pairSshWorkspace } from './ssh-pairing.ts'
 export const sshNode = Effect.fnUntraced(function* (name: string) {
   const fs = yield* FileSystem.FileSystem
   const directory = yield* fs.makeTempDirectoryScoped({ directory: '/tmp', prefix: 'node-' })
-  const socket = join(directory, 'server.sock')
+
+  const socket = join(
+    yield* fs.makeTempDirectoryScoped({ directory, prefix: 'node~' }),
+    'server.sock',
+  )
+
   const token = Redacted.make(crypto.randomUUID())
   const server = yield* node(name, crypto.getRandomValues(new Uint8Array(32)), { socket, token })
   const credentials = join(directory, 'pairing')
@@ -32,7 +37,7 @@ export const sshNode = Effect.fnUntraced(function* (name: string) {
 
   yield* pairSshWorkspace(credentials).pipe(Effect.provide(provider))
 
-  return { server, credentials, socket }
+  return { server, credentials, socket, provider }
 })
 
 const makeKey = Effect.fnUntraced(function* (file: string) {
@@ -56,13 +61,22 @@ export const loopbackPort = () => {
   return port
 }
 
+const startupFailures = [
+  [/address already in use/iu, 'address already in use'],
+  [/permission denied/iu, 'permission denied'],
+  [/privilege separation/iu, 'privilege separation unavailable'],
+  [/host key|hostkeys/iu, 'host key unavailable'],
+  [/configuration option|bad configuration|badly formatted/iu, 'invalid configuration'],
+] as const
+
 export const sshServer = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const directory = yield* fs.makeTempDirectoryScoped({ directory: '/tmp', prefix: 'sshd-' })
   const hostKey = join(directory, 'host')
   const identityFile = join(directory, 'client')
-  const knownHosts = join(directory, 'known_hosts')
+  const trust = yield* fs.makeTempDirectoryScoped({ directory, prefix: 'trust-' })
+  const knownHosts = join(trust, 'known_hosts')
   const config = join(directory, 'sshd_config')
 
   yield* makeKey(hostKey)
@@ -79,7 +93,7 @@ export const sshServer = Effect.gen(function* () {
   const correct = yield* publicKey(hostKey)
   const changed = yield* publicKey(identityFile)
 
-  yield* fs.writeFileString(knownHosts, correct)
+  yield* fs.writeFileString(knownHosts, correct, { mode: 0o600 })
 
   yield* fs.writeFileString(
     config,
@@ -111,20 +125,28 @@ export const sshServer = Effect.gen(function* () {
 
   const listening = yield* Deferred.make<void>()
 
-  yield* sshd.stderr.pipe(
+  const diagnostics = yield* sshd.stderr.pipe(
     Stream.decodeText(),
     Stream.splitLines,
-    Stream.runForEach((line) =>
+    Stream.tap((line) =>
       line.includes('Server listening on') ? Deferred.succeed(listening, undefined) : Effect.void,
+    ),
+    Stream.runFold(
+      (): string | undefined => undefined,
+      (reason, line) => reason ?? startupFailures.find(([pattern]) => pattern.test(line))?.[1],
     ),
     Effect.forkScoped,
   )
 
-  yield* Deferred.await(listening).pipe(
-    Effect.raceFirst(
-      Effect.andThen(sshd.exitStatus, Effect.die('The disposable sshd could not listen')),
-    ),
-  )
+  const failed = Effect.gen(function* () {
+    const status = yield* sshd.exitStatus
+    const reason = yield* Fiber.join(diagnostics)
+    const exit = status._tag === 'Exited' ? `exit code ${status.code}` : status.signal
+
+    return yield* Effect.die(`The disposable sshd could not listen: ${reason ?? exit}`)
+  })
+
+  yield* Deferred.await(listening).pipe(Effect.raceFirst(failed))
 
   return { route, correct, changed }
 })

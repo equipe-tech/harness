@@ -3,7 +3,10 @@ import { dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { InputId } from '@harness/contracts/ids'
+import { environmentPath } from '@harness/contracts/workspace-environment'
+import { workspaceRpcPath } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Fiber, FileSystem, Option, Stream } from 'effect'
+import { FetchHttpClient } from 'effect/http'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import { TestClock } from 'effect/testing'
 
@@ -12,6 +15,7 @@ import { connect, id } from '../../server/src/environment-node.fixture.ts'
 import {
   WorkspaceClient,
   WorkspaceWatch,
+  workspaceFailure,
 } from '../../web/src/workspace/services/WorkspaceClient.ts'
 import { loopbackPort, sshNode, sshServer } from './ssh-server.fixture.ts'
 import { withSshWorkspace } from './ssh-workspace.ts'
@@ -88,25 +92,36 @@ const openssh = Effect.fnUntraced(function* (credentials: string, config: string
 
   yield* fs.writeFileString(config, JSON.stringify(route))
 
-  const { tunnels, observe } = capture()
-
-  const afterDrop = yield* withSshWorkspace(
-    config,
-    credentials,
+  const redial = (change: Effect.Effect<void, unknown>) =>
     Effect.gen(function* () {
-      const active = tunnels.at(-1)
+      const { tunnels, observe } = capture()
 
-      if (!active) {
-        return yield* Effect.die('Missing SSH session')
-      }
+      const failed = yield* withSshWorkspace(
+        config,
+        credentials,
+        Effect.gen(function* () {
+          const active = tunnels.at(-1)
 
-      yield* fs.writeFileString(route.knownHosts, changed)
+          if (!active) {
+            return yield* Effect.die('Missing SSH session')
+          }
 
-      yield* active.child.kill()
+          yield* Effect.orDie(change)
 
-      return yield* Effect.never
-    }),
-  ).pipe(Effect.updateService(ChildProcessSpawner.ChildProcessSpawner, observe), Effect.flip)
+          yield* active.child.kill()
+
+          return yield* Effect.never
+        }),
+      ).pipe(Effect.updateService(ChildProcessSpawner.ChildProcessSpawner, observe), Effect.flip)
+
+      return { reason: failed.reason, sessions: tunnels.length }
+    })
+
+  const replaceable = yield* redial(fs.chmod(dirname(route.knownHosts), 0o770))
+
+  yield* fs.chmod(dirname(route.knownHosts), 0o700)
+
+  const afterDrop = yield* redial(fs.writeFileString(route.knownHosts, changed))
 
   yield* fs.writeFileString(route.knownHosts, correct)
 
@@ -116,8 +131,8 @@ const openssh = Effect.fnUntraced(function* (credentials: string, config: string
     revoked,
     after,
     unauthorized,
-    afterDrop: afterDrop.reason,
-    sessions: tunnels.length,
+    afterDrop,
+    replaceable,
   }
 })
 
@@ -146,6 +161,98 @@ const stalled = (config: string, credentials: string, cancel: boolean) =>
     return { outcome, running: yield* child.isRunning }
   }).pipe(Effect.provide(TestClock.layer()))
 
+const holdReply = Effect.fnUntraced(function* (path: string) {
+  const waiting = yield* Deferred.make<void>()
+  const release = yield* Deferred.make<void>()
+
+  const send = async (input: Request | URL | string, init?: RequestInit) => {
+    const reply = await fetch(input, init)
+
+    if (new URL(reply.url).pathname !== path) {
+      return reply
+    }
+
+    const body = await reply.arrayBuffer()
+
+    Deferred.doneUnsafe(waiting, Effect.void)
+
+    await Effect.runPromise(Deferred.await(release))
+
+    return new Response(body, { headers: reply.headers, status: reply.status })
+  }
+
+  const resume = Deferred.succeed(release, undefined)
+
+  yield* Effect.addFinalizer(() => resume)
+
+  return {
+    intercept: Effect.provideService(
+      FetchHttpClient.Fetch,
+      Object.assign(send, { preconnect: fetch.preconnect }),
+    ),
+    waiting: Deferred.await(waiting),
+    resume,
+  }
+})
+
+const mismatchGate = Effect.fnUntraced(function* (config: string, credentials: string) {
+  const proof = yield* holdReply(environmentPath)
+  let entered = false
+
+  const consume = Effect.sync(() => {
+    entered = true
+  }).pipe(Effect.andThen(Effect.never))
+
+  const opening = yield* withSshWorkspace(config, credentials, consume).pipe(
+    proof.intercept,
+    Effect.flip,
+    Effect.forkScoped,
+  )
+
+  yield* proof.waiting
+
+  yield* Effect.yieldNow
+
+  yield* proof.resume
+
+  const result = yield* Fiber.join(opening)
+
+  return { reason: result.reason, entered }
+})
+
+const interruptedRead = Effect.fnUntraced(function* (config: string, credentials: string) {
+  const reply = yield* holdReply(workspaceRpcPath)
+  const { tunnels, observe } = capture()
+
+  const read = Effect.gen(function* () {
+    const client = yield* WorkspaceClient
+    const active = tunnels.at(-1)
+
+    if (!active) {
+      return yield* Effect.die('Missing SSH session')
+    }
+
+    const call = yield* client
+      .GetThread({ id })
+      .pipe(Effect.mapError(workspaceFailure), Effect.flip, Effect.forkScoped)
+
+    yield* reply.waiting
+
+    yield* active.child.kill()
+
+    const rejected = yield* Fiber.join(call)
+
+    yield* reply.resume
+
+    return rejected.reason
+  })
+
+  return yield* withSshWorkspace(config, credentials, read).pipe(
+    Effect.updateService(ChildProcessSpawner.ChildProcessSpawner, observe),
+    reply.intercept,
+  )
+})
+
 const scenario = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const a = yield* sshNode('first')
@@ -168,6 +275,8 @@ const scenario = Effect.gen(function* () {
   const injection = yield* denied(config, a.credentials)
 
   yield* fs.writeFileString(config, JSON.stringify(options))
+
+  yield* fs.writeFileString(options.knownHosts, '', { mode: 0o600 })
 
   const unreachable = yield* denied(config, a.credentials)
   const timeout = yield* stalled(config, a.credentials, false)
@@ -197,9 +306,11 @@ const scenario = Effect.gen(function* () {
 
   const { tunnels, observe } = capture()
 
-  const wrong = yield* denied(config, mismatch).pipe(
+  const wrong = yield* mismatchGate(config, mismatch).pipe(
     Effect.updateService(ChildProcessSpawner.ChildProcessSpawner, observe),
   )
+
+  const retired = yield* interruptedRead(config, a.credentials)
 
   const first = Effect.gen(function* () {
     const client = yield* WorkspaceClient
@@ -262,6 +373,7 @@ const scenario = Effect.gen(function* () {
     cancel,
     trust,
     wrong,
+    retired,
     absent,
     result,
     completed,
@@ -294,8 +406,8 @@ test.if(real)('rejects unknown and changed SSH host keys without enrolling them'
     unknown: 'HostKey',
     rotated: 'HostKey',
     revoked: 'HostKey',
-    afterDrop: 'HostKey',
-    sessions: 2,
+    afterDrop: { reason: 'HostKey', sessions: 2 },
+    replaceable: { reason: 'Configuration', sessions: 1 },
     after: '',
     unauthorized: 'Authentication',
   })
@@ -306,7 +418,12 @@ test('a successful SSH login with a missing server socket cannot fall back to it
 })
 
 test('rejects an incorrect environment before giving the consumer a client', () => {
-  expect(observed.wrong).toBe('EnvironmentMismatch')
+  expect(observed.wrong.reason).toBe('EnvironmentMismatch')
+  expect(observed.wrong.entered).toBe(false)
+})
+
+test('losing the tunnel rejects a pending HTTP reply without an open watch', () => {
+  expect(observed.retired).toBe('Unavailable')
 })
 
 test('keeps the last workspace during a tunnel loss, isolates the sibling and proves the new route', () => {

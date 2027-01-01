@@ -32,7 +32,11 @@ const pairing = Schema.fromJsonString(
   Schema.Struct({
     environment: WorkspaceEnvironment,
     port,
-    socket: path.check(Schema.isMaxLength(103), Schema.isEndingWith('/server.sock')),
+    socket: Schema.String.check(
+      Schema.isPattern(/^\/[\w./~-]+$/u),
+      Schema.isMaxLength(103),
+      Schema.isEndingWith('/server.sock'),
+    ),
     session: Schema.RedactedFromValue(
       Schema.String.check(Schema.isPattern(/^\d{13}\.v1\.[\w-]{43}$/u)),
     ),

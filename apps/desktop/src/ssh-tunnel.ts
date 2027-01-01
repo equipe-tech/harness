@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 
+import { inspectUserFile } from '@harness/server/private-file'
 import { Effect, Fiber, FileSystem, Schedule, Stream } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
@@ -57,7 +58,11 @@ const failure = (line: string): SshError['reason'] => {
     return 'HostKey'
   }
 
-  if (/permission denied|load key|identity file|no such identity/iu.test(line)) {
+  if (
+    /permission denied \([^)]+\)|^load key |^no such identity:|^warning: identity file /iu.test(
+      line,
+    )
+  ) {
     return 'Authentication'
   }
 
@@ -71,6 +76,12 @@ export const openTunnel = Effect.fnUntraced(
     const fs = yield* FileSystem.FileSystem
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const socket = join(directory, crypto.randomUUID())
+
+    yield* inspectUserFile(destination.ssh.knownHosts, false).pipe(
+      Effect.filterOrFail((info) => info !== undefined),
+      Effect.mapError(() => new SshError({ reason: 'Configuration' })),
+    )
+
     const child = yield* spawner.spawn(command(destination, socket))
 
     const diagnostics = yield* child.stderr.pipe(
