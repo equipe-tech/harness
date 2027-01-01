@@ -33,7 +33,11 @@ import { localWorkspace } from './workspace.ts'
 export const id = ThreadId.make('same-thread')
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(WorkspaceEnvironment))
 
-export const node = Effect.fnUntraced(function* (name: string, key: Uint8Array) {
+export const node = Effect.fnUntraced(function* (
+  name: string,
+  key: Uint8Array,
+  listener?: { socket: string; token: Redacted.Redacted<string> },
+) {
   const fs = yield* FileSystem.FileSystem
   const cwd = yield* fs.makeTempDirectoryScoped()
   const database = join(cwd, 'threads.sqlite')
@@ -60,6 +64,7 @@ export const node = Effect.fnUntraced(function* (name: string, key: Uint8Array) 
     environmentId,
     port: 0,
     token: Redacted.make(crypto.randomUUID()),
+    ...listener,
     sessionKey: key,
     workspace: localWorkspace(database, execution.authority),
     folders: previewProjectFolders,

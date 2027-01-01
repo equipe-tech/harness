@@ -5,7 +5,7 @@ import {
   workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
 import type { Redacted } from 'effect'
-import { Deferred, Duration, Effect, Exit, Layer, Predicate, Scope, Stream } from 'effect'
+import { Context, Deferred, Duration, Effect, Exit, Layer, Predicate, Scope, Stream } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from 'effect/http'
 import { Socket } from 'effect/socket'
 
@@ -23,6 +23,14 @@ type Target =
     }
 
 type Exchange = Effect.Success<ReturnType<typeof verifyHttp>>
+
+export class WorkspaceTransport extends Context.Service<
+  WorkspaceTransport,
+  {
+    readonly confirm: Effect.Effect<void, WorkspaceError>
+    readonly disconnect: Effect.Effect<void>
+  }
+>()('web/WorkspaceTransport') {}
 
 const connectionLifetime = Effect.fnUntraced(function* (
   identify: Effect.Effect<Exchange | undefined, WorkspaceError>,
@@ -100,7 +108,7 @@ const connectionLifetime = Effect.fnUntraced(function* (
       }),
     )
 
-  return { enter, retire, guard }
+  return { enter, retire, guard, disconnect: Effect.suspend(() => retire(generation)) }
 })
 
 const refused = (request: HttpClientRequest.HttpClientRequest, cause?: WorkspaceError) =>
@@ -199,6 +207,10 @@ export const workspaceConnection = (target: Target, lock: () => void, redirect: 
       )
 
       return Layer.mergeAll(
+        Layer.succeed(WorkspaceTransport, {
+          confirm: Effect.asVoid(lifetime.enter),
+          disconnect: lifetime.disconnect,
+        }),
         http,
         workspaceRecoveryReports(token).pipe(
           Layer.provide(Layer.succeed(HttpClient.HttpClient, commands(transport, token, lifetime))),
