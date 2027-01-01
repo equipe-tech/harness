@@ -439,6 +439,7 @@ test('interruption after commit but before acknowledgement cannot duplicate a re
               },
               false,
               undefined,
+              undefined,
             )
 
           yield* store.append(id, { _tag: 'RunEnded', runId })

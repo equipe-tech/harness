@@ -232,7 +232,17 @@ const serve = Effect.fnUntraced(function* (
   const threads = Context.get(catalogContext, ThreadCatalog)
   const interrupted = yield* makeInterruptedRuns(database, quitting)
   const authority = yield* makeThreadAuthority
-  const requests = yield* makeThreadRequests(database, authority, residentThread(threads))
+
+  const teamPlanning = yield* Config.Boolean('HARNESS_TEAM_PLANNING').pipe(
+    Config.withDefault(false),
+  )
+
+  const requests = yield* makeThreadRequests(
+    database,
+    authority,
+    residentThread(threads),
+    teamPlanning,
+  )
 
   const namingContext = yield* Layer.build(NamingStore.sqlite(database))
   const naming = Layer.succeedContext(namingContext)
@@ -339,7 +349,13 @@ const serve = Effect.fnUntraced(function* (
       serviceStatus(database).pipe(Effect.provide(BunServices.layer)),
       trace.latestVitals,
     ),
-    workspace: localWorkspace(database, authority, catalog, { models, tools, accounts, usage }),
+    workspace: localWorkspace(
+      database,
+      authority,
+      catalog,
+      { models, tools, accounts, usage },
+      teamPlanning,
+    ),
     folders,
     naming,
     memory: Layer.succeed(WorkspaceMemory, threads.memory),

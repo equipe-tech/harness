@@ -290,7 +290,7 @@ export const makeRoomListening = Effect.fnUntraced(function* (
   const observe = (thread: ThreadId, event: ThreadEvent) => {
     if (event._tag === 'RoomPostsRead') {
       queueCheck(event.room)
-    } else if (event._tag === 'QuestionAnswered') {
+    } else if (event._tag === 'QuestionAnswered' && event.teamQuestionSequence === undefined) {
       fork(retry(reset(thread)))
     } else if (event._tag === 'InputQueued' && writtenByUser(event)) {
       fork(retry(reset(thread, event.inputId)))

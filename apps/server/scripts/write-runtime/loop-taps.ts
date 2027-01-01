@@ -94,7 +94,7 @@ export const loopTaps = {
     ],
   },
   'packages/agent-loop/src/run-request.ts': {
-    hash: '3694cfda95f1499cbd2ce9dc8389654eb4264e10bab36d650efb3391fa6ffa98',
+    hash: 'de43f09e006fde92afd6ffc32673cb8ed0540e88fc633bb83d0e9602d296a3d9',
     edits: [
       [
         'const opening = withAcceptedInput(history, input, runId)',

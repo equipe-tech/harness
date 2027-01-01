@@ -125,7 +125,7 @@ END`,
   `CREATE TRIGGER IF NOT EXISTS room_budget_input AFTER INSERT ON thread_events
 WHEN EXISTS (SELECT 1 FROM room_wakes)
   AND CASE WHEN json_valid(NEW.payload) THEN CASE json_extract(NEW.payload, '$._tag')
-    WHEN 'QuestionAnswered' THEN 1
+    WHEN 'QuestionAnswered' THEN json_type(NEW.payload, '$.teamQuestionSequence') IS NULL
     WHEN 'InputQueued' THEN json_type(NEW.payload, '$.origin') IS NULL
       AND json_type(NEW.payload, '$.background') IS NULL AND json_type(NEW.payload, '$.continuation') IS NULL
       AND NOT EXISTS (
@@ -276,6 +276,8 @@ export const installRooms = Effect.fnUntraced(function* (sql: SqlClient.SqlClien
   if (!(yield* prerequisites(sql))) {
     return
   }
+
+  yield* sql`DROP TRIGGER IF EXISTS room_budget_input`
 
   for (const statement of [...tables, ...(yield* roomDefinitions(sql))]) {
     yield* sql.unsafe(statement)

@@ -48,7 +48,7 @@ export const questionCard = (
   question: PendingQuestion,
   { id, room, live, inline, next, submitted, settled }: Card,
 ) => {
-  const { toolCallId, questions } = question
+  const { toolCallId, questions, team } = question
   const kept = state.answerDrafts[id]
   const docked = !room && shownPreview(state.workerPanel, question)
 
@@ -59,6 +59,7 @@ export const questionCard = (
       toolCallId,
       questions,
       live,
+      ...(team === 'DismissOnly' && { dismissOnly: true }),
       ...(kept?.toolCallId === toolCallId && { saved: kept.draft }),
       ...(next !== undefined && { next }),
       ...(inline ? { inline: true } : state.arrival === 'Question' && { arrived: true }),

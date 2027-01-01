@@ -25,6 +25,7 @@ import {
 import { serverCommand } from './server-command.ts'
 import { serviceCommand } from './service-command.ts'
 import { CommandError, reportError } from './terminal-output.ts'
+import { explainTeamRefusal, refuseTeamReply } from './thread-reply.ts'
 import { followThread } from './thread-session.ts'
 import type { ThreadSession } from './thread-session.ts'
 import { traceCommand } from './trace-command.ts'
@@ -220,6 +221,10 @@ const resumeThread = Effect.fnUntraced(function* (
   )
 
   return yield* Effect.gen(function* () {
+    if (Option.isSome(text)) {
+      yield* refuseTeamReply(detail)
+    }
+
     if (args.attach.length > 0 && detail.pendingQuestion) {
       return yield* new WorkspaceError({ reason: 'QuestionAttachmentsUnsupported' })
     }
@@ -237,7 +242,9 @@ const resumeThread = Effect.fnUntraced(function* (
 
     const inputId = InputId.make(crypto.randomUUID())
 
-    yield* server.SubmitThreadInput({ id, inputId, text: text.value, attachmentIds })
+    yield* server
+      .SubmitThreadInput({ id, inputId, text: text.value, attachmentIds })
+      .pipe(explainTeamRefusal(server.GetThreadSession({ id })))
 
     return { ...session, inputId, runId: undefined } satisfies ThreadSession
   }).pipe(explainThreadErrors(detail.cwd))

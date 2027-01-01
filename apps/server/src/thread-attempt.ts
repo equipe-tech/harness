@@ -324,7 +324,7 @@ export const savedReceipt = (database: string, request: SubmitThreadInput) =>
     const last = events.at(-1)
 
     if (
-      !matchInput(prior, submission) ||
+      !matchInput(request.id, prior, submission) ||
       (prior._tag === 'InputQueued' && last?._tag === 'InputWithdrawn')
     ) {
       return yield* new WorkspaceError({ reason: 'InvalidInput' })

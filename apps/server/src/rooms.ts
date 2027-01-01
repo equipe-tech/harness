@@ -102,6 +102,15 @@ const makeRooms = Effect.fnUntraced(function* (database: string, authority: Thre
     ),
   )
 
+  const requested = yield* Latch.make()
+
+  yield* requested.await.pipe(
+    Effect.andThen(requested.close),
+    Effect.andThen(refresh),
+    Effect.forever,
+    Effect.forkScoped,
+  )
+
   const change = ({ action, ...target }: ChangeRoom) => {
     if (action._tag === 'SetBudget') {
       return setRoomBudget(writer, target, action).pipe(
@@ -185,6 +194,7 @@ const makeRooms = Effect.fnUntraced(function* (database: string, authority: Thre
     watch: feed.watch,
     agent: makeRoomTools(reader, writer, authority, handoff),
     refresh,
+    requestRefresh: Effect.asVoid(requested.open),
   }
 })
 
@@ -196,6 +206,7 @@ const readOnlyRooms = {
   watch: () => Stream.fromEffect(readOnly()),
   agent: readOnly,
   refresh: Effect.void,
+  requestRefresh: Effect.void,
 }
 
 export class Rooms extends Context.Service<
@@ -212,6 +223,7 @@ export class Rooms extends Context.Service<
       args: Schema.Json,
     ) => Effect.Effect<string, ToolFailure | WorkspaceError>
     readonly refresh: Effect.Effect<void>
+    readonly requestRefresh: Effect.Effect<void>
   }
 >()('@harness/server/Rooms') {
   static readonly layer = (database: string, authority: ThreadAuthority) =>

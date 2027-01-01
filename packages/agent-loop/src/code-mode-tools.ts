@@ -15,7 +15,7 @@ import type { ModelCapability } from './model-provider.ts'
 import type { CoordinationScope } from './run-authority.ts'
 import { delegateTool, delegateToolName, messageWorkerTool } from './task-delegation.ts'
 import { retiredWaitError, waitThreadName } from './thread-coordination.ts'
-import type { ThreadCoordination } from './thread-coordination.ts'
+import type { CoordinationAccess, ThreadCoordination } from './thread-coordination.ts'
 import { recallToolName } from './thread-recall.ts'
 import type { ToolOutputSpill } from './tool-output.ts'
 import type { ToolInvocation, ToolOutcomeProjection } from './tool-pipeline.ts'
@@ -201,10 +201,14 @@ export const codeModeCatalog = (
   models?: ReadonlyArray<ModelCapability>,
   coordination?: ThreadCoordination['Service'],
   scope: CoordinationScope = 'Full',
-  member?: boolean,
+  access?: CoordinationAccess,
 ) => {
-  const extra = models && coordination ? coordinationTools(coordination, scope, member) : undefined
-  const nested = ToolRegistry.make(extra?.nested ?? [])
+  const extra =
+    models && coordination
+      ? coordinationTools(coordination, scope, access)
+      : { direct: [], nested: [], definitions: [] }
+
+  const nested = ToolRegistry.make(extra.nested)
 
   const work = [
     ...definitions.filter(({ name }) => !threadToolNames.has(name)),
@@ -233,7 +237,7 @@ export const codeModeCatalog = (
         delegateTool(models),
         messageWorkerTool,
         stopWorkerTool,
-        ...(extra ? extra.direct.map(({ definition }) => definition) : []),
+        ...extra.definitions,
       ]
     : worker
 
@@ -269,7 +273,7 @@ export const codeModeCatalog = (
     exec,
     workTools,
     directCallError,
-    directTools: extra?.direct ?? [],
+    directTools: extra.direct,
   }
 }
 

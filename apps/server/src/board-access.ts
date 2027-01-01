@@ -65,18 +65,23 @@ export const boardAudience = Effect.fnUntraced(function* (sql: Sql, actor: Board
     readonly room: RoomId
     readonly sequence: number
     readonly revision: number
+    readonly starting: number
   }>`
     SELECT r.id AS room, COALESCE(b.revision, 0) AS revision,
-      (SELECT COALESCE(MAX(sequence), 0) FROM room_posts WHERE room = r.id) AS sequence
-    FROM rooms r LEFT JOIN team_boards b ON b.room = r.id
-    WHERE r.project = ${row.project} AND r.group_id = ${row.groupId}
-      AND NOT EXISTS (
+      (SELECT COALESCE(MAX(sequence), 0) FROM room_posts WHERE room = r.id) AS sequence,
+      EXISTS (
         SELECT 1 FROM room_members m JOIN thread_starts s ON s.id = m.thread_id
         WHERE m.room = r.id
-      )
+      ) AS starting
+    FROM rooms r LEFT JOIN team_boards b ON b.room = r.id
+    WHERE r.project = ${row.project} AND r.group_id = ${row.groupId}
   `
 
   if (!log) {
+    return yield* new BoardError({ reason: 'RoomOff' })
+  }
+
+  if (log.starting) {
     return yield* refused()
   }
 

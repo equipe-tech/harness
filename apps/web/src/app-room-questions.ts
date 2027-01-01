@@ -127,13 +127,25 @@ const withoutAnswer = ({ answerDrafts }: AppModel, { thread, toolCallId }: Answe
     : answerDrafts
 
 const settled = AppDef.update('SettledRoomAnswer', ($, message) => {
-  if (!matchesAnswer($.model, message) || !visibleAnswer($, message)) {
-    return $.model
+  const { model, queries } = $
+  const { question } = model.rooms
+
+  if (!matchesAnswer(model, message) || !visibleAnswer($, message)) {
+    return model
   }
 
-  return message.accepted
-    ? $.evolve({ answerDrafts: withoutAnswer($.model, message) })
-    : $.evolve({ rooms: { ...$.model.rooms, answering: null } })
+  if (message.accepted) {
+    return $.evolve({ answerDrafts: withoutAnswer(model, message) })
+  }
+
+  const released = $.evolve({ rooms: { ...model.rooms, answering: null } })
+  const { memberQuestion } = queries
+
+  return typeof question !== 'string' &&
+    AsyncResult.isSuccess(memberQuestion) &&
+    memberQuestion.value.team !== undefined
+    ? released.run(retryQuestion.make(question))
+    : released
 })
 
 const lostAnswer = AppDef.update('LostRoomAnswer', ($, message) => {

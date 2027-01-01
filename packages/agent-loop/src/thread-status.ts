@@ -1,7 +1,8 @@
+import { ToolCallId } from '@harness/contracts/ids'
 import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import { HashMap, Option } from 'effect'
+import { Effect, HashMap, Option } from 'effect'
 
 import { operationalState } from './history-lineage.ts'
 import { runTasksOf } from './operational-state.ts'
@@ -9,6 +10,7 @@ import type { ThreadRun } from './operational-state.ts'
 import { foldRunTasks, runTaskLists } from './run-tasks.ts'
 import type { OpenTask, WorkerCall } from './run-tasks.ts'
 import { pendingThreadWaits } from './thread-coordination.ts'
+import type { ThreadCoordination } from './thread-coordination.ts'
 
 export const runLifecycleTags = [
   'InputAccepted',
@@ -222,11 +224,58 @@ export const settledThreadStatus = (
       }
 }
 
+const teamPrefix = 'harness:team:'
+
+export const teamQuestionId = (threadId: ThreadId, sequence: number) =>
+  ToolCallId.make(`${teamPrefix}${sequence}:${threadId}`)
+
+export const ordinaryQuestionId = (id: ToolCallId) =>
+  id.startsWith(teamPrefix) ? ToolCallId.make(`${teamPrefix}ask:${id}`) : id
+
+export const teamQuestionAction = (questions: PendingQuestion['questions'], enabled: boolean) =>
+  enabled && questions.length === 1 && questions[0]?.preview ? 'Confirm' : 'DismissOnly'
+
+export type TeamPlanning = ThreadCoordination['Service']['allowed'] | undefined
+
+export const liveTeamQuestionAction = (
+  threadId: ThreadId,
+  { runId, questions }: Pick<PendingQuestion, 'runId' | 'questions'>,
+  planning: TeamPlanning,
+) =>
+  planning
+    ? Effect.map(planning(threadId, runId), (access) =>
+        teamQuestionAction(questions, access !== false),
+      )
+    : Effect.succeed('DismissOnly' as const)
+
+const publicQuestion = (
+  { runId, toolCallId, questions, team, sequence }: PendingQuestion,
+  threadId: ThreadId | undefined,
+): Pick<ThreadStatus, 'pendingQuestion'> => {
+  if (!team) {
+    return { pendingQuestion: { runId, toolCallId: ordinaryQuestionId(toolCallId), questions } }
+  }
+
+  if (threadId === undefined) {
+    return {}
+  }
+
+  return {
+    pendingQuestion: {
+      runId,
+      toolCallId: teamQuestionId(threadId, sequence),
+      questions,
+      team: 'DismissOnly',
+    },
+  }
+}
+
 export const projectThreadStatus = (
   events: ReadonlyArray<ThreadEvent>,
   readSequence: number,
   live: boolean | null,
   waitingFor?: ThreadStatus['waitingFor'] | null,
+  threadId?: ThreadId,
 ): ThreadStatus => {
   const run = projectThreadRun(events)
   const { runId, lastRunId, completedSequence, failure } = run
@@ -239,14 +288,12 @@ export const projectThreadStatus = (
     const pending = projectPendingQuestion(events, runId)
 
     if (pending !== undefined) {
-      const { toolCallId, questions } = pending
-
       return {
         status: 'Waiting',
-        alert: { kind: 'Waiting', sequence: pending.sequence, count: questions.length },
+        alert: { kind: 'Waiting', sequence: pending.sequence, count: pending.questions.length },
         runId,
         runStartedAt,
-        pendingQuestion: { runId, toolCallId, questions },
+        ...publicQuestion(pending, threadId),
       }
     }
 
@@ -266,3 +313,23 @@ export const projectThreadStatus = (
 
   return settledThreadStatus(completedSequence ?? null, readSequence, runStartedAt, waitingFor)
 }
+
+export const readThreadStatus = Effect.fnUntraced(function* (
+  threadId: ThreadId,
+  events: ReadonlyArray<ThreadEvent>,
+  planning: TeamPlanning,
+  readSequence: number,
+  live: boolean | null,
+  waitingFor?: ThreadStatus['waitingFor'] | null,
+): Effect.fn.Return<ThreadStatus> {
+  const status = projectThreadStatus(events, readSequence, live, waitingFor, threadId)
+  const question = status.pendingQuestion
+
+  if (!question?.team) {
+    return status
+  }
+
+  const team = yield* liveTeamQuestionAction(threadId, question, planning)
+
+  return { ...status, pendingQuestion: { ...question, team } }
+})

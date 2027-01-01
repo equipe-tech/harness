@@ -76,6 +76,7 @@ const PendingQuestion = Schema.Struct({
   runId: RunId,
   toolCallId: ToolCallId,
   questions: Questions,
+  team: Schema.optionalKey(Schema.Literals(['Confirm', 'DismissOnly'])),
 })
 
 export type PendingQuestion = typeof PendingQuestion.Type

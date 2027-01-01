@@ -6,13 +6,14 @@ import type { CodeModeCells } from './code-mode-cells.ts'
 import { codeModeCatalog, codeModeTools, loopCatalog } from './code-mode-tools.ts'
 import type { LoopCatalog } from './code-mode-tools.ts'
 import type { ModelCapability, ModelSettings } from './model-provider.ts'
-import { coordinationScope } from './run-authority.ts'
+import { coordinationScope, planningOrigin } from './run-authority.ts'
 import type { CoordinationScope } from './run-authority.ts'
 import type { Run } from './run-response.ts'
 import { sideChatRefusal } from './side-chat-role.ts'
 import { pendingInterrupt } from './thread-control.ts'
 import type { ThreadControl } from './thread-control.ts'
-import { ThreadCoordination } from './thread-coordination.ts'
+import { openTeamName, ThreadCoordination } from './thread-coordination.ts'
+import type { CoordinationAccess } from './thread-coordination.ts'
 import type { ThreadStore } from './thread-store.ts'
 import type { ToolOutputSpill } from './tool-output.ts'
 import { makeToolPipeline } from './tool-pipeline.ts'
@@ -69,13 +70,13 @@ export const responseTools = Effect.fnUntraced(function* (
   const standard = bind(base, work)
 
   const extend = (service: ThreadCoordination['Service'], scope: CoordinationScope) => {
-    const toolsFor = (member: boolean) => {
-      const catalog = codeModeCatalog(work.definitions, models, service, scope, member)
+    const toolsFor = (access: CoordinationAccess) => {
+      const catalog = codeModeCatalog(work.definitions, models, service, scope, access)
 
       return bind(catalog, catalog.workTools(registry))
     }
 
-    return { Requests: toolsFor(false), Room: toolsFor(true) }
+    return { Requests: toolsFor('Requests'), Room: toolsFor('Room'), Board: toolsFor('Board') }
   }
 
   const scoped = coordination && {
@@ -98,7 +99,26 @@ export const responseTools = Effect.fnUntraced(function* (
 
     const access = yield* coordination.allowed(owner.threadId, owner.runId)
 
-    return access ? scoped[scope][access] : standard
+    if (!access) {
+      return standard
+    }
+
+    const catalog = scoped[scope]
+
+    if (
+      (!coordination.openTeam && access !== 'Board') ||
+      planningOrigin(owner.events, owner.threadId, owner.runId)
+    ) {
+      return catalog[access]
+    }
+
+    const ordinary = access === 'Requests' ? catalog.Requests : catalog.Room
+
+    return {
+      ...ordinary,
+      tools: ordinary.tools.filter(({ name }) => name !== openTeamName),
+      refuseOpening: scope === 'Full',
+    }
   })
 
   return {

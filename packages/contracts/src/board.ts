@@ -41,6 +41,14 @@ export const BoardGoal = Schema.Struct({ goal: summary, criteria: summary })
 
 export type BoardGoal = typeof BoardGoal.Type
 
+export const BoardProposal = Schema.Struct({
+  inputId: InputId,
+  audience: BoardAudience,
+  ...BoardGoal.fields,
+})
+
+export type BoardProposal = typeof BoardProposal.Type
+
 const attempt = { attempt: AttemptId, member: ThreadId, run: RunId }
 
 export const BoardTask = Schema.Struct({
@@ -78,6 +86,13 @@ export const BoardAction = Schema.TaggedUnion({
 })
 
 export type BoardAction = typeof BoardAction.Type
+
+export const BoardPlan = Schema.Struct({
+  revision: Schema.Natural,
+  action: Schema.Union([BoardAction.cases.Create, BoardAction.cases.Link]),
+})
+
+export type BoardPlan = typeof BoardPlan.Type
 
 export const BoardMutation = Schema.Struct({
   objective: ObjectiveId,
@@ -117,11 +132,26 @@ export const BoardSnapshot = Schema.Struct({
 
 export type BoardSnapshot = typeof BoardSnapshot.Type
 
+const boardCursor = Schema.Struct({
+  revision: Schema.Natural,
+  offset: Schema.Int.check(Schema.isGreaterThan(0), Schema.isLessThan(boardLimits.tasks)),
+})
+
+export const BoardRead = Schema.Struct({ cursor: Schema.optionalKey(boardCursor) })
+
+export const BoardPage = Schema.Struct({
+  ...BoardSnapshot.fields,
+  next: Schema.optionalKey(boardCursor),
+})
+
+export type BoardPage = typeof BoardPage.Type
+
 export class BoardError extends Schema.TaggedError<BoardError>()('BoardError', {
   reason: Schema.Literals([
     'InvalidInput',
     'Unavailable',
     'Denied',
+    'RoomOff',
     'Conflict',
     'Changed',
     'Limit',

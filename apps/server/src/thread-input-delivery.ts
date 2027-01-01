@@ -20,7 +20,10 @@ const rejectInput = <A>(submission: Effect.Effect<A, ThreadStoreError | InputRej
   submission.pipe(
     Effect.catchTags({
       InputIdConflict: invalidInput,
-      AnswerRejected: invalidInput,
+      AnswerRejected: ({ reason }) =>
+        reason === 'TeamPlanningUnavailable'
+          ? Effect.fail(new WorkspaceError({ reason: 'Unavailable' }))
+          : invalidInput(),
       InvalidMentions: invalidInput,
       ContinuationRejected: invalidInput,
       DeferredInputRefused: ({ reason }) =>

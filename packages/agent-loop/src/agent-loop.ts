@@ -131,6 +131,8 @@ export class AgentLoop extends Context.Service<
         output.render,
       )
 
+      const planning = tools.coordination?.openTeam ? tools.coordination.allowed : undefined
+
       const loadInstructions = yield* instructionLoader(
         store,
         tools.directories,
@@ -431,7 +433,7 @@ export class AgentLoop extends Context.Service<
         Effect.asVoid(stop(threadId, target))
 
       const commitAt = (control: ThreadControl, threadId: ThreadId, submission: LoopInput) =>
-        commitThreadInput(store, threadId, submission, imageInput, attachments).pipe(
+        commitThreadInput(store, threadId, submission, imageInput, attachments, planning).pipe(
           Effect.tap(({ interrupt }) => (interrupt ? interruptResponse(control) : Effect.void)),
           Effect.map(({ inputId }) => inputId),
         )
