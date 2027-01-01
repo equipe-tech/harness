@@ -135,7 +135,11 @@ export const pendingBoardSignals = Effect.fnUntraced(function* (
 ): Effect.fn.Return<ReadonlyArray<Pending>, SqlError.SqlError> {
   const rows = yield* sql<Pending & { readonly room: RoomId }>`
     SELECT DISTINCT room, operation, thread_id AS threadId, run_id AS runId, tool_call_id AS toolCallId
-    FROM board_pending_signals w WHERE ${scope} ORDER BY sequence, operation
+    FROM (
+      SELECT room,operation,thread_id,run_id,tool_call_id,sequence FROM board_pending_signals
+      UNION ALL
+      SELECT room,operation,thread_id,run_id,tool_call_id,sequence FROM board_pending_reviews
+    ) w WHERE ${scope} ORDER BY sequence, operation
   `
 
   const pending: Array<Pending> = []
@@ -154,7 +158,8 @@ export const pendingBoardSignals = Effect.fnUntraced(function* (
 
 type Signal = {
   readonly until: BoardWait['until']
-  readonly task: BoardTaskId
+  readonly task?: BoardTaskId
+  readonly generation?: number
   readonly revision: number
 }
 
@@ -179,9 +184,21 @@ export const admitBoardSignal = Effect.fnUntraced(function* (
       AND ${sql.literal(roomWakePairFull('s.thread_id', 's.actor', 'clock.instant'))}
   `
 
+  yield* sql`
+    UPDATE board_reviews AS s SET state='Blocked'
+    FROM (SELECT ${now} AS instant) clock
+    WHERE s.state='Pending' AND EXISTS (
+      SELECT 1 FROM board_pending_reviews r WHERE r.operation=${operation} AND r.objective=s.objective
+        AND r.generation=s.generation AND r.revision=s.revision
+    ) AND ${sql.literal(roomWakePairFull('s.reviewer', 's.actor', 'clock.instant'))}
+  `
+
   const [signal] = yield* sql<Charge>`
-    SELECT until, task, kind, revision, room, thread_id AS threadId, sequence, actor
+    SELECT until, task, kind, revision, room, thread_id AS threadId, sequence, actor,NULL AS generation
     FROM board_pending_signals WHERE operation=${operation}
+    UNION ALL
+    SELECT until,NULL,'Review',revision,room,thread_id,sequence,actor,generation
+    FROM board_pending_reviews WHERE operation=${operation}
     ORDER BY revision, task LIMIT 1
   `
 
@@ -191,9 +208,16 @@ export const admitBoardSignal = Effect.fnUntraced(function* (
 
   const { until, task, revision, threadId, sequence, room, actor } = signal
 
-  const [consumed] = yield* sql`
+  const [consumed] = yield* until === 'Review'
+    ? sql`
+    UPDATE board_reviews SET state='Consumed',operation=${operation}
+      WHERE objective=(SELECT objective FROM board_waits WHERE operation=${operation})
+        AND revision=${revision} AND generation=${signal.generation ?? null} AND state='Pending'
+      RETURNING operation
+  `
+    : sql`
     UPDATE board_signals SET state='Consumed'
-    WHERE operation=${operation} AND revision=${revision} AND task=${task}
+    WHERE operation=${operation} AND revision=${revision} AND task=${task ?? null}
       AND kind=${signal.kind} AND state='Pending'
     RETURNING operation
   `
@@ -207,5 +231,10 @@ export const admitBoardSignal = Effect.fnUntraced(function* (
     VALUES (${threadId}, ${-sequence}, ${room}, ${actor}, ${revision}, ${now})
   `
 
-  return { until, task, revision }
+  return {
+    until,
+    revision,
+    ...(task && { task }),
+    ...(signal.generation && { generation: signal.generation }),
+  }
 })

@@ -2850,3 +2850,250 @@ test('renders the excerpt of the seventeenth Inbox result from a second request'
     yield* play.expect(Locator.attr('data-inbox-thread', 'result-17')).toHaveText(/Excerpt 117/)
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
+
+const finished = (name: string, sequence: number, lifecycleSequence = sequence) => ({
+  ...snapshot,
+  id: ThreadId.make(name),
+  title: name,
+  alert: { kind: 'Done', sequence } as const,
+  lifecycleSequence,
+})
+
+const lateInbox = (threads: Workspace['threads']) =>
+  Effect.gen(function* () {
+    const frames = yield* Queue.unbounded<Workspace>()
+
+    const requested: Array<{
+      readonly keys: ReadonlyArray<ThreadAlertPreviewKey>
+      readonly reply: Deferred.Deferred<ReadonlyArray<ThreadAlertPreview>, WorkspaceError>
+    }> = []
+
+    const publish = (rows: Workspace['threads']) =>
+      Queue.offer(frames, { preview: false, threads: rows })
+
+    yield* publish(threads)
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        workspace: Stream.fromQueue(frames),
+        watchThread: () => Stream.never,
+        previews: (keys) =>
+          Effect.gen(function* () {
+            const reply = yield* Deferred.make<ReadonlyArray<ThreadAlertPreview>, WorkspaceError>()
+
+            requested.push({ keys, reply })
+
+            return yield* Deferred.await(reply)
+          }),
+      }),
+      { selected: null },
+    )
+
+    const requests = Effect.map(TestHost.settle, () => requested.splice(0))
+
+    const request = Effect.flatMap(requests, ([first, ...rest]) => {
+      expect(rest).toEqual([])
+
+      return Effect.fromNullishOr(first)
+    })
+
+    const row = (name: string) =>
+      play.expect(
+        Locator.inside(
+          Locator.attr('data-inbox-thread', name),
+          Locator.className('inbox-row-text'),
+        ),
+      )
+
+    return { play, publish, requests, request, row }
+  })
+
+const review = { id: ThreadId.make('review'), kind: 'Done', sequence: 49 } as const
+const notes = { id: ThreadId.make('notes'), kind: 'Done', sequence: 18 } as const
+
+const inboxRows = (reviewed: number, noted = 18, sequence = 49) => [
+  finished('notes', 18, noted),
+  finished('review', sequence, reviewed),
+]
+
+test('shows a report that arrives after its run while the Inbox stays open', async () => {
+  await Effect.gen(function* () {
+    const { play, publish, request, row } = yield* lateInbox(inboxRows(49))
+
+    yield* play.click(inboxShortcut)
+
+    const opened = yield* request
+
+    expect(opened.keys).toEqual([notes, review])
+
+    yield* Deferred.succeed(opened.reply, [
+      { ...notes, text: 'Version 2.4 goes out next.' },
+      { ...review, text: null },
+    ])
+
+    yield* row('notes').toHaveText('Version 2.4 goes out next.')
+
+    yield* row('review').toHaveText('Finished')
+
+    yield* publish(inboxRows(50))
+
+    const late = yield* request
+
+    expect(late.keys).toEqual([review])
+
+    yield* publish(inboxRows(51))
+
+    const latest = yield* request
+
+    expect(latest.keys).toEqual([review])
+
+    yield* Deferred.succeed(latest.reply, [{ ...review, text: 'The import skips empty rows.' }])
+
+    yield* row('review').toHaveText('The import skips empty rows.')
+
+    yield* Deferred.succeed(late.reply, [{ ...review, text: null }])
+
+    yield* publish(inboxRows(52))
+
+    expect((yield* request).keys).toEqual([review])
+
+    yield* row('review').toHaveText('The import skips empty rows.')
+
+    yield* row('notes').toHaveText('Version 2.4 goes out next.')
+
+    yield* publish(inboxRows(60, 18, 60))
+
+    expect((yield* request).keys).toEqual([{ ...review, sequence: 60 }])
+
+    yield* row('review').toHaveText('Finished')
+
+    yield* row('notes').toHaveText('Version 2.4 goes out next.')
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('keeps a late report while another late row waits, fails or reads again', async () => {
+  await Effect.gen(function* () {
+    const { play, publish, request, row } = yield* lateInbox(inboxRows(49))
+    const unavailable = new WorkspaceError({ reason: 'Unavailable' })
+
+    yield* play.click(inboxShortcut)
+
+    yield* Deferred.succeed((yield* request).reply, [
+      { ...notes, text: 'Version 2.4 goes out next.' },
+      { ...review, text: null },
+    ])
+
+    yield* row('notes').toHaveText('Version 2.4 goes out next.')
+
+    yield* publish(inboxRows(50, 19))
+
+    const both = yield* request
+
+    expect(both.keys).toEqual([notes, review])
+
+    yield* publish(inboxRows(50, 20))
+
+    const alone = yield* request
+
+    expect(alone.keys).toEqual([notes])
+
+    yield* Deferred.succeed(both.reply, [
+      { ...notes, text: 'A superseded answer.' },
+      { ...review, text: 'The import skips empty rows.' },
+    ])
+
+    yield* row('review').toHaveText('The import skips empty rows.')
+
+    yield* row('notes').toHaveText('Version 2.4 goes out next.')
+
+    yield* Deferred.fail(alone.reply, unavailable)
+
+    yield* TestHost.settle
+
+    yield* row('review').toHaveText('The import skips empty rows.')
+
+    yield* row('notes').toHaveText('Version 2.4 goes out next.')
+
+    yield* publish(inboxRows(51, 20))
+
+    const next = yield* request
+
+    expect(next.keys).toEqual([review])
+
+    yield* publish(inboxRows(51, 21))
+
+    yield* Deferred.succeed((yield* request).reply, [{ ...notes, text: 'Version 2.5 is ready.' }])
+
+    yield* row('notes').toHaveText('Version 2.5 is ready.')
+
+    yield* row('review').toHaveText('The import skips empty rows.')
+
+    yield* Deferred.fail(next.reply, unavailable)
+
+    yield* TestHost.settle
+
+    yield* row('review').toHaveText('The import skips empty rows.')
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('opens eighteen late rows in two requests and reads only a changed row after that', async () => {
+  await Effect.gen(function* () {
+    const names = Array.from({ length: 18 }, (_, index) => 'late-' + String(index + 1))
+
+    const rows = (rest: number, last = rest) =>
+      names.map((name) => finished(name, 100, name === 'late-18' ? last : rest))
+
+    const { play, publish, requests, request, row } = yield* lateInbox(rows(101))
+
+    const answered = (text: string) =>
+      Effect.flatMap(requests, (received) =>
+        Effect.as(
+          Effect.forEach(received, ({ keys, reply }) =>
+            Deferred.succeed(
+              reply,
+              keys.map((key) => ({ ...key, text })),
+            ),
+          ),
+          received.map(({ keys }) => keys.length),
+        ),
+      )
+
+    yield* publish(rows(102))
+
+    expect(yield* requests).toEqual([])
+
+    yield* play.click(inboxShortcut)
+
+    expect(yield* answered('First report')).toEqual([16, 2])
+
+    yield* row('late-18').toHaveText('First report')
+
+    yield* publish(rows(102, 103))
+
+    expect((yield* request).keys.map(({ id: thread }) => thread)).toEqual([
+      ThreadId.make('late-18'),
+    ])
+
+    yield* row('late-1').toHaveText('First report')
+
+    yield* publish(rows(104))
+
+    expect(yield* answered('Second report')).toEqual([16, 2])
+
+    yield* row('late-1').toHaveText('Second report')
+
+    yield* play.click(inboxShortcut)
+
+    yield* publish(rows(104, 105))
+
+    expect(yield* requests).toEqual([])
+
+    yield* play.click(inboxShortcut)
+
+    expect(yield* answered('Third report')).toEqual([1])
+
+    yield* row('late-18').toHaveText('Third report')
+
+    yield* row('late-1').toHaveText('Second report')
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})

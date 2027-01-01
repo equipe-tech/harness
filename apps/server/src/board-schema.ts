@@ -3,7 +3,10 @@ import type { SqlClient } from 'effect/sql'
 
 import { dispatchSchema } from './board-dispatch.ts'
 import { installBoardMembership } from './board-membership.ts'
-import { boardWaitSchema } from './board-wait-schema.ts'
+import { boardReportSchema } from './board-reports.ts'
+import { boardReviewDispositions, boardReviewReadiness } from './board-review-readiness.ts'
+import { boardReviewSignals } from './board-review-signals.ts'
+import { installBoardWaits } from './board-wait-schema.ts'
 
 const tables = [
   `CREATE TABLE IF NOT EXISTS team_boards (
@@ -34,6 +37,24 @@ const tables = [
     PRIMARY KEY (thread_id, run_id),
     UNIQUE (thread_id, input_id)
   ) STRICT, WITHOUT ROWID`,
+  'CREATE INDEX IF NOT EXISTS board_run_objective ON board_runs(objective)',
+  `CREATE TABLE IF NOT EXISTS board_reviewers (
+    objective TEXT PRIMARY KEY NOT NULL REFERENCES board_objectives(id),
+    reviewer TEXT,
+    generation INTEGER NOT NULL CHECK(generation>=1),
+    cause TEXT,
+    cause_at INTEGER,
+    manual_revision INTEGER,
+    sealed_revision INTEGER CHECK(sealed_revision>0)
+  ) STRICT, WITHOUT ROWID`,
+  `CREATE TRIGGER IF NOT EXISTS board_first_reviewer AFTER INSERT ON board_objectives
+  BEGIN
+    INSERT INTO board_reviewers(objective,reviewer,generation)
+      VALUES(NEW.id,CASE WHEN NEW.paused=0 THEN NEW.origin END,1);
+  END`,
+  `INSERT INTO board_reviewers(objective,reviewer,generation)
+    SELECT id,CASE WHEN paused=0 THEN origin END,1 FROM board_objectives o
+    WHERE NOT EXISTS(SELECT 1 FROM board_reviewers r WHERE r.objective=o.id)`,
   `CREATE TABLE IF NOT EXISTS board_invitations (
     input_id TEXT PRIMARY KEY NOT NULL,
     objective TEXT NOT NULL REFERENCES board_objectives(id),
@@ -157,11 +178,40 @@ END`
 export const installBoardSchema = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   yield* sql.withTransaction(
     Effect.gen(function* () {
-      for (const statement of [...tables, ...dispatchSchema, ...boardWaitSchema]) {
+      for (const statement of [...tables, ...dispatchSchema, ...boardReportSchema]) {
         yield* sql.unsafe(statement)
       }
 
+      yield* installBoardWaits(sql)
+
       yield* installBoardMembership(sql)
+
+      const [legacy] = yield* sql`
+        SELECT 1 FROM sqlite_schema WHERE name IN ('board_review_ready','board_review_departure')
+          AND instr(sql,'board_review_worker_call')=0
+      `
+
+      if (legacy) {
+        yield* sql`DROP TRIGGER IF EXISTS board_review_departure`
+
+        yield* sql`DROP VIEW IF EXISTS board_review_ready`
+      }
+
+      for (const statement of boardReviewDispositions) {
+        yield* sql.unsafe(statement)
+      }
+
+      yield* sql.unsafe(boardReviewReadiness)
+
+      for (const statement of boardReviewSignals) {
+        yield* sql.unsafe(statement)
+      }
+
+      yield* sql`
+        UPDATE board_reviewers AS a SET manual_revision=(
+          SELECT revision FROM board_review_ready WHERE objective=a.objective
+        ) WHERE cause IS NULL AND manual_revision IS NULL AND reviewer IS NOT NULL AND sealed_revision IS NULL
+      `
 
       const [current] = yield* sql`
         SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = 'board_suspend_attempt'

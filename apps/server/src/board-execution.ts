@@ -19,6 +19,8 @@ import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { NestedToolCall, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Equal, Schema } from 'effect'
+import type { Cause } from 'effect'
+import { SqlError } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
 import { jsonDigest } from './json-digest.ts'
@@ -401,6 +403,13 @@ export const verifySuspendedWork = Effect.fnUntraced(function* (
     return yield* new BoardError({ reason: 'Busy' })
   }
 })
+
+export const boardWriterFailure = Effect.catchCauseIf(
+  (cause: Cause.Cause<unknown>) =>
+    cause.reasons.length > 0 &&
+    cause.reasons.every((reason) => reason._tag === 'Die' && SqlError.isSqlError(reason.defect)),
+  () => Effect.fail(new BoardError({ reason: 'Unavailable' })),
+)
 
 export const makeBoardExecution = (store: ThreadStore['Service'], authority: ThreadAuthority) =>
   Effect.fnUntraced(function* (

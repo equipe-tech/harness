@@ -390,6 +390,8 @@ export const makeThreadOutputs = () => {
   return {
     observe,
     follow,
+    signalCommitted: (threadId: ThreadId, event: ThreadEvent) =>
+      signal(threadId, { _tag: 'EventAppended', threadId, event }),
     tail: (id: ThreadId) => tails.get(id),
     ownershipChanged: (id: ThreadId, owned: boolean) => {
       if (!owned) {
@@ -420,7 +422,16 @@ export const executionObserver = (
     if (output._tag === 'EventAppended') {
       confirmProgress(attempts.get(output.threadId), output.event)
 
-      if (['InputQueued', 'InputWithdrawn', 'QuestionAnswered'].includes(output.event._tag)) {
+      if (
+        [
+          'InputQueued',
+          'InputWithdrawn',
+          'QuestionAnswered',
+          'RunEnded',
+          'TaskFinished',
+          'CommandSessionClosed',
+        ].includes(output.event._tag)
+      ) {
         changes.recheckBoard({ thread: output.threadId })
       }
 

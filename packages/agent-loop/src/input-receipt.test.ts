@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
+import { ObjectiveId } from '@harness/contracts/board'
 import { InputId, NoticeId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Effect, Fiber, FileSystem } from 'effect'
 import type { Scope } from 'effect'
@@ -171,6 +172,13 @@ test('an answer resumes only at the adjacent end and sees replacements at the sa
         for (const event of [
           { _tag: 'ThreadNoticeQueued', ...notice },
           { _tag: 'ThreadNoticeRead', runId, ...notice, sentAt: null },
+          {
+            _tag: 'BoardReportDelivered',
+            objective: ObjectiveId.make('team-1'),
+            revision: 3,
+            deliveryId: 'report-1',
+            text: 'The build passed.',
+          },
         ] as const) {
           yield* store.append(id, event)
 

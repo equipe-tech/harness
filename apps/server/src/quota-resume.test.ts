@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
 import { ProviderError } from '@harness/agent-loop/model-provider'
+import { ObjectiveId } from '@harness/contracts/board'
 import { InputId, NoticeId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Effect, Fiber, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
@@ -1187,5 +1188,48 @@ test('sends held messages when the user cancels the scheduled resume', () =>
       expect(history).toContainEqual(
         expect.objectContaining({ _tag: 'InputAccepted', inputId: later }),
       )
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test('keeps the scheduled resume and its held message when a Board report arrives', () =>
+  run(
+    Effect.gen(function* () {
+      const { start, seed, detail, events, request, target, provider, store } = yield* fixture(
+        recover,
+        scriptedProvider([answer, answer]),
+      )
+
+      yield* seed
+
+      const execution = yield* start
+
+      yield* execution.setQuotaResume(request)
+
+      yield* store.append(target.id, {
+        _tag: 'BoardReportDelivered',
+        objective: ObjectiveId.make('import'),
+        revision: 8,
+        deliveryId: 'delivery',
+        text: 'The import works.',
+      })
+
+      yield* execution.submit({
+        id: target.id,
+        inputId: InputId.make('later'),
+        text: 'Then check.',
+        attachmentIds: [],
+      })
+
+      const paused = yield* detail
+
+      expect(paused.quotaResume).toMatchObject({ stopSequence: 4, schedule: { resetsAt: 2000 } })
+      expect(paused.timeline.at(-1)).toMatchObject({ text: 'Then check.', queued: true })
+      expect(provider.requests).toHaveLength(0)
+
+      yield* TestClock.setTime(2500)
+
+      yield* TestClock.withLive(pollUntil(events, (saved) => saved.at(-1)?._tag === 'RunEnded'))
+
+      expect(provider.requestAt(0)).toMatchObject({ runId, account: { value: 'work' } })
     }).pipe(Effect.provide(TestClock.layer())),
   ))

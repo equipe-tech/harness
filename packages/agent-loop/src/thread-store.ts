@@ -1,9 +1,8 @@
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import type { RunId } from '@harness/contracts/ids'
 import { historyWriteSpan } from '@harness/contracts/server-trace'
-import { RecordedAt } from '@harness/contracts/thread-event'
 import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
-import { Array as Arr, Context, Effect, Function, Layer, Predicate, Schema } from 'effect'
+import { Array as Arr, Context, Effect, Function, Layer, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
 import {
@@ -14,13 +13,15 @@ import {
   savedWaits,
 } from './background-waits.ts'
 import type { SavedWait } from './background-waits.ts'
+import { reviewHistory } from './board-review-call.ts'
 import { storedCells } from './cell-persistence.ts'
 import type { CellPersistence } from './cell-persistence.ts'
 import { coordinationCheck } from './coordination-append.ts'
 import type { AppendGuard } from './database-protocol.ts'
-import { openEventDatabase } from './event-schema.ts'
+import { isReadOnlyDatabase, openEventDatabase, openMessageFileDatabase } from './event-schema.ts'
 import { eventWriter } from './event-writer.ts'
 import { besideNotices, receiptSource } from './input-receipt.ts'
+import { messageFileReferences } from './message-file-reference.ts'
 import { projectedTasks, taskProgress } from './open-task-runs.ts'
 import { wakesOnOutcome } from './outcome-wakes.ts'
 import { awaitedRequests } from './request-waits.ts'
@@ -37,7 +38,7 @@ import {
   serverDatabase,
   threadDatabaseReader,
 } from './thread-database.ts'
-import { assistantText, lifecycleEvent, receiptEvent } from './thread-event-filters.ts'
+import { lifecycleEvent, receiptEvent } from './thread-event-filters.ts'
 import { makeLogSearch } from './thread-log.ts'
 import { isReaderAdmissionFailure, ThreadStoreError } from './thread-store-error.ts'
 import { toolFailureOr } from './tool-registry.ts'
@@ -150,29 +151,11 @@ export class ThreadStore extends Context.Service<
     matches: (text: string) => boolean,
   ) =>
     Effect.gen(function* () {
-      const { sql } = yield* openEventDatabase(filename)
+      const { sql, useReportIndex } = yield* openMessageFileDatabase(filename)
 
-      const candidates = Arr.dedupe(variants).map(
-        (value) => sql`instr(json_extract(payload, '$.item.text'), ${value}) > 0`,
-      )
+      const references = yield* messageFileReferences(sql, threadId, variants, useReportIndex)
 
-      const select = SqlSchema.findAll({
-        Request: ThreadId,
-        Result: Schema.Struct({
-          text: Schema.String,
-          startedAt: RecordedAt,
-          recordedAt: RecordedAt,
-        }),
-        execute: (id) => sql`
-          SELECT json_extract(payload, '$.item.text') AS text, recorded_at AS recordedAt,
-            (SELECT recorded_at FROM thread_events WHERE thread_id = ${id} AND sequence = 1) AS startedAt
-          FROM thread_events INDEXED BY thread_events_assistant_text
-          WHERE thread_id = ${id} AND ${assistantText(sql)} AND ${sql.or(candidates)}
-          ORDER BY sequence DESC
-        `,
-      })
-
-      return Arr.findFirst(yield* select(threadId), ({ text }) => matches(text))
+      return Arr.findFirst(references, ({ text }) => matches(text))
     }).pipe(Effect.scoped, Effect.mapError(readError))
 }
 
@@ -180,11 +163,7 @@ const migrateTaskProjection = (filename: string) =>
   openEventDatabase(filename).pipe(
     Effect.as(true),
     Effect.scoped,
-    Effect.catchIf(
-      ({ reason }) =>
-        Predicate.hasProperty(reason.cause, 'code') && reason.cause.code === 'SQLITE_READONLY',
-      () => Effect.succeed(false),
-    ),
+    Effect.catchIf(isReadOnlyDatabase, () => Effect.succeed(false)),
   )
 
 const readTaskEvents = (filename: string, threads: ReadonlyArray<ThreadId> | null) =>
@@ -382,13 +361,15 @@ const makeStore = (
 
   const commit = (
     threadId: ThreadId,
-    events: ReadonlyArray<ThreadEventData>,
+    requested: ReadonlyArray<ThreadEventData>,
     lastOutput?: RetainedOutput,
     unless?: AppendGuard,
   ) => {
-    if (events.length === 0) {
+    if (requested.length === 0) {
       return Effect.succeed([])
     }
+
+    const events = requested.map((event) => reviewHistory(event, 'Write'))
 
     const append = database
       ? database.writer.append({ threadId, events, lastOutput, unless }).pipe(

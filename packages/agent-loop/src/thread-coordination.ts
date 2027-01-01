@@ -3,6 +3,7 @@ import type {
   BoardProposal,
   BoardReceipt,
   BoardRecover,
+  BoardReview,
   BoardStart,
   BoardWait,
 } from '@harness/contracts/board'
@@ -13,6 +14,7 @@ import type { TurnItem } from '@harness/contracts/turn-item'
 import { Context, Effect, HashMap, HashSet, Option, Schema } from 'effect'
 import type { Scope } from 'effect'
 
+import { reviewBoardName } from './board-review-call.ts'
 import { callRecoveryDraft, emptyCallRecovery } from './call-recovery.ts'
 import type { CallRecovery } from './call-recovery.ts'
 import { callKey } from './cell-collection.ts'
@@ -65,6 +67,10 @@ export const workBoardName = 'work_board'
 export const waitBoardName = 'wait_board'
 export const invitePeerName = 'invite_peer'
 
+export { reviewBoardName, reviewProof } from './board-review-call.ts'
+
+export const isBoardBoundary = (name: string) => name === waitBoardName || name === reviewBoardName
+
 export const isTeamProposal = (name: string) => name === openTeamName || name === startPeersName
 
 export const boardCalls: ReadonlySet<string> = new Set([
@@ -91,6 +97,11 @@ export class ThreadCoordination extends Context.Service<
       end: Extract<ThreadEventData, { _tag: 'ResponseEnded' }>,
     ) => Effect.Effect<void, ToolFailure>
     readonly resumeBoard?: (identity: ToolCallIdentity) => Effect.Effect<boolean, ToolFailure>
+    readonly reviewBoard?: (
+      identity: ToolCallIdentity,
+      decision: BoardReview,
+      end: Extract<ThreadEventData, { _tag: 'ResponseEnded' }>,
+    ) => Effect.Effect<void, ToolFailure>
     readonly openTeam?: (
       identity: ToolCallIdentity,
       goal: BoardGoal,
@@ -125,7 +136,7 @@ const authorizedCoordination = Effect.fnUntraced(function* (
   if (
     !service ||
     !access ||
-    name === waitBoardName ||
+    isBoardBoundary(name) ||
     isTeamProposal(name) ||
     (boardCalls.has(name) && (access !== 'Board' || identity.nested))
   ) {

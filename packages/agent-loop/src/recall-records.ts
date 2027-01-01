@@ -2,6 +2,7 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Option } from 'effect'
 import type { Schema } from 'effect'
 
+import { reviewBoardName } from './board-review-call.ts'
 import { callKey, waitedCell } from './cell-collection.ts'
 import {
   agentInputLabel,
@@ -77,7 +78,7 @@ const resultText = (
   call: ToolCall | undefined,
 ) =>
   [
-    ...(call ? [`Arguments:\n${jsonText(call.arguments)}`] : []),
+    ...(call && call.name !== reviewBoardName ? [`Arguments:\n${jsonText(call.arguments)}`] : []),
     `Outcome: ${outcomeStatus(outcome)}`,
     outcomeOutput(outcome),
     ...cellImageNames(cellDelivery),

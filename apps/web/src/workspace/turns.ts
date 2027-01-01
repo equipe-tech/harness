@@ -24,6 +24,11 @@ export const isAssistantMessage = (entry: TimelineEntry): entry is Message =>
 export const isFinalAnswer = (entry: TimelineEntry): entry is Message =>
   isAssistantMessage(entry) && entry.final === true
 
+export const isReport = (entry: TimelineEntry): boolean => isMessage(entry) && entry.report === true
+
+export const isFinalReply = (entry: TimelineEntry): entry is Message =>
+  isFinalAnswer(entry) && !isReport(entry)
+
 const besideReplies = new Set<TimelineEntry['_tag']>([
   'BackgroundFinished',
   'ThreadRequest',
@@ -36,6 +41,10 @@ export const replySlots = Function.memoize((timeline: Timeline) => {
   let next = 0
 
   for (const entry of timeline) {
+    if (isReport(entry)) {
+      continue
+    }
+
     if (isAssistantMessage(entry)) {
       saved.set(entry.sequence, next)
     }

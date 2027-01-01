@@ -66,6 +66,7 @@ const eventLine = (now: () => number) =>
       InputQueued: () => undefined,
       InputAccepted: () => 'Input accepted.',
       InputWithdrawn: () => 'Input withdrawn.',
+      BoardReportDelivered: () => undefined,
       ThreadRequested: () => undefined,
       ThreadNoticeQueued: () => undefined,
       ThreadNoticeRead: ({ source, text }) =>
@@ -179,6 +180,12 @@ export const makeTimeline = (
     streamed = undefined
   }
 
+  const endResponse = (responseId: ResponseId) => {
+    if (streamed?.responseId === responseId) {
+      streamed = undefined
+    }
+  }
+
   const renderEventLine = (event: ThreadEvent) => {
     if (event._tag === 'QuestionAnswered') {
       const { runId, toolCallId } = event
@@ -214,6 +221,8 @@ export const makeTimeline = (
     const { event } = entry
 
     switch (event._tag) {
+      case 'BoardReportDelivered':
+        return writer.text(streamDeltas ? `\n${event.text}\n` : event.text)
       case 'ItemCompleted':
         if (event.item._tag === 'AssistantText') {
           return renderCommittedText(event.responseId, event.item.text)
@@ -221,9 +230,7 @@ export const makeTimeline = (
 
         break
       case 'ResponseEnded':
-        if (streamed?.responseId === event.responseId) {
-          streamed = undefined
-        }
+        endResponse(event.responseId)
 
         break
       case 'RunCancelled':

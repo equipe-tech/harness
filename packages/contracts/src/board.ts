@@ -17,7 +17,7 @@ export const BoardTaskId = key.pipe(Schema.brand('BoardTaskId'))
 export type BoardTaskId = typeof BoardTaskId.Type
 
 export const BoardWait = Schema.Struct({
-  until: Schema.Literals(['Ready', 'Help']),
+  until: Schema.Literals(['Ready', 'Help', 'Review']),
   task: Schema.optionalKey(BoardTaskId),
 })
 
@@ -201,11 +201,34 @@ export const BoardReceipt = Schema.Struct({
 
 export type BoardReceipt = typeof BoardReceipt.Type
 
+export const BoardReview = Schema.Struct({
+  revision: Schema.Natural,
+  generation: Schema.Natural,
+  assessment: summary,
+  report: summary,
+})
+
+export type BoardReview = typeof BoardReview.Type
+
+export const BoardReport = Schema.Struct({
+  objective: ObjectiveId,
+  revision: Schema.Natural,
+  deliveryId: key,
+  text: summary,
+})
+
 export const BoardSnapshot = Schema.Struct({
   objective: ObjectiveId,
   revision: Schema.Natural,
   ...BoardGoal.fields,
   origin: ThreadId,
+  review: Schema.optionalKey(
+    Schema.Struct({
+      reviewer: Schema.NullOr(ThreadId),
+      generation: Schema.Natural,
+      status: Schema.Literals(['Working', 'Ready', 'Sealed']),
+    }),
+  ),
   paused: Schema.Boolean,
   tasks: Schema.Array(BoardTask),
   ready: Schema.Array(BoardTaskId),

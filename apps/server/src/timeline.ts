@@ -9,6 +9,8 @@ import { Function, Match, Option } from 'effect'
 import type { Schema } from 'effect'
 
 import { acceptedInputEntry, noticeEntry, queuedEntries } from './accepted-input-entry.ts'
+import { backgroundFinished } from './background-finished.ts'
+import { trackBoardReports } from './board-report-entry.ts'
 import { trackQueuedInputs } from './queued-inputs.ts'
 import type { RunBoundary } from './run-boundary.ts'
 import { pauseSettled } from './run-pause.ts'
@@ -68,6 +70,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
   const queued = trackQueuedInputs(sealed.queued)
   const notices = new Map(sealed.notices)
   const requests = timelineRequests()
+  const reports = trackBoardReports()
   const calls = new Map<string, Call>()
   const asked = new Map<string, ReadonlyArray<Question>>()
   const tools = new Map<string, ToolDraft>()
@@ -187,11 +190,16 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
 
         inputRuns.add(event.runId)
 
+        reports.startRun()
+
         if (input) {
           pushEntry(acceptedInputEntry(event, input, joined), event.recordedAt)
         }
       },
       InputWithdrawn: queued.withdraw,
+      BoardReportDelivered: (event) => {
+        entries.push(reports.deliver(event))
+      },
       ItemCompleted: (event) => {
         const { item } = event
 
@@ -273,6 +281,8 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
 
         addImages(event)
 
+        reports.submit(event, calls.get(callKey(event))?.name)
+
         if (event.outcome._tag === 'Completed' && cell !== undefined && cell !== 'Completed') {
           return
         }
@@ -282,28 +292,8 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
         tool.finishedAt = event.recordedAt
       },
       CommandSessionOpened: () => {},
-      CommandSessionClosed: ({ sequence, background, lost }) => {
-        if (lost && lost.completion !== 'silent') {
-          entries.push({
-            _tag: 'BackgroundFinished',
-            sequence,
-            name: lost.name,
-            status: 'error',
-            lost: true,
-          })
-        }
-
-        if (background && background.completion !== 'silent') {
-          const { name, status, exitCode } = background
-
-          entries.push({
-            _tag: 'BackgroundFinished',
-            sequence,
-            name,
-            status,
-            ...(exitCode !== undefined && { exitCode }),
-          })
-        }
+      CommandSessionClosed: (event) => {
+        entries.push(...backgroundFinished(event))
       },
       QuestionAsked: (event) => {
         const tool = toolOf(event, event.recordedAt)
@@ -405,7 +395,9 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
       RunCancelled: (event) => {
         queued.closeRun()
 
-        if (limitPause?.runId === event.runId && entries.at(-1)?.sequence === limitPause.sequence) {
+        const last = entries.findLast((entry) => entry._tag !== 'Message' || !entry.report)
+
+        if (limitPause?.runId === event.runId && last?.sequence === limitPause.sequence) {
           stopRun(event)
         } else {
           pushStop(event, { cause: 'Cancelled' })
@@ -413,6 +405,8 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
       },
       RunEnded: (event) => {
         queued.closeRun()
+
+        reports.endRun(event)
 
         if (event.failure) {
           pushStop(event, { cause: 'Failed', reason: event.failure.reason })

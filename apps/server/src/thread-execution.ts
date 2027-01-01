@@ -30,7 +30,6 @@ import {
   Context,
   Deferred,
   Effect,
-  Exit,
   FileSystem,
   Layer,
   Option,
@@ -54,13 +53,10 @@ import { makeRequestWaitCancellation } from './request-wait-cancellation.ts'
 import { threadAttachments } from './thread-attachments.ts'
 import {
   attemptReads,
-  isAnswered,
   makeContinuations,
   pauseFailedRetry,
   prepareAttempt,
   refusesWait,
-  reject,
-  rejection,
   runAttempt,
   savedReceipt,
   submitReply,
@@ -95,6 +91,7 @@ export class ThreadExecution extends Context.Service<
     EnvironmentAccess & {
       readonly changes: ThreadChanges
       readonly tail: (id: ThreadId) => ThreadTail | undefined
+      readonly signalCommitted?: ReturnType<typeof makeThreadOutputs>['signalCommitted']
       readonly acceptedInput: (request: SubmitThreadInput) => Effect.Effect<boolean, WorkspaceError>
       readonly submit: (
         request: SubmitThreadInput,
@@ -185,7 +182,11 @@ export const threadExecutionLayer = <E>(
         observer.observe,
         {
           settled: (id) => completions.recover(id),
-          changed: (id) => changes.publish(id, 'Durable'),
+          changed: (id) => {
+            changes.publish(id, 'Durable')
+
+            changes.recheckBoard({ thread: id })
+          },
           verify: (id) => (recovery ? verifyCheckout(database, recovery, id) : Effect.void),
         },
         home,
@@ -197,7 +198,7 @@ export const threadExecutionLayer = <E>(
       const checkDirectory = recovery?.ensure ?? environment.workingDirectory
       const rememberDirectory = recovery?.observe ?? (() => Effect.void)
 
-      const pauses = makePausedRunHolds(database, attempts, ownershipChanged)
+      const pauses = makePausedRunHolds(database, attempts, ownershipChanged, changes.finishReview)
 
       const own = (id: ThreadId, owner: { current: Attempt }, lease: ThreadOwner) =>
         Effect.gen(function* () {
@@ -296,15 +297,7 @@ export const threadExecutionLayer = <E>(
           Effect.scoped,
           Effect.onExit((exit) =>
             Effect.gen(function* () {
-              const { current } = owner
-
-              if (attempts.get(id) === current) {
-                attempts.delete(id)
-              }
-
-              if (Exit.isFailure(exit) && !(yield* isAnswered(current))) {
-                yield* reject(current, rejection(exit.cause))
-              }
+              yield* pauses.finish(owner.current, exit)
 
               yield* tasks.wake
 
@@ -445,6 +438,7 @@ export const threadExecutionLayer = <E>(
         remoteCommands: environment.remoteCommands,
         changes,
         tail: outputs.tail,
+        signalCommitted: outputs.signalCommitted,
         agentBusy,
         ...makeAgentSubmissions(agentBusy, schedule),
         resumeAgent: makeAgentWake(

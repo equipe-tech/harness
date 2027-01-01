@@ -158,6 +158,7 @@ export const makeThreadChanges = (
         )
       : makeInbox
 
+  const reviewDeliveries = new Map<ThreadId, Effect.Effect<void>>()
   const boardListeners = new Set<(change: BoardNotification) => void>()
 
   const recheckBoard = (change: BoardNotification) => {
@@ -201,6 +202,16 @@ export const makeThreadChanges = (
   return {
     publish,
     recheckBoard,
+    deliverBeforeRelease: (id: ThreadId, deliver: Effect.Effect<void>) => {
+      reviewDeliveries.set(id, deliver)
+    },
+    finishReview: (id: ThreadId) => {
+      const delivery = reviewDeliveries.get(id)
+
+      reviewDeliveries.delete(id)
+
+      return delivery ?? Effect.void
+    },
     onBoardChange: (listener: (change: BoardNotification) => void) =>
       Effect.acquireRelease(
         Effect.sync(() => boardListeners.add(listener)),

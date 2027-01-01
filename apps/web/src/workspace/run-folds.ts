@@ -3,7 +3,14 @@ import { Schema } from 'effect'
 
 import { WorkDisplay } from '../settings/preferences.ts'
 import { isWakeTurn, replacedReplies, replyHeadline, replyText } from './reply-sections.ts'
-import { isAssistantMessage, isFinalAnswer, isUserMessage, startsTurn } from './turns.ts'
+import {
+  isAssistantMessage,
+  isFinalAnswer,
+  isFinalReply,
+  isReport,
+  isUserMessage,
+  startsTurn,
+} from './turns.ts'
 import { callTotal, stoppedCounts, toolStatus, workDuration } from './work-summary.ts'
 
 type Timeline = ReadonlyArray<TimelineEntry>
@@ -64,10 +71,12 @@ export const isExpanded = (
   return choice?.display === display ? choice.expanded : display === 'Full'
 }
 
+const isUpdate = (entry: TimelineEntry) => isAssistantMessage(entry) && !isReport(entry)
+
 const isIntermediate = (entry: TimelineEntry) =>
   entry._tag === 'Work' ||
   entry._tag === 'BackgroundFinished' ||
-  (isAssistantMessage(entry) && entry.final !== true)
+  (isUpdate(entry) && !isFinalAnswer(entry))
 
 const joinsEarlierTurn = ([start]: Timeline) =>
   (start?._tag === 'Message' || start?._tag === 'RunContinued') && start.joined === true
@@ -118,7 +127,7 @@ const startTime = (before: TimelineEntry | undefined, first: TimelineEntry) => {
 }
 
 const endTime = (segment: Timeline, after: TimelineEntry | undefined) => {
-  if (after?._tag === 'Message' && after.final === true && after.sentAt !== null) {
+  if (after !== undefined && isFinalReply(after) && after.sentAt !== null) {
     return after.sentAt
   }
 
@@ -186,7 +195,7 @@ const segmentFold = (
 }
 
 const turnBlocks = (turn: Timeline, view: FoldView) => {
-  const answered = turn.findLastIndex(isFinalAnswer)
+  const answered = turn.findLastIndex(isFinalReply)
   const limit = answered < 0 ? turn.length : answered
   const blocks: Array<RunBlock> = []
   let from = 0
@@ -219,7 +228,7 @@ export const unfolded = (entries: Timeline): ReadonlyArray<RunBlock> => [
 ]
 
 const staysVisible = (entry: TimelineEntry, index: number, turn: Timeline) =>
-  !isIntermediate(entry) && !isFinalAnswer(entry) && !(index === 0 && isWakeTurn(turn))
+  !isIntermediate(entry) && !isFinalReply(entry) && !(index === 0 && isWakeTurn(turn))
 
 const replyBlocks = (
   turn: Timeline,
@@ -247,9 +256,9 @@ const replyBlocks = (
 }
 
 const latestUpdate = (turn: Timeline) => {
-  const last = turn.findLastIndex(isAssistantMessage)
+  const last = turn.findLastIndex(isUpdate)
 
-  return turn.slice(0, last + 1).findLastIndex((entry) => !isAssistantMessage(entry)) + 1
+  return turn.slice(0, last + 1).findLastIndex((entry) => !isUpdate(entry)) + 1
 }
 
 const limitedBlocks = (
@@ -265,7 +274,7 @@ const limitedBlocks = (
 
 const liveBlocks = (turn: Timeline, limit: RunFoldLimit, shownSteps: ShownSteps) => {
   const blocks = limitedBlocks(turn, latestUpdate(turn), limit, { shownSteps, live: true })
-  const last = blocks.at(-2)
+  const last = blocks.slice(0, -1).findLast(({ entries }) => !entries.every(isReport))
 
   return blocks.map((block) =>
     block === last && block.fold ? { ...block, fold: { ...block.fold, title: 'Working' } } : block,

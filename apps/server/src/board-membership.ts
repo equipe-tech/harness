@@ -39,8 +39,15 @@ const settleDeparture = `
     WHERE owner = OLD.id AND objective IN (${lostObjectives})
       AND json_extract(body, '$.state._tag') = 'Claimed';
   UPDATE board_objectives SET revision = revision + 1,
-    paused = CASE WHEN origin = OLD.id THEN 1 ELSE paused END
-    WHERE room IN (${lostBoard});
+    paused = CASE WHEN id IN (SELECT objective FROM board_reviewers WHERE reviewer=OLD.id)
+      THEN 1 ELSE paused END
+    WHERE room IN (${lostBoard}) AND id NOT IN (
+      SELECT objective FROM board_reviewers WHERE sealed_revision IS NOT NULL
+    );
+  UPDATE board_reviewers SET reviewer=NULL, generation=generation+1
+    WHERE reviewer=OLD.id AND objective IN (${lostObjectives});
+  UPDATE board_reviewers SET cause=OLD.id,cause_at=CAST(unixepoch('subsec')*1000 AS INTEGER)
+    WHERE reviewer IS NOT NULL AND sealed_revision IS NULL AND objective IN (${lostObjectives});
   UPDATE team_boards SET revision = revision + 1 WHERE room IN (${lostBoard});`
 
 const membershipColumns = 'id, coordinator, archived_at, thread_group, project, cwd'
@@ -180,6 +187,17 @@ END`,
 
 export const installBoardMembership = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   yield* installBoardReservations(sql)
+
+  const [legacy] = yield* sql`
+    SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name IN ('board_membership_leave','board_membership_delete')
+      AND instr(sql,'board_reviewers')=0
+  `
+
+  if (legacy) {
+    yield* sql`DROP TRIGGER IF EXISTS board_membership_leave`
+
+    yield* sql`DROP TRIGGER IF EXISTS board_membership_delete`
+  }
 
   for (const trigger of triggers) {
     yield* sql.unsafe(trigger)

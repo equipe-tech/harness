@@ -18,7 +18,7 @@ import { recordedStop, runStopText, unrecordedStopText } from '../run-stop.ts'
 import { markThreadRead, viewedThreadRead } from '../thread-read.ts'
 import { hasOpenRun, isRunning, isWorker, waitText } from '../thread-summary.ts'
 import { TimelineSelection, trackTimelinePosition } from '../timeline-position.ts'
-import { continuationText, isUserMessage, replySlots } from '../turns.ts'
+import { continuationText, isReport, isUserMessage, replySlots } from '../turns.ts'
 import type { Message } from '../turns.ts'
 import { pendingBubble } from '../workspace-notice.ts'
 import { zenTailNotice } from '../zen-timeline.ts'
@@ -149,7 +149,8 @@ const runContinueView = <M>(
   timeline: ThreadDetail['timeline'],
 ) => {
   const { at, model, sequence } = entry
-  const previous = timeline[timeline.findIndex((candidate) => candidate.sequence === sequence) - 1]
+  const index = timeline.findIndex((candidate) => candidate.sequence === sequence)
+  const previous = timeline.slice(0, index).findLast((candidate) => !isReport(candidate))
   const line = h.p.key(String(sequence)).class('run-continue')
 
   if (at === undefined || !limitPause(previous)) {

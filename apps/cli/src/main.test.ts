@@ -22,8 +22,9 @@ import { fileURLToPath } from 'node:url'
 import { BunServices } from '@effect/platform-bun'
 import { projectPendingQuestion } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { InputId, RoomId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import type { ThreadEvent } from '@harness/contracts/thread-event'
+import { ObjectiveId } from '@harness/contracts/board'
+import { InputId, ResponseId, RoomId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
 import { ConfigProvider, Effect, Schema } from 'effect'
@@ -952,6 +953,123 @@ describe('thread resume', () => {
 
   test('resumes with the stored model when --model is absent', () => {
     expect(models.trimEnd().split('\n')).toEqual(['claude-opus-5-6', 'claude-opus-5-6'])
+  })
+})
+
+const savedTurn = (key: string, wake?: 'Wake'): ReadonlyArray<ThreadEventData> => [
+  {
+    _tag: 'InputQueued',
+    inputId: InputId.make(key),
+    text: wake ? '' : 'Fix the import.',
+    ...(wake && { continuation: true }),
+    delivery: 'Interrupt',
+    attachments: [],
+    mentions: [],
+  },
+  { _tag: 'InputAccepted', inputId: InputId.make(key), runId: RunId.make(key) },
+]
+
+const savedEnd = (key: string): ThreadEventData => ({ _tag: 'RunEnded', runId: RunId.make(key) })
+
+const savedAnswer = (key: string): ThreadEventData => ({
+  _tag: 'ItemCompleted',
+  runId: RunId.make(key),
+  responseId: ResponseId.make(key),
+  item: { _tag: 'AssistantText', text: 'Later answer.' },
+})
+
+const savedReview = (key: string): ReadonlyArray<ThreadEventData> => {
+  const runId = RunId.make(key)
+  const toolCallId = ToolCallId.make(key)
+
+  return [
+    {
+      _tag: 'ItemCompleted',
+      runId,
+      responseId: ResponseId.make(key),
+      item: { _tag: 'ToolCall', toolCallId, name: 'review_board', arguments: {} },
+    },
+    { _tag: 'ToolCallStarted', runId, toolCallId },
+    {
+      _tag: 'ToolCallFinished',
+      runId,
+      toolCallId,
+      outcome: { _tag: 'Completed', content: '{"objective":"import","revision":8}' },
+    },
+  ]
+}
+
+describe('a Board report saved while no terminal was attached', () => {
+  const state = join(home, 'saved-report')
+  const database = join(state, '.harness', 'threads.sqlite')
+  const text = 'The import **skips** empty rows.\n\n- Build passes.'
+  const reviewed = [...savedTurn('review'), ...savedReview('review')]
+
+  const report: ThreadEventData = {
+    _tag: 'BoardReportDelivered',
+    objective: ObjectiveId.make('import'),
+    revision: 8,
+    deliveryId: 'delivery',
+    text,
+  }
+
+  const delivered = [...reviewed, savedEnd('review'), report]
+
+  const reopen = async (events: ReadonlyArray<ThreadEventData>) => {
+    const { id, store } = await seedThread(state, 'claude-opus-5-6')
+
+    await Effect.runPromise(
+      Effect.flatMap(ThreadStore, (saved) => saved.appendBatch(id, events)).pipe(
+        Effect.provide(store),
+      ),
+    )
+
+    const before = await readHistory(database, id)
+
+    const { code, out } = await result(start(state, other, ['--thread', id]))
+
+    expect(await readHistory(database, id)).toEqual(before)
+
+    using db = new Database(database, { readonly: true })
+
+    const read = db.query('SELECT read_sequence FROM threads WHERE id = ?').values(id)
+
+    return { code, out, read }
+  }
+
+  const answered = [...savedTurn('later'), savedAnswer('later'), savedEnd('later')]
+  const silent = [...savedTurn('later', 'Wake'), savedEnd('later')]
+
+  const histories = new Map([
+    ['after its run', delivered],
+    ['before its recovered run ended', [...reviewed, report, savedEnd('review')]],
+    ['after a later run answered', [...reviewed, savedEnd('review'), ...answered, report]],
+    ['before a later run that said nothing', [...delivered, ...silent]],
+    ['before a later answer', [...delivered, ...answered]],
+  ])
+
+  const opened = new Map<string, Awaited<ReturnType<typeof reopen>>>()
+
+  scheduleScenario(() =>
+    withServer(state, {}, async () => {
+      for (const [order, events] of histories) {
+        opened.set(order, await reopen(events))
+      }
+    }),
+  )
+
+  test.each([
+    ['after its run', text, 6],
+    ['before its recovered run ended', text, 7],
+    ['after a later run answered', text, 0],
+    ['before a later run that said nothing', text, 0],
+    ['before a later answer', '', 0],
+  ] as const)('saved %s, marks read only the run that it answers', (order, out, read) => {
+    expect(opened.get(order)).toEqual({ code: 0, out, read: [[read]] })
+  })
+
+  test('starts no model process', () => {
+    expect(existsSync(join(state, 'launches'))).toBe(false)
   })
 })
 

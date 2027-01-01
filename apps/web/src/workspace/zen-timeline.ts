@@ -45,7 +45,11 @@ const stepNotices = (
 
 export const zenTranscript = (timeline: ReadonlyArray<TimelineEntry>) =>
   timeline.filter(
-    (entry) => entry._tag !== 'Message' || entry.final === true || entry.role !== 'Assistant',
+    (entry) =>
+      entry._tag !== 'Message' ||
+      entry.final === true ||
+      entry.report === true ||
+      entry.role !== 'Assistant',
   )
 
 export const zenWorkNotices = (

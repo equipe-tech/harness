@@ -112,6 +112,7 @@ test('the saved audience and the original input survive a restart before the use
           ...goal,
           ...receipt,
           origin: source,
+          review: { reviewer: source, generation: 1, status: 'Working' },
           tasks: [],
           ready: [],
           paused: false,

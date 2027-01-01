@@ -221,9 +221,13 @@ export const accessObjective = Effect.fnUntraced(function* (
       readonly room: RoomId
       readonly revision: number
       readonly paused: number
+      readonly reviewer: ThreadId | null
+      readonly generation: number
+      readonly sealed: number | null
     }
   >`
-    SELECT o.room, o.origin, o.revision, o.goal, o.criteria, o.paused FROM board_objectives o
+    SELECT o.room, o.origin, o.revision, o.goal, o.criteria, o.paused, a.reviewer,a.generation,a.sealed_revision AS sealed
+    FROM board_objectives o JOIN board_reviewers a ON a.objective=o.id
     JOIN board_runs b ON b.objective = o.id AND b.thread_id = ${actor.threadId}
     JOIN room_members m ON m.room = o.room AND m.thread_id = b.thread_id
     WHERE o.id = ${objective} AND b.revoked = 0

@@ -95,11 +95,7 @@ test('opens the announced next question once the answer lands, even after the li
 
   expect(story.model).toMatchObject({ selected: 'third', arrival: 'Question' })
 
-  story
-    .resolve(RememberThread, undefined)
-    .loaded('thread', asked(third))
-    .keepPending('inboxPreviews')
-    .send(settled(true))
+  story.resolve(RememberThread, undefined).loaded('thread', asked(third)).send(settled(true))
 
   expect(story.model.selected).toBe(third.id)
 
@@ -140,7 +136,6 @@ test('stays on the thread when its question closes without the submitted answer'
     .expect(HtmlLocator.role('heading', { name: 'second' }))
     .toExist()
     .loaded('thread', { ...closed, timeline: [answerEntry('reply')] })
-    .keepPending('inboxPreviews')
     .mounted(FitComposerContext)
     .expectMount(blankEditor)
     .subscription('answered-ask', settled(true))
@@ -185,7 +180,6 @@ test('keeps an unsent answer only while its thread waits and drops it once accep
 
   story
     .loaded('workspace', { preview: false, threads: [{ ...first, status: 'Idle' }, second, third] })
-    .keepPending('inboxPreviews')
     .send(edited(third.id))
 
   expect(story.model.answerDrafts).toEqual({ second: kept, third: kept })

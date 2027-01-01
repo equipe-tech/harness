@@ -326,7 +326,7 @@ export class AgentLoop extends Context.Service<
             Effect.uninterruptible(
               Effect.gen(function* () {
                 const { run } = phase
-                const { produced, decision } = settled
+                const { produced } = settled
                 const failure = responseFailure(settled)
 
                 if (failure?._tag === 'ThreadStoreError') {
@@ -366,7 +366,7 @@ export class AgentLoop extends Context.Service<
                 const saved = yield* store.readForRun(threadId)
                 const history = hasSiblings(phase) ? yield* withReplies(threadId, saved) : saved
 
-                return yield* proceed(run, history, decision, requestAfter(phase, settled))
+                return yield* proceed(run, history, action, requestAfter(phase, settled))
               }),
             ),
           )

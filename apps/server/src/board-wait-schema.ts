@@ -1,3 +1,6 @@
+import { Effect } from 'effect'
+import type { SqlClient } from 'effect/sql'
+
 import { boardSignalSchema } from './board-signals.ts'
 
 const privateInput = (row: 'NEW' | 'q') => `
@@ -27,19 +30,20 @@ const coordinationDisabled = (event: 'INSERT' | 'UPDATE') => `
     ${retireDisabled};
   END`
 
-export const boardWaitSchema = [
+const boardWaitSchema = [
   `CREATE TABLE IF NOT EXISTS board_waits (
     operation TEXT PRIMARY KEY NOT NULL,
     thread_id TEXT NOT NULL,
     run_id TEXT NOT NULL,
     tool_call_id TEXT NOT NULL,
     objective TEXT NOT NULL REFERENCES board_objectives(id),
-    until TEXT NOT NULL CHECK (until IN ('Ready','Help')),
+    until TEXT NOT NULL CHECK (until IN ('Ready','Help','Review')),
     task TEXT,
     attempt TEXT,
     sequence INTEGER NOT NULL CHECK (sequence>0),
     request TEXT,
     takeover TEXT,
+    generation INTEGER,
     settled INTEGER NOT NULL DEFAULT 0 CHECK (settled IN (0,1)),
     state TEXT NOT NULL CHECK (state IN ('Waiting','Consumed','Cancelled')),
     UNIQUE(thread_id, sequence)
@@ -165,7 +169,43 @@ export const boardWaitSchema = [
   'DROP TRIGGER IF EXISTS board_dispatch_disabled_update',
   coordinationDisabled('INSERT'),
   coordinationDisabled('UPDATE'),
-  `${retireDisabled} AND EXISTS (
-    SELECT 1 FROM workspace_settings WHERE name='coordination' AND value='false'
-  )`,
 ]
+
+export const installBoardWaits = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
+  const [legacy] = yield* sql`
+  SELECT 1 FROM sqlite_schema WHERE name='board_waits' AND type='table'
+    AND NOT EXISTS(SELECT 1 FROM pragma_table_info('board_waits') WHERE name='generation')
+ `
+
+  if (legacy) {
+    yield* sql`CREATE TEMP TABLE saved_board_waits AS SELECT * FROM board_waits`
+
+    yield* sql`CREATE TEMP TABLE saved_board_signals AS SELECT * FROM board_signals`
+
+    yield* sql`DROP TABLE board_signals`
+
+    yield* sql`DROP TABLE board_waits`
+  }
+
+  for (const statement of boardWaitSchema) {
+    yield* sql.unsafe(statement)
+  }
+
+  if (legacy) {
+    yield* sql`
+    INSERT INTO board_waits(operation,thread_id,run_id,tool_call_id,objective,until,task,attempt,sequence,request,takeover,settled,state)
+      SELECT operation,thread_id,run_id,tool_call_id,objective,until,task,attempt,sequence,request,takeover,settled,state
+      FROM saved_board_waits
+   `
+
+    yield* sql`INSERT INTO board_signals SELECT * FROM saved_board_signals`
+
+    yield* sql`DROP TABLE saved_board_signals`
+
+    yield* sql`DROP TABLE saved_board_waits`
+  }
+
+  yield* sql.unsafe(`${retireDisabled} AND EXISTS (
+      SELECT 1 FROM workspace_settings WHERE name='coordination' AND value='false'
+    )`)
+})

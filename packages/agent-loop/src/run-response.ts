@@ -16,7 +16,7 @@ import { promptCharacters } from './prompt-characters.ts'
 import type { QuotaLedger } from './quota-ledger.ts'
 import type { BoardDispatch } from './run-start.ts'
 import { snapshotWaits } from './task-checkouts.ts'
-import { orderedTeamStages, settleBoardWait, teamCallStages } from './team-calls.ts'
+import { orderedTeamStages, settleBoardCall, teamCallStages } from './team-calls.ts'
 import type { ThreadCoordination } from './thread-coordination.ts'
 import type { ResponseItem } from './thread-projections.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
@@ -363,7 +363,7 @@ export const makeResponseRunner = (
           pendingDispatch,
           superseded,
           isolated,
-          boardWait: pendingBoard(),
+          boardCall: pendingBoard(),
           truncated,
           waits: waits.map((wait): RunWait =>
             'worker' in wait && account !== undefined ? { ...wait, account } : wait,
@@ -397,7 +397,7 @@ export const makeResponseRunner = (
       return 'Park' as const
     }
 
-    return 'Advance' as const
+    return end.decision
   })
 
   const settleWaits = Effect.fnUntraced(function* (
@@ -408,12 +408,12 @@ export const makeResponseRunner = (
     const { request, stop } = phase
     const { waits, ended: end, response } = settled
 
-    if (settled.boardWait) {
-      return yield* settleBoardWait(
+    if (settled.boardCall) {
+      return yield* settleBoardCall(
         phase,
         store,
         coordination,
-        settled.boardWait,
+        settled.boardCall,
         end,
         Result.isSuccess(response) && !settled.truncated,
         Effect.suspend(() => releaseSession(request)),
@@ -429,7 +429,7 @@ export const makeResponseRunner = (
     }
 
     if (waits.length === 0) {
-      return 'Advance' as const
+      return settled.decision
     }
 
     const stopped = Deferred.isDoneUnsafe(stop)
@@ -463,7 +463,7 @@ export const makeResponseRunner = (
       return yield* failure
     }
 
-    return 'Advance' as const
+    return settled.decision
   })
 
   return { streamResponse, settleWaits, withReplies }

@@ -1,16 +1,20 @@
 import { coordinationCheck } from '@harness/agent-loop/coordination-append'
 import { eventWriter } from '@harness/agent-loop/event-writer'
-import { waitBoardName } from '@harness/agent-loop/thread-coordination'
+import {
+  reviewBoardName,
+  reviewProof,
+  waitBoardName,
+} from '@harness/agent-loop/thread-coordination'
 import type { ToolCallIdentity } from '@harness/agent-loop/tool-registry'
 import { BoardError } from '@harness/contracts/board'
-import type { AttemptId, BoardWait, ObjectiveId } from '@harness/contracts/board'
+import type { AttemptId, BoardWait, BoardReview, ObjectiveId } from '@harness/contracts/board'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
-import { Effect } from 'effect'
+import { Clock, Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { accessObjective } from './board-access.ts'
-import { checkWorkerWithdrawals } from './board-execution.ts'
 import type { BoardExecution } from './board-execution.ts'
+import { requireBoardSettlement } from './board-journal.ts'
 import { admitBoardSignal, refreshBoardSignals } from './board-signals.ts'
 
 type Sql = SqlClient.SqlClient
@@ -70,13 +74,16 @@ const ownedAttempt = Effect.fnUntraced(function* (
   return claim?.attempt ?? null
 })
 
-const validCall = Effect.fnUntraced(function* (
+export const guardBoardCall = Effect.fnUntraced(function* (
   sql: Sql,
   actor: BoardExecution,
   identity: ToolCallIdentity,
-  wait: BoardWait,
+  command: BoardWait | BoardReview,
   end: End,
 ) {
+  const wait = 'until' in command
+  const expected = JSON.stringify(wait ? command : reviewProof(command))
+
   const [item] = yield* sql`
    WITH response AS (
      SELECT sequence,payload,json_extract(payload,'$._tag') AS tag FROM thread_events
@@ -93,13 +100,16 @@ const validCall = Effect.fnUntraced(function* (
      AND json_extract(e.payload,'$.responseId')=${end.responseId}
      AND json_extract(e.payload,'$.item._tag')='ToolCall'
      AND json_extract(e.payload,'$.item.toolCallId')=${identity.toolCallId}
-     AND json_extract(e.payload,'$.item.name')=${waitBoardName}
-     AND json_extract(e.payload,'$.item.arguments.until')=${wait.until}
-     AND json_extract(e.payload,'$.item.arguments.task') IS ${wait.task ?? null}
+     AND json_extract(e.payload,'$.item.name')=${wait ? waitBoardName : reviewBoardName}
+     AND NOT EXISTS (SELECT key,value,type FROM json_each(e.payload,'$.item.arguments')
+       EXCEPT SELECT key,value,type FROM json_each(${expected}))
+     AND NOT EXISTS (SELECT key,value,type FROM json_each(${expected})
+       EXCEPT SELECT key,value,type FROM json_each(e.payload,'$.item.arguments'))
      AND NOT EXISTS (
        SELECT 1 FROM response other WHERE other.sequence<>e.sequence AND CASE
          WHEN other.tag='ItemCompleted' THEN json_extract(other.payload,'$.runId')<>${actor.runId}
            OR json_extract(other.payload,'$.item._tag') NOT IN ('AssistantText','Reasoning')
+           OR (${wait ? 0 : 1} AND json_extract(other.payload,'$.item._tag')='AssistantText')
          ELSE other.sequence>e.sequence AND other.tag NOT IN (
            'ThreadRequestProgress','ThreadRequestClosed','ThreadNotificationSkipped','ThreadNoticeQueued'
          )
@@ -109,7 +119,12 @@ const validCall = Effect.fnUntraced(function* (
      AND NOT EXISTS (SELECT 1 FROM board_formation_replays WHERE id=${actor.operation})
  `
 
-  if (!item || identity.nested || end.runId !== actor.runId || end.decision !== 'Continue') {
+  if (
+    !item ||
+    identity.nested ||
+    end.runId !== actor.runId ||
+    end.decision !== (wait ? 'Continue' : 'End')
+  ) {
     return yield* refused('InvalidInput')
   }
 })
@@ -122,20 +137,22 @@ const canWait = Effect.fnUntraced(function* (
 ) {
   const current = yield* accessObjective(sql, actor, objective)
 
-  if (current.paused || !(yield* invitationCurrent(sql, actor, objective))) {
+  if (
+    current.paused ||
+    current.sealed !== null ||
+    !(yield* invitationCurrent(sql, actor, objective))
+  ) {
     return yield* refused()
   }
 
-  const [pending] = yield* sql`
-    SELECT 1 FROM background_waits WHERE thread_id=${actor.threadId} AND run_id=${actor.runId}
-    LIMIT 1
-  `
+  yield* requireBoardSettlement(sql, actor)
 
-  if (pending || actor.outstanding) {
-    return yield* refused('Busy')
+  if (
+    wait.until === 'Review' &&
+    (wait.task !== undefined || actor.kind !== 'User' || current.reviewer !== actor.threadId)
+  ) {
+    return yield* refused()
   }
-
-  yield* checkWorkerWithdrawals(sql, actor)
 
   if (wait.task) {
     const [target] = yield* sql`
@@ -149,6 +166,9 @@ const canWait = Effect.fnUntraced(function* (
     }
   }
 })
+
+const mayHoldAttempt = (wait: BoardWait, attempt: AttemptId | null) =>
+  !attempt || wait.until !== 'Review'
 
 export const parkBoardWait = Effect.fnUntraced(function* (
   sql: Sql,
@@ -172,9 +192,14 @@ export const parkBoardWait = Effect.fnUntraced(function* (
     return existing.matches ? undefined : yield* refused('Conflict')
   }
 
-  yield* validCall(sql, actor, identity, wait, end)
+  yield* guardBoardCall(sql, actor, identity, wait, end)
 
   const attempt = yield* ownedAttempt(sql, actor, objective)
+
+  if (!mayHoldAttempt(wait, attempt)) {
+    return yield* refused('Busy')
+  }
+
   const write = eventWriter(sql)
 
   const { sequence } = yield* write(threadId, {
@@ -187,11 +212,17 @@ export const parkBoardWait = Effect.fnUntraced(function* (
   yield* write(threadId, end)
 
   yield* sql`
-    INSERT INTO board_waits(operation,thread_id,run_id,tool_call_id,objective,until,task,attempt,sequence,request,state)
-    VALUES (${operation},${threadId},${runId},${toolCallId},${objective},${wait.until},${wait.task ?? null},${attempt},${sequence},${actor.invitation?.origin.request ?? null},'Waiting')
+    INSERT INTO board_waits(operation,thread_id,run_id,tool_call_id,objective,until,task,attempt,sequence,request,state,generation)
+    VALUES (${operation},${threadId},${runId},${toolCallId},${objective},${wait.until},${wait.task ?? null},${attempt},${sequence},${actor.invitation?.origin.request ?? null},'Waiting',
+    CASE WHEN ${wait.until}='Review' THEN (SELECT generation FROM board_reviewers WHERE objective=${objective}) END)
   `
 
   yield* refreshBoardSignals(sql, objective)
+
+  yield* sql`
+    UPDATE board_reviewers SET cause=CASE WHEN ${wait.until}='Review' THEN cause ELSE ${threadId} END,
+      cause_at=${yield* Clock.currentTimeMillis} WHERE objective=${objective}
+  `
 
   const [terminal] = yield* sql`
     SELECT 1 FROM board_tasks WHERE id=${wait.task ?? null} AND json_extract(body,'$.state._tag')='Completed'
@@ -235,7 +266,11 @@ export const resumeBoardWait = Effect.fnUntraced(function* (
   const { objective } = wait
   const current = yield* accessObjective(sql, actor, objective)
 
-  if (current.paused || !(yield* invitationCurrent(sql, actor, objective))) {
+  if (
+    current.paused ||
+    current.sealed !== null ||
+    !(yield* invitationCurrent(sql, actor, objective))
+  ) {
     return false
   }
 

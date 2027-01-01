@@ -14,7 +14,7 @@ import {
   BoardMutation,
   BoardPlan,
   BoardRecover,
-  BoardSnapshot,
+  BoardReview,
   BoardStart,
   BoardWait,
 } from '@harness/contracts/board'
@@ -30,16 +30,10 @@ import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import {
-  accessObjective,
-  boardAudience,
-  BoardDirection,
-  guardBoardRun,
-  openObjective,
-} from './board-access.ts'
+import { boardAudience, BoardDirection, guardBoardRun, openObjective } from './board-access.ts'
 import { recoverSuspendedAttempt } from './board-attempt-recovery.ts'
 import { dispatchPeer, savedDispatch } from './board-dispatch.ts'
-import { makeBoardExecution } from './board-execution.ts'
+import { boardWriterFailure, makeBoardExecution } from './board-execution.ts'
 import type { BoardExecution } from './board-execution.ts'
 import { expandBoard } from './board-expansion.ts'
 import {
@@ -48,11 +42,10 @@ import {
   recordBoardChange,
   recordedBoardChange,
   reserveMember,
-  savedBoardTasks,
 } from './board-journal.ts'
 import { proposeTeam } from './board-proposal.ts'
+import { boardSnapshot, reviewObjective } from './board-review.ts'
 import { installBoardSchema } from './board-schema.ts'
-import { readyBoardTasks } from './board-tasks.ts'
 import { parkBoardWait, resumeBoardWait } from './board-waits.ts'
 import type { BoardChange } from './thread-changes.ts'
 
@@ -107,26 +100,6 @@ const saveChange = Effect.fnUntraced(function* <E>(
   const receipt = yield* change
 
   return yield* recordBoardChange(sql, actor, command, receipt)
-})
-
-const snapshot = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  actor: BoardExecution,
-  objective: ObjectiveId,
-) {
-  const { revision, origin, goal, criteria, paused } = yield* accessObjective(sql, actor, objective)
-  const tasks = yield* savedBoardTasks(sql, objective)
-
-  return yield* Schema.decodeUnknownEffect(BoardSnapshot)({
-    objective,
-    revision,
-    origin,
-    goal,
-    criteria,
-    tasks,
-    paused: paused === 1,
-    ready: paused ? [] : readyBoardTasks(tasks),
-  })
 })
 
 const boundObjective = Effect.fnUntraced(function* (
@@ -224,7 +197,10 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
               return yield* run(actor)
             }),
           )
-          .pipe(Effect.provideService(WriterOperation, operation === 'Wait' ? 'SQL' : operation)),
+          .pipe(
+            Effect.provideService(WriterOperation, operation === 'Wait' ? 'SQL' : operation),
+            boardWriterFailure,
+          ),
       ),
       Effect.mapError(translate),
     )
@@ -250,7 +226,39 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
 
         yield* written(actor)
 
-        yield* sql.afterCommit(changed({ thread: actor.threadId }))
+        yield* sql.afterCommit(changed({ objective }))
+      }),
+      'Wait',
+    )
+
+  const review = (
+    identity: ToolCallIdentity,
+    input: BoardReview,
+    end: Extract<ThreadEventData, { _tag: 'ResponseEnded' }>,
+  ) =>
+    transaction(
+      identity,
+      Effect.fnUntraced(function* (actor) {
+        const objective = yield* boundObjective(sql, actor)
+
+        if (!objective) {
+          return yield* new BoardError({ reason: 'Denied' })
+        }
+
+        const deliveryId = yield* reviewObjective(
+          sql,
+          actor,
+          identity,
+          objective,
+          yield* decoded(BoardReview, input),
+          end,
+        )
+
+        yield* written(actor)
+
+        yield* sql.afterCommit(changed({ objective }))
+
+        return deliveryId
       }),
       'Wait',
     )
@@ -399,7 +407,7 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
         }
 
         if (plan === undefined) {
-          return yield* snapshot(sql, actor, objective)
+          return yield* boardSnapshot(sql, actor, objective)
         }
 
         const input = yield* work ? decoded(BoardMemberWork, plan) : decoded(BoardPlan, plan)
@@ -471,6 +479,7 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
   return {
     parkBoard,
     resumeBoard,
+    review,
 
     recoverAttempt,
     startPeers,
@@ -483,6 +492,6 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
     audience: (identity: ToolCallIdentity) =>
       transaction(identity, (actor) => boardAudience(sql, actor)),
     read: (identity: ToolCallIdentity, objective: ObjectiveId) =>
-      transaction(identity, (actor) => snapshot(sql, actor, objective)),
+      transaction(identity, (actor) => boardSnapshot(sql, actor, objective)),
   }
 })
