@@ -84,6 +84,7 @@ const acquire = Effect.fnUntraced(function* (
   activity: WriterActivity | undefined,
 ) {
   const worker = startWorker(entry, readonly)
+  const exited = Deferred.makeUnsafe<void>()
   const pending = new Map<number, PendingRequest>()
   let closed = false
   let nextId = 1
@@ -126,7 +127,15 @@ const acquire = Effect.fnUntraced(function* (
 
   const retire = () => stop('Retired')
 
-  worker.addEventListener('close', () => stop('Closed'), { once: true })
+  worker.addEventListener(
+    'close',
+    () => {
+      stop('Closed')
+
+      Deferred.doneUnsafe(exited, Effect.void)
+    },
+    { once: true },
+  )
 
   worker.addEventListener('error', retire, { once: true })
 
@@ -209,8 +218,8 @@ const acquire = Effect.fnUntraced(function* (
     closed || pending.size > 0
       ? Effect.sync(retire)
       : send((id) => ({ _tag: 'Close', id }), closeTimeoutMs).pipe(
-          Effect.ignore,
           Effect.ensuring(Effect.sync(retire)),
+          Effect.catch(() => Deferred.await(exited)),
         ),
   )
 

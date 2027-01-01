@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { beforeAll, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
@@ -6,7 +7,7 @@ import { RunId, ThreadId } from '@harness/contracts/ids'
 import { Deferred, Effect, FileSystem } from 'effect'
 
 import type { StartDatabaseWorker } from './database-pool.ts'
-import type { ProjectionNotice, WorkerResponse } from './database-protocol.ts'
+import type { ProjectionNotice, WorkerInbound, WorkerResponse } from './database-protocol.ts'
 import { threadDatabaseWorkers } from './thread-database.ts'
 import { ThreadStore } from './thread-store.ts'
 
@@ -95,6 +96,66 @@ test('pool shutdown retires an idle writer when its Close reply is lost', () =>
     expect(dropped).toBe(1)
 
     yield* Deferred.await(retired)
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  ))
+
+test('a stalled close releases the SQLite write lock before the pool returns', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
+    let held = false
+    let exited = false
+
+    class StalledWriter extends Worker {
+      override postMessage(message: WorkerInbound) {
+        if (message._tag !== 'Close') {
+          return super.postMessage(message)
+        }
+
+        super.postMessage({
+          _tag: 'Query',
+          id: -1,
+          text: 'BEGIN IMMEDIATE',
+          params: [],
+          safeIntegers: false,
+        })
+      }
+    }
+
+    yield* append(filename, 'stalled-close', (url, readonly) => {
+      if (readonly) {
+        return new Worker(url)
+      }
+
+      const worker = new StalledWriter(url)
+
+      worker.addEventListener('message', ({ data }: MessageEvent<WorkerResponse>) => {
+        if (data._tag === 'Query' && data.id === -1) {
+          held = true
+        }
+      })
+
+      worker.addEventListener('close', () => {
+        exited = true
+      })
+
+      return worker
+    })
+
+    expect(held).toBe(true)
+
+    using next = new Database(filename)
+
+    next.run('BEGIN IMMEDIATE')
+
+    expect(next.inTransaction).toBe(true)
+    expect(exited).toBe(true)
+
+    next.run('ROLLBACK')
   }).pipe(
     Effect.scoped,
     Effect.provide(BunFileSystem.layer),
