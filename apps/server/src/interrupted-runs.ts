@@ -4,6 +4,7 @@ import {
   invitationPrefix,
   isInvitationWait,
   onlyInvitationReplies,
+  unreadBoardWake,
 } from '@harness/agent-loop/thread-coordination'
 import {
   ReaderPriority,
@@ -139,6 +140,7 @@ const waitingForDelivery = (
   run: { readonly runId: RunId; readonly input: number },
   delegates: boolean,
 ) =>
+  unreadBoardWake(events, run.runId) ||
   waitingForAgent(events, { readyRun: run.runId }) ||
   (onlyInvitationReplies(events, run.runId, run.input) && !pendingPrivateInput(events)) ||
   (delegates && taskContinuation(events) === 'Ready')

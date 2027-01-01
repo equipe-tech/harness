@@ -420,6 +420,18 @@ export const executionObserver = (
     if (output._tag === 'EventAppended') {
       confirmProgress(attempts.get(output.threadId), output.event)
 
+      if (['InputQueued', 'InputWithdrawn', 'QuestionAnswered'].includes(output.event._tag)) {
+        changes.recheckBoard({ thread: output.threadId })
+      }
+
+      if (
+        ['RunCancelled', 'ProviderAccountChanged', 'ThreadRequestClosed'].includes(
+          output.event._tag,
+        )
+      ) {
+        changes.recheckBoard({ thread: output.threadId, invitations: true })
+      }
+
       if (output.event._tag === 'TaskFinished') {
         taskFinished(output.threadId, output.event.runId)
       }

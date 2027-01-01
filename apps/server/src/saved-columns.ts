@@ -1,7 +1,7 @@
 import { heldWaitsSql, heldRoomWaitSql } from '@harness/agent-loop/background-waits'
 import { derivedNamesSql, savedNamesSql } from '@harness/agent-loop/request-waits'
 import { threadStartGroupSql } from '@harness/agent-loop/thread-start-group'
-import { workspaceWaitIndex } from '@harness/agent-loop/thread-store'
+import { boardWaitIndex, workspaceWaitIndex } from '@harness/agent-loop/thread-store'
 import { Effect } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
 
@@ -9,7 +9,7 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
   sql<{
     readonly name: string
   }>`SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events', 'thread_starts', 'thread_quota_resumes', 'provider_quota', 'background_waits', 'request_waits', 'thread_workspace_state')
-    UNION ALL SELECT name FROM sqlite_schema WHERE type = 'index' AND name IN ('thread_events_lifecycle', 'thread_events_input_receipt', ${workspaceWaitIndex})
+    UNION ALL SELECT name FROM sqlite_schema WHERE type = 'index' AND name IN ('thread_events_lifecycle', 'thread_events_input_receipt', ${workspaceWaitIndex}, ${boardWaitIndex})
     UNION ALL SELECT 'background_waits.watch' FROM pragma_table_info('background_waits') WHERE name = 'watch'
     UNION ALL SELECT 'threads.' || name FROM pragma_table_info('threads')
     UNION ALL SELECT 'thread_events.recorded_at' FROM pragma_table_info('thread_events') WHERE name = 'recorded_at'`.pipe(
@@ -28,7 +28,7 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
         events: names.has('thread_events'),
         lifecycleIndex: names.has('thread_events_lifecycle'),
         receiptIndex: names.has('thread_events_input_receipt'),
-        waitIndex: names.has(workspaceWaitIndex),
+        waitIndex: names.has(workspaceWaitIndex) && names.has(boardWaitIndex),
         readOnly: names.has('threads.read_only'),
         sideChats: names.has('threads.inherited_through'),
         recordedAt: names.has('thread_events.recorded_at'),

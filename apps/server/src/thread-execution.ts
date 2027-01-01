@@ -40,7 +40,7 @@ import {
 } from 'effect'
 import type { Cause, Stream } from 'effect'
 
-import { makeAgentSubmissions, pauseFailedWait } from './agent-delivery.ts'
+import { makeAgentWake, makeAgentSubmissions, pauseFailedWait } from './agent-delivery.ts'
 import type { AgentDelivery, NoticeDelivery } from './agent-delivery.ts'
 import { makeBackgroundCompletions } from './background-completions.ts'
 import { makeDelegatedTasks } from './delegated-tasks.ts'
@@ -56,6 +56,7 @@ import {
   attemptReads,
   isAnswered,
   makeContinuations,
+  pauseFailedRetry,
   prepareAttempt,
   refusesWait,
   reject,
@@ -265,10 +266,20 @@ export const threadExecutionLayer = <E>(
           Effect.tapError((error) => {
             const { current } = owner
 
+            if (
+              current._tag === 'Input' &&
+              current.request.continuation &&
+              !Deferred.isDoneUnsafe(current.accepted)
+            ) {
+              return pauseFailedRetry(database, current.request, error)
+            }
+
             return current._tag === 'Continuation' &&
               current.agentWait &&
               refusesWait(current, error)
-              ? pauseFailedWait(database, id, error, current.agentWait)
+              ? pauseFailedWait(database, id, error, current.agentWait, () =>
+                  changes.recheckBoard({ issuer: id }),
+                )
               : Effect.void
           }),
           Effect.scoped,
@@ -332,7 +343,11 @@ export const threadExecutionLayer = <E>(
           owner: (id) => owners.get(id),
           isRunning: (id) => attempts.has(id),
           pausedInbox: pauses.inbox,
-          ownershipChanged,
+          ownershipChanged: (id) => {
+            ownershipChanged(id)
+
+            changes.recheckBoard({ thread: id, invitations: true })
+          },
         })
 
       const cancelRequestWaits = makeRequestWaitCancellation(database, {
@@ -355,7 +370,7 @@ export const threadExecutionLayer = <E>(
         stored,
         authority,
         owned: agentBusy,
-        roomReleased: environment.watches.rooms.released,
+        roomReleased: (room) => environment.watches.rooms.released(room),
         submit,
         withdraw,
         changes,
@@ -432,12 +447,12 @@ export const threadExecutionLayer = <E>(
         tail: outputs.tail,
         agentBusy,
         ...makeAgentSubmissions(agentBusy, schedule),
-        resumeAgent: (id, wake = 'Pending') =>
-          Effect.flatMap(held(id), (waits) =>
-            waits || agentBusy(id) || pauses.inbox(id)
-              ? Effect.void
-              : Effect.flatMap(continuation(id, undefined, wake), Deferred.await),
-          ),
+        resumeAgent: makeAgentWake(
+          held,
+          agentBusy,
+          (id) => !!pauses.inbox(id),
+          (id, wake) => Effect.flatMap(continuation(id, undefined, wake), Deferred.await),
+        ),
         cancelAgent: (...args) => cancel(cancelWork(...args)),
         signalRead: (id) => Effect.suspend(() => owners.get(id)?.signalRead ?? tasks.wake),
         queueNotice: (id, notice, guard) =>

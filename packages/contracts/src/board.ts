@@ -16,6 +16,13 @@ export const BoardTaskId = key.pipe(Schema.brand('BoardTaskId'))
 
 export type BoardTaskId = typeof BoardTaskId.Type
 
+export const BoardWait = Schema.Struct({
+  until: Schema.Literals(['Ready', 'Help']),
+  task: Schema.optionalKey(BoardTaskId),
+})
+
+export type BoardWait = typeof BoardWait.Type
+
 export const AttemptId = key.pipe(Schema.brand('AttemptId'))
 
 export type AttemptId = typeof AttemptId.Type

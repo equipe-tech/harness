@@ -13,10 +13,14 @@ import { Context, Data, Effect, Schema } from 'effect'
 
 import { AttachmentError } from './attachment-store.ts'
 import type { AttachmentStore } from './attachment-store.ts'
+import { boardDispatchReceipt, indirectInput } from './board-continuation.ts'
 import type { CoordinationGuard } from './coordination-append.ts'
 import { AnswerRejected, commitAnswer } from './question-answer.ts'
 import { savedAuthority } from './run-authority.ts'
-import { submittedInput } from './thread-projections.ts'
+import { admitBoardWake } from './run-start.ts'
+import { pendingBoardWait } from './thread-coordination.ts'
+import type { ThreadCoordination } from './thread-coordination.ts'
+import { pendingInput, submittedInput } from './thread-projections.ts'
 import {
   delegatedWorkers,
   ordinaryQuestionId,
@@ -79,7 +83,7 @@ export class InvalidMentions extends Data.TaggedError('InvalidMentions') {}
 class ContinuationRejected extends Data.TaggedError('ContinuationRejected') {}
 
 class DeferredInputRefused extends Data.TaggedError('DeferredInputRefused')<{
-  readonly reason: 'QuestionOpen' | 'Stopped' | 'DeliveryChanged'
+  readonly reason: 'QuestionOpen' | 'Stopped' | 'DeliveryChanged' | 'BoardWait'
 }> {}
 
 export type InputRejection =
@@ -298,13 +302,33 @@ const commitAgentInput = Effect.fnUntraced(function* (
   return { inputId, interrupt: false }
 })
 
+const acceptsBoardNote = (
+  wake: NonNullable<ReturnType<typeof boardDispatchReceipt>>,
+  delivery: Delivery,
+  inputId: InputId,
+) => !wake.accepted && !wake.checkpoint && delivery === 'Interrupt' && !indirectInput({ inputId })
+
 const commitContinuation = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   threadId: ThreadId,
   inputId: InputId,
   events: ReadonlyArray<ThreadEvent>,
   { delivery, model }: ThreadSubmission,
+  coordination: ThreadCoordination['Service'] | undefined,
 ) {
+  const { runId, lastRunId } = projectThreadRun(events)
+  const wake = runId && boardDispatchReceipt(events, runId)
+
+  if (
+    pendingBoardWait(events) ||
+    (wake &&
+      (!acceptsBoardNote(wake, delivery, inputId) ||
+        pendingInput(events).length ||
+        !(yield* admitBoardWake(coordination, threadId, events, runId))))
+  ) {
+    return yield* new ContinuationRejected()
+  }
+
   yield* store.append(threadId, {
     _tag: 'InputQueued',
     inputId,
@@ -314,7 +338,7 @@ const commitContinuation = Effect.fnUntraced(function* (
     mentions: [],
     continuation: true,
     ...(model && { model }),
-    ...savedAuthority(events, [projectThreadRun(events).lastRunId]),
+    ...savedAuthority(events, [lastRunId]),
   })
 
   return { inputId, interrupt: delivery === 'Interrupt' }
@@ -334,7 +358,14 @@ const deferredAppend = Effect.fnUntraced(function* (
   threadId: ThreadId,
   question: PendingQuestion | undefined,
   { room, requestedAt }: NonNullable<Submission['deferred']>,
+  events: ReadonlyArray<ThreadEvent>,
 ) {
+  const { runId } = projectThreadRun(events)
+
+  if (pendingBoardWait(events) || (runId && boardDispatchReceipt(events, runId))) {
+    return yield* new DeferredInputRefused({ reason: 'BoardWait' })
+  }
+
   if (question !== undefined) {
     return yield* new DeferredInputRefused({ reason: 'QuestionOpen' })
   }
@@ -363,6 +394,7 @@ export const commitThreadInput = Effect.fnUntraced(function* (
   imageInput: boolean,
   attachmentStore: AttachmentStore['Service'] | undefined,
   planning: TeamPlanning,
+  coordination?: ThreadCoordination['Service'],
 ) {
   const { text, delivery, mentions, account } = submission
   const inputId = submission.inputId ?? InputId.make(crypto.randomUUID())
@@ -380,12 +412,12 @@ export const commitThreadInput = Effect.fnUntraced(function* (
   const question = projectPendingQuestion(events)
 
   const append = submission.deferred
-    ? yield* deferredAppend(store, threadId, question, submission.deferred)
+    ? yield* deferredAppend(store, threadId, question, submission.deferred, events)
     : store.append
 
   if (submission.continuation === true) {
     return question === undefined
-      ? yield* commitContinuation(store, threadId, inputId, events, submission)
+      ? yield* commitContinuation(store, threadId, inputId, events, submission, coordination)
       : yield* new ContinuationRejected()
   }
 

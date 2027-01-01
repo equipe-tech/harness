@@ -3,12 +3,14 @@ import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { Context, Deferred, Effect, Option, Ref } from 'effect'
 
+import { queuedBoardNote } from './board-continuation.ts'
 import type { CodeModeCells } from './code-mode-cells.ts'
 import { invitationOwnsRun, queuedInvitationReports } from './invitation-reports.ts'
 import { recoverRun } from './run-recovery.ts'
 import type { Run } from './run-response.ts'
 import { closeOpenTasks } from './task-delegation.ts'
 import type { ThreadControl } from './thread-control.ts'
+import { pendingBoardWait } from './thread-coordination.ts'
 import {
   activeRun,
   isQueuedInput,
@@ -84,15 +86,20 @@ export const recordRunCancellation = (
   source?: ThreadId,
   recovery: ReadonlyArray<ThreadEventData> = [],
 ) => {
-  const question = projectPendingQuestion(events)
+  const pending = projectPendingQuestion(events) ?? pendingBoardWait(events)
 
   const waits = [...recovery, ...closeOpenTasks(events, runId), ...cancelThreadWaits(events, runId)]
+  const continuation = queuedBoardNote(events, runId)
 
-  if (question?.runId === runId) {
+  if (continuation) {
+    waits.push({ _tag: 'InputWithdrawn', inputId: continuation.inputId })
+  }
+
+  if (pending?.runId === runId) {
     waits.push({
       _tag: 'ToolCallFinished',
       runId,
-      toolCallId: question.toolCallId,
+      toolCallId: pending.toolCallId,
       outcome: { _tag: 'Cancelled' },
     })
   }

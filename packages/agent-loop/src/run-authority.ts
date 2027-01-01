@@ -5,11 +5,14 @@ import type { QuestionReply } from '@harness/contracts/question'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect, Equal, HashMap, Option, Struct } from 'effect'
 
+import { boardAuthorityHistory, indirectInput, plainContinue } from './board-continuation.ts'
 import { operationalState } from './history-lineage.ts'
 import { pendingInput, submittedInput } from './thread-projections.ts'
 import type { PendingInput, RunAdmission } from './thread-projections.ts'
 import { projectPendingQuestion, projectThreadRun, teamQuestionAction } from './thread-status.ts'
 import type { PendingQuestion } from './thread-status.ts'
+
+export { boardContinuation, failedBoardNote, pauseBoardWake } from './board-continuation.ts'
 
 type Input = ReturnType<typeof submittedInput>
 
@@ -38,7 +41,7 @@ export const invitationRun = (events: ReadonlyArray<ThreadEvent>, runId: RunId) 
 
   const { inputId, origin } = first
 
-  const takeover = events.find(
+  const takeover = boardAuthorityHistory(events, runId).find(
     (event) =>
       (event._tag === 'QuestionAnswered' ||
         (event._tag === 'InputAccepted' && event.inputId !== inputId)) &&
@@ -84,9 +87,6 @@ export const makeRunAdmission =
 const grantsCoordination = (input: Input) =>
   writtenByUser(input) ||
   (input?._tag === 'InputQueued' && !input.origin?.invitation && input.mayCoordinate === true)
-
-const plainContinue = (input: Input) =>
-  input?._tag === 'InputQueued' && input.continuation === true && !input.background
 
 const followsRequest = (input: Input) =>
   input?._tag === 'InputQueued' && (input.origin?.kind === 'Request' || input.mayNotify === true)
@@ -372,7 +372,8 @@ type Origin =
 
 export type PlanningOrigin = Origin & Decisions & { readonly inputId: InputId }
 
-const indirectPrefixes = ['room:', 'task:', 'message:']
+export const privateUserInput = (input: PendingInput) =>
+  writtenByUser(input) && !indirectInput(input)
 
 const invitedContinuation = (input: PendingInput) =>
   input.origin?.invitation !== undefined &&
@@ -395,7 +396,7 @@ const planningInput = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
     receipt.length !== 2 ||
     input?._tag !== 'InputQueued' ||
     ((input.continuation || input.background) && !invitedContinuation(input)) ||
-    indirectPrefixes.some((prefix) => input.inputId.startsWith(prefix))
+    indirectInput(input)
   ) {
     return
   }
@@ -441,7 +442,8 @@ export const planningOrigin = (
     return
   }
 
-  const admitted = planningInput(events, runId)
+  const history = boardAuthorityHistory(events, runId)
+  const admitted = planningInput(history, runId)
 
   if (!admitted) {
     return
@@ -457,7 +459,7 @@ export const planningOrigin = (
 
   const approval = origin.kind === 'User' ? confirmedTeam(events, threadId, admitted.first) : {}
 
-  const interrupted = events.some(
+  const interrupted = history.some(
     (event) =>
       stopsPlanning(event, runId, origin) ||
       (event.sequence > sequence &&

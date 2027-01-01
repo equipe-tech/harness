@@ -15,6 +15,7 @@ import { appendHistory, operationalState } from './history-lineage.ts'
 import { detachMessageBatches, joinedMessages } from './message-batches.ts'
 import { commandDraft } from './operational-state.ts'
 import type { OperationalState } from './operational-state.ts'
+import { pendingBoardWait } from './thread-coordination.ts'
 import {
   projectPendingCalls,
   projectPendingQuestion,
@@ -220,10 +221,12 @@ export const openCommandSessions = (events: ReadonlyArray<ThreadEvent>) => {
 const parkedCalls = (events: ReadonlyArray<ThreadEvent>) => {
   const { runId } = projectThreadRun(events)
   const question = projectPendingQuestion(events, runId)
+  const board = pendingBoardWait(events)
 
   return new Set(
     [
       ...(question ? [question] : []),
+      ...(board && board.runId === runId ? [board] : []),
       ...projectPendingCalls(events, runId),
       ...waitsForRun(events, runId),
     ].map(({ runId, toolCallId }) => callKey(runId, toolCallId)),

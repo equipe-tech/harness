@@ -27,7 +27,11 @@ export type BoardDirection = typeof BoardDirection.Type
 
 const refused = () => new BoardError({ reason: 'Denied' })
 
-export const guardBoardRun = Effect.fnUntraced(function* (sql: Sql, actor: BoardExecution) {
+export const guardBoardRun = Effect.fnUntraced(function* (
+  sql: Sql,
+  actor: BoardExecution,
+  waiting = false,
+) {
   const allowed = yield* sql.unsafe(
     coordinationAccessSql,
     coordinationBindings({ coordination: { source: actor.threadId } }),
@@ -36,7 +40,16 @@ export const guardBoardRun = Effect.fnUntraced(function* (sql: Sql, actor: Board
   const [current] = yield* sql`
     SELECT 1 FROM threads WHERE id = ${actor.threadId} AND read_only = 0
       AND NOT EXISTS (SELECT 1 FROM thread_starts WHERE id = threads.id)
-      AND (SELECT max(sequence) FROM thread_events WHERE thread_id = threads.id) = ${actor.sequence}
+      AND NOT EXISTS (
+        SELECT 1 FROM thread_events WHERE thread_id=threads.id AND sequence>${actor.sequence}
+        ${
+          waiting
+            ? sql`AND json_extract(payload,'$._tag') NOT IN (
+          'ThreadRequestProgress','ThreadRequestClosed','ThreadNotificationSkipped','ThreadNoticeQueued'
+        )`
+            : sql``
+        }
+      )
   `
 
   if (!allowed.length || !current) {

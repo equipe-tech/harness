@@ -4,6 +4,20 @@ import { waitThreadName } from './thread-coordination.ts'
 import { lifecycleEvent } from './thread-event-filters.ts'
 
 export const workspaceWaitIndex = 'thread_events_workspace_waits'
+export const boardWaitIndex = 'thread_events_workspace_board_waits'
+
+const boardMarker = (sql: SqlClient.SqlClient) => sql`
+  CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'ToolCallStarted'
+    AND json_type(payload, '$.nested') IS NULL AND json_type(payload, '$.boardWait') = 'object' END
+`
+
+const boardRun = (sql: SqlClient.SqlClient) => sql`
+  CASE WHEN json_valid(payload) THEN json_extract(payload, '$.runId') END
+`
+
+export const installBoardWaitIndex = (sql: SqlClient.SqlClient) =>
+  sql`CREATE INDEX IF NOT EXISTS ${sql(boardWaitIndex)}
+    ON thread_events (thread_id, ${boardRun(sql)}, sequence) WHERE ${boardMarker(sql)}`
 
 const indexed = (sql: SqlClient.SqlClient, payload: Statement.Fragment) => sql`
   CASE WHEN json_valid(${payload}) THEN
@@ -78,6 +92,52 @@ export const savedWaitCalls = (sql: SqlClient.SqlClient, threads: Statement.Frag
     )
 `
 
+const boardWaitSequences = (
+  sql: SqlClient.SqlClient,
+  id: Statement.Fragment,
+  after: Statement.Fragment,
+  index: Statement.Fragment,
+  markerIndex: Statement.Fragment,
+) => sql`
+  WITH boundary AS MATERIALIZED (
+    SELECT sequence, CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') END AS tag,
+      ${boardRun(sql)} AS run
+    FROM thread_events
+    WHERE thread_id = ${id} AND sequence > ${after} AND ${lifecycleEvent(sql)}
+    ORDER BY sequence DESC LIMIT 1
+  ), candidate AS MATERIALIZED (
+    SELECT e.sequence, e.payload, b.tag = 'RunPaused' AS resumed
+    FROM boundary b CROSS JOIN thread_events e
+    WHERE b.tag NOT IN ('RunCancelled', 'RunEnded') AND e.thread_id = ${id}
+      AND e.sequence = (
+        SELECT sequence FROM thread_events ${markerIndex}
+        WHERE thread_id = ${id} AND ${boardMarker(sql)} AND ${boardRun(sql)} = b.run AND sequence > b.sequence
+        ORDER BY sequence DESC LIMIT 1
+      )
+  ), board AS MATERIALIZED (
+    SELECT c.sequence AS started, step.sequence AS finished,
+      c.resumed AND json_extract(step.payload, '$.outcome._tag') = 'Completed' AS acknowledged
+    FROM candidate c LEFT JOIN thread_events step ${index}
+      ON step.thread_id = ${id} AND ${indexed(sql, sql`step.payload`)}
+        AND ${callId(sql, sql`step.payload`)} = json_extract(c.payload, '$.toolCallId')
+        AND step.sequence > c.sequence
+        AND json_extract(step.payload, '$.runId') = json_extract(c.payload, '$.runId')
+        AND json_extract(step.payload, '$._tag') = 'ToolCallFinished'
+    WHERE c.resumed OR (step.sequence IS NULL AND NOT EXISTS (
+      SELECT 1 FROM thread_events later WHERE later.thread_id = ${id} AND later.sequence > c.sequence
+        AND CASE WHEN json_valid(later.payload) THEN
+          json_extract(later.payload, '$.runId') = json_extract(c.payload, '$.runId')
+          AND (json_extract(later.payload, '$._tag') = 'ItemCompleted'
+            OR (json_extract(later.payload, '$._tag') = 'ToolCallStarted'
+              AND json_type(later.payload, '$.nested') IS NULL))
+        END
+    ))
+    ORDER BY step.sequence DESC LIMIT 1
+  )
+  SELECT value FROM board CROSS JOIN json_each(json_array(board.started, board.finished))
+  WHERE value IS NOT NULL AND (board.finished IS NULL OR board.acknowledged)
+`
+
 export const workspaceWaitSequences = (
   sql: SqlClient.SqlClient,
   id: Statement.Fragment,
@@ -85,6 +145,7 @@ export const workspaceWaitSequences = (
   useIndex: boolean,
 ) => {
   const index = useIndex ? waitIndex(sql) : sql``
+  const markerIndex = useIndex ? sql`INDEXED BY ${sql(boardWaitIndex)}` : sql``
 
   return sql`
   WITH waits AS MATERIALIZED (${waitCalls(sql, id, after, index)}), parked AS MATERIALIZED (
@@ -97,5 +158,7 @@ export const workspaceWaitSequences = (
     HAVING MAX(json_extract(step.payload, '$._tag') = 'ToolCallFinished') = 0
   )
   SELECT value FROM parked CROSS JOIN json_each(json_array(parked.item, parked.started))
+  UNION ALL
+  SELECT value FROM (${boardWaitSequences(sql, id, after, index, markerIndex)})
 `
 }

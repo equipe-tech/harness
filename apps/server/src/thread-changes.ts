@@ -1,10 +1,20 @@
-import type { ThreadId } from '@harness/contracts/ids'
+import type { ObjectiveId } from '@harness/contracts/board'
+import type { RoomId, ThreadId } from '@harness/contracts/ids'
 import { Clock, Duration, Effect, Latch, Stream } from 'effect'
 import type { Scope } from 'effect'
 
 import { makeStartupProgress } from './startup-progress.ts'
 
 type ThreadChange = 'Durable' | 'Text' | 'Read' | 'Interactive' | 'Branch' | 'RunEnded' | 'Released'
+
+export type BoardChange =
+  | { readonly thread: ThreadId; readonly invitations?: boolean }
+  | { readonly issuer: ThreadId }
+  | { readonly room: RoomId }
+  | { readonly objective: ObjectiveId }
+  | 'Retired'
+
+type BoardNotification = BoardChange | { readonly released: ThreadId }
 
 type Change = ThreadChange | 'Resume' | 'Recheck'
 
@@ -148,6 +158,14 @@ export const makeThreadChanges = (
         )
       : makeInbox
 
+  const boardListeners = new Set<(change: BoardNotification) => void>()
+
+  const recheckBoard = (change: BoardNotification) => {
+    for (const listener of boardListeners) {
+      listener(change)
+    }
+  }
+
   const watchers = new Map<ThreadId, Set<Inbox>>()
   const workspaceWatchers = new Map<Inbox, (id: ThreadId, change: ThreadChange) => boolean>()
   let archiveRevision = initialArchiveRevision
@@ -160,6 +178,10 @@ export const makeThreadChanges = (
 
   const publish = (id: ThreadId, change: ThreadChange) => {
     wakeThread(id, change)
+
+    if (change === 'Released') {
+      recheckBoard({ released: id })
+    }
 
     if (change !== 'Text' && change !== 'Branch') {
       for (const [inbox, accepts] of workspaceWatchers) {
@@ -178,6 +200,12 @@ export const makeThreadChanges = (
 
   return {
     publish,
+    recheckBoard,
+    onBoardChange: (listener: (change: BoardNotification) => void) =>
+      Effect.acquireRelease(
+        Effect.sync(() => boardListeners.add(listener)),
+        () => Effect.sync(() => boardListeners.delete(listener)),
+      ),
     startup: makeStartupProgress((id) => wakeThread(id, 'Interactive')),
     archiveRevision: () => archiveRevision,
     publishArchive: (id: ThreadId) => {

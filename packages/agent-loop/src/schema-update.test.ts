@@ -374,6 +374,7 @@ const scenario = Effect.gen(function* () {
           'thread_events_accepted_run',
           'thread_events_requests',
           'thread_events_workspace_waits',
+          'thread_events_workspace_board_waits',
           'thread_events_cell_lifecycle_case',
         ],
         (name) => readsBefore(directory, 'INDEX', name),
@@ -455,6 +456,7 @@ test('an update that builds an event index first reads the saved history, once',
     updated('thread_events_accepted_run'),
     updated('thread_events_requests'),
     updated('thread_events_workspace_waits'),
+    updated('thread_events_workspace_board_waits'),
     updated('thread_events_cell_lifecycle_case'),
   ])
 })

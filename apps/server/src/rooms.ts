@@ -94,6 +94,8 @@ const makeRooms = Effect.fnUntraced(function* (database: string, authority: Thre
       feed.wake()
 
       watches?.released()
+
+      execution.changes.recheckBoard('Retired')
     }).pipe(
       Effect.andThen(reload),
       Effect.catch(() =>
@@ -119,6 +121,8 @@ const makeRooms = Effect.fnUntraced(function* (database: string, authority: Thre
             feed.wake(action.room)
 
             watches?.saved(action.room, met)
+
+            execution.changes.recheckBoard({ room: action.room })
           }),
         ),
         Effect.asVoid,
@@ -151,6 +155,8 @@ const makeRooms = Effect.fnUntraced(function* (database: string, authority: Thre
     feed.wake(room, repeated && recipients.length ? post.id : undefined)
 
     watches?.saved(room, met)
+
+    execution.changes.recheckBoard({ room })
 
     for (const thread of receivers) {
       yield* Effect.forkIn(execution.signalRead(thread), scope)

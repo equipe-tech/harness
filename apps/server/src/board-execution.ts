@@ -1,5 +1,5 @@
 import { callKey } from '@harness/agent-loop/cell-collection'
-import { planningOrigin } from '@harness/agent-loop/run-authority'
+import { invitationRun, planningOrigin } from '@harness/agent-loop/run-authority'
 import type { PlanningOrigin } from '@harness/agent-loop/run-authority'
 import { queuedInvitationReports } from '@harness/agent-loop/run-cancellation'
 import { projectStaleWork, workerInput } from '@harness/agent-loop/task-delegation'
@@ -32,6 +32,7 @@ type MissingReceipt = {
 export type BoardExecution = PlanningOrigin & {
   readonly threadId: ThreadId
   readonly runId: RunId
+  readonly invitation?: NonNullable<ReturnType<typeof invitationRun>>
   readonly operation: string
   readonly sequence: number
   readonly outstanding: boolean
@@ -423,6 +424,7 @@ export const makeBoardExecution = (store: ThreadStore['Service'], authority: Thr
       return yield* new BoardError({ reason: 'Denied' })
     }
 
+    const invitation = invitationRun(events, runId)
     const work = boardWork(events, runId, authority, identity)
     const missing: Array<MissingReceipt> = []
 
@@ -430,6 +432,7 @@ export const makeBoardExecution = (store: ThreadStore['Service'], authority: Thr
 
     return {
       ...origin,
+      ...(invitation && { invitation }),
       threadId,
       runId,
       operation: jsonDigest([

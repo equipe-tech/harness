@@ -124,6 +124,12 @@ const upgradeBudget = Effect.fnUntraced(function* (filename: string) {
   using db = new Database(filename)
 
   db.exec(`
+    DROP TABLE room_wakes;
+    CREATE TABLE room_wakes (
+      thread_id TEXT NOT NULL, id INTEGER NOT NULL, room TEXT NOT NULL, author TEXT NOT NULL,
+      sequence INTEGER NOT NULL, woken_at INTEGER NOT NULL, counted INTEGER NOT NULL DEFAULT 1,
+      PRIMARY KEY(thread_id, id)
+    ) STRICT, WITHOUT ROWID;
     INSERT INTO room_wakes VALUES ('paused', 1, 'room', 'author', 1, 1, 1);
     DROP TRIGGER room_budget_input;
     CREATE TRIGGER room_budget_input AFTER INSERT ON thread_events
@@ -138,7 +144,7 @@ const upgradeBudget = Effect.fnUntraced(function* (filename: string) {
     VALUES ('paused', 3, '{"_tag":"QuestionAnswered","teamQuestionSequence":2}');
   `)
 
-  return db.query("SELECT counted FROM room_wakes WHERE thread_id = 'paused'").values()
+  return db.query("SELECT cause, counted FROM room_wakes WHERE thread_id = 'paused'").values()
 })
 
 const scenario = Effect.gen(function* () {
@@ -180,8 +186,8 @@ test('reopening restores a missing read trigger that clears only the covered pos
   expect(observed.unread).toEqual([2])
 })
 
-test('reopening replaces a budget trigger that used to reset on every answer', () => {
-  expect(observed.budget).toEqual([[1]])
+test('reopening preserves prior post charges and replaces the trigger that reset on every answer', () => {
+  expect(observed.budget).toEqual([['Post', 1]])
 })
 
 test('a database without the catalog reopens with no migration', () => {

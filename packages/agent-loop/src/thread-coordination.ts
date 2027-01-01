@@ -4,12 +4,14 @@ import type {
   BoardReceipt,
   BoardRecover,
   BoardStart,
+  BoardWait,
 } from '@harness/contracts/board'
-import type { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import type { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { Question } from '@harness/contracts/question'
-import type { ThreadEvent } from '@harness/contracts/thread-event'
+import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { TurnItem } from '@harness/contracts/turn-item'
 import { Context, Effect, HashMap, HashSet, Option, Schema } from 'effect'
+import type { Scope } from 'effect'
 
 import { callRecoveryDraft, emptyCallRecovery } from './call-recovery.ts'
 import type { CallRecovery } from './call-recovery.ts'
@@ -18,6 +20,7 @@ import type { AppendGuard } from './database-protocol.ts'
 import { operationalState } from './history-lineage.ts'
 import { waitThreadName } from './operational-state.ts'
 import type { InvitationAccess } from './run-authority.ts'
+import type { ThreadStoreError } from './thread-store-error.ts'
 import { ToolFailure } from './tool-registry.ts'
 import type { ToolCallIdentity } from './tool-registry.ts'
 
@@ -27,6 +30,20 @@ type WaitReply = {
 }
 
 export type CoordinationAccess = 'Requests' | 'Room' | 'Board'
+
+export type BoardWake = {
+  readonly toolCallId: ToolCallId
+  readonly sequence: number
+  readonly result: string
+  readonly inputId: InputId
+  readonly invitation?: Parameters<InvitationAccess>[1]
+  readonly accepted?: InputId
+  readonly checkpoint?: {
+    readonly _tag: 'ItemCompleted' | 'ResponseRetryScheduled'
+    readonly sequence: number
+  }
+  readonly paused?: number
+}
 
 type TeamConfirmation = {
   readonly _tag: 'Confirm'
@@ -45,6 +62,7 @@ export const startPeersName = 'start_peers'
 export const boardName = 'board'
 export const planBoardName = 'plan_board'
 export const workBoardName = 'work_board'
+export const waitBoardName = 'wait_board'
 export const invitePeerName = 'invite_peer'
 
 export const isTeamProposal = (name: string) => name === openTeamName || name === startPeersName
@@ -61,6 +79,18 @@ export class ThreadCoordination extends Context.Service<
   {
     readonly allowed: (thread: ThreadId, run: RunId) => Effect.Effect<false | CoordinationAccess>
     readonly canResumeInvitation?: InvitationAccess
+    readonly confirmBoardWake?: (
+      threadId: ThreadId,
+      runId: RunId,
+      wake: BoardWake,
+      dispatch?: boolean,
+    ) => Effect.Effect<boolean, ThreadStoreError, Scope.Scope>
+    readonly parkBoard?: (
+      identity: ToolCallIdentity,
+      condition: BoardWait,
+      end: Extract<ThreadEventData, { _tag: 'ResponseEnded' }>,
+    ) => Effect.Effect<void, ToolFailure>
+    readonly resumeBoard?: (identity: ToolCallIdentity) => Effect.Effect<boolean, ToolFailure>
     readonly openTeam?: (
       identity: ToolCallIdentity,
       goal: BoardGoal,
@@ -95,6 +125,7 @@ const authorizedCoordination = Effect.fnUntraced(function* (
   if (
     !service ||
     !access ||
+    name === waitBoardName ||
     isTeamProposal(name) ||
     (boardCalls.has(name) && (access !== 'Board' || identity.nested))
   ) {
@@ -159,6 +190,77 @@ const callsForHistory = (events: ReadonlyArray<ThreadEvent>) => {
   events.forEach(calls.advance)
 
   return calls.publish()
+}
+
+type BoardCall = Extract<ThreadEvent, { _tag: 'ToolCallStarted' }> & {
+  readonly boardWait: BoardWait
+}
+
+export const markedBoardCall = (event: ThreadEvent): event is BoardCall =>
+  event._tag === 'ToolCallStarted' && event.boardWait !== undefined && event.nested === undefined
+
+export const pendingBoardWait = (events: ReadonlyArray<ThreadEvent>) => {
+  const { live, ended } = callsForHistory(events)
+
+  for (const { latest } of live.values()) {
+    if (markedBoardCall(latest) && !HashSet.has(ended, latest.runId)) {
+      return latest
+    }
+  }
+}
+
+const boardProgress = new Set<ThreadEvent['_tag']>([
+  'InputAccepted',
+  'ItemCompleted',
+  'QuestionAsked',
+  'QuestionAnswered',
+  'ResponseEnded',
+  'ResponseRetryScheduled',
+  'RunCancelled',
+  'RunEnded',
+  'RunPaused',
+])
+
+export const boardStep = (event: ThreadEvent) =>
+  event._tag === 'ToolCallFinished' || event._tag === 'ToolCallStarted'
+    ? !event.nested
+    : boardProgress.has(event._tag)
+
+export const boardWakeReceipt = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
+  const receipt = events.findLast(
+    (event) => 'runId' in event && event.runId === runId && boardStep(event),
+  )
+
+  if (receipt?._tag !== 'ToolCallFinished' || receipt.outcome._tag !== 'Completed') {
+    return
+  }
+
+  const call = events.findLast(
+    (event) =>
+      event._tag === 'ToolCallStarted' &&
+      !event.nested &&
+      event.runId === runId &&
+      event.toolCallId === receipt.toolCallId,
+  )
+
+  if (call && markedBoardCall(call) && call.sequence < receipt.sequence) {
+    return { call, receipt, result: receipt.outcome.content }
+  }
+}
+
+export const unreadBoardWake = (
+  events: ReadonlyArray<ThreadEvent>,
+  runId: RunId,
+  toolCallId?: ToolCallId,
+  sequence?: number,
+) => {
+  const wake = boardWakeReceipt(events, runId)
+
+  return (
+    wake !== undefined &&
+    (toolCallId === undefined || wake.call.toolCallId === toolCallId) &&
+    (sequence === undefined || wake.call.sequence === sequence)
+  )
 }
 
 const waitArguments = (item: TurnItem | undefined) =>

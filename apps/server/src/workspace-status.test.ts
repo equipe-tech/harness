@@ -466,6 +466,10 @@ test('a parked thread wait stays running in the sidebar and detail until its dir
 
           expect(yield* list).toEqual(expected)
 
+          db.run('DROP INDEX thread_events_workspace_board_waits')
+
+          expect(yield* list).toEqual(expected)
+
           yield* store.append(id, {
             _tag: 'ToolCallFinished',
             runId: RunId.make('run'),

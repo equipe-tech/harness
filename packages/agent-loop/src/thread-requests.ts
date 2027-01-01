@@ -5,6 +5,7 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Option, Schema } from 'effect'
 
+import { acceptedBoardContinuation } from './board-continuation.ts'
 import { callKey } from './cell-collection.ts'
 import { clipExcerpt } from './event-text.ts'
 import { lastAssistantText } from './task-delegation.ts'
@@ -102,6 +103,32 @@ const ownWaits = (event: ThreadEvent, runs: ReadonlySet<RunId>) =>
     ? (event.waits ?? []).flatMap(({ id, runId }) => (runs.has(runId) ? [id] : []))
     : []
 
+const requestStop = (
+  events: ReadonlyArray<ThreadEvent>,
+  index: number,
+  request: InputId,
+  event: ThreadEvent,
+  statusOnly: boolean,
+) => {
+  if (
+    statusOnly &&
+    event._tag === 'InputAccepted' &&
+    acceptedBoardContinuation(events, index, event)
+  ) {
+    const input = submittedInput(events, request)
+
+    if (
+      input?._tag === 'InputQueued' &&
+      input.origin?.request === request &&
+      input.origin.invitation
+    ) {
+      return
+    }
+  }
+
+  return stopStatus(event)
+}
+
 const followRun = (
   state: RunningRequest,
   { request, statusOnly }: { readonly request: InputId; readonly statusOnly: boolean },
@@ -120,7 +147,7 @@ const followRun = (
     return { ...state, asking: true }
   }
 
-  const status = stopStatus(event)
+  const status = requestStop(events, index, request, event, statusOnly)
 
   if (!status) {
     return state

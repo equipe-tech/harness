@@ -12,7 +12,7 @@ import {
   ThreadCoordination,
   WaitThread,
 } from '@harness/agent-loop/thread-coordination'
-import { threadDatabaseReader } from '@harness/agent-loop/thread-database'
+import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { isInvitation } from '@harness/agent-loop/thread-requests'
 import type { ThreadRequest } from '@harness/agent-loop/thread-requests'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
@@ -22,11 +22,12 @@ import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
-import { Context, Deferred, Effect, Layer, Schema, Semaphore } from 'effect'
+import { Context, Deferred, Effect, Layer, Schema, Semaphore, Schedule } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import type { NoticeDelivery } from './agent-delivery.ts'
 import { boardPlanning, coordinationAccess, planningFailure } from './board-planning.ts'
+import { confirmBoardWake, makeBoardChanges, startBoardWakes } from './board-wakes.ts'
 import { makeCoordinationOperations } from './coordination-operations.ts'
 import { invitationAccess } from './invitation-run.ts'
 import { outcomeText } from './outcome-delivery.ts'
@@ -280,11 +281,21 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
   teamPlanning: boolean = false,
 ) {
   const policy = makeCoordination(database)
-  const board = yield* makeTeamBoard(database, authority)
+  const changes = makeBoardChanges()
+
+  const board = yield* makeTeamBoard(database, authority, (change) =>
+    Effect.sync(() => changes.recheck(change)),
+  )
+
   const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
 
   const reader = Context.get(
     yield* Layer.build(threadDatabaseReader(database)),
+    SqlClient.SqlClient,
+  )
+
+  const writer = Context.get(
+    yield* Layer.build(threadDatabaseWriter(database)),
     SqlClient.SqlClient,
   )
 
@@ -297,13 +308,37 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
   const service = ThreadCoordination.of({
     allowed: coordinationAccess(reader, teamPlanning),
     ...(teamPlanning && {
+      confirmBoardWake: confirmBoardWake(reader, writer, changes.recheck),
+      parkBoard: (identity, wait, end) =>
+        board.parkBoard(identity, wait, end).pipe(Effect.mapError(planningFailure)),
+      resumeBoard: (identity) =>
+        board.resumeBoard(identity).pipe(
+          Effect.retry({
+            times: 3,
+            schedule: Schedule.exponential('100 millis'),
+            while: (error) => error.reason === 'Unavailable',
+          }),
+          Effect.catch((error) => {
+            if (error.reason === 'Unavailable') {
+              changes.recheck({ thread: identity.threadId })
+            }
+
+            return error.reason === 'NotFound' || error.reason === 'NotOwner'
+              ? Effect.fail(planningFailure(error))
+              : Effect.succeed(false)
+          }),
+        ),
+
       recoverAttempt: (identity, command) =>
         Effect.flatMap(Deferred.await(ready), ({ planning }) =>
           planning ? planning.recoverAttempt(identity, command) : Effect.fail(unavailable()),
         ),
       startPeers: (identity, command) =>
         Effect.flatMap(Deferred.await(ready), ({ startPeers }) => startPeers(identity, command)),
-      canResumeInvitation: invitationAccess(Layer.succeed(SqlClient.SqlClient, reader)),
+      canResumeInvitation: (thread, peer) =>
+        invitationAccess(Layer.succeed(SqlClient.SqlClient, reader), () =>
+          changes.recheck({ thread }),
+        )(thread, peer),
       openTeam: (identity, goal) =>
         Effect.flatMap(Deferred.await(ready), ({ planning }) =>
           planning ? planning.openTeam(identity, goal) : Effect.fail(unavailable()),
@@ -374,6 +409,8 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
       ),
       planning,
     })
+
+    yield* startBoardWakes(reader, writer, execution, changes, teamPlanning, store)
 
     return rooms
   })

@@ -2,6 +2,7 @@ import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect, Option } from 'effect'
 
+import { boardContinuation, pauseBoardWake } from './board-continuation.ts'
 import type { ProviderError } from './model-provider.ts'
 import { recordRunEnd } from './run-end.ts'
 import { CommandSessionClosureError } from './run-recovery.ts'
@@ -78,12 +79,20 @@ export const recordOpenRunPause = Effect.fnUntraced(
       return
     }
 
-    yield* store.append(threadId, {
+    const note = error._tag === 'ThreadStoreError' && boardContinuation(history, run.value)
+
+    const pause: ThreadEventData = {
       _tag: 'RunPaused',
       runId: run.value,
       ...recordedRunFailure(error),
       ...(pendingEnd && { pendingEnd: 'CommandSessionClosure' }),
-    })
+    }
+
+    if (note) {
+      yield* pauseBoardWake(store, threadId, history, pause, note.inputId)
+    } else {
+      yield* store.append(threadId, pause)
+    }
   },
   Effect.catchTag('ThreadStoreError', ({ operation }) =>
     Effect.logWarning(`Could not record the run pause: thread store ${operation} failed.`),

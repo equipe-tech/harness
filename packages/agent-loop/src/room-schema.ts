@@ -11,6 +11,9 @@ const prerequisites = (sql: SqlClient.SqlClient) =>
         WHERE name IN ('thread_group', 'archived_at', 'coordinator', 'project')) = 4
   `.pipe(Effect.map((rows) => rows.length > 0))
 
+const wakeCause =
+  "cause TEXT GENERATED ALWAYS AS (CASE WHEN id < 0 THEN 'Board' ELSE 'Post' END) VIRTUAL"
+
 const tables = [
   `CREATE TABLE IF NOT EXISTS room_budgets (
   room TEXT PRIMARY KEY NOT NULL,
@@ -25,6 +28,7 @@ const tables = [
   sequence INTEGER NOT NULL,
   woken_at INTEGER NOT NULL,
   counted INTEGER NOT NULL DEFAULT 1 CHECK (counted IN (0, 1)),
+  ${wakeCause},
   PRIMARY KEY (thread_id, id)
 ) STRICT, WITHOUT ROWID`,
   `CREATE TABLE IF NOT EXISTS room_blocked (
@@ -72,7 +76,7 @@ const tables = [
 
 const columns = {
   room_budgets: ['room', 'preset', 'deadline'],
-  room_wakes: ['thread_id', 'id', 'room', 'author', 'sequence', 'woken_at', 'counted'],
+  room_wakes: ['thread_id', 'id', 'room', 'author', 'sequence', 'woken_at', 'counted', 'cause'],
   room_blocked: ['thread_id', 'room', 'sequence'],
   rooms: ['id', 'project', 'group_id', 'created_at'],
   room_posts: [
@@ -92,6 +96,13 @@ const columns = {
 
 const pairWindow = 5 * 60_000
 
+export const roomWakePairFull = (thread: string, actor: string, instant: string) => `EXISTS (
+        SELECT 1 FROM room_wakes
+        WHERE thread_id = ${thread} AND author = ${actor}
+          AND woken_at > ${instant} - ${pairWindow} AND woken_at <= ${instant}
+        LIMIT 1 OFFSET 19
+      )`
+
 const definitions = [
   `CREATE INDEX IF NOT EXISTS room_wakes_budget ON room_wakes (room, counted, woken_at)`,
   `CREATE INDEX IF NOT EXISTS room_wakes_pair ON room_wakes (thread_id, author, woken_at)`,
@@ -106,12 +117,7 @@ BEGIN
   INSERT INTO room_blocked (thread_id, room, sequence)
     SELECT NEW.thread_id, NEW.room, NEW.sequence FROM room_posts p
     WHERE p.room = NEW.room AND p.sequence = NEW.sequence AND p.author IS NOT NULL
-      AND EXISTS (
-        SELECT 1 FROM room_wakes
-        WHERE thread_id = NEW.thread_id AND author = p.author
-          AND woken_at > p.posted_at - ${pairWindow} AND woken_at <= p.posted_at
-        LIMIT 1 OFFSET 19
-      );
+      AND ${roomWakePairFull('NEW.thread_id', 'p.author', 'p.posted_at')};
 END`,
   `CREATE TRIGGER IF NOT EXISTS room_pair_read AFTER DELETE ON room_unread
 BEGIN
@@ -248,7 +254,7 @@ export const roomsReady = Effect.fnUntraced(function* (sql: SqlClient.SqlClient)
 
   const fields = yield* sql<{ readonly field: string }>`
     SELECT t.name || '.' || c.name AS field
-    FROM sqlite_schema t JOIN pragma_table_info(t.name) c
+    FROM sqlite_schema t JOIN pragma_table_xinfo(t.name) c
     WHERE t.type = 'table' AND t.name IN ${sql.in(Object.keys(columns))}
   `
 
@@ -281,5 +287,11 @@ export const installRooms = Effect.fnUntraced(function* (sql: SqlClient.SqlClien
 
   for (const statement of [...tables, ...(yield* roomDefinitions(sql))]) {
     yield* sql.unsafe(statement)
+  }
+
+  const [cause] = yield* sql`SELECT 1 FROM pragma_table_xinfo('room_wakes') WHERE name = 'cause'`
+
+  if (!cause) {
+    yield* sql.unsafe(`ALTER TABLE room_wakes ADD COLUMN ${wakeCause}`)
   }
 })
