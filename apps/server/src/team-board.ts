@@ -16,6 +16,7 @@ import {
   BoardRecover,
   BoardSnapshot,
   BoardStart,
+  BoardWait,
 } from '@harness/contracts/board'
 import type {
   BoardExpansion,
@@ -24,6 +25,7 @@ import type {
   ObjectiveId,
 } from '@harness/contracts/board'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
+import type { ThreadEventData } from '@harness/contracts/thread-event'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -51,6 +53,7 @@ import {
 import { proposeTeam } from './board-proposal.ts'
 import { installBoardSchema } from './board-schema.ts'
 import { readyBoardTasks } from './board-tasks.ts'
+import { parkBoardWait, resumeBoardWait } from './board-waits.ts'
 
 type Cancellation = {
   readonly threadId: ThreadId
@@ -191,6 +194,7 @@ const saveMutation = (
 export const makeTeamBoard = Effect.fnUntraced(function* (
   database: string,
   authority: ThreadAuthority,
+  changed: Effect.Effect<void> = Effect.void,
 ) {
   const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
   const sql = Context.get(yield* Layer.build(threadDatabaseWriter(database)), SqlClient.SqlClient)
@@ -203,14 +207,14 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
   const transaction = <A, E>(
     identity: ToolCallIdentity,
     run: (actor: BoardExecution) => Effect.Effect<A, E>,
-    operation: 'Room' | 'SQL' = 'Room',
+    operation: 'Room' | 'SQL' | 'Wait' = 'Room',
   ) =>
     execution(identity).pipe(
       Effect.flatMap((actor) =>
         sql
           .withTransaction(
             Effect.gen(function* () {
-              yield* guardBoardRun(sql, actor)
+              yield* guardBoardRun(sql, actor, operation === 'Wait')
 
               if (!authority.running.has(actor.threadId)) {
                 return yield* new BoardError({ reason: 'Denied' })
@@ -219,9 +223,60 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
               return yield* run(actor)
             }),
           )
-          .pipe(Effect.provideService(WriterOperation, operation)),
+          .pipe(Effect.provideService(WriterOperation, operation === 'Wait' ? 'SQL' : operation)),
       ),
       Effect.mapError(translate),
+    )
+
+  const written = (actor: BoardExecution) =>
+    sql.afterCommit(Effect.sync(() => resident?.notifyHistory(actor.threadId)))
+
+  const parkBoard = (
+    identity: ToolCallIdentity,
+    wait: BoardWait,
+    end: Extract<ThreadEventData, { _tag: 'ResponseEnded' }>,
+  ) =>
+    transaction(
+      identity,
+      Effect.fnUntraced(function* (actor) {
+        const objective = yield* boundObjective(sql, actor)
+
+        if (!objective) {
+          return yield* new BoardError({ reason: 'Denied' })
+        }
+
+        yield* parkBoardWait(sql, actor, identity, objective, yield* decoded(BoardWait, wait), end)
+
+        yield* written(actor)
+
+        yield* sql.afterCommit(changed)
+      }),
+      'Wait',
+    )
+
+  const resumeBoard = (identity: ToolCallIdentity) =>
+    transaction(
+      identity,
+      Effect.fnUntraced(function* (actor) {
+        const admitted = yield* resumeBoardWait(sql, actor, identity)
+
+        if (admitted) {
+          yield* written(actor)
+
+          yield* sql.afterCommit(changed)
+        } else {
+          const [cancelled] = yield* sql`
+            SELECT 1 FROM board_waits WHERE operation=${actor.operation} AND settled=0 AND state='Cancelled'
+          `
+
+          if (cancelled) {
+            yield* sql.afterCommit(changed)
+          }
+        }
+
+        return admitted
+      }),
+      'Wait',
     )
 
   const form = (identity: ToolCallIdentity, goal: BoardGoal, direction?: BoardDirection) =>
@@ -311,7 +366,7 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
 
         const dispatch = yield* savedDispatch(sql, actor, input, receipt)
 
-        yield* sql.afterCommit(Effect.sync(() => resident?.notifyHistory(actor.threadId)))
+        yield* written(actor)
 
         return dispatch
       }),
@@ -324,7 +379,11 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
       Effect.fnUntraced(function* (actor) {
         const input = yield* decoded(BoardMutation, request)
 
-        return yield* saveMutation(sql, actor, input, approval)
+        const receipt = yield* saveMutation(sql, actor, input, approval)
+
+        yield* sql.afterCommit(changed)
+
+        return receipt
       }),
     )
 
@@ -344,7 +403,11 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
 
         const input = yield* work ? decoded(BoardMemberWork, plan) : decoded(BoardPlan, plan)
 
-        return yield* saveMutation(sql, actor, { ...input, objective })
+        const receipt = yield* saveMutation(sql, actor, { ...input, objective })
+
+        yield* sql.afterCommit(changed)
+
+        return receipt
       }),
     )
 
@@ -360,7 +423,13 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
 
         const input = yield* decoded(BoardRecover, command)
 
-        return yield* recoverSuspendedAttempt(sql, authority, actor, objective, input)
+        const result = yield* recoverSuspendedAttempt(sql, authority, actor, objective, input)
+
+        if (result._tag === 'Opened') {
+          yield* sql.afterCommit(changed)
+        }
+
+        return result
       }),
     )
 
@@ -390,7 +459,7 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
         )
 
         if (result._tag === 'Saved') {
-          yield* sql.afterCommit(Effect.sync(() => resident?.notifyHistory(actor.threadId)))
+          yield* written(actor)
         }
 
         return result
@@ -399,6 +468,9 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
     )
 
   return {
+    parkBoard,
+    resumeBoard,
+
     recoverAttempt,
     startPeers,
     open,

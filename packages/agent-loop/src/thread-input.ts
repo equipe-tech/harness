@@ -16,6 +16,7 @@ import type { AttachmentStore } from './attachment-store.ts'
 import type { CoordinationGuard } from './coordination-append.ts'
 import { AnswerRejected, commitAnswer } from './question-answer.ts'
 import { savedAuthority } from './run-authority.ts'
+import { pendingBoardWait } from './thread-coordination.ts'
 import { submittedInput } from './thread-projections.ts'
 import {
   delegatedWorkers,
@@ -79,7 +80,7 @@ export class InvalidMentions extends Data.TaggedError('InvalidMentions') {}
 class ContinuationRejected extends Data.TaggedError('ContinuationRejected') {}
 
 class DeferredInputRefused extends Data.TaggedError('DeferredInputRefused')<{
-  readonly reason: 'QuestionOpen' | 'Stopped' | 'DeliveryChanged'
+  readonly reason: 'QuestionOpen' | 'Stopped' | 'DeliveryChanged' | 'BoardWait'
 }> {}
 
 export type InputRejection =
@@ -305,6 +306,10 @@ const commitContinuation = Effect.fnUntraced(function* (
   events: ReadonlyArray<ThreadEvent>,
   { delivery, model }: ThreadSubmission,
 ) {
+  if (pendingBoardWait(events)) {
+    return yield* new ContinuationRejected()
+  }
+
   yield* store.append(threadId, {
     _tag: 'InputQueued',
     inputId,
@@ -334,7 +339,12 @@ const deferredAppend = Effect.fnUntraced(function* (
   threadId: ThreadId,
   question: PendingQuestion | undefined,
   { room, requestedAt }: NonNullable<Submission['deferred']>,
+  events: ReadonlyArray<ThreadEvent>,
 ) {
+  if (pendingBoardWait(events)) {
+    return yield* new DeferredInputRefused({ reason: 'BoardWait' })
+  }
+
   if (question !== undefined) {
     return yield* new DeferredInputRefused({ reason: 'QuestionOpen' })
   }
@@ -380,7 +390,7 @@ export const commitThreadInput = Effect.fnUntraced(function* (
   const question = projectPendingQuestion(events)
 
   const append = submission.deferred
-    ? yield* deferredAppend(store, threadId, question, submission.deferred)
+    ? yield* deferredAppend(store, threadId, question, submission.deferred, events)
     : store.append
 
   if (submission.continuation === true) {

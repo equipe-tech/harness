@@ -78,6 +78,49 @@ export const savedWaitCalls = (sql: SqlClient.SqlClient, threads: Statement.Frag
     )
 `
 
+const boardWaitSequences = (
+  sql: SqlClient.SqlClient,
+  id: Statement.Fragment,
+  after: Statement.Fragment,
+  index: Statement.Fragment,
+) => sql`
+  WITH boundary AS MATERIALIZED (
+    SELECT sequence, CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') END AS tag,
+      CASE WHEN json_valid(payload) THEN json_extract(payload, '$.runId') END AS run
+    FROM thread_events
+    WHERE thread_id = ${id} AND sequence > ${after} AND ${lifecycleEvent(sql)}
+    ORDER BY sequence DESC LIMIT 1
+  ), candidate AS MATERIALIZED (
+    SELECT e.sequence, e.payload, b.tag = 'RunPaused' AS resumed
+    FROM boundary b CROSS JOIN thread_events e
+    WHERE b.tag NOT IN ('RunCancelled', 'RunEnded') AND e.thread_id = ${id}
+      AND e.sequence = (
+        SELECT sequence FROM thread_events WHERE thread_id = ${id} AND sequence > b.sequence
+          AND CASE WHEN json_valid(payload) THEN
+            json_extract(payload, '$.runId') = b.run AND (
+              (b.tag <> 'RunPaused' AND json_extract(payload, '$._tag') = 'ItemCompleted')
+              OR (json_extract(payload, '$._tag') = 'ToolCallStarted' AND json_type(payload, '$.nested') IS NULL
+                AND (b.tag <> 'RunPaused' OR json_type(payload, '$.boardWait') = 'object'))
+            )
+          END
+        ORDER BY sequence DESC LIMIT 1
+      )
+  ), board AS MATERIALIZED (
+    SELECT c.sequence AS started, step.sequence AS finished,
+      c.resumed AND json_extract(step.payload, '$.outcome._tag') = 'Completed' AS acknowledged
+    FROM candidate c LEFT JOIN thread_events step ${index}
+      ON step.thread_id = ${id} AND ${indexed(sql, sql`step.payload`)}
+        AND ${callId(sql, sql`step.payload`)} = json_extract(c.payload, '$.toolCallId')
+        AND step.sequence > c.sequence
+        AND json_extract(step.payload, '$.runId') = json_extract(c.payload, '$.runId')
+        AND json_extract(step.payload, '$._tag') = 'ToolCallFinished'
+    WHERE json_type(c.payload, '$.boardWait') = 'object'
+    ORDER BY step.sequence DESC LIMIT 1
+  )
+  SELECT value FROM board CROSS JOIN json_each(json_array(board.started, board.finished))
+  WHERE value IS NOT NULL AND (board.finished IS NULL OR board.acknowledged)
+`
+
 export const workspaceWaitSequences = (
   sql: SqlClient.SqlClient,
   id: Statement.Fragment,
@@ -97,5 +140,7 @@ export const workspaceWaitSequences = (
     HAVING MAX(json_extract(step.payload, '$._tag') = 'ToolCallFinished') = 0
   )
   SELECT value FROM parked CROSS JOIN json_each(json_array(parked.item, parked.started))
+  UNION ALL
+  SELECT value FROM (${boardWaitSequences(sql, id, after, index)})
 `
 }

@@ -3,6 +3,7 @@ import type { SqlClient } from 'effect/sql'
 
 import { dispatchSchema } from './board-dispatch.ts'
 import { installBoardMembership } from './board-membership.ts'
+import { boardWaitSchema } from './board-wait-schema.ts'
 
 const tables = [
   `CREATE TABLE IF NOT EXISTS team_boards (
@@ -94,7 +95,7 @@ END`
 export const installBoardSchema = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   yield* sql.withTransaction(
     Effect.gen(function* () {
-      for (const statement of [...tables, ...dispatchSchema]) {
+      for (const statement of [...tables, ...dispatchSchema, ...boardWaitSchema]) {
         yield* sql.unsafe(statement)
       }
 

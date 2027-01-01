@@ -2,21 +2,18 @@ import { expect, test } from 'bun:test'
 
 import { savedWatches } from '@harness/agent-loop/background-waits'
 import { AttemptId } from '@harness/contracts/board'
-import type { BoardRecover } from '@harness/contracts/board'
 import { CellId, InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { replyText } from '@harness/contracts/question'
 import type { QuestionReply } from '@harness/contracts/question'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect } from 'effect'
 
 import { post } from './board-consent.fixture.ts'
+import { suspendedWork } from './board-signals.fixture.ts'
+import { pendingBoardSignals } from './board-signals.ts'
 import { makeWorkerWithdrawals } from './board-worker-withdrawals.ts'
 import { run, startedInput } from './scenario.test-utils.ts'
-import { reservedBoard } from './team-board.fixture.ts'
 import { ended, fromPeer, userStops } from './thread-requests.events.fixture.ts'
 
-const approval = { _tag: 'Answered', answers: [{ choices: ['Reopen this task'] }] } as const
-const create = { _tag: 'Create', title: 'Build', expected: 'Artifact', needs: [] } as const
 const stale = AttemptId.make('earlier')
 const worker = ThreadId.make('compiler')
 const workerRun = RunId.make('compile')
@@ -24,70 +21,10 @@ const call = ToolCallId.make('build')
 const cellId = CellId.make('session')
 
 const suspended = Effect.fnUntraced(function* (
-  history: (runId: RunId) => ReadonlyArray<ThreadEventData> = (id) => [userStops(id)],
+  history?: (runId: RunId) => ReadonlyArray<ThreadEventData>,
 ) {
-  const team = yield* reservedBoard
-  const { reservation, source, target, plan, review, store, board, asSource, asTarget } = team
-  const { objective, revision } = reservation
-  const { runId } = review('claim')
-
-  yield* team.accept()
-
-  yield* asSource(board.mutate(plan('create'), { objective, revision, action: create }))
-
-  const claimed = yield* asTarget(
-    board.mutate(review('claim'), {
-      objective,
-      revision: 3,
-      action: { _tag: 'Claim' },
-    }),
-  )
-
-  const task = yield* Effect.fromNullishOr(claimed.task)
-  const attempt = yield* Effect.fromNullishOr(claimed.attempt)
-
-  yield* asSource(
-    board.mutate(plan('dependent'), {
-      objective,
-      revision: 4,
-      action: { ...create, title: 'Deploy', needs: [task] },
-    }),
-  )
-
-  yield* store.appendBatch(target, history(runId))
-
-  const command: BoardRecover = { revision: 6, action: { _tag: 'Recover', task, attempt } }
-  const read = asSource(board.read(plan('inspect'), objective))
-  const propose = plan('propose')
-  const proposal = yield* asSource(board.recoverAttempt(propose, command))
-
-  if (proposal._tag !== 'Confirm') {
-    return yield* Effect.die('Expected a confirmation question')
-  }
-
-  const questions = [proposal.question]
-
-  const asked = yield* store.append(source, {
-    _tag: 'QuestionAsked',
-    runId: propose.runId,
-    toolCallId: propose.toolCallId,
-    questions,
-    team: proposal.proposal,
-  })
-
-  const answer = (reply: QuestionReply = approval) =>
-    store.append(source, {
-      _tag: 'QuestionAnswered',
-      runId: propose.runId,
-      toolCallId: propose.toolCallId,
-      inputId: InputId.make('answer'),
-      teamQuestionSequence: asked.sequence,
-      text: replyText(questions, reply),
-      reply,
-    })
-
-  const recover = (input = command, id = 'recover') =>
-    asSource(board.recoverAttempt(plan(id), input))
+  const team = yield* suspendedWork(history)
+  const { read, recover, attempt, runId, target, task } = team
 
   const held = Effect.gen(function* () {
     expect(yield* Effect.flip(recover())).toMatchObject({ reason: 'Busy' })
@@ -102,8 +39,64 @@ const suspended = Effect.fnUntraced(function* (
     })
   })
 
-  return { ...team, answer, command, read, recover, held, objective, attempt, runId, task }
+  return { ...team, held }
 })
+
+test('recovery offers Ready once after approval, not on proposal, refusal or receipt replay', () =>
+  run(
+    Effect.gen(function* () {
+      const { register, admit, sql, source, task, recover, answer } = yield* suspendedWork()
+      const wait = yield* register(7, { until: 'Ready', task })
+
+      expect(yield* Effect.flip(recover())).toMatchObject({ reason: 'Denied' })
+      expect(yield* pendingBoardSignals(sql)).toEqual([])
+
+      yield* answer()
+
+      const receipt = yield* recover()
+
+      expect(yield* pendingBoardSignals(sql)).toEqual([wait])
+      expect(yield* admit(wait.operation)).toEqual({ until: 'Ready', task, revision: 7 })
+      expect(yield* recover()).toEqual(receipt)
+      expect(yield* sql`SELECT author, sequence FROM room_wakes`.values).toEqual([[source, 7]])
+    }),
+  ))
+
+test('replaying an older recovery restores only the reopened task and keeps unrelated readiness', () =>
+  run(
+    Effect.gen(function* () {
+      const team = yield* suspendedWork()
+      const { register, admit, sql, source, create, asSource } = team
+
+      yield* team.answer()
+
+      yield* team.recover()
+
+      const other = yield* asSource(create(7))
+
+      yield* sql`DELETE FROM board_signal_causes`
+
+      const reopened = yield* register(8, { until: 'Ready', task: team.task })
+      const unrelated = yield* register(9, { until: 'Ready', task: other }, team.plan)
+
+      expect(yield* admit(reopened.operation)).toEqual({
+        until: 'Ready',
+        task: team.task,
+        revision: 7,
+      })
+
+      expect(yield* admit(unrelated.operation)).toEqual({
+        until: 'Ready',
+        task: other,
+        revision: 8,
+      })
+
+      expect(yield* sql`SELECT author, sequence FROM room_wakes ORDER BY sequence`.values).toEqual([
+        [source, 7],
+        [source, 8],
+      ])
+    }),
+  ))
 
 test('a cancelled peer needs exact consent, then a new run can reclaim only with a new attempt', () =>
   run(
@@ -180,6 +173,17 @@ test('a cancelled peer needs exact consent, then a new run can reclaim only with
       })
 
       expect(yield* sql`SELECT revision FROM team_boards`.values).toEqual([[9]])
+
+      yield* sql`DELETE FROM board_signal_causes`
+
+      const unrelated = yield* asSource(team.create(9))
+      const wait = yield* team.register(10, { until: 'Ready' }, plan)
+
+      expect(yield* team.admit(wait.operation)).toEqual({
+        until: 'Ready',
+        task: unrelated,
+        revision: 10,
+      })
     }),
   ))
 

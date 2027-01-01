@@ -14,7 +14,7 @@ import { traceModelResponse } from './model-response-span.ts'
 import { promptCharacters } from './prompt-characters.ts'
 import type { QuotaLedger } from './quota-ledger.ts'
 import { snapshotWaits } from './task-checkouts.ts'
-import { orderedTeamStages, teamCallStages } from './team-calls.ts'
+import { orderedTeamStages, settleBoardWait, teamCallStages } from './team-calls.ts'
 import type { ThreadCoordination } from './thread-coordination.ts'
 import type { ResponseItem } from './thread-projections.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
@@ -257,7 +257,9 @@ export const makeResponseRunner = (
               })),
         ])
 
-        const stageFor = orderedTeamStages(stages, refuse)
+        const { stageFor, pendingBoard } = orderedTeamStages(stages, refuse)
+        const hasWaits = () => waits.length > 0 || pendingBoard() !== undefined
+        let truncated = false
 
         const receive = (event: ProviderEvent) =>
           Effect.gen(function* () {
@@ -305,7 +307,9 @@ export const makeResponseRunner = (
               case 'ResponseEnded': {
                 const end = responseEndEvent(request, event, toolsRan)
 
-                if (waits.length === 0) {
+                truncated = event.stopReason === 'Length'
+
+                if (!hasWaits()) {
                   yield* store.append(request.threadId, end)
                 }
 
@@ -354,6 +358,8 @@ export const makeResponseRunner = (
           interrupted,
           superseded,
           isolated,
+          boardWait: pendingBoard(),
+          truncated,
           waits: waits.map((wait): RunWait =>
             'worker' in wait && account !== undefined ? { ...wait, account } : wait,
           ),
@@ -396,6 +402,18 @@ export const makeResponseRunner = (
   ) {
     const { request, stop } = phase
     const { waits, ended: end, response } = settled
+
+    if (settled.boardWait) {
+      return yield* settleBoardWait(
+        phase,
+        store,
+        coordination,
+        settled.boardWait,
+        end,
+        Result.isSuccess(response) && !settled.truncated,
+        Effect.suspend(() => releaseSession(request)),
+      )
+    }
 
     if (waitingForSiblings(phase, settled)) {
       yield* releaseSession(request)

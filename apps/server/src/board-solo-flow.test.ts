@@ -40,7 +40,9 @@ const plan = [
     }),
   start,
   start,
-  'say Requested a peer.',
+  'wait_board ' + JSON.stringify({ until: 'Ready', task: '$result[2].task' }),
+  'board {}',
+  'say Reviewed the newly ready work.',
 ].join('\n')
 
 const finding = 'An empty row breaks the importer.'
@@ -101,6 +103,7 @@ const awaitClosure = Effect.fnUntraced(function* (request: InputId) {
     Stream.filter(
       (frame) =>
         frame._tag === 'Detail' &&
+        frame.thread.status !== 'Running' &&
         frame.thread.timeline.some(
           (row) => row._tag === 'ThreadRequest' && row.request === request && closed(row.status),
         ),
@@ -163,6 +166,7 @@ const persisted = (database: string) => {
 
   return {
     tasks,
+    wakes: db.query('SELECT thread_id,author,counted FROM room_wakes ORDER BY id').values(),
     receipts,
     objectives: db.query('SELECT id, revision, goal, criteria FROM board_objectives').all(),
     rooms: db.query('SELECT room, revision FROM team_boards').all(),
@@ -417,6 +421,29 @@ describe.skipIf(process.platform !== 'darwin')('a solo DM on the sandboxed QA se
     })
 
     expect(done.tasks).toEqual(board.tasks)
+  })
+
+  test('a peer completing a prerequisite wakes the waiting DM once without a relay or claim', () => {
+    const { sent, board } = observed.before
+    const dependent = board.tasks[1]?.id
+    const { target } = observed.placement
+    const [, , , , , signal, read] = calls(sent)
+    const run = tagged(sent, 'InputAccepted')[1]?.runId
+
+    expect(signal).toMatchObject({
+      name: 'wait_board',
+      arguments: { until: 'Ready', task: dependent },
+    })
+
+    expect(signal?.output).toContain('"revision":6')
+    expect(snapshot(read?.output)).toMatchObject({ revision: 6, ready: [dependent] })
+
+    expect(tagged(sent, 'ToolCallStarted').filter((event) => event.boardWait)).toMatchObject([
+      { runId: run, toolCallId: signal?.toolCallId },
+    ])
+
+    expect(tagged(sent, 'InputAccepted')).toHaveLength(2)
+    expect(board.wakes).toEqual([[sender, target, 1]])
   })
 
   test('the sender receives status only and neither private conversation reaches the shared surfaces', () => {

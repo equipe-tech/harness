@@ -374,6 +374,12 @@ export type PlanningOrigin = Origin & Decisions & { readonly inputId: InputId }
 
 const indirectPrefixes = ['room:', 'task:', 'message:']
 
+const indirectInput = (input: PendingInput) =>
+  indirectPrefixes.some((prefix) => input.inputId.startsWith(prefix))
+
+export const privateUserInput = (input: PendingInput) =>
+  writtenByUser(input) && !indirectInput(input)
+
 const invitedContinuation = (input: PendingInput) =>
   input.origin?.invitation !== undefined &&
   input.continuation &&
@@ -395,7 +401,7 @@ const planningInput = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
     receipt.length !== 2 ||
     input?._tag !== 'InputQueued' ||
     ((input.continuation || input.background) && !invitedContinuation(input)) ||
-    indirectPrefixes.some((prefix) => input.inputId.startsWith(prefix))
+    indirectInput(input)
   ) {
     return
   }

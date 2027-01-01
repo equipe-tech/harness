@@ -420,6 +420,19 @@ export const executionObserver = (
     if (output._tag === 'EventAppended') {
       confirmProgress(attempts.get(output.threadId), output.event)
 
+      if (
+        [
+          'InputQueued',
+          'QuestionAnswered',
+          'RunCancelled',
+          'ProviderAccountChanged',
+          'ThreadRequestClosed',
+          'RoomPostsRead',
+        ].includes(output.event._tag)
+      ) {
+        changes.recheckBoard()
+      }
+
       if (output.event._tag === 'TaskFinished') {
         taskFinished(output.threadId, output.event.runId)
       }

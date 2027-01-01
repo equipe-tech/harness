@@ -9,7 +9,7 @@ import { runTasksOf } from './operational-state.ts'
 import type { ThreadRun } from './operational-state.ts'
 import { foldRunTasks, runTaskLists } from './run-tasks.ts'
 import type { OpenTask, WorkerCall } from './run-tasks.ts'
-import { pendingThreadWaits } from './thread-coordination.ts'
+import { markedBoardCall, pendingBoardWait, pendingThreadWaits } from './thread-coordination.ts'
 import type { ThreadCoordination } from './thread-coordination.ts'
 
 export const runLifecycleTags = [
@@ -32,14 +32,45 @@ type RunLifecycleEvent = Extract<ThreadEvent, { _tag: (typeof runLifecycleTags)[
 const isRunLifecycleEvent = (event: ThreadEvent): event is RunLifecycleEvent =>
   runLifecycleTagSet.has(event._tag)
 
-export const projectThreadRun = (events: ReadonlyArray<ThreadEvent>): ThreadRun => {
-  const state = operationalState(events)
+const latestRunEvent = (events: ReadonlyArray<ThreadEvent>) => {
+  const last = events.findLast(isRunLifecycleEvent)
 
-  if (state !== undefined) {
-    return state.threadRun
+  if (last?._tag !== 'RunPaused') {
+    return last
   }
 
-  const last = events.findLast(isRunLifecycleEvent)
+  const wait = events.findLast(
+    (event) => event === last || (markedBoardCall(event) && event.runId === last.runId),
+  )
+
+  if (wait?._tag !== 'ToolCallStarted') {
+    return last
+  }
+
+  const step = events.findLast(
+    (event) =>
+      event === wait ||
+      (event._tag === 'ToolCallFinished' &&
+        !event.nested &&
+        event.runId === wait.runId &&
+        event.toolCallId === wait.toolCallId),
+  )
+
+  if (step?._tag === 'ToolCallFinished') {
+    return step.outcome._tag === 'Completed' ? step : last
+  }
+
+  return wait
+}
+
+export const projectThreadRun = (events: ReadonlyArray<ThreadEvent>): ThreadRun => {
+  const run = operationalState(events)?.threadRun
+
+  if (run && !(run.runId && run.failure)) {
+    return run
+  }
+
+  const last = latestRunEvent(events)
 
   if (last === undefined) {
     return {}
@@ -167,7 +198,7 @@ const failedStatus = (
   runStartedAt: number | null,
   failure: NonNullable<ThreadStatus['failure']>,
 ): ThreadStatus => {
-  const cause = events.findLast(isRunLifecycleEvent)
+  const cause = latestRunEvent(events)
 
   return {
     status: 'Failed',
@@ -189,7 +220,7 @@ export const projectStopSequence = (
   events: ReadonlyArray<ThreadEvent>,
   status: Pick<ThreadStatus, 'status' | 'failure'>,
 ): Pick<ThreadDetail, 'stopSequence'> => {
-  const last = events.findLast(isRunLifecycleEvent)
+  const last = latestRunEvent(events)
 
   if (
     last === undefined ||
@@ -270,6 +301,10 @@ const publicQuestion = (
   }
 }
 
+const running = (events: ReadonlyArray<ThreadEvent>, live: boolean | null, run: ThreadRun) =>
+  runIsObserved(events, live, run) ||
+  (!run.failure && run.runId !== undefined && pendingBoardWait(events)?.runId === run.runId)
+
 export const projectThreadStatus = (
   events: ReadonlyArray<ThreadEvent>,
   readSequence: number,
@@ -297,7 +332,7 @@ export const projectThreadStatus = (
       }
     }
 
-    if (runIsObserved(events, live, run)) {
+    if (running(events, live, run)) {
       return { status: 'Running', alert: null, runId, runStartedAt }
     }
 

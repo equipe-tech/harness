@@ -9,6 +9,7 @@ import { recoverRun } from './run-recovery.ts'
 import type { Run } from './run-response.ts'
 import { closeOpenTasks } from './task-delegation.ts'
 import type { ThreadControl } from './thread-control.ts'
+import { pendingBoardWait } from './thread-coordination.ts'
 import {
   activeRun,
   isQueuedInput,
@@ -84,15 +85,15 @@ export const recordRunCancellation = (
   source?: ThreadId,
   recovery: ReadonlyArray<ThreadEventData> = [],
 ) => {
-  const question = projectPendingQuestion(events)
+  const pending = projectPendingQuestion(events) ?? pendingBoardWait(events)
 
   const waits = [...recovery, ...closeOpenTasks(events, runId), ...cancelThreadWaits(events, runId)]
 
-  if (question?.runId === runId) {
+  if (pending?.runId === runId) {
     waits.push({
       _tag: 'ToolCallFinished',
       runId,
-      toolCallId: question.toolCallId,
+      toolCallId: pending.toolCallId,
       outcome: { _tag: 'Cancelled' },
     })
   }

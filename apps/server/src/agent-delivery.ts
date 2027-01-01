@@ -1,13 +1,20 @@
 import type { AgentLoop } from '@harness/agent-loop/agent-loop'
+import { privateUserInput } from '@harness/agent-loop/run-authority'
 import { exclusiveAgentRun, inputRun } from '@harness/agent-loop/run-cancellation'
 import type { AgentRequester } from '@harness/agent-loop/run-cancellation'
-import { pendingThreadWaits, threadWaitReady } from '@harness/agent-loop/thread-coordination'
+import {
+  pendingBoardWait,
+  pendingThreadWaits,
+  threadWaitReady,
+  unreadBoardWake as unreadWake,
+} from '@harness/agent-loop/thread-coordination'
 import { isAgentInputDenied, AgentInputGuard, matchInput } from '@harness/agent-loop/thread-input'
 import type { CoordinationGuard } from '@harness/agent-loop/thread-input'
 import type { NoticeReceipt, ThreadNotice } from '@harness/agent-loop/thread-notices'
 import {
   hasQueuedUserInput,
   isQueuedInput,
+  pendingInput,
   waitsForNewInput,
   submittedInput,
 } from '@harness/agent-loop/thread-projections'
@@ -15,9 +22,10 @@ import {
   projectOpenTasks,
   projectPendingQuestion,
   projectThreadRun,
+  runLifecycleTags,
 } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import type { InputId, ThreadId, RunId } from '@harness/contracts/ids'
+import type { InputId, ThreadId, RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Array as Arr, Deferred, Effect, Option } from 'effect'
@@ -31,7 +39,15 @@ type QueuedInput = Extract<ThreadEventData, { _tag: 'InputQueued' }>
 export type AgentInput = Pick<QueuedInput, 'inputId' | 'text' | 'mayCoordinate'> &
   Required<Pick<QueuedInput, 'origin'>>
 
-export type AgentWake = 'Pending' | { readonly readyRun: RunId }
+export type AgentWake =
+  | 'Pending'
+  | { readonly readyRun: RunId }
+  | {
+      readonly board: RunId
+      readonly toolCallId: ToolCallId
+      readonly phase?: 'Consumed' | 'Takeover'
+      readonly busy?: () => void
+    }
 
 export type AgentDelivery = {
   readonly submitAgent: (
@@ -114,21 +130,82 @@ export const makeAgentSubmissions = (
   }
 }
 
+export const makeAgentWake =
+  (
+    held: (id: ThreadId) => Effect.Effect<boolean>,
+    busy: (id: ThreadId) => boolean,
+    paused: (id: ThreadId) => boolean,
+    start: (id: ThreadId, wake: AgentWake) => Effect.Effect<void, WorkspaceError>,
+  ): AgentDelivery['resumeAgent'] =>
+  (id, wake = 'Pending') =>
+    Effect.flatMap(held(id), (waiting) => {
+      if (waiting || paused(id)) {
+        return Effect.void
+      }
+
+      if (busy(id)) {
+        if (typeof wake === 'object' && 'board' in wake) {
+          wake.busy?.()
+        }
+
+        return Effect.void
+      }
+
+      return start(id, wake)
+    })
+
 export const waitingForAgent = (
   events: ReadonlyArray<ThreadEvent>,
   wake: AgentWake = 'Pending',
 ) => {
   const { runId, failure } = projectThreadRun(events)
 
-  return (
-    runId !== undefined &&
-    !failure &&
-    !projectPendingQuestion(events, runId) &&
-    !hasQueuedUserInput(events) &&
-    (wake === 'Pending'
-      ? pendingThreadWaits(events).some((wait) => wait.runId === runId)
-      : wake.readyRun === runId && threadWaitReady(events, runId))
-  )
+  if (!runId || failure || projectPendingQuestion(events, runId)) {
+    return false
+  }
+
+  return matchesWake(events, runId, wake)
+}
+
+const matchesWake = (events: ReadonlyArray<ThreadEvent>, runId: RunId, wake: AgentWake) => {
+  if (hasQueuedUserInput(events)) {
+    return (
+      typeof wake === 'object' &&
+      'board' in wake &&
+      wake.phase === 'Takeover' &&
+      acceptsTakeover(events, runId, wake)
+    )
+  }
+
+  return matchesSignal(events, runId, wake)
+}
+
+const acceptsTakeover = (
+  events: ReadonlyArray<ThreadEvent>,
+  runId: RunId,
+  wake: Extract<AgentWake, { board: RunId }>,
+) =>
+  wake.board === runId &&
+  pendingInput(events).some(privateUserInput) &&
+  (pendingBoardWait(events)?.toolCallId === wake.toolCallId ||
+    unreadWake(events, runId, wake.toolCallId))
+
+const matchesSignal = (events: ReadonlyArray<ThreadEvent>, runId: RunId, wake: AgentWake) => {
+  if (wake === 'Pending') {
+    return pendingThreadWaits(events).some((wait) => wait.runId === runId)
+  }
+
+  if ('board' in wake) {
+    if (wake.phase === 'Consumed') {
+      return wake.board === runId && unreadWake(events, runId, wake.toolCallId)
+    }
+
+    const wait = pendingBoardWait(events)
+
+    return wake.board === runId && wait?.runId === runId && wait.toolCallId === wake.toolCallId
+  }
+
+  return wake.readyRun === runId && threadWaitReady(events, runId)
 }
 
 export const pauseFailedWait = (
@@ -148,7 +225,7 @@ export const pauseFailedWait = (
 
       const model = error.reason === 'ModelUnavailable' || error.reason === 'InvalidSettings'
 
-      yield* store.append(id, {
+      const pause: ThreadEventData = {
         _tag: 'RunPaused',
         runId,
         reason: model ? 'ProviderUnavailable' : 'InvalidRequest',
@@ -157,7 +234,35 @@ export const pauseFailedWait = (
           : 'Could not resume the waiting thread. Check its working directory before continuing (' +
             error.reason +
             ').',
-      })
+      }
+
+      const parked =
+        typeof wake === 'object' && 'board' in wake && wake.phase === undefined
+          ? pendingBoardWait(history)
+          : undefined
+
+      if (parked) {
+        yield* store.appendBatch(
+          id,
+          [
+            {
+              _tag: 'ToolCallFinished',
+              runId,
+              toolCallId: parked.toolCallId,
+              outcome: { _tag: 'Cancelled' },
+            },
+            pause,
+          ],
+          undefined,
+          {
+            threadId: id,
+            after: parked.sequence,
+            tags: [...runLifecycleTags, 'InputQueued', 'ToolCallFinished'],
+          },
+        )
+      } else {
+        yield* store.append(id, pause)
+      }
     }),
   ).pipe(Effect.provide(ThreadStore.sqlite(database)))
 
@@ -178,15 +283,20 @@ const recoverable = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) => {
   }
 
   return (
+    noPendingCalls(events, runId) &&
+    !unreadWake(events, runId) &&
     exclusiveAgentRun(events, inputId, runId) &&
     !hasQueuedUserInput(events) &&
     !events.some(
       (event) => 'runId' in event && event.runId === runId && recoveryStops.has(event._tag),
-    ) &&
-    projectOpenTasks(events, runId).length === 0 &&
-    pendingThreadWaits(events).length === 0
+    )
   )
 }
+
+const noPendingCalls = (events: ReadonlyArray<ThreadEvent>, runId: RunId) =>
+  !pendingBoardWait(events) &&
+  projectOpenTasks(events, runId).length === 0 &&
+  pendingThreadWaits(events).length === 0
 
 const followsBackground = ({ origin, inputId }: AgentInput) =>
   origin.invitation !== undefined && origin.request !== inputId

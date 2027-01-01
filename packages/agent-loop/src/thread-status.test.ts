@@ -4,7 +4,7 @@ import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 
-import { projectStopSequence, projectThreadStatus } from './thread-status.ts'
+import { projectStopSequence, projectThreadRun, projectThreadStatus } from './thread-status.ts'
 
 const runId = RunId.make('original-run')
 const newRun = RunId.make('next-run')
@@ -53,6 +53,14 @@ const answered = event(5, 400, {
 
 const failure = { reason: 'BillingRestricted', message: 'Recorded failure.' } as const
 const paused = event(6, 500, { _tag: 'RunPaused', runId, ...failure })
+
+const parked = event(7, 600, {
+  _tag: 'ToolCallStarted',
+  runId,
+  toolCallId,
+  boardWait: { until: 'Ready' },
+})
+
 const ended = event(7, 600, { _tag: 'RunEnded', runId })
 const failed = event(7, 600, { _tag: 'RunEnded', runId, failure })
 
@@ -119,6 +127,26 @@ const cases: ReadonlyArray<Case> = [
     5,
     true,
     { status: 'Running', alert: null, runId, runStartedAt: 100 },
+  ],
+  [
+    'a Board wait registered after a provider pause keeps the resumed run open',
+    [accepted, paused, parked],
+    6,
+    false,
+    { status: 'Running', alert: null, runId, runStartedAt: 100 },
+  ],
+  [
+    'a pause after a Board wait takes precedence over the old wait',
+    [accepted, { ...parked, sequence: 5 }, paused],
+    6,
+    false,
+    {
+      status: 'Failed',
+      alert: { ...failureAlert, sequence: 6, paused: true },
+      runId,
+      runStartedAt: 100,
+      failure,
+    },
   ],
   [
     'retaining a paused run is not live execution',
@@ -196,6 +224,10 @@ const cases: ReadonlyArray<Case> = [
     { status: 'Idle', alert: null, runStartedAt: 100 },
   ],
 ]
+
+test('the wake dispatcher can admit a wait after a provider pause', () => {
+  expect(projectThreadRun([accepted, paused, parked])).toEqual({ runId, lastRunId: runId })
+})
 
 test.each(cases)('%s', (_name, history, readSequence, live, expected) => {
   expect(projectThreadStatus(history, readSequence, live)).toEqual(expected)

@@ -5,6 +5,7 @@ import {
   BoardPlan,
   BoardRead,
   BoardStart,
+  BoardWait,
   BoardWork,
 } from '@harness/contracts/board'
 import { GroupThreads as WorkspaceGroupThreads, ThreadGroup } from '@harness/contracts/coordination'
@@ -23,6 +24,7 @@ import {
   openTeamName,
   planBoardName,
   startPeersName,
+  waitBoardName,
   WaitThread,
   workBoardName,
 } from './thread-coordination.ts'
@@ -146,6 +148,13 @@ const startPeers = toolDefinition({
   inputSchema: BoardStart,
 })
 
+const waitBoard = toolDefinition({
+  name: waitBoardName,
+  description:
+    'Call alone after settling commands and workers and collecting cells. Wait once in this run without polling. Ready waits for any ready task or the specified task. Help without a task waits for a peer with a work blocker. With a task, Help waits for its blocker to be resolved or the specified help task to be completed. A signal is not a claim or approval. Read the Board again before working.',
+  inputSchema: BoardWait,
+})
+
 const workInstructions =
   'Use the current revision from board. Claim a ready task by ID or omit task to take the next one. Wait for the receipt before working. Use the exact task and attempt IDs it returns to Complete with a result and evidence, Release without a result, or Block with a reason. Settle commands and workers first. Resolve a work blocker with its task ID and resolution. On conflict read the Board again. Never share the private DM.'
 
@@ -265,6 +274,7 @@ const nested = [
 export const coordinationNames = new Set([
   openTeam.name,
   startPeers.name,
+  waitBoard.name,
   ...[...direct, ...nested, ...boardTools, postRoom, room].map(({ definition }) => definition.name),
 ])
 
@@ -277,10 +287,21 @@ const noticeTools = new Set([
   boardName,
   planBoardName,
   workBoardName,
+  waitBoardName,
 ])
 
 export const scopeAllows = (scope: CoordinationScope | undefined, name: string) =>
   scope === 'Full' || (scope === 'Notices' && noticeTools.has(name))
+
+const stagedTools = (
+  service: ThreadCoordination['Service'],
+  scope: CoordinationScope,
+  access: CoordinationAccess,
+) => [
+  ...(service.openTeam && scope === 'Full' ? [openTeam] : []),
+  ...(service.startPeers && scope === 'Full' && access === 'Board' ? [startPeers] : []),
+  ...(service.parkBoard && service.resumeBoard && access === 'Board' ? [waitBoard] : []),
+]
 
 const boardCatalog = (scope: CoordinationScope, service: ThreadCoordination['Service']) =>
   scope === 'Full' && service.recoverAttempt
@@ -308,8 +329,7 @@ export const coordinationTools = (
   return {
     definitions: [
       ...bound.map(({ definition }) => definition),
-      ...(service.openTeam && scope === 'Full' ? [openTeam] : []),
-      ...(service.startPeers && scope === 'Full' && access === 'Board' ? [startPeers] : []),
+      ...stagedTools(service, scope, access),
     ],
     direct: bound,
     nested: bind(member ? [...nested, room] : nested),

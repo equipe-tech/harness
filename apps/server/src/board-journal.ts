@@ -7,6 +7,7 @@ import type { SqlClient } from 'effect/sql'
 import { accessObjective } from './board-access.ts'
 import { checkWorkerWithdrawals } from './board-execution.ts'
 import type { BoardExecution } from './board-execution.ts'
+import { refreshBoardSignals } from './board-signals.ts'
 import { changeBoardTask } from './board-tasks.ts'
 
 type Sql = SqlClient.SqlClient
@@ -189,16 +190,35 @@ const settled = Effect.fnUntraced(function* (sql: Sql, actor: BoardExecution) {
   }
 })
 
-export const storeTask = (sql: Sql, objective: ObjectiveId, position: number, task: BoardTask) => {
+export const storeTask = Effect.fnUntraced(function* (
+  sql: Sql,
+  actor: BoardExecution,
+  receipt: Pick<BoardReceipt, 'objective' | 'revision'>,
+  tasks: ReadonlyArray<BoardTask>,
+  task: BoardTask,
+) {
   const { state } = task
   const owner = state._tag === 'Claimed' || state._tag === 'Suspended' ? state.member : null
 
-  return sql`
+  yield* sql`
     INSERT INTO board_tasks(id, objective, position, body, owner)
-    VALUES (${task.id}, ${objective}, ${position}, ${JSON.stringify(task)}, ${owner})
+    VALUES (${task.id}, ${receipt.objective}, ${tasks.length}, ${JSON.stringify(task)}, ${owner})
     ON CONFLICT(id) DO UPDATE SET body = excluded.body, owner = excluded.owner
   `
-}
+
+  yield* refreshBoardSignals(sql, receipt.objective, {
+    actor: actor.threadId,
+    revision: receipt.revision,
+    tasks,
+    task,
+  })
+
+  return {
+    ...receipt,
+    task: task.id,
+    ...(state._tag === 'Claimed' && { attempt: state.attempt }),
+  }
+})
 
 export const applyBoardMutation = Effect.fnUntraced(function* (
   sql: Sql,
@@ -223,11 +243,5 @@ export const applyBoardMutation = Effect.fnUntraced(function* (
     yield* settled(sql, actor)
   }
 
-  yield* storeTask(sql, objective, tasks.length, task)
-
-  return {
-    ...receipt,
-    task: task.id,
-    ...(task.state._tag === 'Claimed' && { attempt: task.state.attempt }),
-  }
+  return yield* storeTask(sql, actor, receipt, tasks, task)
 })

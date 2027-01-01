@@ -148,6 +148,14 @@ export const makeThreadChanges = (
         )
       : makeInbox
 
+  const boardListeners = new Set<(released?: ThreadId) => void>()
+
+  const recheckBoard = (released?: ThreadId) => {
+    for (const listener of boardListeners) {
+      listener(released)
+    }
+  }
+
   const watchers = new Map<ThreadId, Set<Inbox>>()
   const workspaceWatchers = new Map<Inbox, (id: ThreadId, change: ThreadChange) => boolean>()
   let archiveRevision = initialArchiveRevision
@@ -160,6 +168,10 @@ export const makeThreadChanges = (
 
   const publish = (id: ThreadId, change: ThreadChange) => {
     wakeThread(id, change)
+
+    if (change === 'Released') {
+      recheckBoard(id)
+    }
 
     if (change !== 'Text' && change !== 'Branch') {
       for (const [inbox, accepts] of workspaceWatchers) {
@@ -178,6 +190,12 @@ export const makeThreadChanges = (
 
   return {
     publish,
+    recheckBoard,
+    onBoardChange: (listener: (released?: ThreadId) => void) =>
+      Effect.acquireRelease(
+        Effect.sync(() => boardListeners.add(listener)),
+        () => Effect.sync(() => boardListeners.delete(listener)),
+      ),
     startup: makeStartupProgress((id) => wakeThread(id, 'Interactive')),
     archiveRevision: () => archiveRevision,
     publishArchive: (id: ThreadId) => {

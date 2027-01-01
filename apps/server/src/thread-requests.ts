@@ -22,11 +22,12 @@ import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
-import { Context, Deferred, Effect, Layer, Schema, Semaphore } from 'effect'
+import { Context, Deferred, Effect, Layer, Schema, Semaphore, Latch, Schedule } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import type { NoticeDelivery } from './agent-delivery.ts'
 import { boardPlanning, coordinationAccess, planningFailure } from './board-planning.ts'
+import { boardWakeAccess, startBoardWakes } from './board-wakes.ts'
 import { makeCoordinationOperations } from './coordination-operations.ts'
 import { invitationAccess } from './invitation-run.ts'
 import { outcomeText } from './outcome-delivery.ts'
@@ -280,7 +281,14 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
   teamPlanning: boolean = false,
 ) {
   const policy = makeCoordination(database)
-  const board = yield* makeTeamBoard(database, authority)
+  const changes = yield* Latch.make()
+
+  const board = yield* makeTeamBoard(
+    database,
+    authority,
+    teamPlanning ? Effect.asVoid(changes.open) : Effect.void,
+  )
+
   const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
 
   const reader = Context.get(
@@ -297,13 +305,46 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
   const service = ThreadCoordination.of({
     allowed: coordinationAccess(reader, teamPlanning),
     ...(teamPlanning && {
+      confirmBoardWake: (thread, run) =>
+        boardWakeAccess(reader, thread, run).pipe(
+          Effect.retry({ times: 3, schedule: Schedule.exponential('100 millis') }),
+          Effect.catch(() =>
+            Effect.sync(() => {
+              changes.openUnsafe()
+
+              return false
+            }),
+          ),
+        ),
+      parkBoard: (identity, wait, end) =>
+        board.parkBoard(identity, wait, end).pipe(Effect.mapError(planningFailure)),
+      resumeBoard: (identity) =>
+        board.resumeBoard(identity).pipe(
+          Effect.retry({
+            times: 3,
+            schedule: Schedule.exponential('100 millis'),
+            while: (error) => error.reason === 'Unavailable',
+          }),
+          Effect.catch((error) => {
+            if (error.reason === 'Unavailable') {
+              changes.openUnsafe()
+            }
+
+            return error.reason === 'NotFound' || error.reason === 'NotOwner'
+              ? Effect.fail(planningFailure(error))
+              : Effect.succeed(false)
+          }),
+        ),
+
       recoverAttempt: (identity, command) =>
         Effect.flatMap(Deferred.await(ready), ({ planning }) =>
           planning ? planning.recoverAttempt(identity, command) : Effect.fail(unavailable()),
         ),
       startPeers: (identity, command) =>
         Effect.flatMap(Deferred.await(ready), ({ startPeers }) => startPeers(identity, command)),
-      canResumeInvitation: invitationAccess(Layer.succeed(SqlClient.SqlClient, reader)),
+      canResumeInvitation: invitationAccess(Layer.succeed(SqlClient.SqlClient, reader), () =>
+        changes.openUnsafe(),
+      ),
       openTeam: (identity, goal) =>
         Effect.flatMap(Deferred.await(ready), ({ planning }) =>
           planning ? planning.openTeam(identity, goal) : Effect.fail(unavailable()),
@@ -374,6 +415,8 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
       ),
       planning,
     })
+
+    yield* startBoardWakes(reader, execution, changes, teamPlanning, store)
 
     return rooms
   })

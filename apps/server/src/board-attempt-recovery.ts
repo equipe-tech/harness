@@ -119,9 +119,9 @@ export const recoverSuspendedAttempt = Effect.fnUntraced(function* (
 
   const next = yield* advanceBoard(sql, recovery)
 
-  yield* storeTask(sql, objective, tasks.length, { ...task, state: { _tag: 'Open' } })
+  const reopened = yield* storeTask(sql, actor, next, tasks, { ...task, state: { _tag: 'Open' } })
 
-  const receipt = yield* recordBoardChange(sql, actor, command, { ...next, task: task.id })
+  const receipt = yield* recordBoardChange(sql, actor, command, reopened)
 
   return { _tag: 'Opened' as const, receipt }
 })

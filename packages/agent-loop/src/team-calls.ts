@@ -1,8 +1,15 @@
-import { BoardGoal, BoardMemberWork, BoardRecover, BoardStart } from '@harness/contracts/board'
+import {
+  BoardGoal,
+  BoardMemberWork,
+  BoardRecover,
+  BoardStart,
+  BoardWait,
+} from '@harness/contracts/board'
 import type { ToolCallId } from '@harness/contracts/ids'
-import type { ThreadEvent } from '@harness/contracts/thread-event'
+import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { Deferred, Effect, Option, Result, Schema } from 'effect'
 
+import type { ProviderError } from './model-provider.ts'
 import { planningOrigin } from './run-authority.ts'
 import type { Streaming } from './run-response.ts'
 import {
@@ -13,19 +20,22 @@ import {
   openTeamName,
   planBoardName,
   startPeersName,
+  waitBoardName,
   workBoardName,
 } from './thread-coordination.ts'
 import type { CoordinationAccess, TeamReply, ThreadCoordination } from './thread-coordination.ts'
-import { openCommandSessions } from './thread-projections.ts'
+import { openCommandSessions, pendingInput } from './thread-projections.ts'
 import { projectOpenTasks } from './thread-status.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
 import { settleToolCall } from './tool-pipeline.ts'
 import type { ToolOutcomeProjection } from './tool-pipeline.ts'
-import type { ToolCallIdentity, ToolFailure } from './tool-registry.ts'
+import { ToolFailure } from './tool-registry.ts'
+import type { ToolCallIdentity } from './tool-registry.ts'
 import type { CallStage, RunWait, StagedCall } from './worker-calls.ts'
 
 const decodeGoal = Schema.decodeUnknownOption(BoardGoal, { onExcessProperty: 'error' })
 const decodeStart = Schema.decodeUnknownOption(BoardStart, { onExcessProperty: 'error' })
+const decodeWait = Schema.decodeUnknownOption(BoardWait, { onExcessProperty: 'error' })
 const isWork = Schema.is(BoardMemberWork)
 const decodeRecovery = Schema.decodeUnknownOption(BoardRecover, { onExcessProperty: 'error' })
 const isRecovery = Schema.is(BoardRecover)
@@ -56,13 +66,28 @@ export const orderedTeamStages = (
   stages: ReadonlyMap<string, CallStage>,
   refuse: TeamCalls['refuse'],
 ) => {
-  let proposal: string | undefined
+  let exclusive: string | undefined
+  let boardWait: StagedCall | undefined
   let priorCall = false
   let otherWork = false
   let settling = false
 
-  const separateProposal: CallStage = ({ toolCallId }) =>
-    refuse(toolCallId, `Call ${proposal} alone. Check its result before taking another action.`)
+  const stageWait: CallStage = (item) => {
+    boardWait = item
+
+    return Effect.void
+  }
+
+  const separate: CallStage = ({ toolCallId }) => {
+    const message = `Call ${exclusive} alone. Check its result before taking another action.`
+    const pending = boardWait
+
+    boardWait = undefined
+
+    return pending
+      ? Effect.andThen(refuse(pending.toolCallId, message), refuse(toolCallId, message))
+      : refuse(toolCallId, message)
+  }
 
   const separateWork: CallStage = ({ toolCallId }) =>
     refuse(
@@ -70,23 +95,8 @@ export const orderedTeamStages = (
       'Settle the Board attempt separately from other work. Check the result first.',
     )
 
-  return (item: StagedCall) => {
-    const { name } = item
-    const stage = stages.get(name)
-
-    if (proposal) {
-      return separateProposal
-    }
-
-    if (stage && needsConfirmation(item)) {
-      proposal = name
-
-      return priorCall ? separateProposal : stage
-    }
-
-    priorCall = true
-
-    if (planningTools.has(name)) {
+  const workStage = (item: StagedCall, stage: CallStage | undefined) => {
+    if (planningTools.has(item.name)) {
       return stage
     }
 
@@ -104,6 +114,27 @@ export const orderedTeamStages = (
 
     return stage
   }
+
+  const stageFor = (item: StagedCall) => {
+    if (exclusive) {
+      return separate
+    }
+
+    const { name } = item
+    const stage = name === waitBoardName ? stageWait : stages.get(name)
+
+    if (stage && (name === waitBoardName || needsConfirmation(item))) {
+      exclusive = name
+
+      return priorCall ? separate : stage
+    }
+
+    priorCall = true
+
+    return workStage(item, stage)
+  }
+
+  return { stageFor, pendingBoard: () => boardWait }
 }
 
 const outstanding = Effect.fnUntraced(function* (
@@ -117,6 +148,106 @@ const outstanding = Effect.fnUntraced(function* (
     openCommandSessions(history).size > 0 ||
     (yield* pendingCells)
   )
+})
+
+type WaitEnd = Extract<ThreadEventData, { _tag: 'ResponseEnded' }>
+
+const registerBoardWait = Effect.fnUntraced(function* (
+  phase: Streaming,
+  store: ThreadStore['Service'],
+  coordination: ThreadCoordination['Service'] | undefined,
+  call: StagedCall,
+  end: WaitEnd,
+  release: Effect.Effect<void, ProviderError>,
+) {
+  const condition = decodeWait(call.arguments)
+
+  if (Option.isNone(condition)) {
+    return yield* new ToolFailure({
+      message: 'Provide until (Ready or Help) and optionally a task ID.',
+    })
+  }
+
+  const { threadId, runId, tools } = phase.request
+
+  if (!coordination?.parkBoard || !tools.some(({ name }) => name === waitBoardName)) {
+    return yield* new ToolFailure({ message: unavailable })
+  }
+
+  const history = yield* store.readForRun(threadId)
+
+  if (
+    !planningOrigin(history, threadId, runId) ||
+    (yield* coordination.allowed(threadId, runId)) !== 'Board'
+  ) {
+    return yield* new ToolFailure({ message: unavailable })
+  }
+
+  if (pendingInput(history).length > 0) {
+    return yield* new ToolFailure({ message: 'Handle pending input before waiting for the Board.' })
+  }
+
+  if (phase.pendingWorkers.size || (yield* outstanding(phase, history))) {
+    return yield* new ToolFailure({
+      message:
+        'Finish workers and commands and collect pending cells before waiting for the Board.',
+    })
+  }
+
+  yield* release
+
+  yield* coordination.parkBoard(
+    { threadId, runId, toolCallId: call.toolCallId },
+    condition.value,
+    end,
+  )
+})
+
+export const settleBoardWait = Effect.fnUntraced(function* (
+  phase: Streaming,
+  store: ThreadStore['Service'],
+  coordination: ThreadCoordination['Service'] | undefined,
+  call: StagedCall,
+  end: Option.Option<WaitEnd>,
+  successful: boolean,
+  release: Effect.Effect<void, ProviderError>,
+) {
+  const { threadId, runId } = phase.request
+  const stopped = Deferred.isDoneUnsafe(phase.stop)
+
+  const result = yield* Effect.result(
+    !stopped && successful && Option.isSome(end)
+      ? registerBoardWait(phase, store, coordination, call, end.value, release)
+      : Effect.fail(
+          new ToolFailure({ message: 'The response did not finish requesting a Board wait.' }),
+        ),
+  )
+
+  if (Result.isSuccess(result)) {
+    return 'Park' as const
+  }
+
+  const { failure } = result
+
+  if (failure._tag === 'ThreadStoreError') {
+    return yield* failure
+  }
+
+  yield* store.appendBatch(threadId, [
+    ...Option.toArray(end),
+    {
+      _tag: 'ToolCallFinished',
+      runId,
+      toolCallId: call.toolCallId,
+      outcome: stopped ? { _tag: 'Cancelled' } : { _tag: 'Failed', message: failure.message },
+    },
+  ])
+
+  if (failure._tag === 'ProviderError') {
+    return yield* failure
+  }
+
+  return 'Advance' as const
 })
 
 const recoveryProposal = (

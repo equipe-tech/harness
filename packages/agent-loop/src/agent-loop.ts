@@ -7,7 +7,6 @@ import { AttachmentStore } from './attachment-store.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
 import type { LoopCatalog } from './code-mode-tools.ts'
 import { instructionLoader } from './directory-instructions.ts'
-import { appendHistory } from './history-lineage.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
 import { ParentThreads } from './parent-threads.ts'
 import { QuotaLedger } from './quota-ledger.ts'
@@ -17,15 +16,15 @@ import { firstRequest, recoverResponse, requestAfter } from './response-recovery
 import type { RequestStart } from './response-recovery.ts'
 import { responseTools } from './response-tools.ts'
 import { makeAccountChoice } from './run-account.ts'
-import { makeRunAdmission } from './run-authority.ts'
 import { cancelAtGate, claimInput, withdrawInput } from './run-cancellation.ts'
 import type { AgentCancellation, AgentCancellationResult, RunTarget } from './run-cancellation.ts'
 import { recordRunEnd } from './run-end.ts'
 import { endOnFailure, recordOpenRunPause } from './run-failure.ts'
-import { recoveredRun, recoverRun, runStartReader } from './run-recovery.ts'
+import { recoveredRun } from './run-recovery.ts'
 import { makeModelRequest } from './run-request.ts'
 import { hasSiblings, makeResponseRunner, responseFailure } from './run-response.ts'
 import type { Run, Streaming } from './run-response.ts'
+import { makeRunStart } from './run-start.ts'
 import {
   closeInterruptedRun,
   idle,
@@ -42,12 +41,7 @@ import { commitNotice } from './thread-notices.ts'
 import type { NoticeReceipt, ThreadNotice } from './thread-notices.ts'
 import { initialRunInput, pendingInput } from './thread-projections.ts'
 import type { PendingInput, RunAdmission } from './thread-projections.ts'
-import {
-  projectPendingQuestion,
-  projectPendingCalls,
-  projectThreadRun,
-  waitsForRun,
-} from './thread-status.ts'
+import { projectPendingQuestion, projectPendingCalls, waitsForRun } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { ThreadStoreError } from './thread-store.ts'
 import { ToolOutputSpill } from './tool-output.ts'
@@ -105,7 +99,6 @@ export class AgentLoop extends Context.Service<
   static readonly make = (provided?: LoopCatalog) =>
     Effect.gen(function* () {
       const store = yield* ThreadStore
-      const readRunStart = yield* runStartReader(store)
       const attachments = Option.getOrUndefined(yield* Effect.serviceOption(AttachmentStore))
       const delegation = yield* workerDelegation
       const provider = yield* ModelProvider
@@ -133,7 +126,7 @@ export class AgentLoop extends Context.Service<
       )
 
       const { planning } = tools
-      const admit = makeRunAdmission(tools.coordination?.canResumeInvitation)
+      const readRunStart = yield* makeRunStart(store, tools.coordination, pausedRuns)
 
       const loadInstructions = yield* instructionLoader(
         store,
@@ -223,8 +216,11 @@ export class AgentLoop extends Context.Service<
             return phase
           })
 
-        const startRun = Effect.fnUntraced(function* (history: ReadonlyArray<ThreadEvent>) {
-          const input = initialRunInput(history, admission)
+        const startRun = Effect.fnUntraced(function* (
+          history: ReadonlyArray<ThreadEvent>,
+          takeover?: PendingInput,
+        ) {
+          const input = takeover ? [takeover] : initialRunInput(history, admission)
 
           if (input.length === 0) {
             return idle
@@ -280,21 +276,17 @@ export class AgentLoop extends Context.Service<
         const start = gate.withPermit(
           Effect.uninterruptible(
             Effect.gen(function* () {
-              const events = yield* readRunStart(threadId)
-              const { runId, failure } = projectThreadRun(events)
+              const admitted = yield* readRunStart(threadId, admission)
 
-              if (runId !== undefined && !(yield* admit(threadId, events, runId, admission))) {
+              if (!admitted) {
                 return idle
               }
 
-              const paused = pausedRuns.get(threadId)
-              const resumed = paused?.id === runId ? paused : undefined
-              const recovered = resumed ? [] : yield* recoverRun(store, threadId, events)
-
-              const replied = yield* withReplies(threadId, appendHistory(events, recovered))
+              const { events, runId, failure, resumed } = admitted
+              const replied = yield* withReplies(threadId, events)
 
               if (runId === undefined) {
-                return yield* startRun(replied)
+                return yield* startRun(replied, admitted.takeover)
               }
 
               const { history, decision } = yield* recoveredRun(
