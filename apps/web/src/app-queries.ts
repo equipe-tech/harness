@@ -5,7 +5,7 @@ import type {
   Workspace,
   WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
-import { Equal, Order } from 'effect'
+import { Equal } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 
 import { checkoutArgs, detailArgs, filesArgs } from './app-pull-request-queries.ts'
@@ -15,7 +15,7 @@ import { isComposing } from './app-sheet.ts'
 import type { AppModel } from './app-state.ts'
 import { GetCheckoutFiles } from './queries/GetCheckoutFiles.ts'
 import { GetDiffFiles } from './queries/GetDiffFiles.ts'
-import { GetInboxPreviews } from './queries/GetInboxPreviews.ts'
+import { GetInboxPreviews, previewRow } from './queries/GetInboxPreviews.ts'
 import { GetNewChat } from './queries/GetNewChat.ts'
 import { GetPullRequestDetail } from './queries/GetPullRequestDetail.ts'
 import { GetRecentThread } from './queries/GetRecentThread.ts'
@@ -235,7 +235,7 @@ export const workspaceQueries = {
       filesArgs(scope, selectedId(scope.queries.workspace, scope.model, scope.props.selected)),
   },
   inboxPreviews: {
-    query: GetInboxPreviews,
+    queryMany: GetInboxPreviews,
     args: (scope: AppScope) => previewArgs(scope),
   },
   files: {
@@ -270,16 +270,10 @@ const previewArgs = (scope: AppScope) => {
     !AsyncResult.isSuccess(queries.workspace) ||
     queries.workspace.value.preview
   ) {
-    return undefined
+    return []
   }
 
-  const keys = triageQueue(scope)
-    .flatMap(({ id, alert }) =>
-      alert && alert.kind !== 'Failed' ? [{ id, kind: alert.kind, sequence: alert.sequence }] : [],
-    )
-    .sort((left, right) => Order.String(left.id, right.id))
-
-  return keys.length > 0 ? { keys } : undefined
+  return triageQueue(scope).flatMap(previewRow)
 }
 
 const typedDraft = (

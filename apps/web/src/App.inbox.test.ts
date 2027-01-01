@@ -36,6 +36,8 @@ const waiting: ThreadSummary = {
   alert: { kind: 'Waiting', sequence: 9, count: 1 },
 }
 
+const asked = { id: waiting.id, kind: 'Waiting', sequence: 9 } as const
+
 const failure = {
   ...current,
   id: ThreadId.make('failure'),
@@ -112,8 +114,8 @@ test('an old detail cannot acknowledge, hide or inherit the seen flag of a diffe
 test('lists the live queue by what it needs and drops results seen elsewhere', () => {
   const view = scene()
     .click(inbox)
-    .loaded('inboxPreviews', [
-      { id: waiting.id, kind: 'Waiting', sequence: 9, text: 'Which version?' },
+    .loaded('inboxPreviews', { keys: [asked] }, [{ ...asked, text: 'Which version?' }])
+    .loaded('inboxPreviews', { keys: [{ id: done.id, kind: 'Done', sequence: 3 }] }, [
       { id: done.id, kind: 'Done', sequence: 2, text: 'An older result' },
     ])
 
@@ -135,7 +137,6 @@ test('lists the live queue by what it needs and drops results seen elsewhere', (
   view
     .expect(inbox)
     .toHaveText('Inbox1')
-    .keepPending('inboxPreviews')
     .click(inbox)
     .childEmit(Menu, 'sidebar-view-menu', MenuEvents.Picked({ value: 'Activity' }))
     .expect(
@@ -153,9 +154,8 @@ const sidebarRow = (name: RegExp) =>
 test('names a triaged row by its excerpt but never repeats the status its description announces', () => {
   const view = scene()
     .click(inbox)
-    .loaded('inboxPreviews', [
-      { id: waiting.id, kind: 'Waiting', sequence: 9, text: 'Which version?' },
-    ])
+    .loaded('inboxPreviews', { keys: [asked] }, [{ ...asked, text: 'Which version?' }])
+    .keepPending('inboxPreviews')
     .click(Locator.attr('data-inbox-thread', waiting.id))
     .resolve(RememberThread, undefined)
     .loaded('recentThread', null)

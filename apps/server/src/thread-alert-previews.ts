@@ -74,6 +74,12 @@ const submittedReport = (sql: SqlClient.SqlClient) => {
     CROSS JOIN thread_events report
       ON report.thread_id = cause.thread_id AND report.sequence > review.sequence
     WHERE review.receipt IS NOT NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM thread_events input
+        WHERE input.thread_id = cause.thread_id
+          AND input.sequence > review.sequence AND input.sequence < cause.sequence
+          AND json_extract(input.payload, '$._tag') = 'InputAccepted'
+      )
       AND json_extract(report.payload, '$._tag') = 'BoardReportDelivered'
       AND json_extract(report.payload, '$.objective') = json_extract(review.receipt, '$.objective')
       AND json_extract(report.payload, '$.revision') = json_extract(review.receipt, '$.revision')

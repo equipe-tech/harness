@@ -113,7 +113,12 @@ const groupActions = (workspace: WorkspaceResult, state: AppModel) => {
 
 type Projects = AsyncResult.AsyncResult<NewChat, WorkspaceError>
 
-type Previews = AsyncResult.AsyncResult<ReadonlyArray<ThreadAlertPreview>, WorkspaceError>
+type Previews = ReadonlyArray<{
+  readonly result: AsyncResult.AsyncResult<ReadonlyArray<ThreadAlertPreview>, WorkspaceError>
+}>
+
+const readPreviews = (previews: Previews) =>
+  previews.flatMap(({ result }) => AsyncResult.getOrElse(result, () => []))
 
 const settingsArea = (workspace: WorkspaceResult, state: AppModel) =>
   AsyncResult.isSuccess(workspace) ? state.settings : null
@@ -142,7 +147,7 @@ export const navigation = (
     workspace,
     thread,
     projects,
-    previews = AsyncResult.initial(),
+    previews = [],
   }: Queries & { readonly projects: Projects; readonly previews?: Previews },
   state: AppModel,
 ) => {
@@ -166,7 +171,7 @@ export const navigation = (
       roomOrigin: state.rooms.origin?.from === 'Group' ? state.rooms.origin.key : null,
       lifecycleHold: (id) => lifecycleHold(workspace, state, [id]),
       reconnecting: workspace.value.reconnecting === true,
-      previews: AsyncResult.getOrElse(previews, () => []),
+      previews: readPreviews(previews),
       sideStatuses: sideStatuses(workspace.value.threads),
       selected: sidebarSelected(state, workspace.value.preview),
       noProjects: AsyncResult.isSuccess(projects) && projects.value.projects.length === 0,
@@ -227,7 +232,7 @@ export const content = (
         h,
         liveSidebar(workspace.value, thread, state.selected, state.threadChanges),
         queue,
-        AsyncResult.getOrElse(h.queries.inboxPreviews, () => []),
+        readPreviews(h.queries.inboxPreviews),
         state,
       ).key('inbox'),
     settings !== null && settingsSheet(h, settings, workspace, state).key('settings'),

@@ -172,7 +172,8 @@ test('previews a report as the result of the run that submitted it and never of 
       INSERT INTO threads (id, cwd, model, thinking) VALUES
         ('silent', '/a', 'stub', 'low'), ('spoken', '/b', 'stub', 'low'),
         ('during', '/c', 'stub', 'low'), ('after', '/d', 'stub', 'low'),
-        ('recovered', '/e', 'stub', 'low'), ('read', '/f', 'stub', 'low');
+        ('recovered', '/e', 'stub', 'low'), ('read', '/f', 'stub', 'low'),
+        ('reopened', '/g', 'stub', 'low'), ('held', '/h', 'stub', 'low');
     `)
 
     yield* Effect.gen(function* () {
@@ -216,7 +217,16 @@ test('previews a report as the result of the run that submitted it and never of 
       const during = { id: ThreadId.make('during'), kind: 'Done', sequence: 11 } as const
       const after = { id: ThreadId.make('after'), kind: 'Done', sequence: 9 } as const
       const read = { id: ThreadId.make('read'), kind: 'Done', sequence: 12 } as const
-      const keys = [silent, spoken, during, after, recovered, read]
+      const reopened = { id: ThreadId.make('reopened'), kind: 'Done', sequence: 10 } as const
+      const held = { id: ThreadId.make('held'), kind: 'Done', sequence: 9 } as const
+      const keys = [silent, spoken, during, after, recovered, read, reopened, held]
+
+      const newer = [
+        { ...accepted, inputId: other.inputId },
+        text(progress, 'Newer answer.'),
+        response(progress, 'End'),
+        ended,
+      ]
 
       yield* store.appendBatch(silent.id, [accepted, ...submitted])
 
@@ -245,6 +255,10 @@ test('previews a report as the result of the run that submitted it and never of 
       ])
 
       yield* store.appendBatch(recovered.id, [accepted, ...sealed, report, ended])
+
+      yield* store.appendBatch(reopened.id, [accepted, ...sealed, report, ...newer])
+
+      yield* store.appendBatch(held.id, [accepted, ...sealed, ...newer])
 
       yield* store.appendBatch(read.id, [
         accepted,
@@ -276,9 +290,11 @@ test('previews a report as the result of the run that submitted it and never of 
         ['after', null],
         ['recovered', 'The import works.'],
         ['read', null],
+        ['reopened', 'Newer answer.'],
+        ['held', 'Newer answer.'],
       ])
 
-      for (const { id } of [silent, spoken, after, read]) {
+      for (const { id } of [silent, spoken, after, read, held]) {
         yield* store.append(id, report)
       }
 
@@ -291,6 +307,8 @@ test('previews a report as the result of the run that submitted it and never of 
         ['after', null],
         ['recovered', 'The import works.'],
         ['read', null],
+        ['reopened', 'Newer answer.'],
+        ['held', 'Newer answer.'],
       ])
     }).pipe(
       Effect.provide(ThreadStore.sqlite(filename)),
