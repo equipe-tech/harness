@@ -1,7 +1,15 @@
 import { dirname } from 'node:path'
 
-import { environmentHeader, WorkspaceEnvironment } from '@harness/contracts/workspace-environment'
-import { requestPairing } from '@harness/server/local-connection'
+import {
+  environmentHeader,
+  NodeSessionToken,
+  WorkspaceEnvironment,
+} from '@harness/contracts/workspace-environment'
+import {
+  localDatabase,
+  publishedServer,
+  requestNodePairingAt,
+} from '@harness/server/local-connection'
 import { readPrivateFile, requirePrivateDirectory } from '@harness/server/private-file'
 import { ByteSize, Data, Effect, FileSystem, Redacted, Schema, Stream } from 'effect'
 
@@ -47,11 +55,15 @@ export const SshEndpoint = Schema.Struct({
 export const SshPairing = Schema.Struct({
   ...SshEndpoint.fields,
   session: Schema.RedactedFromValue(
-    Schema.String.check(Schema.isPattern(/^\d{13}\.v1\.[\w-]{43}$/u)),
+    Schema.Union([
+      NodeSessionToken,
+      Schema.String.check(Schema.isPattern(/^\d{13}\.v1\.[\w-]{43}$/u)),
+    ]),
   ),
 })
 
 const pairing = Schema.fromJsonString(SshPairing)
+const decodeSession = Schema.decodeUnknownEffect(Schema.RedactedFromValue(NodeSessionToken))
 
 const readText = (file: string) =>
   Effect.map(readPrivateFile(file), (bytes) => new TextDecoder().decode(bytes))
@@ -113,7 +125,7 @@ export const redeemPairing = Effect.fnUntraced(
       Stream.mkString,
     )
 
-    const session = yield* Schema.decodeUnknownEffect(SshPairing.fields.session)(text)
+    const session = yield* decodeSession(text)
 
     return { environment, session, port: Number(url.port || 80) }
   },
@@ -130,10 +142,21 @@ export const pairSshWorkspace = (output: string) =>
 
     yield* requirePrivateDirectory(dirname(output))
 
-    const { socket, link } = yield* requestPairing
+    const { socket, environment } = yield* publishedServer(yield* localDatabase)
+
+    if (!environment) {
+      return yield* new SshError({ reason: 'Pairing' })
+    }
+
+    const { link } = yield* requestNodePairingAt(socket, environment.id)
     const url = new URL(Redacted.value(link))
     const code = Redacted.make(new URLSearchParams(url.hash.slice(1)).get('token') ?? '')
     const server = yield* redeemPairing(socket, url, code)
+
+    if (server.environment.id !== environment.id) {
+      return yield* new SshError({ reason: 'Pairing' })
+    }
+
     const contents = yield* Schema.encodeEffect(pairing)({ ...server, socket })
 
     yield* fs.writeFileString(output, contents, { mode: 0o600, flag: 'wx' })

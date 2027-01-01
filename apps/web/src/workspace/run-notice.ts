@@ -2,7 +2,12 @@ import type { RunId } from '@harness/contracts/ids'
 import type { ThreadDetail, WorkspaceError } from '@harness/contracts/workspace-rpc'
 
 import { attachmentFailureCopy, limitNotice, uploadFailureText } from './attachment-draft.ts'
-import { accountGuidance, checkoutCopy, repairableFailure } from './checkout-failure.ts'
+import {
+  accountGuidance,
+  projectFailureCopy,
+  checkoutCopy,
+  repairableFailure,
+} from './checkout-failure.ts'
 import { threadChangeFailureText } from './components/ThreadArchive.ts'
 import { settingsFailureText } from './components/ThreadModelMenu.ts'
 import type { SettingsFailure } from './components/ThreadModelMenu.ts'
@@ -14,6 +19,7 @@ type Reason = WorkspaceError['reason']
 const draftError: Record<NonNullable<ThreadDraft['error']>, string> = {
   ...attachmentFailureCopy,
   ...checkoutCopy,
+  ...projectFailureCopy,
   Unsaved: unsavedMessage,
   Unavailable: 'Could not confirm the send. Try again to check the same message.',
   NotFound: 'This thread no longer exists.',

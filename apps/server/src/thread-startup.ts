@@ -5,6 +5,7 @@ import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Equal, Exit, Schedule } from 'effect'
 import type { Option } from 'effect'
 
+import { checkRemoteSource } from './remote-project.ts'
 import { rejection } from './thread-attempt.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -90,8 +91,8 @@ export const threadStartup = Effect.fnUntraced(function* (
       ),
     )
 
-  const reserve = Effect.fnUntraced(function* (request: CreateThread) {
-    const reserved = yield* starts.reserve(request).pipe(Effect.mapError(placementError))
+  const reserve = Effect.fnUntraced(function* (request: CreateThread, retryOnly = false) {
+    const reserved = yield* starts.reserve(request, retryOnly).pipe(Effect.mapError(placementError))
 
     if (reserved._tag === 'NotFound') {
       return yield* new WorkspaceError({ reason: 'NotFound' })
@@ -122,6 +123,8 @@ export const threadStartup = Effect.fnUntraced(function* (
     if (request.checkout._tag === 'Branch' || request.checkout._tag === 'BranchWorktree') {
       return yield* new WorkspaceError({ reason: 'InvalidInput' })
     }
+
+    yield* checkRemoteSource(catalog, agent.source, request)
 
     const reserved = yield* starts.reserveAgent(target, request).pipe(Effect.mapError(unavailable))
 
@@ -178,6 +181,15 @@ export const threadStartup = Effect.fnUntraced(function* (
 
   return {
     create: (request: CreateThread) => create(request),
+    retryRemote: (request: CreateThread) => reserve(request, true).pipe(Effect.map(({ id }) => id)),
+    remoteOrigin: (request: CreateThread) =>
+      starts.remoteOrigin(request).pipe(
+        Effect.mapError(unavailable),
+        Effect.filterOrFail(
+          (id) => id !== undefined,
+          () => new WorkspaceError({ reason: 'NotFound' }),
+        ),
+      ),
     placeAgent: (
       target: ThreadId,
       request: CreateThread,

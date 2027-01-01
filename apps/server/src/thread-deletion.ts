@@ -10,6 +10,7 @@ import { Context, Effect, Layer, Schema } from 'effect'
 
 import { jsonDigest } from './json-digest.ts'
 import { catalogThread } from './project-folders.ts'
+import { releaseRemotePins } from './remote-start-pin.ts'
 import { TraceRetention } from './server-trace.ts'
 import { ensureNoOpenRun, stopSideChats } from './side-chat-stops.ts'
 import { coordinatorThread, lockedCatalogWrite, withWorkerLocks } from './thread-archive.ts'
@@ -183,6 +184,8 @@ export const threadDeletionLayer = (authority: ThreadAuthority) =>
           if (removed === undefined) {
             return undefined
           }
+
+          yield* releaseRemotePins(catalog.starts, id)
 
           for (const deleted of removed) {
             execution.changes.startup.forget(deleted)

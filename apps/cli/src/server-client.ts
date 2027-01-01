@@ -116,6 +116,8 @@ const reasons: Record<WorkspaceError['reason'], string> = {
   ReadOnly: 'The Harness server is read-only.',
   UncommittedChanges: 'The project has uncommitted changes.',
   BranchNameConflict: 'An existing branch conflicts with the requested worktree branch name.',
+  AmbiguousProject: 'More than one project points to this repository.',
+  OriginMismatch: 'The project’s origin does not match the selected repository.',
   RemoteMissing: 'No Git remote of the project points to the repository of the branch.',
   WorkerThread: 'A worker thread takes input only from its coordinator.',
   Archived: 'The thread was archived while the message was sent. Send it again.',

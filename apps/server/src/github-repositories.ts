@@ -1,6 +1,7 @@
 import { homedir } from 'node:os'
 import { basename } from 'node:path'
 
+import type { GitHubRemote } from '@harness/contracts/github-links'
 import { CloneProgress, GitHubSegment } from '@harness/contracts/github-repositories'
 import type {
   CloneRepository,
@@ -10,6 +11,7 @@ import type {
   GitHubRepositoryQuery,
 } from '@harness/contracts/github-repositories'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { ProjectChoice } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import {
   Clock,
@@ -25,17 +27,17 @@ import {
 } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
-import { repositoryKey } from './checkout-refs.ts'
+import { gitHubCheckout, localGitHubOrigin, repositoryKey } from './checkout-refs.ts'
 import { discardStaging, publishStaging, stageFolder } from './claimed-folders.ts'
-import { git } from './git-checkout.ts'
 import { cloneFailure, cloneStep } from './git-clone-output.ts'
-import { gh, gitHubHost, gitHubRemote, gitHubSession } from './github-cli.ts'
+import { gh, gitHubHost, gitHubSession } from './github-cli.ts'
 import { pagesFrom, pageSize, repositoryPage } from './github-repository-page.ts'
 import type { RepositoryRow } from './github-repository-page.ts'
 import { expandPath, shownPath } from './home-paths.ts'
 import { ProjectFolders } from './project-folders.ts'
+import { makeProjectPreparation } from './project-preparation.ts'
 import { insideReservedFolder } from './reserved-folders.ts'
-import { unavailable } from './workspace-unavailable.ts'
+import { readOnly, unavailable } from './workspace-unavailable.ts'
 
 const cloneCredentials = ChildProcess.setEnv({
   GIT_ALLOW_PROTOCOL: 'https',
@@ -54,18 +56,7 @@ const decodeOrganizations = Schema.decodeUnknownOption(
 
 const isSegment = Schema.is(GitHubSegment)
 
-const checkoutOrigin = (path: string) =>
-  Effect.gen(function* () {
-    const root = yield* git(path, ['rev-parse', '--show-toplevel'])
-
-    if (root !== path) {
-      return undefined
-    }
-
-    const remote = gitHubRemote(yield* git(path, ['remote', 'get-url', 'origin']))
-
-    return remote === undefined ? undefined : repositoryKey(remote)
-  }).pipe(Effect.orElseSucceed(() => undefined))
+const addedProject = (project: ProjectChoice) => CloneProgress.cases.Added.make({ project })
 
 const pushedAt = (row: RepositoryRow) => {
   const time = row.pushed_at === null ? Number.NaN : Date.parse(row.pushed_at)
@@ -101,7 +92,14 @@ export class GitHubRepositories extends Context.Service<
     ) => Effect.Effect<GitHubRepositoryList, WorkspaceError>
     readonly checkOrigin: (request: GitHubProjectOrigin) => Effect.Effect<boolean, WorkspaceError>
     readonly organizations: (login?: string) => Effect.Effect<ReadonlyArray<string>, WorkspaceError>
-    readonly clone: (request: CloneRepository) => Stream.Stream<CloneProgress, WorkspaceError>
+    readonly adopt: (
+      path: string,
+      expectedOrigin: GitHubRemote,
+    ) => Effect.Effect<ProjectChoice, WorkspaceError>
+    readonly clone: (
+      request: CloneRepository,
+      node?: boolean,
+    ) => Stream.Stream<CloneProgress, WorkspaceError>
   }
 >()('@harness/server/GitHubRepositories') {
   static readonly readOnly = (
@@ -117,6 +115,7 @@ export class GitHubRepositories extends Context.Service<
           ),
         ),
       organizations: () => Effect.succeed(organizations),
+      adopt: readOnly,
       clone: () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     })
 
@@ -128,6 +127,7 @@ export class GitHubRepositories extends Context.Service<
         const fs = yield* FileSystem.FileSystem
         const catalog = yield* ThreadCatalog
         const folders = yield* ProjectFolders
+        const prepare = yield* makeProjectPreparation(folders)
 
         const session = (login?: string) =>
           gitHubSession(command, login).pipe(
@@ -151,13 +151,13 @@ export class GitHubRepositories extends Context.Service<
           Effect.gen(function* () {
             const listed = yield* catalog.hasProject(path).pipe(Effect.mapError(unavailable))
 
-            return listed && (yield* checkoutOrigin(path)) === repositoryKey({ owner, name })
+            return listed && (yield* localGitHubOrigin(path)) === repositoryKey({ owner, name })
           })
 
         const addedRepositories = Effect.gen(function* () {
           const paths = yield* catalog.projects.pipe(Effect.mapError(unavailable))
 
-          const remotes = yield* Effect.forEach(paths, checkoutOrigin, { concurrency: 8 })
+          const remotes = yield* Effect.forEach(paths, localGitHubOrigin, { concurrency: 8 })
 
           return new Map(
             paths.flatMap((path, index) => {
@@ -189,14 +189,35 @@ export class GitHubRepositories extends Context.Service<
             }
           })
 
-        const publish = (staging: string, target: string) =>
+        const adopt = (path: string, expectedOrigin: GitHubRemote) =>
+          prepare(
+            expectedOrigin,
+            Effect.gen(function* () {
+              if (!(yield* folders.inspect(path)).exists) {
+                return yield* new WorkspaceError({ reason: 'NotFound' })
+              }
+
+              return yield* folders.add(path, expectedOrigin)
+            }),
+            (project) => project,
+          )
+
+        const validateStaging = (staging: string, expectedOrigin: GitHubRemote) =>
+          Effect.gen(function* () {
+            const real = yield* fs.realPath(staging).pipe(Effect.mapError(unavailable))
+
+            if ((yield* gitHubCheckout(real))?.key !== repositoryKey(expectedOrigin)) {
+              return yield* new WorkspaceError({ reason: 'OriginMismatch' })
+            }
+          })
+
+        const publish = (staging: string, target: string, expectedOrigin?: GitHubRemote) =>
           publishStaging(fs, staging, target).pipe(
             Effect.andThen(
               folders
-                .add(target)
+                .add(target, expectedOrigin)
                 .pipe(Effect.onError(() => fs.rename(target, staging).pipe(Effect.ignore))),
             ),
-            Effect.uninterruptible,
           )
 
         const runClone = (
@@ -262,36 +283,46 @@ export class GitHubRepositories extends Context.Service<
                 )
           }).pipe(Effect.scoped, Effect.mapError(unavailable))
 
-        const clone = (request: CloneRepository) =>
+        const checkout = (
+          request: CloneRepository,
+          queue: Queue.Enqueue<CloneProgress, WorkspaceError>,
+          expectedOrigin?: GitHubRemote,
+        ) =>
+          Effect.gen(function* () {
+            const target = expandPath(request.path, home)
+
+            if (yield* insideReservedFolder(fs, home, target)) {
+              return yield* new WorkspaceError({ reason: 'InvalidInput' })
+            }
+
+            const { token } = yield* session(request.login)
+
+            return yield* Effect.uninterruptibleMask((restore) =>
+              Effect.flatMap(stageFolder(fs, target), (staging) =>
+                Effect.gen(function* () {
+                  const failure = yield* restore(runClone(request, token, staging, queue))
+
+                  if (Option.isSome(failure)) {
+                    const left = yield* discardStaging(fs, staging, target)
+
+                    return CloneProgress.cases.Failed.make({ message: failure.value, left })
+                  }
+
+                  if (expectedOrigin) {
+                    yield* restore(validateStaging(staging, expectedOrigin))
+                  }
+
+                  return addedProject(yield* publish(staging, target, expectedOrigin))
+                }).pipe(Effect.onError(() => discardStaging(fs, staging, target))),
+              ),
+            )
+          })
+
+        const clone = (request: CloneRepository, node = false) =>
           Stream.callback<CloneProgress, WorkspaceError>((queue) =>
             Effect.gen(function* () {
-              const target = expandPath(request.path, home)
-
-              if (yield* insideReservedFolder(fs, home, target)) {
-                return yield* new WorkspaceError({ reason: 'InvalidInput' })
-              }
-
-              const { token } = yield* session(request.login)
-
-              const staging = yield* stageFolder(fs, target)
-
-              const event = yield* Effect.uninterruptibleMask((restore) =>
-                restore(runClone(request, token, staging, queue)).pipe(
-                  Effect.flatMap((message): Effect.Effect<CloneProgress, WorkspaceError> =>
-                    Option.match(message, {
-                      onNone: () =>
-                        Effect.map(publish(staging, target), (project) =>
-                          CloneProgress.cases.Added.make({ project }),
-                        ),
-                      onSome: (failure) =>
-                        Effect.map(discardStaging(fs, staging, target), (left) =>
-                          CloneProgress.cases.Failed.make({ message: failure, left }),
-                        ),
-                    }),
-                  ),
-                  Effect.onError(() => discardStaging(fs, staging, target)),
-                ),
-              )
+              const work = checkout(request, queue, node ? request : undefined)
+              const event = yield* node ? prepare(request, work, addedProject) : work
 
               yield* Queue.offer(queue, event)
 
@@ -299,7 +330,7 @@ export class GitHubRepositories extends Context.Service<
             }).pipe(Effect.catch((error) => Queue.fail(queue, error))),
           )
 
-        return { list, checkOrigin, organizations, clone }
+        return { list, checkOrigin, organizations, adopt, clone }
       }),
     )
 

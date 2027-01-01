@@ -2,6 +2,7 @@ import { homedir, hostname } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
 import type { ModelCapability, ProviderAccount } from '@harness/agent-loop/model-provider'
+import type { GitHubRemote } from '@harness/contracts/github-links'
 import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type {
@@ -19,9 +20,11 @@ import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { newThreadDefaults } from '@harness/thread-runtime/thread-settings'
 import { Clock, Context, Effect, FileSystem, Iterable, Layer, Option } from 'effect'
 
+import { gitHubCheckout, repositoryKey } from './checkout-refs.ts'
 import { localBranches, readCheckout } from './git-checkout.ts'
 import { expandPath, shownPath } from './home-paths.ts'
 import { projectBases } from './remote-base.ts'
+import { insideReservedFolder } from './reserved-folders.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 const folderLimit = 100
@@ -33,7 +36,10 @@ export class ProjectFolders extends Context.Service<
     readonly threadOptions: (includeAccounts: boolean, cwd?: string) => Effect.Effect<ThreadOptions>
     readonly ensureListed: (path: string) => Effect.Effect<void, WorkspaceError>
     readonly browse: (path: string) => Effect.Effect<ReadonlyArray<ProjectFolder>, WorkspaceError>
-    readonly add: (path: string) => Effect.Effect<ProjectChoice, WorkspaceError>
+    readonly add: (
+      path: string,
+      expectedOrigin?: GitHubRemote,
+    ) => Effect.Effect<ProjectChoice, WorkspaceError>
     readonly list: Effect.Effect<ReadonlyArray<ProjectSummary>, WorkspaceError>
     readonly rename: (path: string, name: string) => Effect.Effect<ProjectChoice, WorkspaceError>
     readonly remove: (path: string) => Effect.Effect<void, WorkspaceError>
@@ -205,9 +211,18 @@ export const localProjectFolders = (
           })),
         ),
         browse: (input) => local(browse(input)),
-        add: (input) =>
+        add: (input, expectedOrigin) =>
           Effect.gen(function* () {
             const real = yield* existingFolder(input)
+
+            if (
+              expectedOrigin &&
+              ((yield* insideReservedFolder(fs, home, real)) ||
+                (yield* gitHubCheckout(real))?.key !== repositoryKey(expectedOrigin))
+            ) {
+              return yield* new WorkspaceError({ reason: 'InvalidInput' })
+            }
+
             const name = yield* catalog.addProject(real).pipe(Effect.mapError(unavailable))
 
             return projectChoice(real, name)

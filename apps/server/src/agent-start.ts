@@ -1,9 +1,11 @@
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import { selectionRefusal } from '@harness/agent-loop/task-delegation'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
+import type { ThreadId } from '@harness/contracts/ids'
 import type { CreateThread } from '@harness/contracts/workspace-rpc'
+import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { resolveModelSettings } from '@harness/thread-runtime/thread-settings'
-import { Effect, Layer } from 'effect'
+import { Effect, Layer, Option } from 'effect'
 
 import { branchCandidates } from './branch-candidates.ts'
 import { defaultRemote, readGitRefs, readGitRemotes } from './checkout-refs.ts'
@@ -69,12 +71,43 @@ const checkWorktree = Effect.fnUntraced(function* (
   return source === undefined ? checkout : { ...checkout, fromRemote: true, source }
 })
 
-const checkAgentStart = Effect.fnUntraced(function* (request: CreateThread) {
+const checkAgentStart = Effect.fnUntraced(function* (
+  request: CreateThread,
+  catalog: ThreadCatalog['Service'],
+  source?: ThreadId,
+) {
   yield* resolveModelSettings(request).pipe(
     Effect.mapError((failure) => refusedStart(selectionRefusal(failure, request.model))),
   )
 
   const { checkout } = request
+
+  const node =
+    source &&
+    Option.getOrUndefined(
+      yield* catalog.starts
+        .remote(source)
+        .pipe(Effect.mapError(() => refusedStart('Could not verify the source thread.'))),
+    )
+
+  if (node) {
+    if (checkout._tag !== 'NewWorktree' || !['origin/next', 'next'].includes(checkout.base)) {
+      return yield* refusedStart('This project requires checkout new with base origin/next.')
+    }
+
+    const { owner, name } = node
+
+    return {
+      ...request,
+      remoteProject: { owner, name },
+      checkout: {
+        ...checkout,
+        base: 'next',
+        fromRemote: true,
+        source: { remote: 'origin', branch: 'next' },
+      },
+    }
+  }
 
   return checkout._tag === 'NewWorktree'
     ? { ...request, checkout: yield* checkWorktree(request, checkout) }
@@ -82,10 +115,15 @@ const checkAgentStart = Effect.fnUntraced(function* (request: CreateThread) {
 })
 
 export const agentStartCheck =
-  <E>(providers: (cwd: string) => Layer.Layer<ModelProvider, E>) =>
-  (request: CreateThread) =>
+  <E>(
+    providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
+    catalog: ThreadCatalog['Service'],
+  ) =>
+  (request: CreateThread, source?: ThreadId) =>
     Layer.build(providers(request.project)).pipe(
       Effect.mapError(() => refusedStart('The models of this project are not available.')),
-      Effect.flatMap((models) => checkAgentStart(request).pipe(Effect.provideContext(models))),
+      Effect.flatMap((models) =>
+        checkAgentStart(request, catalog, source).pipe(Effect.provideContext(models)),
+      ),
       Effect.scoped,
     )

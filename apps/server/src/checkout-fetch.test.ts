@@ -226,3 +226,26 @@ test('an interrupted update ends its Git process before the fetch ends', async (
     }),
   )
 })
+
+test('a remote start cannot fetch over a file transport even when Git allows it locally', () =>
+  run(
+    Effect.gen(function* () {
+      const { project, upstream } = yield* repositories
+
+      yield* git(upstream, [...commit, '--allow-empty', '-m', 'Local'])
+
+      const request = fetchCheckoutBranch(
+        project,
+        'main',
+        {
+          remote: 'origin',
+          url: Redacted.make(upstream),
+        },
+        undefined,
+        () => Effect.void,
+      )
+
+      expect((yield* Effect.flip(request)).reason).toBe('RemoteUnavailable')
+      expect(yield* git(project, ['for-each-ref'])).toBe('')
+    }),
+  ))

@@ -1,6 +1,6 @@
 import { homedir } from 'node:os'
 
-import { ModelProvider } from '@harness/agent-loop/model-provider'
+import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { Mention } from '@harness/contracts/mention'
@@ -9,11 +9,6 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { CreateThread } from '@harness/contracts/workspace-rpc'
 import { makeProjectPrompt, personalInstructions } from '@harness/thread-runtime/project-prompt'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import {
-  resolveModelSettings,
-  resolveStoredModelSettings,
-  resolveThreadAccount,
-} from '@harness/thread-runtime/thread-settings'
 import { Context, Effect, Exit, Fiber, FileSystem, Layer, Option } from 'effect'
 
 import { agentBaseFetch } from './agent-base.ts'
@@ -21,6 +16,8 @@ import { agentCatalog } from './agent-catalog.ts'
 import { agentStartCheck, refusedStart } from './agent-start.ts'
 import { branchPolicy } from './branch-policy.ts'
 import type { PublishFetch } from './checkout-fetch.ts'
+import { creationBase, missingBase } from './creation-base.ts'
+import { creationSettings } from './creation-settings.ts'
 import { fetchBranchAhead, placeOnBranch } from './existing-branch.ts'
 import {
   cleanCheckout,
@@ -30,7 +27,9 @@ import {
   switchBranch,
 } from './git-checkout.ts'
 import { listedProject } from './project-folders.ts'
-import { baseExists, fetchBase, startCommit } from './remote-base.ts'
+import { startCommit } from './remote-base.ts'
+import { verifyRemotePlacement } from './remote-project.ts'
+import { releaseRemotePins } from './remote-start-pin.ts'
 import { skillCatalog } from './skill-catalog.ts'
 import { skillMentionsBeforeCheckout } from './skills.ts'
 import { ThreadExecution } from './thread-execution.ts'
@@ -46,7 +45,12 @@ export class ThreadCreation extends Context.Service<
   ThreadCreation,
   {
     readonly create: (request: CreateThread) => Effect.Effect<ThreadId, WorkspaceError>
-    readonly checkAgent: (request: CreateThread) => Effect.Effect<CreateThread, ToolFailure>
+    readonly retryRemote: (request: CreateThread) => Effect.Effect<ThreadId, WorkspaceError>
+    readonly remoteOrigin: (request: CreateThread) => Effect.Effect<ThreadId, WorkspaceError>
+    readonly checkAgent: (
+      request: CreateThread,
+      source?: ThreadId,
+    ) => Effect.Effect<CreateThread, ToolFailure>
     readonly fetchAgentBase: (
       target: ThreadId,
       request: CreateThread,
@@ -64,6 +68,8 @@ export class ThreadCreation extends Context.Service<
 >()('@harness/server/ThreadCreation') {
   static readonly readOnly = Layer.succeed(ThreadCreation, {
     create: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    retryRemote: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    remoteOrigin: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     checkAgent: () => Effect.fail(refusedStart('This workspace is read-only.')),
     fetchAgentBase: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     placeAgent: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
@@ -79,8 +85,8 @@ type CreatedThread = {
 
 const rejected = (reason: WorkspaceError['reason']) => () => new WorkspaceError({ reason })
 
-const missingBase = (agent: boolean) =>
-  new WorkspaceError({ reason: agent ? 'BranchMissing' : 'InvalidSettings' })
+const existingSubmission = (request: CreateThread, startId?: ThreadId) =>
+  startId === undefined && request.group === undefined && !request.remoteProject
 
 const firstInput = (id: ThreadId, request: CreateThread) => ({
   id,
@@ -239,37 +245,11 @@ export const threadCreationLayer = <E>(
             yield* checkGroup(request)
           }
 
-          const { models, ...chosen } = yield* Effect.gen(function* () {
-            const resolveSettings = recovering ? resolveStoredModelSettings : resolveModelSettings
-
-            const selection = yield* resolveSettings(request).pipe(
-              Effect.mapError(rejected('InvalidSettings')),
-            )
-
-            const { models } = yield* ModelProvider
-
-            yield* execution.validateSubmission(
-              {
-                text: request.text,
-                attachmentIds: request.attachmentIds ?? [],
-                mentions: request.mentions ?? [],
-              },
-              models.some((model) => model.id === selection.model && model.imageInput),
-            )
-
-            const account = yield* resolveThreadAccount(
-              selection.model,
-              request.account ?? null,
-            ).pipe(Effect.mapError(rejected('InvalidAccount')))
-
-            return { ...selection, models, ...(account !== null && { account }) }
-          }).pipe(
-            Effect.provide(providers(request.project)),
-            Effect.mapError((error) =>
-              error instanceof WorkspaceError
-                ? error
-                : new WorkspaceError({ reason: 'InvalidSettings' }),
-            ),
+          const { models, ...chosen } = yield* creationSettings(
+            request,
+            recovering,
+            execution,
+            providers,
           )
 
           const unreadable = Effect.tapError((error: unknown) =>
@@ -278,21 +258,17 @@ export const threadCreationLayer = <E>(
 
           const { project, checkout: choice } = request
 
-          const baseCommit = yield* Effect.gen(function* () {
-            if (choice._tag === 'NewWorktree' && !(yield* baseExists(project, choice))) {
-              return yield* missingBase(agent !== undefined)
-            }
-
-            if (startupSteps(choice).includes('Fetch')) {
-              yield* enter(startId, 'Fetch')
-            }
-
-            return yield* agent?.base ?? fetchBase(project, choice)
-          }).pipe(Effect.exit)
-
-          if (!agent || !recovering) {
-            yield* baseCommit
+          if (startupSteps(choice).includes('Fetch')) {
+            yield* enter(startId, 'Fetch')
           }
+
+          const { baseCommit, allocation } = yield* creationBase(
+            catalog,
+            request,
+            startId,
+            agent,
+            recovering,
+          )
 
           const fetched = yield* fetchBranchAhead(project, choice)
 
@@ -319,7 +295,7 @@ export const threadCreationLayer = <E>(
               request,
               fetched,
               baseCommit,
-              agent?.allocation,
+              allocation,
             )
 
             yield* enter(startId, 'Agent')
@@ -342,6 +318,10 @@ export const threadCreationLayer = <E>(
 
             const systemPrompt = [instructions, policy, skills, agents].filter(Boolean).join('\n\n')
 
+            if (request.remoteProject) {
+              yield* verifyRemotePlacement(catalog, startId, request, cwd, reclaim)
+            }
+
             const id = yield* catalog
               .create({
                 startId,
@@ -355,6 +335,10 @@ export const threadCreationLayer = <E>(
                 project: cwd === request.project ? undefined : request.project,
               })
               .pipe(Effect.mapError(placementError))
+
+            if (request.remoteProject) {
+              yield* releaseRemotePins(catalog.starts, id)
+            }
 
             if (agent || !nameBranch || !automaticBranch || !request.text.trim()) {
               return { id, mentions, cwd }
@@ -384,8 +368,8 @@ export const threadCreationLayer = <E>(
           return yield* reserve(
             Effect.scoped(placed).pipe(
               Effect.tap(({ cwd }) =>
-                agent && request.checkout._tag === 'NewWorktree'
-                  ? unlockPlacedWorktree(request.project, cwd, agent.allocation).pipe(
+                allocation && request.checkout._tag === 'NewWorktree'
+                  ? unlockPlacedWorktree(request.project, cwd, allocation).pipe(
                       Effect.mapError(rejected('Unavailable')),
                     )
                   : Effect.void,
@@ -400,7 +384,7 @@ export const threadCreationLayer = <E>(
         id: ThreadId,
         startId?: ThreadId,
       ) {
-        if (startId === undefined && request.group === undefined) {
+        if (existingSubmission(request, startId)) {
           return 'Submit'
         }
 
@@ -408,8 +392,16 @@ export const threadCreationLayer = <E>(
           return yield* new WorkspaceError({ reason: 'InvalidInput' })
         }
 
-        if (yield* execution.acceptedInput(firstInput(id, request))) {
+        const receipt = Option.getOrUndefined(
+          yield* execution.inputReceipt(firstInput(id, request)),
+        )
+
+        if (receipt && receipt.resume === undefined) {
           return 'Accepted'
+        }
+
+        if (startId === undefined && request.remoteProject && receipt?.resume !== 'Queued') {
+          return yield* new WorkspaceError({ reason: 'InvalidInput' })
         }
 
         yield* enter(startId, 'Checkout')
@@ -453,6 +445,8 @@ export const threadCreationLayer = <E>(
           return id
         }).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.scoped)
 
+      yield* releaseRemotePins(catalog.starts).pipe(Effect.forkIn(scope))
+
       yield* releasePlacementLocks(catalog, reclaim).pipe(
         Effect.catch((error) =>
           Effect.logWarning('Could not read committed thread placements.', { error }),
@@ -481,7 +475,7 @@ export const threadCreationLayer = <E>(
 
       return {
         ...startup,
-        checkAgent: agentStartCheck(providers),
+        checkAgent: agentStartCheck(providers, catalog),
         fetchAgentBase: agentBaseFetch(catalog),
       }
     }),

@@ -8,13 +8,19 @@ import {
   ServerState,
   serverStateFile,
 } from '@harness/contracts/server-state'
-import { environmentHeader } from '@harness/contracts/workspace-environment'
+import {
+  environmentHeader,
+  nodeProjectsCapability,
+  pairingCapabilityHeader,
+} from '@harness/contracts/workspace-environment'
 import { Data, Effect, Layer, Redacted, Schema } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http'
 
 import { readPrivateFile, requirePrivateDirectory, UntrustedServerFile } from './private-file.ts'
 
 export class ServerNotRunning extends Data.TaggedError('ServerNotRunning') {}
+
+class UnsupportedPairing extends Data.TaggedError('UnsupportedPairing') {}
 
 export const serverLookupError = <E extends { readonly _tag: string }>(error: E) =>
   error._tag === 'UntrustedServerFile' ? error : new ServerNotRunning()
@@ -65,7 +71,11 @@ export const localServer = Effect.gen(function* () {
   return { url, socket, authorization, http, threadSession }
 })
 
-export const requestPairingAt = (expectedSocket?: string, expected?: EnvironmentId) =>
+const pairingAt = (
+  expectedSocket?: string,
+  expected?: EnvironmentId,
+  capability?: typeof nodeProjectsCapability,
+) =>
   Effect.gen(function* () {
     const { url, http, socket } = yield* localServer
 
@@ -73,19 +83,30 @@ export const requestPairingAt = (expectedSocket?: string, expected?: Environment
       return yield* new ServerNotRunning()
     }
 
-    const link = yield* HttpClient.post(new URL('/pairing', url), {
-      headers: expected ? { [environmentHeader]: expected } : {},
-    }).pipe(
-      Effect.flatMap(HttpClientResponse.filterStatusOk),
-      Effect.flatMap((response) => response.text),
-      Effect.provide(http),
-    )
+    const response = yield* HttpClient.post(new URL('/pairing', url), {
+      headers: { [environmentHeader]: expected, [pairingCapabilityHeader]: capability },
+    }).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.provide(http))
+
+    const link = yield* response.text
 
     if (URL.parse(link)?.origin !== url.origin) {
       return yield* new ServerNotRunning()
     }
 
-    return { link: Redacted.make(link), socket }
+    return {
+      grant: { link: Redacted.make(link), socket },
+      accepted: response.headers[pairingCapabilityHeader],
+    }
   }).pipe(Effect.mapError(serverLookupError))
+
+export const requestPairingAt = (socket?: string, expected?: EnvironmentId) =>
+  Effect.map(pairingAt(socket, expected), ({ grant }) => grant)
+
+export const requestNodePairingAt = (socket: string, id: EnvironmentId) =>
+  Effect.flatMap(pairingAt(socket, id, nodeProjectsCapability), ({ grant, accepted }) =>
+    accepted === nodeProjectsCapability
+      ? Effect.succeed(grant)
+      : Effect.fail(new UnsupportedPairing()),
+  )
 
 export const requestPairing = requestPairingAt()

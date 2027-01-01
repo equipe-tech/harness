@@ -33,6 +33,43 @@ Use [SSH node management](../ARCHITECTURE.md#ssh-node-management) from a trusted
 4. Stop the monitor with Ctrl-C. After a server restart, use `nodes refresh "$id"` to discover its new socket and prove it with the existing session. To change SSH settings, pass a new verified route as the final argument. Run `nodes status "$id"` again.
 5. If the session expired or the owner rotated the session key, confirm the host and ID again. Use `nodes renew "$id"` or `nodes renew "$id" "$route"`. A different database needs its own registration, never renewal under the old ID.
 
+### Start a remote thread
+
+Use a trusted node with Git, its own GitHub and provider credentials and an accessible `next` branch on `origin`. For a clone, the node needs a ready `gh` login. For a fetch, Git on the node needs noninteractive HTTPS or SSH access to the repository and a single fetch URL. Use a checkout without Git replacement refs. Do not forward credentials or an SSH agent. If a registration predates node sessions, verify the destination and run `nodes renew "$id"` once against an updated server.
+
+1. List projects and select a GitHub repository. Use a new private directory outside the checkout for this request. The examples use `jq`.
+
+   ```sh
+   umask 077
+   request=$(mktemp -d)
+   nodes projects "$id"
+   nodes prepare-project "$id" OWNER REPOSITORY > "$request/project.json"
+   cat "$request/project.json"
+   ```
+
+   Verify the environment ID, repository and node path. Preparation reuses a unique matching project, registers a matching Git root in the default folder or clones there. It does not overwrite an occupied destination. If clone confirmation is lost, list again before preparing the same repository. Inspect unexpected or partial folders on the node.
+
+2. Choose a model, thinking level and speed supported by this node. Write the task in a private file named `task.txt` inside the request directory, not in a shell command or a process argument. Save the exact draft and generate the input ID **once**, before sending anything. Use a new directory for each distinct task.
+
+   ```sh
+   jq --arg model "$model" --arg thinking "$thinking" --arg speed "$speed" \
+     --rawfile text "$request/task.txt" \
+     '. + {$model, $thinking, $speed, $text}' "$request/project.json" > "$request/draft.json"
+   nodes project-intent < "$request/draft.json" > "$request/intent.json"
+   input=$(jq -er .inputId "$request/intent.json")
+   nodes start-project "$input" < "$request/draft.json"
+   ```
+
+3. Save the returned `threadId` as `thread`. Read the current state without submitting again:
+
+   ```sh
+   nodes project-status "$input" "$thread" < "$request/draft.json"
+   ```
+
+   `Reserved` is not acceptance. `Accepted` confirms the first input, not the outcome of the run. Check `status` separately. `Failed` reports a startup failure. For `Unknown`, a lost reply or an interrupted command, check the same node. If you have no thread ID, repeat only `start-project` with the saved input ID and unchanged draft. It may retry a failed start. Never generate a second intent for an uncertain write. A retry keeps the chosen commit once its SHA is pinned in the start reservation, even if `origin/next` has advanced. If the node stops after fetching but before persisting the pin, a retry may fetch again and choose a different commit.
+
+The node creates a new branch and worktree for every new thread. A remote coordinator must use `checkout: "new"` and `base: "origin/next"` when starting another thread. Disconnecting does not cancel it. If the node reports a changed worktree, inspect it before retrying. Do not delete changes, branches or lock files to force recovery.
+
 ### Install a new service
 
 Use only on a fresh Linux account installation with GNU coreutils, a running systemd user manager, `systemctl` and `busctl`. The service starts now and at login, independently of Desktop. Availability after logout depends on the host's existing user manager policy. The installer neither changes that policy nor uses sudo. The service keeps the absolute entries of the account's trusted noninteractive PATH. Include the locations of tools such as `gh` there before installing.
@@ -60,7 +97,7 @@ An existing compatible server returns `installed: false` without an upload or re
 
 Compare the ID, protocol and capabilities from the probe with the listed descriptor. Check the launch mode, startup state and active runs in status, then wait for the connected thread count. A new service should report `Service` and `Enabled`. A saved descriptor is not a live status check. No command falls back to the local server.
 
-For a disposable loopback test as a non-root user with OpenSSH installed, run `HARNESS_TEST_SSHD=1 bun test ./apps/desktop/src/node-management.test.ts`. It uses a forced command and temporary keys, not a real service manager.
+For a disposable loopback test as a non-root user with OpenSSH installed, run `HARNESS_TEST_SSHD=1 bun test ./apps/desktop/src/node-management.test.ts`. It uses a forced command and temporary keys, not a real service manager. To exercise project preparation, lost replies and independent histories on two disposable nodes, run `HARNESS_TEST_SSHD=1 bun test ./apps/desktop/src/remote-projects.test.ts`.
 
 ## Back out
 

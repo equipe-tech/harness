@@ -110,7 +110,7 @@ const row = (owner: string, name: string, pushed: string | null) => ({
   pushed_at: pushed,
 })
 
-test('lists repositories and marks the one that an added project tracks', async () => {
+test('lists repositories and marks the first fetch URL of an added Git root', async () => {
   const repositories = await withRepositories(
     {
       stable: '',
@@ -137,6 +137,12 @@ test('lists repositories and marks the one that an added project tracks', async 
         )
 
         yield* Effect.promise(() =>
+          Bun.$`git remote set-url --add origin https://github.com/octocat/.github.git`
+            .cwd(project)
+            .quiet(),
+        )
+
+        yield* Effect.promise(() =>
           Bun.$`git init -q && git remote add origin https://notgithub.com/octocat/.github.git`
             .cwd(mirror)
             .quiet(),
@@ -158,7 +164,7 @@ test('lists repositories and marks the one that an added project tracks', async 
         expect(yield* repositories.checkOrigin(choice)).toBe(true)
 
         yield* Effect.promise(() =>
-          Bun.$`git remote set-url origin https://github.com/octocat/.github.git`
+          Bun.$`git config --replace-all remote.origin.url https://github.com/octocat/.github.git`
             .cwd(project)
             .quiet(),
         )

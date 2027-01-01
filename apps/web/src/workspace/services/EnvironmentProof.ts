@@ -10,6 +10,8 @@ import {
   EnvironmentChallenge,
   environmentPath,
   environmentProof,
+  isNodeSessionToken,
+  nodeProjectsCapability,
 } from '@harness/contracts/workspace-environment'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Redacted, Schema } from 'effect'
@@ -42,9 +44,13 @@ const authenticate = <A extends { proof: string; handle?: string }>(
     const expires = session.split('.')[0] ?? ''
     const nonce = crypto.randomUUID()
 
-    const challenge = yield* Effect.try(() => encodeChallenge({ expires, nonce })).pipe(
-      Effect.mapError(mismatch),
-    )
+    const challenge = yield* Effect.try(() =>
+      encodeChallenge({
+        expires,
+        nonce,
+        ...(isNodeSessionToken(session) && { capability: nodeProjectsCapability }),
+      }),
+    ).pipe(Effect.mapError(mismatch))
 
     const response = yield* exchange(challenge)
     const message = response.handle ? `${nonce}.${response.handle}` : nonce

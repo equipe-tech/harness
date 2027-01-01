@@ -14,6 +14,8 @@ export class WorkspaceError extends Schema.TaggedError<WorkspaceError>()('Worksp
     ...CheckoutFailure.literals,
     'InvalidAccount',
     'InvalidInput',
+    'AmbiguousProject',
+    'OriginMismatch',
     ...AttachmentRejection.literals,
     'ReadOnly',
     'UncommittedChanges',

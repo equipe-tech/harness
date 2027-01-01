@@ -20,6 +20,7 @@ import { Effect, Layer, Stream } from 'effect'
 import { RateLimiter } from 'effect/persistence'
 
 import { backgroundWatch, deleteBackgroundCommand } from './background-watch.ts'
+import { NodeSession } from './browser-session.ts'
 import { GitHubCliUpdates } from './github-cli-updates.ts'
 import { GitHubConnection, listForGitHubLogin } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
@@ -31,6 +32,7 @@ import { ProjectCreation } from './project-creation.ts'
 import { ProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { PullRequests } from './pull-requests.ts'
+import { remoteCheckout } from './remote-project.ts'
 import { roomHandlers, roomWatches } from './room-handlers.ts'
 import { Rooms } from './rooms.ts'
 import { ServerStatusReader } from './server-status.ts'
@@ -139,8 +141,21 @@ export const workspaceHandlers = (
         const restoreThreadProject = (id: ThreadId) =>
           folders.restoreThreadProject(id).pipe(Effect.ensuring(rooms.refresh))
 
-        const createThread = (request: CreateThread) =>
-          creation.create(request).pipe(Effect.tap(restoreThreadProject), Effect.tap(changed))
+        const createThread = Effect.fnUntraced(function* (request: CreateThread) {
+          const node = yield* NodeSession
+
+          if (node && !request.remoteProject) {
+            return yield* new WorkspaceError({ reason: 'Unauthorized' })
+          }
+
+          if (node && (!request.background || !remoteCheckout(request.checkout))) {
+            return yield* new WorkspaceError({ reason: 'InvalidInput' })
+          }
+
+          const create = !node && request.remoteProject ? creation.retryRemote : creation.create
+
+          return yield* create(request).pipe(Effect.tap(restoreThreadProject), Effect.tap(changed))
+        })
 
         const published = () => Effect.sync(() => execution.changes.publishWorkspace())
 
@@ -312,8 +327,18 @@ export const workspaceHandlers = (
           InspectProjectTarget: ({ path }) => folders.inspect(path),
           BrowseFolders: ({ path }) => folders.browse(path),
           AddProject: live
-            ? ({ path }) =>
-                folders.add(path).pipe(Effect.tap(published), Effect.ensuring(rooms.refresh))
+            ? ({ path, expectedOrigin }) =>
+                Effect.gen(function* () {
+                  if (!(yield* NodeSession)) {
+                    return yield* folders.add(path, expectedOrigin)
+                  }
+
+                  if (!expectedOrigin) {
+                    return yield* new WorkspaceError({ reason: 'InvalidInput' })
+                  }
+
+                  return yield* repositories.adopt(path, expectedOrigin)
+                }).pipe(Effect.tap(published), Effect.ensuring(rooms.refresh))
             : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
           ListProjects: () => folders.list,
           RenameProject: live
@@ -342,6 +367,12 @@ export const workspaceHandlers = (
           GetProjectCheckout: ({ project }) => folders.checkout(project),
           SearchFiles: sources.searchFiles,
           ListSkills: sources.listSkills,
+          GetRemoteThreadStart: (request) =>
+            Effect.flatMap(NodeSession, (node) =>
+              node && request.remoteProject
+                ? creation.remoteOrigin(request)
+                : Effect.fail(new WorkspaceError({ reason: 'Unauthorized' })),
+            ),
           CreateThread: createThread,
           CreateThreadInGroup: createThread,
           ArchiveThread: ({ id }) =>
@@ -438,7 +469,10 @@ export const workspaceHandlers = (
           GrantGitHubAccess: ({ login }) => github.grant(login),
           UpdateGitHubCli: () => Stream.fromEffect(gitHubCli.update),
           CloneRepository: live
-            ? (request) => repositories.clone(request).pipe(Stream.ensuring(rooms.refresh))
+            ? (request) =>
+                Stream.unwrap(
+                  Effect.map(NodeSession, (node) => repositories.clone(request, node)),
+                ).pipe(Stream.ensuring(rooms.refresh))
             : () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
           CreateProject: live
             ? (request) => projects.create(request).pipe(Stream.ensuring(rooms.refresh))

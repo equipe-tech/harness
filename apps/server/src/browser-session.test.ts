@@ -140,7 +140,7 @@ test('redeems a pairing code once and only before it expires', async () => {
     }),
   )
 
-  expect(redeemed).toEqual([true, false, false, false])
+  expect(redeemed).toEqual(['Local', undefined, undefined, undefined])
 })
 
 const requestPairingLink = (headers: Record<string, string>) =>
@@ -173,7 +173,7 @@ test('accepts a session for thirty days and only with its own key and expiry', a
     }),
   )
 
-  expect(accepted).toEqual([true, false, false, false])
+  expect(accepted).toEqual(['Local', undefined, undefined, undefined])
 })
 
 test('a bound session cannot authorize a second database with the same key', async () => {
@@ -195,7 +195,29 @@ test('a bound session cannot authorize a second database with the same key', asy
     }),
   )
 
-  expect(accepted).toEqual([true, false, false, false, true])
+  expect(accepted).toEqual(['Local', undefined, undefined, undefined, 'Local'])
+})
+
+test('signs the node purpose separately from a browser session with the same binding', async () => {
+  const id = EnvironmentId.make(crypto.randomUUID())
+  const other = EnvironmentId.make(crypto.randomUUID())
+
+  const accepted = await withKeys((key) =>
+    Effect.gen(function* () {
+      const browser = yield* mintSession(key, minted, id)
+      const node = yield* mintSession(key, minted, id, 'Node')
+
+      return [
+        yield* verifySession(key, node, minted, id),
+        yield* verifySession(key, node, minted, other),
+        yield* verifySession(key, node, minted + 30 * day, id),
+        yield* verifySession(key, browser.replace('.v1.', '.node-v1.'), minted, id),
+        yield* verifySession(key, node.replace('.node-v1.', '.v1.'), minted, id),
+      ]
+    }),
+  )
+
+  expect(accepted).toEqual(['Node', undefined, undefined, undefined, undefined])
 })
 
 test('pairs the browser once and returns the session in the body without a cookie', async () => {

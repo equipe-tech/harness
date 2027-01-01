@@ -15,7 +15,7 @@ export const readOnlyExecution = {
   tail: () => undefined,
   uploadAttachment: readOnly,
   validateSubmission: readOnly,
-  acceptedInput: readOnly,
+  inputReceipt: readOnly,
   submit: readOnly,
   signalRead: () => Effect.void,
   submitReply: readOnly,
