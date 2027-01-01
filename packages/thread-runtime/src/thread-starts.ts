@@ -4,6 +4,7 @@ import { Clock, Effect, Option, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 import { SqlSchema } from 'effect/sql'
 
+import { requireUnprotectedGroup } from './board-admission.ts'
 import { makeCoordination } from './coordination.ts'
 import { placementGroup } from './group-members.ts'
 import type { storedProjects } from './saved-projects.ts'
@@ -219,6 +220,7 @@ export const storedThreadStarts = (
         Effect.mapError(onUpdateError),
       ),
     clientOrigin,
+    checkInheritedGroup: (source: ThreadId) => requireUnprotectedGroup(sql, { thread: source }),
     checkGroup: (request: CreateThread, member?: ThreadId) =>
       checkGroup(request, member).pipe(Effect.mapError(onFindError)),
     sameRequest,

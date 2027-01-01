@@ -76,7 +76,8 @@ export const threadDeletionLayer = (authority: ThreadAuthority) =>
             isChat(member.id) ? { id: member.id } : member,
           )
 
-          const room = yield* catalog.deletions.endedRoom(id).pipe(Effect.mapError(unavailable))
+          const ended = yield* catalog.deletions.endedRoom(id).pipe(Effect.mapError(unavailable))
+          const room = ended?.posts ? ended : undefined
 
           const revision = jsonDigest(
             room ? [id, confirmed, pending, room] : [id, confirmed, pending],
@@ -90,7 +91,7 @@ export const threadDeletionLayer = (authority: ThreadAuthority) =>
             worktree,
           }
 
-          return { members, chats, impact, pending, unplaced, room }
+          return { members, chats, impact, pending, unplaced, room, ended }
         })
 
       const impact = (id: ThreadId) => impactOf(id).pipe(Effect.map(({ impact }) => impact))
@@ -124,7 +125,7 @@ export const threadDeletionLayer = (authority: ThreadAuthority) =>
         id: ThreadId,
         confirmed: ThreadDeletionImpact,
       ) {
-        const { chats, unplaced } = yield* confirmedImpact(id, confirmed)
+        const { chats, unplaced, ended } = yield* confirmedImpact(id, confirmed)
 
         if (unplaced) {
           return []
@@ -133,6 +134,10 @@ export const threadDeletionLayer = (authority: ThreadAuthority) =>
         yield* ensureNoOpenRun(catalog, id)
 
         yield* ensureInheritorsIdle(id)
+
+        if (ended) {
+          yield* catalog.deletions.checkRoomRemoval(ended.id)
+        }
 
         if (chats.length > 0) {
           yield* stopSideChats(catalog, execution, id)

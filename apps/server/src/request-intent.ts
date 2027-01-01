@@ -99,7 +99,7 @@ const create = Effect.fnUntraced(function* (
   }).pipe(Effect.mapError(invalid))
 
   return {
-    create: yield* check(request),
+    create: yield* check(request, source),
     ...Struct.pick(input, ['title']),
     target: ThreadId.make(crypto.randomUUID()),
     text: input.task,

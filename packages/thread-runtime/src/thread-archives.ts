@@ -7,6 +7,7 @@ import { Data, Effect, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
+import { requireUnprotectedGroup } from './board-admission.ts'
 import { authorizeOrganization } from './coordination.ts'
 import { onFindError, onUpdateError } from './thread-catalog-error.ts'
 import type { ThreadCatalogError } from './thread-catalog-error.ts'
@@ -184,6 +185,7 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
               : onUpdateError(cause),
           ),
         ),
+    checkUnarchive: (id: ThreadId) => requireUnprotectedGroup(sql, { thread: id }),
     unarchive: (id: ThreadId) =>
       sql`UPDATE threads SET archived_at = NULL, archived_checkout = NULL WHERE id = ${id} OR coordinator = ${id}`.pipe(
         Effect.asVoid,

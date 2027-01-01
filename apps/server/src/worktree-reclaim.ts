@@ -230,7 +230,8 @@ export const worktreeReclaimLayer = (
         return exclusive(
           Effect.uninterruptibleMask((interruptible) =>
             Effect.gen(function* () {
-              const project = yield* managedProject(thread).pipe(
+              const project = yield* archives.checkUnarchive(thread.id).pipe(
+                Effect.andThen(managedProject(thread)),
                 Effect.mapError((cause) => new WorktreeRestoreError({ path: thread.cwd, cause })),
               )
 

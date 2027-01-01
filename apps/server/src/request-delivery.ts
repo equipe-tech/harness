@@ -10,6 +10,7 @@ import type { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { CreateThread } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Exit, Semaphore } from 'effect'
 import type { Option } from 'effect'
 
@@ -118,6 +119,9 @@ export const makeRequestDelivery = (
     }
   })
 
+  const authorizeStart = (source: ThreadId, create: CreateThread) =>
+    Effect.andThen(policy.access(source), policy.checkStartAudience(source, create))
+
   const prefetch = Effect.fnUntraced(function* (delivery: Delivery) {
     const {
       source,
@@ -137,15 +141,17 @@ export const makeRequestDelivery = (
       return
     }
 
+    const authorize = authorizeStart(source, create)
+
     const publish: PublishFetch = (update) =>
       gate.withPermit(
         Effect.suspend(() =>
-          delivery.closed ? Effect.fail(denied()) : Effect.andThen(policy.access(source), update),
+          delivery.closed ? Effect.fail(denied()) : Effect.andThen(authorize, update),
         ),
       )
 
-    const fetch = policy.access(source).pipe(
-      Effect.andThen(fetchBase(target, create, publish)),
+    const fetch = authorize.pipe(
+      Effect.andThen(() => fetchBase(target, create, publish)),
       Effect.exit,
       Effect.flatMap((fetched) =>
         Effect.sync(() => {
@@ -169,9 +175,14 @@ export const makeRequestDelivery = (
     }
 
     if (!delivery.placed && create) {
-      yield* policy.access(source)
+      yield* authorizeStart(source, create)
 
       yield* place(target, create, title, source, base).pipe(
+        Effect.tapError(({ reason }) =>
+          reason === 'InvalidSettings' || reason === 'Unavailable'
+            ? policy.checkStartAudience(source, create)
+            : Effect.void,
+        ),
         Effect.tapError((error) =>
           Effect.sync(() => {
             if (error.reason === 'Unavailable') {

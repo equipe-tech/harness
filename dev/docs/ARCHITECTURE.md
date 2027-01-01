@@ -813,6 +813,14 @@ Turning collaboration off blocks all new posts, "Send again", agent reads and ma
 
 Turning off a room deletes its log. Ending a group also deletes its room, including when the last thread moves or is deleted. For a nonempty log the write checks that the user confirmed this room ID and its latest sequence. Another post or a replaced room invalidates the confirmation. Archiving a thread keeps the group and its log. See the [rollback checks](runbooks/roll-back-before-thread-requests.md#check-compatibility) for older builds.
 
+### Board storage
+
+The [thread request service](../../apps/server/src/thread-requests.ts) initializes the internal [team Board](../../apps/server/src/team-board.ts) after opening the thread catalog and event store. This is the storage boundary of [proposed ADR-0142](adr/0142-coordinate-a-team-from-an-existing-thread.md), not an agent tool or a workspace RPC. Opening a database creates no objectives, invitations or tasks from existing conversations.
+
+One group shares a Board and its Room audience. [Membership guards](../../apps/server/src/board-membership.ts) in the thread database reject new readers and destructive changes to a protected group until an authorized placement or disposal path exists. Leaving revokes the member's bindings, suspends its open attempts and pauses objectives it originated. Ordinary groups do not acquire a Board by turning on a Room.
+
+A [run binding](../../apps/server/src/board-execution.ts) identifies the accepted input and the latest event observed under local ownership. The [writer](../../apps/server/src/board-journal.ts) checks that observation, membership and the objective revision before committing a change and its receipt together. Only a matching reservation admits a peer request. A reservation does not deliver input. The [task rules](../../apps/server/src/board-tasks.ts) derive readiness from completed prerequisites, never from posts or private answers. A claim lasts until its owner settles it or the server suspends it. The database enforces one outstanding attempt per member.
+
 ### Delegation
 
 [ADR-0031](adr/0031-delegate-tasks-to-worker-threads-through-thread-history.md) defines delegation. [ADR-0033](adr/0033-route-worker-questions-and-messages-through-the-coordinator.md) routes worker questions and messages through the coordinator. [ADR-0034](adr/0034-choose-worker-thread-settings-per-task.md) lets the coordinator choose the thread settings of a worker. [ADR-0056](adr/0056-resume-the-coordinator-on-worker-questions.md) lets the coordinator answer one worker while others run. [ADR-0101](adr/0101-give-workers-a-role.md) gives each worker a role. [ADR-0102](adr/0102-stop-workers-and-resume-on-each-reply.md) lets the coordinator stop one worker and resume on each reply. [ADR-0103](adr/0103-isolate-a-worker-in-its-own-worktree.md) lets a worker run in its own worktree. Only the server offers `delegate`, `message_worker`, and `stop_worker`.

@@ -171,7 +171,7 @@ export const requestServer = Effect.fnUntraced(function* (
     }),
     Effect.provideService(ThreadCreation, {
       ...service,
-      checkAgent: (request) => Effect.tap(service.checkAgent(request), () => afterCheck),
+      checkAgent: (...args) => Effect.tap(service.checkAgent(...args), () => afterCheck),
     }),
     Effect.provideContext(context),
   )

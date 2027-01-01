@@ -46,7 +46,10 @@ export class ThreadCreation extends Context.Service<
   ThreadCreation,
   {
     readonly create: (request: CreateThread) => Effect.Effect<ThreadId, WorkspaceError>
-    readonly checkAgent: (request: CreateThread) => Effect.Effect<CreateThread, ToolFailure>
+    readonly checkAgent: (
+      request: CreateThread,
+      source?: ThreadId,
+    ) => Effect.Effect<CreateThread, ToolFailure>
     readonly fetchAgentBase: (
       target: ThreadId,
       request: CreateThread,
@@ -125,8 +128,10 @@ export const threadCreationLayer = <E>(
 
       const nameBranch = suggest && automaticBranchName(catalog, reclaim, execution, fs, suggest)
 
-      const checkGroup = (request: CreateThread) =>
-        catalog.starts.checkGroup(request).pipe(Effect.mapError(placementError))
+      const checkGroup = (request: CreateThread, source?: ThreadId) =>
+        source !== undefined && request.group === undefined
+          ? catalog.starts.checkInheritedGroup(source)
+          : catalog.starts.checkGroup(request).pipe(Effect.mapError(placementError))
 
       const checkout = (
         request: CreateThread,
@@ -235,8 +240,8 @@ export const threadCreationLayer = <E>(
         Effect.gen(function* () {
           yield* listedProject(catalog, request.project)
 
-          if (startId === undefined || recovering) {
-            yield* checkGroup(request)
+          if (startId === undefined || recovering || agent) {
+            yield* checkGroup(request, agent?.source)
           }
 
           const { models, ...chosen } = yield* Effect.gen(function* () {
@@ -313,7 +318,7 @@ export const threadCreationLayer = <E>(
               Option.flatten(Exit.getSuccess(baseCommit)),
             )
 
-            yield* checkGroup(request)
+            yield* checkGroup(request, agent?.source)
 
             const { cwd, automaticBranch } = yield* checkout(
               request,
@@ -481,7 +486,11 @@ export const threadCreationLayer = <E>(
 
       return {
         ...startup,
-        checkAgent: agentStartCheck(providers),
+        checkAgent: (request, source) =>
+          (request.group === undefined ? checkGroup(request, source) : Effect.void).pipe(
+            Effect.mapError(() => refusedStart('Cannot share this group with a new thread.')),
+            Effect.andThen(agentStartCheck(providers)(request)),
+          ),
         fetchAgentBase: agentBaseFetch(catalog),
       }
     }),
