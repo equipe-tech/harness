@@ -188,16 +188,27 @@ const recoverable = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) => {
   )
 }
 
+const followsBackground = ({ origin, inputId }: AgentInput) =>
+  origin.invitation !== undefined && origin.request !== inputId
+
 const deliveryState = (
   threadId: ThreadId,
   events: ReadonlyArray<ThreadEvent>,
-  { inputId, text, origin }: AgentInput,
+  input: AgentInput,
   wakes: boolean,
 ) => {
+  const { inputId, text, origin } = input
   const prior = submittedInput(events, inputId)
+  const continuation = followsBackground(input)
+
+  if (continuation && !prior) {
+    return 'InvalidInput'
+  }
 
   if (prior) {
-    if (!matchInput(threadId, prior, { text, origin, attachmentIds: [], mentions: [] })) {
+    if (
+      !matchInput(threadId, prior, { text, origin, continuation, attachmentIds: [], mentions: [] })
+    ) {
       return 'InvalidInput'
     }
 
@@ -305,7 +316,20 @@ export const deliverAgent = Effect.fnUntraced(function* (
   const requests = delivery.filter(({ origin }) => origin.kind === 'Request')
 
   const submit = ({ inputId, text, origin, mayCoordinate }: AgentInput) =>
-    loop.submit(id, text, 'FollowUp', inputId, [], undefined, undefined, [], origin, mayCoordinate)
+    origin.invitation && origin.request !== inputId
+      ? Effect.succeed(inputId)
+      : loop.submit(
+          id,
+          text,
+          'FollowUp',
+          inputId,
+          [],
+          undefined,
+          undefined,
+          [],
+          origin,
+          mayCoordinate,
+        )
 
   yield* Effect.forEach(delivery, submit, { discard: true }).pipe(
     Effect.andThen(loop.run(id, { agent: inputIds })),

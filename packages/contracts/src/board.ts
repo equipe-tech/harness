@@ -102,10 +102,14 @@ export const BoardMutation = Schema.Struct({
 
 export type BoardMutation = typeof BoardMutation.Type
 
-export const BoardInvitation = Schema.Struct({
-  objective: ObjectiveId,
+export const BoardInvite = Schema.Struct({
   revision: Schema.Natural,
   member: ThreadId,
+})
+
+export const BoardInvitation = Schema.Struct({
+  objective: ObjectiveId,
+  ...BoardInvite.fields,
 })
 
 export type BoardInvitation = typeof BoardInvitation.Type

@@ -1,11 +1,13 @@
 import { awaitedRequests, saveRequestWait } from '@harness/agent-loop/request-waits'
-import { pendingThreadWaits } from '@harness/agent-loop/thread-coordination'
+import { runInputs } from '@harness/agent-loop/run-authority'
+import { isInvitationWait, pendingThreadWaits } from '@harness/agent-loop/thread-coordination'
 import {
   threadDatabaseReader,
   threadDatabaseWriter,
   ThreadReadPolicy,
 } from '@harness/agent-loop/thread-database'
 import { submittedInput } from '@harness/agent-loop/thread-projections'
+import { isInvitation } from '@harness/agent-loop/thread-requests'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import { ThreadStoreError } from '@harness/agent-loop/thread-store'
 import type { ThreadStore } from '@harness/agent-loop/thread-store'
@@ -20,7 +22,7 @@ import { makeRequestDelivery, trackRequest } from './request-delivery.ts'
 import type { Delivery, DeliveryServices } from './request-delivery.ts'
 import { recordedRequest, requestSources } from './request-intent.ts'
 import type { Policy } from './request-intent.ts'
-import { senderSettled, unsettledRequests } from './sender-requests.ts'
+import { missingCapacity, senderSettled, unsettledRequests } from './sender-requests.ts'
 
 const backoff = Schedule.min([Schedule.exponential('250 millis'), Schedule.spaced('30 seconds')])
 
@@ -46,6 +48,14 @@ const resumeSavedWait = Effect.fnUntraced(function* (
   }
 })
 
+const includesInvitationOutcome = (history: ReadonlyArray<ThreadEvent>, runId: RunId) =>
+  runInputs(history, runId).some(
+    (input) =>
+      input?._tag === 'InputQueued' &&
+      input.origin?.kind === 'Outcome' &&
+      (isInvitation(input.origin) || isInvitationWait(history, input.origin.request)),
+  )
+
 const resumeAcceptedOutcome = Effect.fnUntraced(function* (
   services: DeliveryServices,
   policy: Policy,
@@ -62,7 +72,11 @@ const resumeAcceptedOutcome = Effect.fnUntraced(function* (
   const { inputId } = first
   const input = submittedInput(history, inputId)
 
-  if (input?._tag === 'InputQueued' && input.origin?.kind === 'Outcome') {
+  if (
+    input?._tag === 'InputQueued' &&
+    input.origin?.kind === 'Outcome' &&
+    !includesInvitationOutcome(history, first.runId)
+  ) {
     const resume = services.resumeAcceptedAgent(
       source,
       inputId,
@@ -105,7 +119,7 @@ const awaitParkedRequests = Effect.fnUntraced(function* (
   for (const { request } of pendingThreadWaits(history)) {
     const intent = recordedRequest(history, request)
 
-    if (intent && !awaited.has(intent.request)) {
+    if (intent && !isInvitation(intent) && !awaited.has(intent.request)) {
       yield* Effect.flatMap(SqlClient.SqlClient, (writer) =>
         saveRequestWait(writer, source, intent),
       ).pipe(
@@ -141,9 +155,46 @@ const restoreSender = Effect.fnUntraced(function* (
   for (const { intent, outcome } of unsettledRequests(events, awaited)) {
     const entry = trackRequest(source, project, intent, true, outcome)
 
-    register({ ...entry, notify: entry.notify || awaited.has(intent.request) })
+    register({
+      ...entry,
+      notify: !isInvitation(intent) && (entry.notify || awaited.has(intent.request)),
+    })
   }
 })
+
+type Recovery = { readonly outstanding: number; readonly project: string }
+
+const capacity = (
+  active: ReadonlyMap<string, Delivery>,
+  recovering: ReadonlyMap<ThreadId, Recovery>,
+  source: ThreadId,
+  project: string,
+) => {
+  let sender = recovering.get(source)?.outstanding ?? 0
+  let total = 0
+
+  for (const entry of recovering.values()) {
+    if (entry.project === project) {
+      total += entry.outstanding
+    }
+  }
+
+  for (const entry of active.values()) {
+    if (entry.closed) {
+      continue
+    }
+
+    if (entry.source === source) {
+      sender++
+    }
+
+    if (entry.project === project) {
+      total++
+    }
+  }
+
+  return sender < 8 && total < 32
+}
 
 export const makeRequestTracker = Effect.fnUntraced(function* (
   database: string,
@@ -152,6 +203,7 @@ export const makeRequestTracker = Effect.fnUntraced(function* (
   services: DeliveryServices,
 ) {
   const active = new Map<string, Delivery>()
+  const recovering = new Map<ThreadId, Recovery>()
   const { cancel, prefetch, reconcile } = makeRequestDelivery(store, policy, services, active)
   const work = yield* Semaphore.make(4)
   const queue = yield* Queue.unbounded<Delivery>()
@@ -228,10 +280,24 @@ export const makeRequestTracker = Effect.fnUntraced(function* (
     )
 
     yield* restore.pipe(
-      Effect.catch(({ cause }) =>
-        Schema.isSchemaError(cause)
-          ? Effect.void
-          : restore.pipe(
+      Effect.catch(
+        Effect.fnUntraced(function* ({ cause }) {
+          const outstanding = yield* missingCapacity(sql, source).pipe(
+            Effect.tapError(() =>
+              Effect.logWarning('Could not count outstanding thread requests for this sender.', {
+                source,
+              }),
+            ),
+            Effect.orElseSucceed(() => Number.POSITIVE_INFINITY),
+          )
+
+          if (outstanding) {
+            recovering.set(source, { project, outstanding })
+          }
+
+          if (!Schema.isSchemaError(cause)) {
+            yield* restore.pipe(
+              Effect.tap(() => Effect.sync(() => recovering.delete(source))),
               Effect.retry({
                 schedule: backoff,
                 while: (error) => !Schema.isSchemaError(error.cause),
@@ -239,7 +305,9 @@ export const makeRequestTracker = Effect.fnUntraced(function* (
               Effect.ignore,
               Effect.forkScoped,
               Effect.asVoid,
-            ),
+            )
+          }
+        }),
       ),
     )
   }
@@ -250,7 +318,12 @@ export const makeRequestTracker = Effect.fnUntraced(function* (
     Effect.forkScoped,
   )
 
-  return { active, register, cancel }
+  return {
+    active,
+    register,
+    cancel,
+    capacity: (source: ThreadId, project: string) => capacity(active, recovering, source, project),
+  }
 })
 
 export type RequestTracker = Effect.Success<ReturnType<typeof makeRequestTracker>>

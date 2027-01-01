@@ -4,6 +4,7 @@ import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-eve
 import { Context, Deferred, Effect, Option, Ref } from 'effect'
 
 import type { CodeModeCells } from './code-mode-cells.ts'
+import { invitationOwnsRun, queuedInvitationReports } from './invitation-reports.ts'
 import { recoverRun } from './run-recovery.ts'
 import type { Run } from './run-response.ts'
 import { closeOpenTasks } from './task-delegation.ts'
@@ -20,6 +21,8 @@ import { projectPendingQuestion, projectThreadRun } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { ThreadStoreError } from './thread-store.ts'
 import { cancelThreadWaits } from './thread-waits.ts'
+
+export { invitationOwnsRun, queuedInvitationReports } from './invitation-reports.ts'
 
 export type CancelledRun = {
   readonly runId: RunId
@@ -205,10 +208,13 @@ export const exclusiveAgentRun = (
 
 const exclusiveRequestRun = (events: ReadonlyArray<ThreadEvent>, request: InputId) => {
   const state = followRequest(request, events)
+  const input = submittedInput(events, request)
+  const origin = input?._tag === 'InputQueued' ? input.origin : undefined
 
   return state._tag === 'Running' &&
     !state.shared &&
     state.runId === projectThreadRun(events).runId &&
+    (!origin?.invitation || invitationOwnsRun(events, state.runId, origin)) &&
     exclusiveAgentRun(events, state.inputId, state.runId)
     ? state.runId
     : undefined
@@ -218,6 +224,7 @@ export type AgentRequester = {
   readonly source: ThreadId
   readonly queuedOnly?: boolean
   readonly outcomeOf?: InputId
+  readonly stoppedRun?: RunId
 }
 
 export type AgentCancellation = {
@@ -246,6 +253,29 @@ const matchesRequest = (
   )
 }
 
+const pendingRequests = (
+  events: ReadonlyArray<ThreadEvent>,
+  { inputId, requester }: AgentCancellation,
+) => {
+  if (isQueuedInput(events, inputId)) {
+    return [inputId]
+  }
+
+  const parent = submittedInput(events, inputId)
+
+  if (
+    (requester && !requester.queuedOnly) ||
+    parent?._tag !== 'InputQueued' ||
+    !parent.origin?.invitation
+  ) {
+    return []
+  }
+
+  return queuedInvitationReports(events, parent.origin.thread, parent.origin).map(
+    (input) => input.inputId,
+  )
+}
+
 const agentCancellationTarget = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   threadId: ThreadId,
@@ -260,10 +290,12 @@ const agentCancellationTarget = Effect.fnUntraced(function* (
     return 'unchanged'
   }
 
-  if (isQueuedInput(events, inputId)) {
+  const queued = pendingRequests(events, agent)
+
+  if (queued.length) {
     const saved = yield* store.appendBatch(
       threadId,
-      [{ _tag: 'InputWithdrawn', inputId }],
+      queued.map((inputId) => ({ _tag: 'InputWithdrawn', inputId })),
       undefined,
       queuedOnly ? undefined : cancellationGuard(source, threadId),
     )
@@ -406,6 +438,14 @@ const claim = (store: ThreadStore['Service'], threadId: ThreadId, inputId: Input
 
     if (Option.isSome(joined) || !isQueuedInput(events, inputId)) {
       return { joined, events }
+    }
+
+    const input = submittedInput(events, inputId)
+
+    if (input?._tag === 'InputQueued' && input.origin?.invitation) {
+      const withdrawal = yield* store.append(threadId, { _tag: 'InputWithdrawn', inputId })
+
+      return { joined: Option.none<RunId>(), events: [...events, withdrawal] }
     }
 
     const open = activeRun(events)

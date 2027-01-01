@@ -267,6 +267,10 @@ export const cancelAgentWork =
   ): AgentDelivery['cancelAgent'] =>
   (id, inputId, requester) =>
     Effect.gen(function* () {
+      if (requester?.stoppedRun) {
+        return yield* cancelRequestWaits(id, inputId, requester.source, requester.stoppedRun)
+      }
+
       const result = yield* cancelAgent(id, { inputId, requester })
 
       if (result === 'denied') {

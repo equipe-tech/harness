@@ -1,6 +1,7 @@
 import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
+import { dispatchSchema } from './board-dispatch.ts'
 import { installBoardMembership } from './board-membership.ts'
 
 const tables = [
@@ -93,7 +94,7 @@ END`
 export const installBoardSchema = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   yield* sql.withTransaction(
     Effect.gen(function* () {
-      for (const statement of tables) {
+      for (const statement of [...tables, ...dispatchSchema]) {
         yield* sql.unsafe(statement)
       }
 

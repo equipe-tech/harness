@@ -3,6 +3,7 @@ import {
   coordinationBindings,
 } from '@harness/agent-loop/coordination-append'
 import { turnOnRoom } from '@harness/agent-loop/room-posts'
+import { receiptEvent } from '@harness/agent-loop/thread-store'
 import { BoardAudience, BoardError, ObjectiveId } from '@harness/contracts/board'
 import type { BoardGoal } from '@harness/contracts/board'
 import { InputId, ThreadId } from '@harness/contracts/ids'
@@ -165,7 +166,14 @@ const invitation = Effect.fnUntraced(function* (
   const [reserved] = yield* sql`
     SELECT 1 FROM board_invitations i JOIN board_objectives o ON i.objective = o.id
     LEFT JOIN room_members m ON m.room = o.room AND m.thread_id = i.source
-    WHERE i.objective = ${objective} AND i.thread_id = ${actor.threadId} AND i.input_id = ${actor.inputId}
+    WHERE i.objective = ${objective} AND i.thread_id = ${actor.threadId}
+      AND (i.input_id = ${actor.inputId} OR EXISTS (
+        SELECT 1 FROM board_runs b JOIN thread_events q ON q.thread_id = b.thread_id
+          AND ${receiptEvent(sql, sql`q.payload`)} AND json_extract(q.payload,'$.inputId') = b.input_id
+        WHERE b.thread_id = i.thread_id AND b.input_id = ${actor.inputId} AND b.run_id = ${actor.runId}
+          AND b.objective = i.objective AND b.revoked = 0 AND json_extract(q.payload,'$._tag') = 'InputQueued'
+          AND json_extract(q.payload,'$.origin.request') = i.input_id
+      ))
       AND i.source = ${actor.source} AND (
         (i.retired = 0 AND m.thread_id IS NOT NULL AND o.paused = 0)
         OR EXISTS (

@@ -4,7 +4,7 @@ import { Deferred, Effect, Option, Result, Schema } from 'effect'
 
 import { planningOrigin } from './run-authority.ts'
 import type { Streaming } from './run-response.ts'
-import { boardName, openTeamName, planBoardName } from './thread-coordination.ts'
+import { boardName, invitePeerName, openTeamName, planBoardName } from './thread-coordination.ts'
 import type { ThreadCoordination } from './thread-coordination.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
 import { settleToolCall } from './tool-pipeline.ts'
@@ -93,7 +93,7 @@ export const teamCallStages = ({
       if (
         Deferred.isDoneUnsafe(stop) ||
         !origin ||
-        (item.name === openTeamName && origin.kind !== 'User')
+        ((item.name === openTeamName || item.name === invitePeerName) && origin.kind !== 'User')
       ) {
         return yield* refuse(item.toolCallId, unavailable)
       }
@@ -116,7 +116,7 @@ export const teamCallStages = ({
 
   const blocked: CallStage = ({ toolCallId }) => refuse(toolCallId, unavailable)
 
-  return [openTeamName, boardName, planBoardName].flatMap((name) => {
+  return [openTeamName, boardName, planBoardName, invitePeerName].flatMap((name) => {
     if (name === openTeamName && refuseOpening) {
       return [[name, blocked] as const]
     }

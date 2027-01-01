@@ -6,8 +6,8 @@ import {
   ThreadStatus,
 } from '@harness/agent-loop/coordination-tools'
 import { threadDatabaseReader } from '@harness/agent-loop/thread-database'
-import { followRequest } from '@harness/agent-loop/thread-requests'
-import type { RequestOutcome } from '@harness/agent-loop/thread-requests'
+import { followRequest, isInvitation } from '@harness/agent-loop/thread-requests'
+import type { HeldRequest, RequestOutcome } from '@harness/agent-loop/thread-requests'
 import type { projectThreadStatus } from '@harness/agent-loop/thread-status'
 import { deliverySettlement } from '@harness/agent-loop/thread-store'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
@@ -20,7 +20,7 @@ import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Data, Effect, Schema, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { readProgress } from './coordination-progress.ts'
+import { invitationPeers, readProgress } from './coordination-progress.ts'
 import { heldWaits, waitNames } from './request-progress.ts'
 import type { ThreadArchive } from './thread-archive.ts'
 import type { ThreadChanges } from './thread-changes.ts'
@@ -96,6 +96,7 @@ const decodeSent = Schema.decodeUnknownEffect(
 
 type Sent = {
   readonly creates: boolean
+  readonly statusOnly: boolean
   closed?: RequestOutcome
 }
 
@@ -127,7 +128,7 @@ const sentRequests = Effect.fnUntraced(function* (
     const event = toEvent(row)
 
     if (event._tag === 'ThreadRequested') {
-      const item = { creates }
+      const item = { creates, statusOnly: isInvitation(event) }
 
       sent.getOrInsertComputed(event.target, () => new Map()).set(event.request, item)
 
@@ -147,18 +148,29 @@ const sentRequests = Effect.fnUntraced(function* (
 const liveStatus = (live: ReturnType<typeof projectThreadStatus>, runId: RunId) =>
   live.runId === runId ? live.status.toLowerCase() : 'unavailable'
 
-const heldStatus = (waitingFor: ReturnType<typeof waitNames>) =>
-  waitingFor ? { status: 'running', waitingFor } : { status: 'cancelled' }
+const heldStatus = (state: HeldRequest, held: ReadonlyArray<SavedWait>, statusOnly: boolean) => {
+  if (held.length === 0) {
+    return { status: 'cancelled' }
+  }
+
+  return statusOnly || state.statusOnly
+    ? { status: 'running' }
+    : { status: 'running', waitingFor: waitNames(held) }
+}
 
 const sentProgress = (
-  { closed }: Sent,
+  { closed, statusOnly }: Sent,
   input: InputId | undefined,
   events: ReadonlyArray<ThreadEvent>,
   live: ReturnType<typeof projectThreadStatus>,
   waits: ReadonlyArray<SavedWait>,
 ) => {
-  if (closed || input === undefined) {
-    return { status: closed?.status ?? 'queued' }
+  if (closed) {
+    return { status: closed.status }
+  }
+
+  if (input === undefined) {
+    return { status: statusOnly ? 'saved' : 'queued' }
   }
 
   const state = followRequest(input, events)
@@ -169,14 +181,14 @@ const sentProgress = (
     case 'ThreadRequestClosed':
       return { status: state.status }
     case 'Held':
-      return heldStatus(waitNames(heldWaits(state, waits)))
+      return heldStatus(state, heldWaits(state, waits, events), statusOnly)
     case 'Running':
       return { status: state.asking ? 'waiting' : liveStatus(live, state.runId) }
   }
 }
 
-const failureOf = ({ closed }: Sent) =>
-  closed?.reason && { reason: requestFailureText(closed.reason) }
+const failureOf = ({ closed, statusOnly }: Sent) =>
+  closed?.reason && { reason: statusOnly ? closed.reason : requestFailureText(closed.reason) }
 
 const requests = (
   events: ReadonlyArray<ThreadEvent>,
@@ -188,7 +200,7 @@ const requests = (
 
   for (const event of events) {
     if (event._tag === 'InputQueued' && event.origin?.kind === 'Request') {
-      deliveries.set(event.origin.request, event.inputId)
+      deliveries.getOrInsert(event.origin.request, event.inputId)
     }
   }
 
@@ -246,9 +258,9 @@ const inspect = Effect.fnUntraced(function* (
         Effect.fnUntraced(function* (entry) {
           const active = authority.isLive(entry.id)
 
-          const requested = sent && (sent.get(entry.id) ?? new Map())
+          const directory = { sent: sent?.get(entry.id) }
 
-          return { entry, ...(yield* readProgress(sql, entry, active, requested)) }
+          return { entry, ...(yield* readProgress(sql, entry, active, directory)) }
         }),
         { concurrency: 4 },
       ),
@@ -257,10 +269,22 @@ const inspect = Effect.fnUntraced(function* (
       Stream.runCollect,
     )
 
-    const progress = found.map(({ entry, events, live, waits }) => {
+    const peers = yield* invitationPeers(
+      sql,
+      source,
+      found.flatMap(({ entry, live }) => (live.waitingFor ? [entry.id] : [])),
+    )
+
+    const progress = found.map(({ entry, events, live, waits, hidden }) => {
+      const privateNames = Map.groupBy(hidden, (name) => name)
+
+      const waitingFor = live.waitingFor?.filter(
+        (name) => privateNames.get(name)?.pop() === undefined,
+      )
+
       const state = {
         status: live.status,
-        ...(live.waitingFor && { waitingFor: live.waitingFor }),
+        ...(waitingFor?.length && !peers.has(entry.id) && { waitingFor }),
         ...(sent && { requests: requests(events, live, sent.get(entry.id) ?? new Map(), waits) }),
       }
 

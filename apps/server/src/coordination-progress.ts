@@ -1,10 +1,21 @@
-import { readHeldWaits, savedWaits } from '@harness/agent-loop/background-waits'
+import {
+  heldWaitsSql,
+  readHeldWaits,
+  savedWaits,
+  WaitNames,
+} from '@harness/agent-loop/background-waits'
+import {
+  invitationCommands,
+  invitationRequest,
+  peerNamesSql,
+} from '@harness/agent-loop/request-waits'
 import type { RequestOutcome } from '@harness/agent-loop/thread-requests'
 import { projectThreadStatus } from '@harness/agent-loop/thread-status'
 import {
   deliverySettlement,
   lifecycleEvent,
   receiptEvent,
+  requestedEvent,
   workspaceWaitSequences,
 } from '@harness/agent-loop/thread-store'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
@@ -17,6 +28,48 @@ import { EventRow, latestRunRows } from './workspace-thread-rows.ts'
 import { ThreadRow } from './workspace-thread-summary.ts'
 
 const decodeEvents = Schema.decodeUnknownEffect(Schema.Array(EventRow))
+
+const decodeDirectoryWaits = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    names: Schema.NullOr(WaitNames),
+    hidden: Schema.fromJsonString(Schema.Array(Schema.NonEmptyString)),
+  }),
+)
+
+const directoryWaits = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, id: ThreadId) {
+  const [row] = yield* sql`
+    WITH held AS MATERIALIZED (
+      SELECT ${sql.literal(heldWaitsSql('t.id', peerNamesSql))} AS names
+      FROM (SELECT ${id} AS id) t
+    )
+    SELECT names, CASE WHEN names IS NULL THEN '[]' ELSE (${invitationCommands(sql, id)}) END AS hidden
+    FROM held
+  `
+
+  return yield* decodeDirectoryWaits(row)
+})
+
+export const invitationPeers = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  source: ThreadId,
+  candidates: ReadonlyArray<ThreadId>,
+) {
+  if (candidates.length === 0) {
+    return new Set<ThreadId>()
+  }
+
+  const peers = yield* sql<{ readonly peer: ThreadId }>`
+    SELECT json_extract(payload, '$.target') AS peer FROM thread_events INDEXED BY thread_events_requests
+    WHERE thread_id = ${source} AND ${requestedEvent(sql)} AND ${invitationRequest(sql)}
+      AND json_extract(payload, '$.target') IN ${sql.in(candidates)}
+    UNION
+    SELECT thread_id AS peer FROM thread_events INDEXED BY thread_events_requests
+    WHERE thread_id IN ${sql.in(candidates)} AND ${requestedEvent(sql)} AND ${invitationRequest(sql)}
+      AND json_extract(payload, '$.target') = ${source}
+  `
+
+  return new Set(peers.map(({ peer }) => peer))
+})
 
 export const latestRunEvents = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
@@ -69,11 +122,16 @@ export const readProgress = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   { id, readSequence }: Pick<typeof ThreadRow.Type, 'id' | 'readSequence'>,
   active: Effect.Effect<boolean>,
-  sent?: ReadonlyMap<InputId, { readonly closed?: RequestOutcome }>,
+  directory?: {
+    readonly sent: ReadonlyMap<InputId, { readonly closed?: RequestOutcome }> | undefined
+  },
 ) {
-  const names = yield* readHeldWaits(sql, id)
+  const { names, hidden } = directory
+    ? yield* directoryWaits(sql, id)
+    : { names: yield* readHeldWaits(sql, id), hidden: [] }
+
   const before = yield* active
-  const open = Array.from(sent?.values() ?? []).some(({ closed }) => !closed)
+  const open = Array.from(directory?.sent?.values() ?? []).some(({ closed }) => !closed)
 
   const { waits, events } = open
     ? yield* sql.withTransaction(
@@ -86,6 +144,7 @@ export const readProgress = Effect.fnUntraced(function* (
 
   return {
     events,
+    hidden,
     live: projectThreadStatus(events, readSequence, before || (yield* active), names),
     waits,
   }

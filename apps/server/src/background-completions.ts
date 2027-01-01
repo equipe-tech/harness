@@ -1,11 +1,14 @@
 import { releaseThreadWaits, savedWaits } from '@harness/agent-loop/background-waits'
 import type { SavedWait } from '@harness/agent-loop/background-waits'
+import { coordinationCheck } from '@harness/agent-loop/coordination-append'
 import { decidingRunSucceeded } from '@harness/agent-loop/outcome-wakes'
 import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
+import { submittedInput } from '@harness/agent-loop/thread-projections'
+import { followRequest } from '@harness/agent-loop/thread-requests'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { RoomId } from '@harness/contracts/room'
-import type { ThreadEventData } from '@harness/contracts/thread-event'
+import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { SubmitThreadInput, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { isWorker } from '@harness/thread-runtime/thread-runtime'
 import type { SavedThread, ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
@@ -40,6 +43,7 @@ const appendBatch = Effect.fnUntraced(function* (
 })
 
 type Delivery = {
+  readonly teamPlanning?: boolean
   readonly roomReleased?: (room: RoomId) => void
   readonly stored: ThreadLookup
   readonly authority: ThreadAuthority
@@ -87,7 +91,7 @@ export const makeBackgroundCompletions = (
     yield* Effect.addFinalizer(() => Effect.sync(detach))
 
     const readWaits = (id: ThreadId) =>
-      Effect.flatMap(SqlClient.SqlClient, (sql) => savedWaits(sql).read(id)).pipe(
+      Effect.flatMap(SqlClient.SqlClient, (sql) => savedWaits(sql, 'Delivery').read(id)).pipe(
         Effect.provide(threadDatabaseReader(database)),
       )
 
@@ -104,6 +108,98 @@ export const makeBackgroundCompletions = (
         waits.filter(({ id }) => released.includes(id)),
       )
     }, Effect.uninterruptible)
+
+    const saveInvitation = Effect.fnUntraced(function* (
+      store: ThreadStore['Service'],
+      sql: SqlClient.SqlClient,
+      id: ThreadId,
+      events: ReadonlyArray<ThreadEvent>,
+      receipt: Extract<ThreadEventData, { _tag: 'InputQueued' }>,
+      batch: ReadonlyArray<ThreadEventData>,
+      waits: ReadonlyArray<SavedWait>,
+    ) {
+      const { origin, inputId, background } = receipt
+
+      if (!origin?.invitation || !background) {
+        return false
+      }
+
+      const guard = {
+        coordination: {
+          source: origin.thread,
+          target: id,
+          invitation: {
+            target: id,
+            objective: origin.invitation,
+            request: origin.request,
+            inputId,
+          },
+        },
+      }
+
+      if (delivery.teamPlanning && followRequest(origin.request, events)._tag === 'Held') {
+        if (batch.length > 0) {
+          if ((yield* store.appendBatch(id, batch, undefined, guard)).length) {
+            return true
+          }
+        } else {
+          const check = coordinationCheck(guard)
+
+          if ((yield* sql.unsafe(check.query, check.params)).length) {
+            return true
+          }
+        }
+      }
+
+      if (batch.length > 0) {
+        yield* appendBatch(store, id, batch.slice(0, -1))
+
+        yield* release(
+          sql,
+          id,
+          waits,
+          background.map(({ id }) => id),
+        )
+      } else {
+        yield* store.append(id, { _tag: 'InputWithdrawn', inputId })
+      }
+
+      delivery.changes.publish(id, 'Durable')
+
+      return 'Discarded' as const
+    })
+
+    const saveReports = Effect.fnUntraced(function* (
+      store: ThreadStore['Service'],
+      sql: SqlClient.SqlClient,
+      id: ThreadId,
+      events: ReadonlyArray<ThreadEvent>,
+      batch: ReadonlyArray<ThreadEventData>,
+      waits: ReadonlyArray<SavedWait>,
+      inputId: InputId | undefined,
+    ) {
+      const receipt =
+        batch.find((event) => event._tag === 'InputQueued') ??
+        (inputId && submittedInput(events, inputId))
+
+      const invited =
+        receipt?._tag === 'InputQueued' &&
+        (yield* saveInvitation(store, sql, id, events, receipt, batch, waits))
+
+      if (!invited) {
+        yield* appendBatch(store, id, batch).pipe(
+          Effect.tapErrorTag('RoomWatchChanged', () =>
+            Effect.sync(() => {
+              delivery.changes.publish(id, 'Durable')
+
+              refreshRooms(delivery, waits)
+            }),
+          ),
+        )
+      }
+
+      return invited
+    })
 
     const saveBatch = Effect.fnUntraced(function* (
       id: ThreadId,
@@ -137,15 +233,7 @@ export const makeBackgroundCompletions = (
 
       yield* release(sql, id, waits, released)
 
-      yield* appendBatch(store, id, batch).pipe(
-        Effect.tapErrorTag('RoomWatchChanged', () =>
-          Effect.sync(() => {
-            delivery.changes.publish(id, 'Durable')
-
-            refreshRooms(delivery, waits)
-          }),
-        ),
-      )
+      const invited = yield* saveReports(store, sql, id, events, batch, waits, inputId)
 
       if (batch.length > 0 || released.length > 0) {
         delivery.changes.publish(id, 'Durable')
@@ -155,9 +243,13 @@ export const makeBackgroundCompletions = (
 
       if (held) {
         recovering.add(id)
+
+        if (invited === 'Discarded') {
+          wake(id)
+        }
       }
 
-      return inputId
+      return invited ? undefined : inputId
     }, access)
 
     const settle = Effect.fnUntraced(function* (id: ThreadId) {

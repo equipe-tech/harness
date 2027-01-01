@@ -3,11 +3,11 @@ import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { fitsQuestions, replyText } from '@harness/contracts/question'
 import type { Question } from '@harness/contracts/question'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { HashMap, Option } from 'effect'
+import { Effect, HashMap, Option } from 'effect'
 
 import { operationalState } from './history-lineage.ts'
-import { submittedInput } from './thread-projections.ts'
-import type { PendingInput } from './thread-projections.ts'
+import { pendingInput, submittedInput } from './thread-projections.ts'
+import type { PendingInput, RunAdmission } from './thread-projections.ts'
 import { projectPendingQuestion, projectThreadRun, teamQuestionAction } from './thread-status.ts'
 
 type Input = ReturnType<typeof submittedInput>
@@ -28,8 +28,61 @@ const acceptedEvents = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
 export const runInputs = (events: ReadonlyArray<ThreadEvent>, runId: RunId) =>
   acceptedEvents(events, runId).map(({ inputId }) => submittedInput(events, inputId))
 
+export const invitationRun = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
+  const [first] = runInputs(events, runId)
+
+  if (first?._tag !== 'InputQueued' || !first.origin?.invitation) {
+    return
+  }
+
+  const { inputId, origin } = first
+
+  const takeover = events.find(
+    (event) =>
+      (event._tag === 'QuestionAnswered' ||
+        (event._tag === 'InputAccepted' && event.inputId !== inputId)) &&
+      event.runId === runId,
+  )
+
+  return { runId, inputId, origin, takeover: takeover?.sequence }
+}
+
+export const pendingPrivateInput = (events: ReadonlyArray<ThreadEvent>) =>
+  pendingInput(events).some(
+    (input) => input.delivery === 'Interrupt' && !input.origin && !input.background,
+  )
+
+export const continuingInvitation = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
+  const peer = invitationRun(events, runId)
+
+  return peer && !peer.takeover && !pendingPrivateInput(events) ? peer : undefined
+}
+
+export type InvitationAccess = (
+  target: ThreadId,
+  peer: NonNullable<ReturnType<typeof invitationRun>>,
+) => Effect.Effect<boolean>
+
+export const makeRunAdmission =
+  (allowed: InvitationAccess | undefined) =>
+  (
+    target: ThreadId,
+    events: ReadonlyArray<ThreadEvent>,
+    runId: RunId,
+    admission?: RunAdmission,
+  ) => {
+    if (typeof admission === 'object') {
+      return Effect.succeed(false)
+    }
+
+    const peer = continuingInvitation(events, runId)
+
+    return peer ? (allowed?.(target, peer) ?? Effect.succeed(false)) : Effect.succeed(true)
+  }
+
 const grantsCoordination = (input: Input) =>
-  writtenByUser(input) || (input?._tag === 'InputQueued' && input.mayCoordinate === true)
+  writtenByUser(input) ||
+  (input?._tag === 'InputQueued' && !input.origin?.invitation && input.mayCoordinate === true)
 
 const plainContinue = (input: Input) =>
   input?._tag === 'InputQueued' && input.continuation === true && !input.background
@@ -158,6 +211,12 @@ export type PlanningOrigin = Origin & {
 
 const indirectPrefixes = ['room:', 'task:', 'message:']
 
+const invitedContinuation = (input: PendingInput) =>
+  input.origin?.invitation !== undefined &&
+  input.continuation &&
+  input.background?.length &&
+  input.mayNotify
+
 const planningInput = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
   const accepted = acceptedEvents(events, runId)
   const [first] = accepted
@@ -172,8 +231,7 @@ const planningInput = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
   if (
     receipt.length !== 2 ||
     input?._tag !== 'InputQueued' ||
-    input.continuation ||
-    input.background ||
+    ((input.continuation || input.background) && !invitedContinuation(input)) ||
     indirectPrefixes.some((prefix) => input.inputId.startsWith(prefix))
   ) {
     return
@@ -197,7 +255,7 @@ const executionOrigin = (
     scope === 'Notices' &&
     input.delivery === 'FollowUp' &&
     origin?.kind === 'Request' &&
-    origin.request === input.inputId &&
+    (origin.request === input.inputId || invitedContinuation(input)) &&
     origin.thread !== threadId
   ) {
     return { kind: 'Invitation', source: origin.thread }

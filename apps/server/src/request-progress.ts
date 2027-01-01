@@ -1,5 +1,5 @@
 import type { SavedWait } from '@harness/agent-loop/background-waits'
-import { followRequest, lostWait } from '@harness/agent-loop/thread-requests'
+import { followRequest, isInvitation, lostWait } from '@harness/agent-loop/thread-requests'
 import type { HeldRequest, ThreadRequest } from '@harness/agent-loop/thread-requests'
 import type { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
@@ -8,8 +8,21 @@ import { Array as Arr, Effect } from 'effect'
 
 type Progress = Extract<ThreadEventData, { _tag: 'ThreadRequestProgress' }>
 
-export const heldWaits = ({ waits }: HeldRequest, saved: ReadonlyArray<SavedWait>) =>
-  saved.filter(({ id }) => waits.includes(id))
+export const heldWaits = (
+  { runId, waits }: HeldRequest,
+  saved: ReadonlyArray<SavedWait>,
+  events?: ReadonlyArray<ThreadEvent>,
+) => {
+  const end = events?.findLast((event) => event._tag === 'RunEnded' && event.runId === runId)
+
+  return saved.filter(
+    (row) =>
+      row.ready &&
+      waits.includes(row.id) &&
+      (end?._tag !== 'RunEnded' ||
+        end.waits?.some(({ id, runId }) => id === row.id && runId === row.runId)),
+  )
+}
 
 export const waitNames = (waits: ReadonlyArray<SavedWait>): Progress['waitingFor'] => {
   const names = waits.map(({ name }) => name).toSorted()
@@ -34,10 +47,10 @@ export const observeRequest = Effect.fnUntraced(function* (
       return { events, state }
     }
 
-    const waitingFor = waitNames(heldWaits(state, yield* store.backgroundWaits(target)))
+    const held = heldWaits(state, yield* store.backgroundWaits(target), events)
 
-    if (waitingFor) {
-      return { events, state, waitingFor }
+    if (held.length > 0) {
+      return state.statusOnly ? { events, state } : { events, state, waitingFor: waitNames(held) }
     }
 
     const latest = yield* store.read(target)
@@ -59,7 +72,7 @@ const sameProgress = (prior: ThreadEvent | undefined, next: Progress) =>
   JSON.stringify(prior.waitingFor) === JSON.stringify(next.waitingFor)
 
 export const nextProgress = (
-  { request }: ThreadRequest,
+  intent: ThreadRequest,
   history: ReadonlyArray<ThreadEvent>,
   { state, waitingFor }: ObservedRequest,
 ): Progress | undefined => {
@@ -67,12 +80,14 @@ export const nextProgress = (
     return undefined
   }
 
+  const { request } = intent
+
   const next: Progress = {
     _tag: 'ThreadRequestProgress',
     request,
     status: state._tag === 'Running' && state.asking ? 'waiting' : 'running',
     targetRun: state.runId,
-    ...(waitingFor && { waitingFor }),
+    ...(!isInvitation(intent) && waitingFor && { waitingFor }),
   }
 
   const prior = history.findLast(

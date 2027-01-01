@@ -156,6 +156,9 @@ const queuedInput = (events: ReadonlyArray<ThreadEvent>) => {
 export const queuedInputs = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<PendingInput> =>
   Array.from(queuedInput(events).queued.values())
 
+export const isInvitationInput = ({ origin }: PendingInput) =>
+  origin?.kind === 'Request' && origin.invitation !== undefined
+
 export const waitsForNewInput = (events: ReadonlyArray<ThreadEvent>) =>
   events.findLast(
     (event) => event._tag === 'InputQueued' || event._tag === 'ProviderAccountChanged',
@@ -177,16 +180,20 @@ export const initialRunInput = (events: ReadonlyArray<ThreadEvent>, admission?: 
   if (typeof admission === 'object') {
     const queued = queuedInputs(events)
 
-    return waitsForNewInput(events) || queued.some((entry) => !entry.origin)
-      ? []
-      : queued.filter(({ inputId }) => admission.agent.includes(inputId))
+    if (waitsForNewInput(events) || queued.some((entry) => !entry.origin)) {
+      return []
+    }
+
+    const selected = queued.filter(({ inputId }) => admission.agent.includes(inputId))
+
+    return admission.agent.length > 1 && selected.some(isInvitationInput) ? [] : selected
   }
 
   const pending = pendingInput(events)
   const first = pending.find((entry) => !entry.origin)
 
   if (!first) {
-    return admission ? [] : pending.slice(0, 1)
+    return admission ? [] : pending.filter((entry) => !isInvitationInput(entry)).slice(0, 1)
   }
 
   return pending.filter(
