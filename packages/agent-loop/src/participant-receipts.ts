@@ -1,6 +1,7 @@
 import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
+import { inputKey, inputSettlements, settlement } from './participant-event-indexes.ts'
 import { participantKey } from './thread-event-filters.ts'
 
 const table = 'pending_participant_inputs'
@@ -19,12 +20,6 @@ const directed = (payload: string) => `CASE WHEN json_valid(${payload}) THEN
     AND json_type(${payload}, '$.continuation') IS NULL
     AND json_type(${payload}, '$.inputId') = 'text' AND json_extract(${payload}, '$.inputId') <> ''
   END`
-
-const settlement = (payload: string) => `CASE WHEN json_valid(${payload}) THEN
-    json_extract(${payload}, '$._tag') IN ('InputAccepted', 'InputWithdrawn') ELSE 1 END`
-
-const inputKey = (payload: string) =>
-  `CASE WHEN json_valid(${payload}) THEN NULLIF(json_extract(${payload}, '$.inputId'), '') ELSE '' END`
 
 const triggers = [
   {
@@ -79,25 +74,12 @@ const backfill = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
     WHERE ${participantKey(sql)} IS NOT NULL AND ${sql.literal(directed('payload'))}
   `
 
-  if (!(yield* sql`SELECT 1 FROM pending_participant_inputs LIMIT 1`).length) {
-    return
-  }
-
-  yield* sql`
-    CREATE INDEX participant_receipt_backfill ON thread_events
-      (thread_id, ${sql.literal(inputKey('payload'))}, sequence)
-    WHERE ${sql.literal(settlement('payload'))}
-  `
-
   yield* sql`
     DELETE FROM pending_participant_inputs AS queued WHERE EXISTS (
-      SELECT 1 FROM thread_events INDEXED BY participant_receipt_backfill
-      WHERE thread_id = queued.thread_id AND ${sql.literal(settlement('payload'))}
+      SELECT 1 FROM ${inputSettlements(sql)} AND thread_id = queued.thread_id
         AND ${sql.literal(inputKey('payload'))} IN (queued.input_id, '') AND sequence > queued.sequence
     )
   `
-
-  yield* sql`DROP INDEX participant_receipt_backfill`
 })
 
 export const installParticipantReceipts = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {

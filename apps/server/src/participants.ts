@@ -1,4 +1,8 @@
-import { threadDatabaseReader } from '@harness/agent-loop/thread-database'
+import {
+  ReaderPriority,
+  threadDatabaseReader,
+  ThreadReadPolicy,
+} from '@harness/agent-loop/thread-database'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import { writtenReferences } from '@harness/contracts/mention'
 import type {
@@ -7,27 +11,38 @@ import type {
   ShareParticipantAnswer,
 } from '@harness/contracts/participants'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Clock, Context, Effect, Layer, Stream } from 'effect'
+import { Clock, Context, Effect, Layer, Semaphore, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { shareParticipantAnswer } from './participant-notice.ts'
-import { participantLinks, participantView } from './participant-view.ts'
+import { participantLinks, participantView, refreshParticipantView } from './participant-view.ts'
 import { pace, watchChanges } from './thread-changes.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { readOnly, unavailable } from './workspace-unavailable.ts'
 
+const makeWatchReads = Effect.gen(function* () {
+  const foreground = yield* Semaphore.make(2)
+  const background = yield* Semaphore.make(1)
+
+  return (read: Effect.Effect<ParticipantView | null, WorkspaceError>, immediate: boolean) =>
+    immediate
+      ? foreground.withPermit(read.pipe(Effect.provideService(ThreadReadPolicy, () => 'Wait')))
+      : background.withPermit(read.pipe(Effect.provideService(ReaderPriority, 'Maintenance')))
+})
+
 const watch = (
   sql: SqlClient.SqlClient,
   { changes, agentBusy }: ThreadExecution['Service'],
+  admit: Effect.Success<typeof makeWatchReads>,
   conversation: ThreadId,
   rosterOnly: boolean,
 ) =>
   Stream.suspend(() => {
-    let previous: ParticipantView | undefined
+    let previous: ParticipantView | null | undefined
     let archiveRevision = changes.archiveRevision()
 
     const subscription = changes.subscribeRelated((id, change) => {
-      if (change === 'Read' || (rosterOnly && change !== 'Interactive')) {
+      if (change === 'Read' || ((rosterOnly || previous === null) && change !== 'Interactive')) {
         return false
       }
 
@@ -45,25 +60,39 @@ const watch = (
 
     return watchChanges(subscription, '1 minute', (inbox, clock) => {
       const reads = pace(clock, 250_000_000n)
+      let started = false
 
       const take = inbox.takeAfter((pending) =>
         pending.has('Interactive') ? 0n : reads.remaining(),
       )
 
       return Effect.gen(function* () {
-        if (previous) {
-          yield* take
-        }
+        const immediate = !started || (yield* take).has('Interactive')
+        const revision = changes.archiveRevision()
 
-        previous = undefined
-
-        archiveRevision = changes.archiveRevision()
+        started = true
 
         reads.mark()
 
-        previous = yield* participantView(sql, conversation, agentBusy, rosterOnly)
+        const read = previous === undefined ? participantView : refreshParticipantView
+        const snapshot = read(sql, conversation, agentBusy, rosterOnly)
 
-        return previous
+        const next = yield* Effect.raceFirst(admit(snapshot, immediate), inbox.interactive).pipe(
+          Effect.catchIf(
+            (error) => error.reason === 'Busy',
+            () => Effect.sync(() => inbox.wake('Durable')),
+          ),
+        )
+
+        if (next === undefined) {
+          return
+        }
+
+        previous = next
+
+        archiveRevision = revision
+
+        return next ?? { conversation, participants: [], messages: [], collaboration: false }
       })
     }).pipe(Stream.changes)
   })
@@ -71,6 +100,7 @@ const watch = (
 const makeParticipants = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
   const execution = yield* ThreadExecution
+  const admit = yield* makeWatchReads
 
   const message = Effect.fnUntraced(function* ({
     conversation,
@@ -108,7 +138,7 @@ const makeParticipants = Effect.gen(function* () {
   return {
     message,
     share: (request: ShareParticipantAnswer) => shareParticipantAnswer(sql, execution, request),
-    watch: (id: ThreadId, rosterOnly = false) => watch(sql, execution, id, rosterOnly),
+    watch: (id: ThreadId, rosterOnly = false) => watch(sql, execution, admit, id, rosterOnly),
   }
 })
 

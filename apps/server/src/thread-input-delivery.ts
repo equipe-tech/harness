@@ -1,5 +1,5 @@
 import type { AgentLoop } from '@harness/agent-loop/agent-loop'
-import { checkDeferredInput } from '@harness/agent-loop/thread-input'
+import { checkDeferredInput, isAgentInputDenied } from '@harness/agent-loop/thread-input'
 import type { InputRejection, Submission } from '@harness/agent-loop/thread-input'
 import { pendingInput } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
@@ -9,7 +9,7 @@ import type { Mention } from '@harness/contracts/mention'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
-import { Cause, Effect, Option } from 'effect'
+import { Effect, Option } from 'effect'
 import type { FileSystem } from 'effect'
 
 import { resolveSkillMentions } from './skills.ts'
@@ -48,7 +48,12 @@ export const checkQueuedInput = (
     const store = yield* ThreadStore
     const events = yield* store.read(id)
 
-    if (!pendingInput(events).some((input) => input.inputId === inputId)) {
+    const receipt =
+      deferred?.conversation === undefined
+        ? undefined
+        : { conversation: deferred.conversation, inputId }
+
+    if (!pendingInput(events, receipt).some((input) => input.inputId === inputId)) {
       return yield* new WorkspaceError({ reason: 'InvalidAccount' })
     }
 
@@ -62,27 +67,17 @@ export const runQueuedInput = (
   { id, inputId }: SubmitThreadInput,
   deferred: Submission['deferred'],
 ) => {
-  const run = loop.run(id, 'NonAgent')
-
   if (deferred?.conversation === undefined) {
-    return run
+    return loop.run(id, 'NonAgent')
   }
 
-  return run.pipe(
-    Effect.onErrorIf(
-      (cause) => !Cause.hasInterruptsOnly(cause),
-      () =>
-        loop.withdrawInput(id, inputId).pipe(
-          Effect.retry({ times: 1 }),
-          Effect.catch(({ operation }) =>
-            Effect.logWarning('Could not withdraw the directed input after launch failed.', {
-              id,
-              operation,
-            }),
-          ),
-        ),
-    ),
-  )
+  return loop
+    .run(id, { conversation: deferred.conversation, inputId })
+    .pipe(
+      Effect.catchIf(isAgentInputDenied, () =>
+        Effect.fail(new WorkspaceError({ reason: 'Unauthorized' })),
+      ),
+    )
 }
 
 export const inputMentions = (

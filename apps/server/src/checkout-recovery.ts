@@ -310,7 +310,7 @@ export const makeCheckoutRecovery = Effect.fnUntraced(function* (
 
   return {
     inspect: engine.inspect,
-    participantAllocation: engine.participantAllocation,
+    participantSnapshot: engine.participantSnapshot,
     ensure: (thread: PlacedThread) => locked(thread, prepare(thread).pipe(audit(thread.cwd))),
     restoreMissing: (thread: PlacedThread) =>
       locked(

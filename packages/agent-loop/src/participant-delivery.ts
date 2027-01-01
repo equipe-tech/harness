@@ -1,4 +1,4 @@
-import type { ThreadId } from '@harness/contracts/ids'
+import type { InputId, ThreadId } from '@harness/contracts/ids'
 
 import { coordinationAccessSql, coordinationBindings } from './coordination-append.ts'
 import type { CoordinationGuard } from './coordination-append.ts'
@@ -6,6 +6,7 @@ import type { CoordinationGuard } from './coordination-append.ts'
 export type ParticipantGuard = {
   readonly conversation: ThreadId
   readonly after: number
+  readonly receipt?: { readonly inputId: InputId; readonly sequence: number }
 }
 
 const linked = `
@@ -26,6 +27,18 @@ const participantDeliverySql = `
     AND EXISTS (${coordinationAccessSql})
 `
 
+const participantAdmissionSql = `
+  ${participantDeliverySql}
+    AND EXISTS (
+      SELECT 1 FROM pending_participant_inputs pending
+      JOIN thread_events queued ON queued.thread_id = pending.thread_id
+        AND queued.sequence = pending.sequence
+      WHERE pending.thread_id = ?2 AND pending.input_id = ? AND pending.sequence = ?
+        AND json_extract(queued.payload, '$.conversation') = ?1
+        AND json_extract(queued.payload, '$.inputId') = pending.input_id
+    )
+`
+
 const participantBindings = (target: ThreadId, { conversation, after }: ParticipantGuard) => [
   conversation,
   target,
@@ -40,7 +53,15 @@ export const coordinationAppend = (
   guard: CoordinationGuard | ParticipantGuard,
 ) => {
   if ('conversation' in guard) {
-    return { query: participantDeliverySql, bindings: participantBindings(destination, guard) }
+    const bindings = participantBindings(destination, guard)
+    const { receipt } = guard
+
+    return receipt
+      ? {
+          query: participantAdmissionSql,
+          bindings: [...bindings, receipt.inputId, receipt.sequence],
+        }
+      : { query: participantDeliverySql, bindings }
   }
 
   const { source, participantAnswer } = guard.coordination

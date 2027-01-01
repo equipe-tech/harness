@@ -178,6 +178,95 @@ const refuseAdmission = (db: Database) =>
     WHEN json_extract(NEW.payload, '$._tag') = 'InputAccepted'
     BEGIN SELECT RAISE(ABORT, 'admission failed'); END`)
 
+for (const delivery of ['new send', 'queued retry']) {
+  test(`withdraws a directed receipt when collaboration is revoked before admission of a ${delivery}`, () =>
+    run(
+      Effect.gen(function* () {
+        const { database, participant, request, directed, start } = yield* fixture
+        const provider = scriptedProvider([reply('Unauthorized.')])
+        const service = yield* ModelProvider.pipe(Effect.provide(provider.layer))
+
+        yield* Effect.gen(function* () {
+          const { message, execution, view } = yield* start({
+            ...provider,
+            layer: Layer.succeed(ModelProvider, {
+              ...service,
+              bindAtLaunch: () => setCollaboration(database, false).pipe(Effect.as(false)),
+            }),
+          })
+
+          const released = yield* onRelease(execution, participant)
+
+          if (delivery === 'queued retry') {
+            yield* appendEvents(database, participant, [directed])
+          }
+
+          const outcome = yield* message(request).pipe(
+            Effect.match({
+              onFailure: ({ reason }) => reason,
+              onSuccess: (saved) => saved,
+            }),
+          )
+
+          yield* released
+
+          const saved = yield* savedEvents(database, participant)
+
+          expect(outcome).toBe(delivery === 'queued retry' ? 'Unauthorized' : inputId)
+          expect(provider.requests).toHaveLength(0)
+          expect(saved.map(({ _tag }) => _tag)).toEqual(['InputQueued', 'InputWithdrawn'])
+          expect((yield* view).messages).toMatchObject([{ inputId, state: 'Cancelled' }])
+        }).pipe(Effect.provide(residentDatabaseWorkers(database)))
+      }),
+    ))
+}
+
+test('a private launch skips an interrupted directed receipt until its exact retry', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, participant, request, start } = yield* fixture
+      const provider = scriptedProvider([reply('Private.'), reply('Reviewed.')])
+      const launch = yield* interruptFirstLaunch(provider)
+      const { message, view, execution } = yield* start(launch.provider)
+      const released = yield* onRelease(execution, participant)
+
+      expect(yield* message(request)).toBe(inputId)
+
+      yield* launch.entered
+
+      yield* released
+
+      const other = InputId.make('private')
+
+      expect(yield* execution.submit({ id: participant, inputId: other, text: 'Mine.' })).toBe(
+        other,
+      )
+
+      yield* released
+
+      const saved = yield* savedEvents(database, participant)
+
+      expect(tagged(saved, 'InputAccepted').map((event) => event.inputId)).toEqual([other])
+      expect(provider.requests).toHaveLength(1)
+
+      expect(provider.requestAt(0).messages).toEqual([
+        { _tag: 'UserMessage', text: 'Mine.', attachments: [], mentions: [] },
+      ])
+
+      expect((yield* view).messages).toMatchObject([{ inputId, state: 'Queued' }])
+      expect(yield* message(request)).toBe(inputId)
+
+      yield* released
+
+      expect(provider.requests).toHaveLength(2)
+      expect(provider.requestAt(1).messages.at(-1)).toMatchObject({ text: request.text })
+
+      expect((yield* view).messages).toMatchObject([
+        { inputId, state: 'Completed', answer: 'Reviewed.' },
+      ])
+    }),
+  ))
+
 test('withdraws only the directed receipt when live admission fails and permits a fresh send', () =>
   run(
     Effect.gen(function* () {

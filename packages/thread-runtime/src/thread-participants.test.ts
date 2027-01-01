@@ -96,15 +96,116 @@ test('upgrades a pre-participant worktree and rolls back placement when saving t
     }),
   ))
 
-test('preserves live and retired creation keys when upgrading existing participant links', () =>
+test('rebuilds the original client key for a live participant without creating a duplicate', () =>
   runScenario(
     Effect.gen(function* () {
       const { catalog, filename, id } = yield* fixture
-      const { id: live } = yield* catalog.participants.place(participant(id), placement)
-      const { id: retired } = yield* catalog.participants.place(participant(id, second), placement)
+      const request = participant(id)
+      const { id: live } = yield* catalog.participants.place(request, placement)
+      using db = new Database(filename)
+
+      db.exec('DROP TABLE participant_creations')
+
+      const repaired = Context.get(yield* Layer.build(threadCatalogLayer(filename)), ThreadCatalog)
+      const { place } = repaired.participants
+
+      expect(yield* place(request, placement)).toEqual({ id: live, created: false })
+      expect(yield* Effect.flip(place(participant(id, live), placement))).toMatchObject(conflict)
+
+      expect(db.query('SELECT * FROM participant_creations').all()).toEqual([
+        { creation_key: first, participant: live },
+      ])
+
+      expect(db.query('SELECT participant FROM thread_participants').all()).toEqual([
+        { participant: live },
+      ])
+    }),
+  ))
+
+test('a retired client key stays consumed after losing the creation table', () =>
+  runScenario(
+    Effect.gen(function* () {
+      const { catalog, filename, id } = yield* fixture
+      const request = participant(id)
+      const { id: retired } = yield* catalog.participants.place(request, placement)
 
       yield* catalog.deletions.remove(retired, [{ id: retired, sequence: 0 }], null)
 
+      using db = new Database(filename)
+
+      db.exec('DROP TABLE participant_creations')
+
+      const repaired = Context.get(yield* Layer.build(threadCatalogLayer(filename)), ThreadCatalog)
+      const result = yield* repaired.participants.place(request, placement).pipe(Effect.result)
+
+      expect(result).toMatchObject({ _tag: 'Failure', failure: { cause: { reason: 'NotFound' } } })
+      expect(db.query('SELECT id FROM threads').all()).toEqual([{ id }])
+
+      expect(db.query('SELECT * FROM participant_creations').all()).toEqual([
+        { creation_key: first, participant: retired },
+      ])
+    }),
+  ))
+
+const beforeRepairableKeys = Effect.gen(function* () {
+  const { catalog, filename, id } = yield* fixture
+  const { id: live } = yield* catalog.participants.place(participant(id), placement)
+  const { id: retired } = yield* catalog.participants.place(participant(id, second), placement)
+
+  yield* catalog.deletions.remove(retired, [{ id: retired, sequence: 0 }], null)
+
+  using db = new Database(filename)
+
+  db.exec(`
+    DROP TRIGGER forget_thread_participants;
+    DROP INDEX thread_participants_by_creation;
+    DROP INDEX retired_participants_by_creation;
+    ALTER TABLE thread_participants DROP COLUMN creation_key;
+    ALTER TABLE retired_participants DROP COLUMN creation_key;
+    CREATE TRIGGER forget_thread_participants AFTER DELETE ON threads
+    BEGIN
+      INSERT INTO retired_participants (participant) SELECT participant FROM thread_participants
+        WHERE conversation = OLD.id OR participant = OLD.id;
+      DELETE FROM thread_participants WHERE conversation = OLD.id OR participant = OLD.id;
+    END;
+  `)
+
+  return { filename, id, live, retired }
+})
+
+test('preserves live and retired creation keys when upgrading existing participant links', () =>
+  runScenario(
+    Effect.gen(function* () {
+      const { filename, id, live } = yield* beforeRepairableKeys
+      using db = new Database(filename)
+
+      const upgraded = Context.get(yield* Layer.build(threadCatalogLayer(filename)), ThreadCatalog)
+
+      const added = yield* upgraded.participants.place(participant(id, third), placement)
+
+      expect(added.created).toBe(true)
+
+      yield* upgraded.deletions.remove(added.id, [{ id: added.id, sequence: 0 }], null)
+
+      db.exec('DROP TABLE participant_creations')
+
+      const repaired = Context.get(yield* Layer.build(threadCatalogLayer(filename)), ThreadCatalog)
+      const { place } = repaired.participants
+
+      expect(yield* place(participant(id), placement)).toEqual({ id: live, created: false })
+
+      for (const key of [second, third]) {
+        expect(yield* Effect.flip(place(participant(id, key), placement))).toMatchObject({
+          cause: { reason: 'NotFound' },
+        })
+      }
+    }),
+  ))
+
+test('keeps legacy confirmations but rejects new keys when original mappings cannot be proven', () =>
+  runScenario(
+    Effect.gen(function* () {
+      const { filename, id, live, retired } = yield* beforeRepairableKeys
       using db = new Database(filename)
 
       db.exec('DROP TABLE participant_creations')
@@ -115,6 +216,34 @@ test('preserves live and retired creation keys when upgrading existing participa
       expect(yield* place(participant(id, live), placement)).toEqual({ id: live, created: false })
 
       expect(yield* Effect.flip(place(participant(id, retired), placement))).toMatchObject({
+        cause: { reason: 'NotFound' },
+      })
+
+      for (const key of [first, second, third]) {
+        expect(yield* Effect.flip(place(participant(id, key), placement))).toMatchObject({
+          cause: { reason: 'Unavailable' },
+        })
+      }
+    }),
+  ))
+
+test('missing creation rows never release live or retired keys', () =>
+  runScenario(
+    Effect.gen(function* () {
+      const { catalog, filename, id } = yield* fixture
+      const { place } = catalog.participants
+      const { id: live } = yield* place(participant(id), placement)
+      const { id: retired } = yield* place(participant(id, second), placement)
+
+      yield* catalog.deletions.remove(retired, [{ id: retired, sequence: 0 }], null)
+
+      using db = new Database(filename)
+
+      db.exec('DELETE FROM participant_creations')
+
+      expect(yield* place(participant(id), placement)).toEqual({ id: live, created: false })
+
+      expect(yield* Effect.flip(place(participant(id, second), placement))).toMatchObject({
         cause: { reason: 'NotFound' },
       })
     }),
@@ -322,7 +451,7 @@ test('retains archived links but reports NotFound after restart when either endp
       using db = new Database(filename, { readonly: true })
 
       const links = db.query(
-        'SELECT conversation, participant FROM thread_participants JOIN participant_creations USING (participant) ORDER BY creation_key',
+        'SELECT conversation, participant FROM thread_participants ORDER BY creation_key',
       )
 
       expect(links.all()).toEqual([

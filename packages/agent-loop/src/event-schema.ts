@@ -16,6 +16,10 @@ import {
   workerProgress,
   workerProgressIndex,
 } from './open-task-runs.ts'
+import {
+  installParticipantEventIndexes,
+  participantEventIndexesReady,
+} from './participant-event-indexes.ts'
 import { installParticipantReceipts, participantReceiptsReady } from './participant-receipts.ts'
 import { installProjectionRevisions, projectionRevisionsReady } from './projection-revisions.ts'
 import { installRequestWaits, requestWaitsReady } from './request-waits.ts'
@@ -81,6 +85,7 @@ const missesIndex = (reader: SqlClient.SqlClient, names: ReadonlyArray<string>) 
   )
 
 const storageChecks = [
+  participantEventIndexesReady,
   participantReceiptsReady,
   workspaceStateReady,
   backgroundWaitsReady,
@@ -197,6 +202,8 @@ const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
 
       yield* installOpenTaskRuns(sql)
 
+      yield* installParticipantEventIndexes(sql)
+
       yield* installParticipantReceipts(sql)
 
       yield* installWorkspaceState(sql)
@@ -240,7 +247,10 @@ const updateEvents = Effect.fnUntraced(function* (
     return yield* migration
   }
 
-  if (!(yield* missesIndex(reader, historyIndexes))) {
+  if (
+    !(yield* missesIndex(reader, historyIndexes)) &&
+    (yield* participantEventIndexesReady(reader))
+  ) {
     return yield* reportUpdate(migration)
   }
 

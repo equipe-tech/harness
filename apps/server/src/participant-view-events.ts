@@ -1,10 +1,12 @@
+import {
+  inputKey,
+  inputSettlements,
+  responseItems,
+  runExchange,
+} from '@harness/agent-loop/participant-event-indexes'
 import { followRequest, lostWait } from '@harness/agent-loop/thread-requests'
 import type { HeldRequest } from '@harness/agent-loop/thread-requests'
-import {
-  deliverySettlement,
-  lifecycleEvent,
-  readHistoryRows,
-} from '@harness/agent-loop/thread-store'
+import { readHistoryRows } from '@harness/agent-loop/thread-store'
 import type { SavedRow } from '@harness/agent-loop/thread-store'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
@@ -31,30 +33,21 @@ const admissions = (sql: SqlClient.SqlClient, inputs: ReadonlyArray<Directed>) =
       SELECT key AS position, value ->> 'participant' AS participant,
         value ->> 'inputId' AS input, value ->> 'sequence' AS queued
       FROM json_each(${JSON.stringify(keys)})
-    ), admitted AS MATERIALIZED (
-      SELECT *, (
-        SELECT sequence FROM thread_events INDEXED BY thread_events_lifecycle
-        WHERE thread_id = participant AND sequence > queued AND ${lifecycleEvent(sql)}
-          AND json_extract(payload, '$._tag') = 'InputAccepted'
-          AND json_extract(payload, '$.inputId') = input
-        ORDER BY sequence LIMIT 1
-      ) AS accepted FROM requests
     ), bindings AS MATERIALIZED (
-      SELECT position, participant, COALESCE((
-        SELECT sequence FROM thread_events INDEXED BY thread_events_delivery_settled_case
-        WHERE thread_id = participant AND sequence > queued AND sequence < COALESCE(accepted, ${Number.MAX_SAFE_INTEGER})
-          AND ${deliverySettlement(sql)} AND json_extract(payload, '$._tag') = 'InputWithdrawn'
-          AND json_extract(payload, '$.inputId') = input
+      SELECT position, participant, queued, (
+        SELECT sequence FROM ${inputSettlements(sql)}
+          AND thread_id = participant AND ${sql.literal(inputKey('payload'))} = input AND sequence > queued
         ORDER BY sequence LIMIT 1
-      ), accepted) AS bound FROM admitted
+      ) AS bound FROM requests
     )
   `
 }
 
 const runWindows = (sql: SqlClient.SqlClient) => sql`
   runs AS MATERIALIZED (
-    SELECT position, participant, bound, json_extract(payload, '$.runId') AS run
-    FROM bindings CROSS JOIN thread_events WHERE thread_id = participant AND sequence = bound
+    SELECT position, participant, queued, bound,
+      CASE WHEN json_extract(payload, '$._tag') = 'InputAccepted' THEN json_extract(payload, '$.runId') END AS run
+    FROM bindings LEFT JOIN thread_events ON thread_id = participant AND sequence = bound
   ), windows AS MATERIALIZED (
     SELECT *, (
       SELECT sequence FROM thread_events INDEXED BY thread_events_accepted_run
@@ -62,23 +55,33 @@ const runWindows = (sql: SqlClient.SqlClient) => sql`
         AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'InputAccepted' END
       ORDER BY sequence LIMIT 1
     ) AS first, (
-      SELECT sequence FROM thread_events INDEXED BY thread_events_lifecycle
-      WHERE thread_id = participant AND sequence > bound AND ${lifecycleEvent(sql)}
-        AND json_extract(payload, '$.runId') = run AND json_extract(payload, '$._tag') IN
-          ('RunEnded', 'RunCancelled', 'RunPaused', 'InputAccepted', 'QuestionAnswered')
+      SELECT sequence FROM ${runExchange(sql, 'Stop')}
+        AND thread_id = participant AND json_extract(payload, '$.runId') = run AND sequence > bound
       ORDER BY sequence LIMIT 1
-    ) AS stop FROM runs WHERE run IS NOT NULL
+    ) AS stop FROM runs
   ), responses AS MATERIALIZED (
-    SELECT *, CASE WHEN EXISTS (
+    SELECT *, (
+      SELECT sequence FROM ${runExchange(sql, 'Question')}
+        AND thread_id = participant AND json_extract(payload, '$.runId') = run
+        AND sequence > bound AND sequence <= COALESCE(stop, ${Number.MAX_SAFE_INTEGER})
+      ORDER BY sequence LIMIT 1
+    ) AS question, CASE WHEN EXISTS (
       SELECT 1 FROM thread_events WHERE thread_id = participant AND sequence = stop
         AND json_extract(payload, '$._tag') = 'RunEnded' AND json_type(payload, '$.failure') IS NULL
     ) THEN (
-      SELECT json_extract(payload, '$.responseId') FROM thread_events
-      WHERE thread_id = participant AND sequence > bound AND sequence < stop
-        AND json_extract(payload, '$.runId') = run AND json_type(payload, '$.responseId') = 'text'
+      SELECT json_extract(payload, '$.responseId') FROM ${runExchange(sql, 'Response')}
+        AND thread_id = participant AND json_extract(payload, '$.runId') = run
+        AND sequence > bound AND sequence < stop
       ORDER BY sequence DESC LIMIT 1
     ) END AS response FROM windows WHERE first = bound
   )
+`
+
+const firstMalformed = (sql: SqlClient.SqlClient) => sql`
+  SELECT sequence FROM ${inputSettlements(sql)}
+    AND thread_id = participant AND ${sql.literal(inputKey('payload'))} = '' AND sequence > queued
+    AND sequence <= COALESCE(CASE WHEN first = bound THEN stop ELSE bound END, ${Number.MAX_SAFE_INTEGER})
+  ORDER BY sequence LIMIT 1
 `
 
 const readBatch = Effect.fnUntraced(function* (
@@ -88,20 +91,17 @@ const readBatch = Effect.fnUntraced(function* (
   const rows = yield* sql<BatchRow>`
     ${bindings}, ${runWindows(sql)}
     SELECT position, sequence, payload, recorded_at AS recordedAt, NULL AS output_zstd
-    FROM runs CROSS JOIN thread_events WHERE thread_id = participant AND sequence = bound
-    UNION ALL
-    SELECT position, sequence, payload, recorded_at, NULL
     FROM windows CROSS JOIN thread_events
-    WHERE first < bound AND thread_id = participant AND sequence = first
+    WHERE thread_id = participant AND sequence IN (first, bound, (${firstMalformed(sql)}))
     UNION ALL
     SELECT position, sequence, payload, recorded_at, NULL
     FROM responses CROSS JOIN thread_events
-    WHERE thread_id = participant AND sequence > bound AND sequence <= COALESCE(stop, ${Number.MAX_SAFE_INTEGER})
-      AND json_extract(payload, '$.runId') = run
-      AND (json_extract(payload, '$._tag') IN ('QuestionAsked', 'ProviderAccountChanged')
-        OR sequence = stop OR (json_extract(payload, '$.responseId') = response
-          AND json_extract(payload, '$._tag') = 'ItemCompleted'
-          AND json_extract(payload, '$.item._tag') = 'AssistantText'))
+    WHERE thread_id = participant AND sequence IN (question, stop)
+    UNION ALL
+    SELECT position, sequence, payload, recorded_at, NULL
+    FROM responses CROSS JOIN ${responseItems(sql)}
+      AND thread_id = participant AND json_extract(payload, '$.runId') = run
+      AND json_extract(payload, '$.responseId') = response AND sequence > bound AND sequence < stop
     ORDER BY position, sequence
   `
 
@@ -142,7 +142,11 @@ const waitStep = Effect.fnUntraced(function* (
 
   const events = rows.filter((row) => row.sequence !== null)
 
-  return { live: rows.length > 0, next: (yield* readHistoryRows(events, 0)).events }
+  return {
+    live: rows.length > 0,
+    queued: events[0]?.sequence ?? after,
+    next: (yield* readHistoryRows(events, 0)).events,
+  }
 })
 
 const observe = Effect.fnUntraced(function* (
@@ -156,7 +160,7 @@ const observe = Effect.fnUntraced(function* (
   let after = history.at(-1)?.sequence ?? input.sequence
 
   while (state._tag === 'Held') {
-    const { live, next } = yield* waitStep(sql, participant, after, state)
+    const { live, queued, next } = yield* waitStep(sql, participant, after, state)
     const admission = next.at(-1)
 
     if (!admission) {
@@ -169,7 +173,7 @@ const observe = Effect.fnUntraced(function* (
 
     if (state._tag === 'Running') {
       const binding = sql`WITH bindings AS (
-        SELECT 0 AS position, ${participant} AS participant, ${admission.sequence} AS bound
+        SELECT 0 AS position, ${participant} AS participant, ${queued} AS queued, ${after} AS bound
       )`
 
       const batch = yield* readBatch(sql, binding)

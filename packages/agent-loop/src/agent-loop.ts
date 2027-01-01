@@ -10,6 +10,7 @@ import { instructionLoader } from './directory-instructions.ts'
 import { appendHistory } from './history-lineage.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
 import { ParentThreads } from './parent-threads.ts'
+import { guardParticipantAdmission, settleFailedAdmission } from './participant-admission.ts'
 import { QuotaLedger } from './quota-ledger.ts'
 import { makeRequestInheritance } from './request-inheritance.ts'
 import { replayableMemory } from './request-memory.ts'
@@ -226,8 +227,9 @@ export class AgentLoop extends Context.Service<
           }
 
           const run = yield* makeRun(RunId.make(crypto.randomUUID()), [], done)
+          const opening = openResponse(run, history, input)
 
-          return yield* openResponse(run, history, input)
+          return yield* guardParticipantAdmission(opening, history, input[0])
         })
 
         const proceed = Effect.fnUntraced(function* (
@@ -310,7 +312,7 @@ export class AgentLoop extends Context.Service<
               pausedRuns.delete(threadId)
 
               return phase
-            }),
+            }).pipe(settleFailedAdmission(store, threadId, admission)),
           ),
         )
 

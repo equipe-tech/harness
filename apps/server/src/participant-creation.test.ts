@@ -7,13 +7,13 @@ import { ThreadId } from '@harness/contracts/ids'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
 import { Context, Deferred, Effect, Fiber, FileSystem, Layer, Option, Stream } from 'effect'
 
-import { readCheckout } from './git-checkout.ts'
+import { git, readCheckout } from './git-checkout.ts'
 import { createThread, reply, run } from './scenario.test-utils.ts'
 import { sideProject, sideServer } from './side-chats.fixture.ts'
 import { ThreadCreation } from './thread-creation.ts'
 import { setCollaboration } from './thread-requests.fixture.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
-import { placement, restart } from './worktree-placement.fixture.ts'
+import { commit, placement, restart } from './worktree-placement.fixture.ts'
 
 const key = ThreadId.make('0282768a-00d7-4394-a2b1-e946ab29dcaa')
 
@@ -96,6 +96,66 @@ test('discards the prompt if the project is replaced during preparation', () =>
       const attempt = yield* creation.addParticipant(reviewer(source)).pipe(Effect.result)
 
       expect(attempt).toMatchObject({ _tag: 'Failure', failure: { reason: 'WorktreeConflict' } })
+      expect(threadIds(database)).toEqual([{ id: source }])
+    }),
+  ))
+
+const managed = { _tag: 'NewWorktree', base: 'main' } as const
+const named = { ...managed, name: 'feature' }
+const personal = ['switch', '-c', 'personal']
+const advance = [...commit, '--allow-empty', '-m', 'Advance']
+
+test.each([
+  ['managed worktree branch', managed, personal, 'personal'],
+  ['ordinary worktree branch', named, personal, 'personal'],
+  ['ordinary worktree head', named, advance, 'feature'],
+  ['project branch', { _tag: 'Current' }, personal, 'personal'],
+  ['project head', { _tag: 'Current' }, advance, 'main'],
+] as const)('rejects a changed %s during participant preparation', (_, checkout, args, expected) =>
+  run(
+    Effect.gen(function* () {
+      let change = Effect.void
+
+      const { creation, source, request, threads, database, execution } = yield* placement({
+        beforeCheckout: () => change,
+      })
+
+      yield* threads.deletions.remove(source, yield* threads.deletions.snapshot(source), null)
+
+      const conversation = yield* creation.create({ ...request, checkout })
+
+      yield* Stream.runDrain(execution.follow({ id: conversation, after: 0, resume: false }))
+
+      const { cwd } = Option.getOrThrow(yield* threads.find(conversation))
+      const addition = reviewer(conversation)
+
+      change = git(cwd, args).pipe(Effect.orDie, Effect.asVoid)
+
+      const result = yield* creation.addParticipant(addition).pipe(Effect.result)
+
+      expect((yield* readCheckout(cwd)).branch).toBe(expected)
+      expect(result).toMatchObject({ _tag: 'Failure', failure: { reason: 'WorktreeConflict' } })
+      expect(threadIds(database)).toEqual([{ id: conversation }])
+      expect(yield* threads.participants.prepare(addition)).toMatchObject({ _tag: 'New' })
+    }),
+  ),
+)
+
+test('rejects replacement of a checkout with an identical copy during participant preparation', () =>
+  run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+
+      const { creation, source, database } = yield* placement({
+        beforeCheckout: (project) =>
+          fs
+            .rename(project, project + '-original')
+            .pipe(Effect.andThen(fs.copy(project + '-original', project)), Effect.orDie),
+      })
+
+      const result = yield* creation.addParticipant(reviewer(source)).pipe(Effect.result)
+
+      expect(result).toMatchObject({ _tag: 'Failure', failure: { reason: 'WorktreeConflict' } })
       expect(threadIds(database)).toEqual([{ id: source }])
     }),
   ))

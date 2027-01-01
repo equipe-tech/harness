@@ -10,8 +10,9 @@ import { TestClock } from 'effect/testing'
 import { loopLayer, scriptedProvider, signal, stop } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
 import { residentDatabaseWorkers } from './thread-database.ts'
-import { commitThreadInput } from './thread-input.ts'
+import { commitThreadInput, isAgentInputDenied } from './thread-input.ts'
 import { commitNotice } from './thread-notices.ts'
+import { initialRunInput, pendingInput } from './thread-projections.ts'
 import { projectPendingQuestion } from './thread-status.ts'
 import { readInputReceiptEvents, ThreadStore } from './thread-store.ts'
 import { workspaceCatalogTables } from './workspace-catalog.fixture.ts'
@@ -197,7 +198,105 @@ for (const writer of ['Direct', 'Worker'] as const) {
         expect((yield* store.read(participant))[0]).not.toHaveProperty('conversation')
       }),
     ))
+
+  test(`${writer} rechecks participant access and the exact pending receipt at acceptance`, () =>
+    fixture(writer, (store, db) =>
+      Effect.gen(function* () {
+        const provider = scriptedProvider([stop])
+
+        const changes = [
+          "UPDATE threads SET archived_at = 101 WHERE id = 'origin'",
+          "UPDATE threads SET read_only = 1 WHERE id = 'participant'",
+          "UPDATE thread_participants SET conversation = 'nested' WHERE participant = 'participant'",
+          "INSERT INTO workspace_settings VALUES ('coordination', 'false')",
+          "UPDATE pending_participant_inputs SET input_id = 'different'",
+        ]
+
+        for (const [index, change] of changes.entries()) {
+          const id = InputId.make(`review-${index}`)
+
+          const boundary = Layer.succeed(ThreadStore, {
+            ...store,
+            appendBatch: (...args) => {
+              if (args[1][0]?._tag === 'InputAccepted') {
+                db.exec(change)
+              }
+
+              return store.appendBatch(...args)
+            },
+          })
+
+          yield* submit(store, conversation, 100, id)
+
+          const denied = yield* AgentLoop.use((loop) =>
+            loop.run(participant, { conversation, inputId: id }),
+          ).pipe(Effect.provide(loopLayer(provider.layer, [], boundary)), Effect.flip)
+
+          expect(isAgentInputDenied(denied)).toBe(true)
+          expect(provider.requests).toHaveLength(0)
+
+          expect((yield* store.read(participant)).slice(-2)).toMatchObject([
+            { _tag: 'InputQueued', inputId: id },
+            { _tag: 'InputWithdrawn', inputId: id },
+          ])
+
+          db.exec(`
+            UPDATE threads SET archived_at = NULL, read_only = 0;
+            UPDATE thread_participants SET conversation = 'origin' WHERE participant = 'participant';
+            DELETE FROM workspace_settings;
+          `)
+        }
+      }),
+    ))
 }
+
+test('only the directed launch with the matching conversation and input ID can take its receipt', () =>
+  fixture('Direct', (store) =>
+    Effect.gen(function* () {
+      yield* submit(store)
+
+      const events = yield* store.read(participant)
+      const other = InputId.make('next')
+
+      expect(initialRunInput(events)).toEqual([])
+      expect(initialRunInput(events, 'NonAgent')).toEqual([])
+      expect(initialRunInput(events, { agent: [inputId] })).toEqual([])
+      expect(initialRunInput(events, { conversation, inputId: other })).toEqual([])
+
+      expect(initialRunInput(events, { conversation: ThreadId.make('nested'), inputId })).toEqual(
+        [],
+      )
+
+      yield* store.append(participant, { ...queued, inputId: other, text: '', continuation: true })
+
+      const mixed = yield* store.read(participant)
+
+      expect(pendingInput(mixed).map((event) => event.inputId)).toEqual([other])
+      expect(initialRunInput(mixed, 'NonAgent').map((event) => event.inputId)).toEqual([other])
+
+      expect(
+        initialRunInput(mixed, { conversation, inputId }).map((event) => event.inputId),
+      ).toEqual([inputId])
+    }),
+  ))
+
+test('cancelling a pending directed input withdraws it without admitting it to a run', () =>
+  fixture('Direct', (store) =>
+    Effect.gen(function* () {
+      yield* submit(store)
+
+      yield* AgentLoop.use((loop) => loop.cancelInput(participant, inputId)).pipe(
+        Effect.provide(
+          loopLayer(scriptedProvider([]).layer, [], Layer.succeed(ThreadStore, store)),
+        ),
+      )
+
+      expect((yield* store.read(participant)).map(({ _tag }) => _tag)).toEqual([
+        'InputQueued',
+        'InputWithdrawn',
+      ])
+    }),
+  ))
 
 test('keeps a private receipt private and never mixes a held input into a directed run', () =>
   fixture('Direct', (store) =>
@@ -297,7 +396,7 @@ test('rejects a directed interruption and delivers a later message as ordinary u
 
         yield* send(loop)
 
-        yield* loop.run(participant)
+        yield* loop.run(participant, { conversation, inputId: InputId.make('message') })
 
         yield* send(loop)
 

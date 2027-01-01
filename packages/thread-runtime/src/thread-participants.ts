@@ -13,37 +13,71 @@ import { onFindError, ThreadCatalogError } from './thread-catalog-error.ts'
 import type { storedThreadPlacement } from './thread-placement.ts'
 import type { storedThreadSettings } from './thread-settings.ts'
 
+const migrateCreationKeys = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  table: 'thread_participants' | 'retired_participants',
+  hasRegistry: boolean,
+) {
+  const [keyed] = yield* sql`
+    SELECT 1 FROM pragma_table_info(${table}) WHERE name = 'creation_key'
+  `
+
+  if (!keyed) {
+    yield* sql`ALTER TABLE ${sql(table)} ADD COLUMN creation_key TEXT`
+  }
+
+  if (hasRegistry) {
+    yield* sql`
+      UPDATE ${sql(table)} AS target SET creation_key = c.creation_key
+      FROM participant_creations c WHERE c.participant = target.participant
+        AND target.creation_key IS NULL AND c.creation_key <> c.participant
+    `
+  } else if (keyed) {
+    yield* sql`INSERT INTO participant_creations (creation_key, participant)
+      SELECT creation_key, participant FROM ${sql(table)} WHERE creation_key IS NOT NULL`
+  } else {
+    yield* sql`INSERT INTO participant_creations (creation_key, participant)
+      SELECT participant, participant FROM ${sql(table)}`
+  }
+
+  yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS ${sql(table + '_by_creation')}
+    ON ${sql(table)} (creation_key)`
+})
+
 export const migrateThreadParticipants = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   yield* sql`CREATE TABLE IF NOT EXISTS thread_participants (
     conversation TEXT NOT NULL,
     participant TEXT PRIMARY KEY NOT NULL,
-    request_digest TEXT NOT NULL
+    request_digest TEXT NOT NULL,
+    creation_key TEXT
   ) WITHOUT ROWID`
 
   yield* sql`CREATE INDEX IF NOT EXISTS participants_by_conversation ON thread_participants (conversation)`
 
   yield* sql`CREATE TABLE IF NOT EXISTS retired_participants (
-    participant TEXT PRIMARY KEY NOT NULL
+    participant TEXT PRIMARY KEY NOT NULL,
+    creation_key TEXT
   ) WITHOUT ROWID`
 
   const [creations] = yield* sql`
     SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'participant_creations'
   `
 
-  if (!creations) {
-    yield* sql`CREATE TABLE participant_creations (
-      creation_key TEXT PRIMARY KEY NOT NULL,
-      participant TEXT NOT NULL UNIQUE
-    ) WITHOUT ROWID`
+  yield* sql`CREATE TABLE IF NOT EXISTS participant_creations (
+    creation_key TEXT PRIMARY KEY NOT NULL,
+    participant TEXT NOT NULL UNIQUE
+  ) WITHOUT ROWID`
 
-    yield* sql`INSERT INTO participant_creations (creation_key, participant)
-      SELECT participant, participant FROM thread_participants
-      UNION SELECT participant, participant FROM retired_participants`
-  }
+  yield* migrateCreationKeys(sql, 'thread_participants', creations !== undefined)
 
-  yield* sql`CREATE TRIGGER IF NOT EXISTS forget_thread_participants AFTER DELETE ON threads
+  yield* migrateCreationKeys(sql, 'retired_participants', creations !== undefined)
+
+  yield* sql`DROP TRIGGER IF EXISTS forget_thread_participants`
+
+  yield* sql`CREATE TRIGGER forget_thread_participants AFTER DELETE ON threads
     BEGIN
-      INSERT INTO retired_participants (participant) SELECT participant FROM thread_participants
+      INSERT INTO retired_participants (participant, creation_key)
+        SELECT participant, creation_key FROM thread_participants
         WHERE conversation = OLD.id OR participant = OLD.id;
       DELETE FROM thread_participants WHERE conversation = OLD.id OR participant = OLD.id;
     END`
@@ -71,6 +105,8 @@ const participantCheckout = Effect.fnUntraced(function* (
     SELECT COALESCE(project, cwd) AS project, cwd,
       CASE
         WHEN EXISTS (SELECT 1 FROM retired_participants WHERE participant = ${key}) THEN 'NotFound'
+        WHEN EXISTS (SELECT 1 FROM thread_participants WHERE creation_key IS NULL)
+          OR EXISTS (SELECT 1 FROM retired_participants WHERE creation_key IS NULL) THEN 'Unavailable'
         WHEN coordinator IS NOT NULL OR side_access IS NOT NULL THEN 'WorkerThread'
         WHEN archived_at IS NOT NULL THEN 'Archived'
         WHEN read_only IS NOT 0 THEN 'ReadOnly'
@@ -99,7 +135,7 @@ const savedParticipant = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   request: AddParticipant,
 ) {
-  const [saved] = yield* sql<{
+  const [saved, duplicate] = yield* sql<{
     readonly id: ThreadId
     readonly conversation: string | null
     readonly digest: string | null
@@ -109,16 +145,20 @@ const savedParticipant = Effect.fnUntraced(function* (
       (EXISTS (SELECT 1 FROM threads WHERE id = link.conversation)
         AND EXISTS (SELECT 1 FROM threads WHERE id = c.participant)
         AND NOT EXISTS (SELECT 1 FROM retired_participants WHERE participant = c.participant)) AS available
-    FROM participant_creations c
+    FROM (
+      SELECT participant FROM participant_creations WHERE creation_key = ${request.id}
+      UNION SELECT participant FROM thread_participants WHERE creation_key = ${request.id}
+      UNION SELECT participant FROM retired_participants WHERE creation_key = ${request.id}
+    ) c
     LEFT JOIN thread_participants link ON link.participant = c.participant
-    WHERE c.creation_key = ${request.id}
+      AND (link.creation_key IS NULL OR link.creation_key = ${request.id})
   `
 
   if (!saved) {
     return undefined
   }
 
-  if (!saved.available) {
+  if (duplicate || !saved.available) {
     return yield* new WorkspaceError({ reason: 'NotFound' })
   }
 
@@ -231,8 +271,8 @@ export const storedThreadParticipants = (
       yield* sql`INSERT INTO participant_creations (creation_key, participant)
         VALUES (${request.id}, ${id})`
 
-      yield* sql`INSERT INTO thread_participants (conversation, participant, request_digest)
-        VALUES (${conversation}, ${id}, ${definition(request)})`
+      yield* sql`INSERT INTO thread_participants (conversation, participant, request_digest, creation_key)
+        VALUES (${conversation}, ${id}, ${definition(request)}, ${request.id})`
 
       return { id, created: true }
     },

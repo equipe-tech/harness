@@ -25,6 +25,7 @@
     "./nested-waits": "./src/nested-waits.ts",
     "./outcome-wakes": "./src/outcome-wakes.ts",
     "./parent-threads": "./src/parent-threads.ts",
+    "./participant-event-indexes": "./src/participant-event-indexes.ts",
     "./quota-ledger": "./src/quota-ledger.ts",
     "./request-inheritance": "./src/request-inheritance.ts",
     "./request-waits": "./src/request-waits.ts",

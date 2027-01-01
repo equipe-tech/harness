@@ -1,5 +1,9 @@
 import { projectThreadStatus } from '@harness/agent-loop/thread-status'
-import { participantKey, receiptEvent } from '@harness/agent-loop/thread-store'
+import {
+  isReaderAdmissionFailure,
+  participantKey,
+  receiptEvent,
+} from '@harness/agent-loop/thread-store'
 import { NoticeId, ThreadId } from '@harness/contracts/ids'
 import type {
   ParticipantMessage,
@@ -19,24 +23,32 @@ import { unavailable } from './workspace-unavailable.ts'
 
 const coordinator = (sql: SqlClient.SqlClient) => sql`
   t.coordinator IS NULL AND t.side_access IS NULL AND t.read_only = 0
-    AND t.archived_at IS NULL AND NOT EXISTS (SELECT 1 FROM thread_starts WHERE id = t.id)
+    AND NOT EXISTS (SELECT 1 FROM thread_starts WHERE id = t.id)
 `
 
-export const participantLinks = Effect.fnUntraced(function* (
+const visibleLinks = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   conversation: ThreadId,
 ) {
-  const [owner] = yield* sql<{ readonly project: string; readonly history: number }>`
+  const [owner] = yield* sql<{
+    readonly project: string
+    readonly history: number
+    readonly suspended: number
+  }>`
     SELECT COALESCE(t.project, t.cwd) AS project,
-      EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'thread_events') AS history
-    FROM threads t WHERE t.id = ${conversation} AND ${coordinator(sql)}
-      AND NOT EXISTS (
+      EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'thread_events') AS history,
+      t.archived_at IS NOT NULL OR EXISTS (
         SELECT 1 FROM projects WHERE path = COALESCE(t.project, t.cwd) AND removed_at IS NOT NULL
-      )
+      ) AS suspended
+    FROM threads t WHERE t.id = ${conversation} AND ${coordinator(sql)}
   `
 
   if (!owner) {
     return yield* new WorkspaceError({ reason: 'NotFound' })
+  }
+
+  if (owner.suspended) {
+    return null
   }
 
   const peers = yield* sql<{ readonly id: ThreadId; readonly origin: number }>`
@@ -45,7 +57,8 @@ export const participantLinks = Effect.fnUntraced(function* (
       UNION ALL
       SELECT conversation, 1 FROM thread_participants WHERE participant = ${conversation}
     ) link CROSS JOIN threads t ON t.id = link.peer
-    WHERE t.id <> ${conversation} AND ${coordinator(sql)} AND COALESCE(t.project, t.cwd) = ${owner.project}
+    WHERE t.id <> ${conversation} AND t.archived_at IS NULL AND ${coordinator(sql)}
+      AND COALESCE(t.project, t.cwd) = ${owner.project}
     ORDER BY t.id
   `
 
@@ -58,6 +71,17 @@ export const participantLinks = Effect.fnUntraced(function* (
     participants: peers.filter(({ origin }) => !origin).map(({ id }) => id),
   }
 })
+
+const requireVisible = <A, E>(read: Effect.Effect<A | null, E>) =>
+  read.pipe(
+    Effect.filterOrFail(
+      (value) => value !== null,
+      () => new WorkspaceError({ reason: 'NotFound' }),
+    ),
+  )
+
+export const participantLinks = (sql: SqlClient.SqlClient, conversation: ThreadId) =>
+  requireVisible(visibleLinks(sql, conversation))
 
 const decodeDirected = Schema.decodeUnknownEffect(
   Schema.Array(
@@ -228,17 +252,20 @@ const messages = Effect.fnUntraced(function* (
   return yield* withSharedAnswers(sql, conversation, view.reverse())
 })
 
-export const participantView = (
+export const refreshParticipantView = (
   sql: SqlClient.SqlClient,
   conversation: ThreadId,
   isRunning?: (id: ThreadId) => boolean,
   rosterOnly = false,
-): Effect.Effect<ParticipantView, WorkspaceError> =>
+): Effect.Effect<ParticipantView | null, WorkspaceError> =>
   Effect.gen(function* () {
-    const { history, origin, participants, collaboration } = yield* participantLinks(
-      sql,
-      conversation,
-    )
+    const links = yield* visibleLinks(sql, conversation)
+
+    if (!links) {
+      return null
+    }
+
+    const { history, origin, participants, collaboration } = links
 
     return {
       conversation,
@@ -252,5 +279,14 @@ export const participantView = (
     }
   }).pipe(
     sql.withTransaction,
-    Effect.mapError((error) => (error instanceof WorkspaceError ? error : unavailable())),
+    Effect.mapError((error) => {
+      if (isReaderAdmissionFailure(error)) {
+        return new WorkspaceError({ reason: 'Busy' })
+      }
+
+      return error instanceof WorkspaceError ? error : unavailable()
+    }),
   )
+
+export const participantView = (...request: Parameters<typeof refreshParticipantView>) =>
+  requireVisible(refreshParticipantView(...request))

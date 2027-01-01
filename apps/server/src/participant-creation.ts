@@ -97,19 +97,24 @@ export const participantCreation = (
           return yield* invalidSettings()
         }
 
-        const verify = reclaim.recovery.participantAllocation({
+        const verify = reclaim.recovery.participantSnapshot({
           ...thread,
           id: request.conversation,
         })
 
-        const allocation = yield* verify
+        const snapshot = yield* verify
         const systemPrompt = yield* preparePrompt(request, project, cwd)
 
-        if (!Equal.equals(allocation, yield* verify)) {
+        if (!Equal.equals(snapshot, yield* verify)) {
           return yield* new WorkspaceError({ reason: 'WorktreeConflict' })
         }
 
-        return yield* commit(request, { project, cwd, systemPrompt, allocation })
+        return yield* commit(request, {
+          project,
+          cwd,
+          systemPrompt,
+          allocation: snapshot.allocation,
+        })
       }).pipe(Effect.scoped),
     )
   })

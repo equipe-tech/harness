@@ -134,24 +134,24 @@ const history = Effect.gen(function* () {
       expect(yield* store.readForFollow(thread, 1)).toEqual([first, ...events])
       expect(yield* store.readLog(thread, { source: 'tool', from: 3 })).toEqual(events.slice(1))
 
+      expect(
+        db.query('SELECT payload, output_zstd FROM thread_events WHERE sequence = 1').values(),
+      ).toEqual([[legacy, null]])
+
+      expect(
+        db
+          .query(
+            "SELECT json_extract(payload, '$._tag'), json_extract(payload, '$.outcome._tag'), json_type(payload, '$.outcome.content'), typeof(output_zstd) FROM thread_events WHERE sequence = 3",
+          )
+          .values(),
+      ).toEqual([['ToolCallFinished', 'Completed', null, 'blob']])
+
       return events
     }),
   ).pipe(
     Effect.provide(ThreadStore.sqlite(filename)),
     Effect.provide(threadDatabaseWorkers(filename)),
   )
-
-  expect(
-    db.query('SELECT payload, output_zstd FROM thread_events WHERE sequence = 1').values(),
-  ).toEqual([[legacy, null]])
-
-  expect(
-    db
-      .query(
-        "SELECT json_extract(payload, '$._tag'), json_extract(payload, '$.outcome._tag'), json_type(payload, '$.outcome.content'), typeof(output_zstd) FROM thread_events WHERE sequence = 3",
-      )
-      .values(),
-  ).toEqual([['ToolCallFinished', 'Completed', null, 'blob']])
 
   expect(yield* readInputReceiptEvents(filename, thread, inputId)).toEqual([...appended])
 

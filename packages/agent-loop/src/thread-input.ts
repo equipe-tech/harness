@@ -15,6 +15,7 @@ import type { AttachmentStore } from './attachment-store.ts'
 import type { CoordinationGuard } from './coordination-append.ts'
 import { deferredAppend, DeferredInputRefused } from './deferred-input.ts'
 import type { DeferredInput } from './deferred-input.ts'
+import type { ParticipantGuard } from './participant-delivery.ts'
 import { savedAuthority } from './run-authority.ts'
 import { submittedInput } from './thread-projections.ts'
 import { delegatedWorkers, projectPendingQuestion, projectThreadRun } from './thread-status.ts'
@@ -33,7 +34,7 @@ export const isAgentInputDenied = Schema.is(Schema.instanceOf(AgentInputDenied))
 export const AgentInputGuard = Context.Reference<
   | {
       readonly inputIds: ReadonlyArray<InputId>
-      readonly guard: CoordinationGuard
+      readonly guard: CoordinationGuard | Required<ParticipantGuard>
     }
   | undefined
 >('@harness/agent-loop/AgentInputGuard', { defaultValue: () => undefined })

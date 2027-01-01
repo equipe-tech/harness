@@ -1,38 +1,25 @@
 import { expect, test } from 'bun:test'
 
 import { savedWatches } from '@harness/agent-loop/background-waits'
-import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { InputId, ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
+import { InputId, RunId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Context, Effect, Layer } from 'effect'
-import { SqlClient, Statement } from 'effect/sql'
+import { Statement } from 'effect/sql'
 
 import { recordPlans } from '../../../packages/agent-loop/src/event-scan.test-utils.ts'
 import {
   accepted,
   ended,
-  fixture,
-  inputId,
   queued,
   run,
   runId,
 } from '../../../packages/thread-runtime/src/thread-lifecycle.fixture.ts'
-import { participantAnswer, participantView } from './participant-view.ts'
+import { answer, exchange, resume, secret, waiting } from './participant-view-waits.fixture.ts'
 import { fromPeer, startedTests } from './thread-requests.events.fixture.ts'
 
-const key = ThreadId.make('0282768a-00d7-4394-a2b1-e946ab29dcaa')
-const secret = 'PRIVATE_SENTINEL'
 const other = RunId.make('private')
 const privateInput = InputId.make('private')
-
-const answer = (run: RunId, text: string): ThreadEventData => ({
-  _tag: 'ItemCompleted',
-  runId: run,
-  responseId: ResponseId.make('final'),
-  item: { _tag: 'AssistantText', text },
-})
-
 const privateQueued = { ...queued, inputId: privateInput, text: secret }
 const privateAccepted = { ...accepted, inputId: privateInput, runId: other }
 const privateStart = [privateQueued, privateAccepted, answer(other, secret)]
@@ -40,69 +27,6 @@ const privateStart = [privateQueued, privateAccepted, answer(other, secret)]
 const privateTurn = [...privateStart, { ...ended, runId: other }]
 const lost: ThreadEventData = { _tag: 'CommandSessionClosed', sessionId: 1, runId, reason: 'Lost' }
 const confirmed: ThreadEventData = { ...ended, runId: other, waits: [{ id: 1, runId }] }
-
-const exchange = Effect.gen(function* () {
-  const { catalog, id: conversation, filename, store } = yield* fixture
-
-  const { id: participant } = yield* catalog.participants.place(
-    {
-      conversation,
-      id: key,
-      title: 'Review',
-      model: 'fixture',
-      thinking: 'low',
-      speed: 'standard',
-    },
-    { cwd: '/project', project: '/project', systemPrompt: '' },
-  )
-
-  const sql = Context.get(yield* Layer.build(threadDatabaseReader(filename)), SqlClient.SqlClient)
-
-  const writer = Context.get(
-    yield* Layer.build(threadDatabaseWriter(filename)),
-    SqlClient.SqlClient,
-  )
-
-  const append = (...events: ReadonlyArray<ThreadEventData>) =>
-    store.appendBatch(participant, events)
-
-  yield* append({ ...queued, text: 'Check', conversation }, accepted)
-
-  const hold = append(answer(runId, secret), { ...ended, waits: [{ id: 1, runId }] })
-
-  const message = { participant, inputId, text: 'Check', at: 0 }
-
-  return {
-    conversation,
-    participant,
-    message,
-    cancelled: [{ ...message, state: 'Cancelled' }] as const,
-    takenOver: [{ ...message, state: 'TakenOver' }] as const,
-    sql,
-    writer,
-    filename,
-    hold,
-    read: participantView(sql, conversation),
-    share: participantAnswer(sql, { conversation, participant, inputId }),
-    rebuild: Effect.gen(function* () {
-      yield* writer`DROP TABLE background_wait_continuations`
-
-      return Context.get(yield* Layer.build(ThreadStore.sqlite(filename)), ThreadStore)
-    }),
-    append,
-    acknowledge: store.acknowledgeWait(participant, 1),
-  }
-})
-
-const waiting = Effect.gen(function* () {
-  const current = yield* exchange
-
-  yield* current.append(startedTests(runId, 1))
-
-  yield* current.hold
-
-  return current
-})
 
 const watching = Effect.gen(function* () {
   const current = yield* exchange
@@ -158,16 +82,32 @@ test('cancelling a watch before private admission stays cancelled', () =>
     }),
   ))
 
-const resume = (runId: RunId, text = 'Finished'): ReadonlyArray<ThreadEventData> => {
-  const inputId = InputId.make('continuation')
+test('two successive waits publish only the final answer and keep it shareable after rebuild', () =>
+  run(
+    Effect.gen(function* () {
+      const { read, append, message, rebuild, share } = yield* waiting
+      const completed = [{ ...message, state: 'Completed', answer: 'Final result' }] as const
 
-  return [
-    { ...queued, inputId, background: [{ id: 1, status: 'completed' }] },
-    { ...accepted, inputId, runId },
-    answer(runId, text),
-    { ...ended, runId },
-  ]
-}
+      yield* append(...resume(other, 'Interim').slice(0, -1), startedTests(other, 2), {
+        ...ended,
+        runId: other,
+        waits: [{ id: 2, runId: other }],
+      })
+
+      expect((yield* read).messages).toEqual([{ ...message, state: 'Waiting' }])
+      expect(yield* Effect.flip(share)).toMatchObject({ reason: 'NotFound' })
+
+      yield* append(...resume(RunId.make('final'), 'Final result', 2))
+
+      expect((yield* read).messages).toEqual(completed)
+      expect(yield* share).toBe('Final result')
+
+      yield* rebuild
+
+      expect((yield* read).messages).toEqual(completed)
+      expect(yield* share).toBe('Final result')
+    }),
+  ))
 
 test('a reused wait ID cannot reopen or supply an answer to a cancelled exchange', () =>
   run(
@@ -288,7 +228,7 @@ test('rebuilding a withdrawn wait refuses a later admission of the same receipt'
 
       yield* append(
         ...events.slice(0, 1),
-        { _tag: 'InputWithdrawn', inputId: InputId.make('continuation') },
+        { _tag: 'InputWithdrawn', inputId: InputId.make('continuation-1') },
         ...events.slice(1),
       )
 
