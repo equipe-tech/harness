@@ -1,30 +1,18 @@
-import { coordinationScope, runInputs, writtenByUser } from '@harness/agent-loop/run-authority'
-import type { CoordinationScope } from '@harness/agent-loop/run-authority'
-import { exclusiveAgentRun } from '@harness/agent-loop/run-cancellation'
+import { planningOrigin } from '@harness/agent-loop/run-authority'
+import type { PlanningOrigin } from '@harness/agent-loop/run-authority'
 import { projectStaleWork, workerInput } from '@harness/agent-loop/task-delegation'
 import { openCommandSessions } from '@harness/agent-loop/thread-projections'
-import type { PendingInput } from '@harness/agent-loop/thread-projections'
-import {
-  projectPendingQuestion,
-  projectRunTasks,
-  projectThreadRun,
-} from '@harness/agent-loop/thread-status'
+import { projectRunTasks } from '@harness/agent-loop/thread-status'
 import type { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { ToolCallIdentity } from '@harness/agent-loop/tool-registry'
 import { BoardError } from '@harness/contracts/board'
-import type { BoardProposal } from '@harness/contracts/board'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
-import { confirmedTeam } from './board-proposal.ts'
 import { jsonDigest } from './json-digest.ts'
-
-type Origin =
-  | { readonly kind: 'User'; readonly source: null }
-  | { readonly kind: 'Invitation'; readonly source: ThreadId }
 
 type MissingReceipt = {
   readonly worker: ThreadId
@@ -32,31 +20,17 @@ type MissingReceipt = {
   readonly sequence: number
 }
 
-export type BoardExecution = Origin & {
-  readonly approval?: BoardProposal
+export type BoardExecution = PlanningOrigin & {
   readonly threadId: ThreadId
   readonly runId: RunId
-  readonly inputId: InputId
   readonly operation: string
   readonly sequence: number
   readonly outstanding: boolean
   readonly missing?: ReadonlyArray<MissingReceipt>
 }
 
-const indirectPrefixes = ['room:', 'task:', 'message:']
-
 const inputReceipt = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) =>
   events.filter((event) => 'inputId' in event && event.inputId === inputId)
-
-const acceptedOnce = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) => {
-  const receipt = inputReceipt(events, inputId)
-
-  return (
-    receipt.length === 2 &&
-    receipt[0]?._tag === 'InputQueued' &&
-    receipt[1]?._tag === 'InputAccepted'
-  )
-}
 
 const workerRunEnded = (
   events: ReadonlyArray<ThreadEvent>,
@@ -191,64 +165,6 @@ export const checkWorkerWithdrawals = Effect.fnUntraced(function* (
   }
 })
 
-const admittedInput = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
-  const inputs = runInputs(events, runId)
-  const [input] = inputs
-
-  if (
-    inputs.length !== 1 ||
-    projectPendingQuestion(events, runId) ||
-    input?._tag !== 'InputQueued' ||
-    input.continuation ||
-    input.background ||
-    indirectPrefixes.some((prefix) => input.inputId.startsWith(prefix)) ||
-    !acceptedOnce(events, input.inputId)
-  ) {
-    return
-  }
-
-  return input
-}
-
-const executionOrigin = (
-  threadId: ThreadId,
-  input: PendingInput,
-  scope: CoordinationScope | undefined,
-): Origin | undefined => {
-  if (scope === 'Full' && writtenByUser(input)) {
-    return { kind: 'User', source: null }
-  }
-
-  const { origin } = input
-
-  if (
-    scope === 'Notices' &&
-    input.delivery === 'FollowUp' &&
-    origin?.kind === 'Request' &&
-    origin.request === input.inputId &&
-    origin.thread !== threadId
-  ) {
-    return { kind: 'Invitation', source: origin.thread }
-  }
-}
-
-const boardOrigin = (events: ReadonlyArray<ThreadEvent>, threadId: ThreadId, runId: RunId) => {
-  const input = admittedInput(events, runId)
-  const origin = input && executionOrigin(threadId, input, coordinationScope(events, runId))
-
-  if (!input || !origin) {
-    return
-  }
-
-  const { inputId } = input
-  const consent = origin.kind === 'User' ? confirmedTeam(events, runId, inputId) : undefined
-  const relevant = consent ? events.filter((event) => event !== consent.answer) : events
-
-  if (exclusiveAgentRun(relevant, inputId, runId)) {
-    return { ...origin, inputId, ...(consent && { approval: consent.proposal }) }
-  }
-}
-
 export const makeBoardExecution = (store: ThreadStore['Service'], authority: ThreadAuthority) =>
   Effect.fnUntraced(function* ({
     threadId,
@@ -262,11 +178,11 @@ export const makeBoardExecution = (store: ThreadStore['Service'], authority: Thr
 
     const latest = events.at(-1)
 
-    if (!latest || !authority.running.has(threadId) || projectThreadRun(events).runId !== runId) {
+    if (!latest || !authority.running.has(threadId)) {
       return yield* new BoardError({ reason: 'Denied' })
     }
 
-    const origin = boardOrigin(events, threadId, runId)
+    const origin = planningOrigin(events, threadId, runId)
 
     if (!origin) {
       return yield* new BoardError({ reason: 'Denied' })

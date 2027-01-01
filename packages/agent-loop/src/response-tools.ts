@@ -6,7 +6,7 @@ import type { CodeModeCells } from './code-mode-cells.ts'
 import { codeModeCatalog, codeModeTools, loopCatalog } from './code-mode-tools.ts'
 import type { LoopCatalog } from './code-mode-tools.ts'
 import type { ModelCapability, ModelSettings } from './model-provider.ts'
-import { coordinationScope, runInputs, writtenByUser } from './run-authority.ts'
+import { coordinationScope, planningOrigin } from './run-authority.ts'
 import type { CoordinationScope } from './run-authority.ts'
 import type { Run } from './run-response.ts'
 import { sideChatRefusal } from './side-chat-role.ts'
@@ -23,12 +23,6 @@ type RequestOwner = {
   readonly threadId: ThreadId
   readonly runId: RunId
   readonly events: ReadonlyArray<ThreadEvent>
-}
-
-const planningInput = ({ events, runId }: RequestOwner, scope: CoordinationScope) => {
-  const inputs = runInputs(events, runId)
-
-  return inputs.length === 1 && (scope === 'Notices' || writtenByUser(inputs[0]))
 }
 
 export const responseTools = Effect.fnUntraced(function* (
@@ -111,13 +105,20 @@ export const responseTools = Effect.fnUntraced(function* (
 
     const catalog = scoped[scope]
 
-    if (!coordination.openTeam || planningInput(owner, scope)) {
+    if (
+      (!coordination.openTeam && access !== 'Board') ||
+      planningOrigin(owner.events, owner.threadId, owner.runId)
+    ) {
       return catalog[access]
     }
 
     const ordinary = access === 'Requests' ? catalog.Requests : catalog.Room
 
-    return { ...ordinary, tools: ordinary.tools.filter(({ name }) => name !== openTeamName) }
+    return {
+      ...ordinary,
+      tools: ordinary.tools.filter(({ name }) => name !== openTeamName),
+      refuseOpening: scope === 'Full',
+    }
   })
 
   return {

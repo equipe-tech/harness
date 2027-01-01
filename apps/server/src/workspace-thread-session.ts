@@ -1,4 +1,5 @@
-import { projectThreadStatus } from '@harness/agent-loop/thread-status'
+import { readThreadStatus } from '@harness/agent-loop/thread-status'
+import type { TeamPlanning } from '@harness/agent-loop/thread-status'
 import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { CreateThread, ThreadSessionState } from '@harness/contracts/workspace-rpc'
@@ -23,6 +24,7 @@ export const sessionSettings = (
 export const threadSessionReader = (
   sources: MeterSources,
   threads: Effect.Success<ReturnType<typeof workspaceThreadRows>>,
+  planning: TeamPlanning,
 ) =>
   Effect.fnUntraced(function* ({ id }: { readonly id: ThreadId }) {
     const result = yield* threads.session(id)
@@ -37,7 +39,14 @@ export const threadSessionReader = (
 
     const row = result.row.value
     const events = yield* decodeLifecycle(row.runEvents).pipe(Effect.mapError(unavailable))
-    const { runId, pendingQuestion, alert } = projectThreadStatus(events.map(toEvent), 0, false)
+
+    const { runId, pendingQuestion, alert } = yield* readThreadStatus(
+      id,
+      events.map(toEvent),
+      planning,
+      0,
+      false,
+    )
 
     return {
       id,

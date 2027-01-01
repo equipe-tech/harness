@@ -7,8 +7,10 @@ import type {
   CoordinationAccess,
   ThreadCoordination,
 } from '@harness/agent-loop/thread-coordination'
+import { toolOutputLimit } from '@harness/agent-loop/tool-output'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
-import type { BoardError } from '@harness/contracts/board'
+import { BoardRead } from '@harness/contracts/board'
+import type { BoardError, BoardPage, BoardSnapshot } from '@harness/contracts/board'
 import { Effect, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
@@ -38,7 +40,57 @@ const messages = {
 
 const failure = ({ reason }: BoardError) => new ToolFailure({ message: messages[reason] })
 
-const empty = Schema.is(Schema.Record(Schema.String, Schema.Never))
+const decodeRead = Schema.decodeUnknownEffect(BoardRead, { onExcessProperty: 'error' })
+
+const serializePage = (board: BoardSnapshot, start: number, end: number) => {
+  if (start === 0 && end === board.tasks.length) {
+    return JSON.stringify(board)
+  }
+
+  const tasks = board.tasks.slice(start, end)
+  const ids = new Set(tasks.map(({ id }) => id))
+
+  return JSON.stringify({
+    ...board,
+    tasks,
+    ready: board.ready.filter((id) => ids.has(id)),
+    ...(end < board.tasks.length && { next: { revision: board.revision, offset: end } }),
+  } satisfies BoardPage)
+}
+
+const boardPage = (board: BoardSnapshot, cursor: BoardPage['next']) => {
+  if (cursor && cursor.revision !== board.revision) {
+    return Effect.fail(new ToolFailure({ message: messages.Changed }))
+  }
+
+  if (cursor && cursor.offset >= board.tasks.length) {
+    return Effect.fail(new ToolFailure({ message: messages.InvalidInput }))
+  }
+
+  const start = cursor?.offset ?? 0
+  let low = start + 1
+  let high = board.tasks.length
+  let end = high
+  let content: string | undefined
+
+  do {
+    const json = serializePage(board, start, end)
+
+    if (Buffer.byteLength(json) <= toolOutputLimit) {
+      content = json
+
+      low = end + 1
+    } else {
+      high = end - 1
+    }
+
+    end = Math.floor((low + high) / 2)
+  } while (low <= high)
+
+  return content
+    ? Effect.succeed(content)
+    : Effect.fail(new ToolFailure({ message: 'A Board entry is too large for one page.' }))
+}
 
 export const coordinationAccess =
   (reader: SqlClient.SqlClient, planning: boolean): Coordination['allowed'] =>
@@ -72,20 +124,28 @@ export const boardPlanning = (
     identity.nested
       ? Effect.fail(new ToolFailure({ message: messages.Denied }))
       : board.openTeam(identity, goal).pipe(
-          Effect.tap((reply) => (reply._tag === 'Opened' ? rooms.refresh : Effect.void)),
+          Effect.tap((reply) => (reply._tag === 'Opened' ? rooms.requestRefresh : Effect.void)),
           Effect.mapError(failure),
         )
 
-  const execute: Coordination['execute'] = (identity, name, args) => {
-    if (identity.nested || !(name === planBoardName || (name === boardName && empty(args)))) {
-      return Effect.fail(new ToolFailure({ message: messages.InvalidInput }))
+  const execute: Coordination['execute'] = Effect.fnUntraced(function* (identity, name, args) {
+    if (identity.nested || (name !== planBoardName && name !== boardName)) {
+      return yield* new ToolFailure({ message: messages.InvalidInput })
     }
 
-    return board.planning(identity, name === planBoardName ? args : undefined).pipe(
-      Effect.map((result) => JSON.stringify(result)),
-      Effect.mapError(failure),
-    )
-  }
+    const input =
+      name === boardName
+        ? yield* decodeRead(args).pipe(
+            Effect.mapError(() => new ToolFailure({ message: messages.InvalidInput })),
+          )
+        : undefined
+
+    const result = yield* board
+      .planning(identity, name === planBoardName ? args : undefined)
+      .pipe(Effect.mapError(failure))
+
+    return 'tasks' in result ? yield* boardPage(result, input?.cursor) : JSON.stringify(result)
+  })
 
   return { openTeam, execute }
 }

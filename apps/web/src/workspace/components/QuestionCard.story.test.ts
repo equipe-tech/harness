@@ -6,7 +6,7 @@ import { threadInputLength, WorkspaceError } from '@harness/contracts/workspace-
 import { Schema } from 'effect'
 import { HtmlCommand } from 'effect/ui/html'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
-import { Story } from 'effect/ui/testing'
+import { Locator, Story } from 'effect/ui/testing'
 
 import { AnswerThreadQuestion } from '../answer-question.ts'
 import { blankDraft } from '../question-draft.ts'
@@ -365,6 +365,44 @@ test('restores an unsent answer and retries a submission interrupted by leaving 
       answers: [{ choices: ['Per line'] }, { choices: [] }, { choices: [], text: 'rounds once' }],
     },
   })
+})
+
+test('a proposal to dismiss keeps its preview and never sends a saved choice', () => {
+  const choice = { choices: ['After tax'], text: '' }
+
+  const props = {
+    id,
+    toolCallId,
+    questions: questions.slice(0, 1).map((question) => ({ ...question, preview: 'The full plan' })),
+    live: true,
+    dismissOnly: true,
+    saved: { active: 0, drafts: [choice], inputId: null, dismissed: false },
+  }
+
+  const story = Story.start(QuestionCardNoDeps, props)
+
+  story.send(QuestionCardMessage.PressedDigit({ digit: 2 }))
+
+  press(story, 'approve').expectNone()
+
+  const view = HtmlScene.start(QuestionCardNoDeps, props)
+    .expect(Locator.text('The full plan'))
+    .toExist()
+    .expect(HtmlLocator.role('radio'))
+    .toBeAbsent()
+    .expect(HtmlLocator.role('textbox'))
+    .toBeAbsent()
+    .expect(HtmlLocator.role('button', { name: 'Submit' }))
+    .toBeAbsent()
+    .click(HtmlLocator.role('button', { name: 'Dismiss' }))
+    .expectExact(AnswerThreadQuestion)
+
+  const args = view.pending.at(-1)?.command.args
+  const draft = { active: 0, drafts: [choice], ...sentInput(args), dismissed: true }
+
+  view.emitted(QuestionCardEvents.Edited({ draft }), submitted(view))
+
+  expect(args).toMatchObject({ toolCallId, reply: { _tag: 'Dismissed' } })
 })
 
 const layouts: ReadonlyArray<Question> = ['Which layout?', 'Which density?'].map((question) => ({

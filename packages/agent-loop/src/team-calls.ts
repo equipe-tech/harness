@@ -2,12 +2,10 @@ import { BoardGoal } from '@harness/contracts/board'
 import type { ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Effect, Option, Result, Schema } from 'effect'
 
-import { scopeAllows } from './coordination-tools.ts'
-import { coordinationScope } from './run-authority.ts'
+import { planningOrigin } from './run-authority.ts'
 import type { Streaming } from './run-response.ts'
 import { boardName, openTeamName, planBoardName } from './thread-coordination.ts'
 import type { ThreadCoordination } from './thread-coordination.ts'
-import { projectPendingQuestion, projectThreadRun } from './thread-status.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
 import { settleToolCall } from './tool-pipeline.ts'
 import type { ToolOutcomeProjection } from './tool-pipeline.ts'
@@ -30,7 +28,7 @@ type TeamCalls = {
 }
 
 export const teamCallStages = ({
-  phase: { request, run, stop, notice, executeCall },
+  phase: { request, run, stop, notice, executeCall, refuseOpening },
   store,
   coordination,
   project,
@@ -90,12 +88,12 @@ export const teamCallStages = ({
       yield* finishEarlier()
 
       const history = yield* store.readForRun(threadId)
+      const origin = planningOrigin(history, threadId, runId)
 
       if (
         Deferred.isDoneUnsafe(stop) ||
-        projectThreadRun(history).runId !== runId ||
-        projectPendingQuestion(history, runId) ||
-        !scopeAllows(coordinationScope(history, runId), item.name)
+        !origin ||
+        (item.name === openTeamName && origin.kind !== 'User')
       ) {
         return yield* refuse(item.toolCallId, unavailable)
       }
@@ -116,7 +114,13 @@ export const teamCallStages = ({
       )
     })
 
-  return [openTeamName, boardName, planBoardName].flatMap((name) =>
-    request.tools.some((tool) => tool.name === name) ? [[name, stage] as const] : [],
-  )
+  const blocked: CallStage = ({ toolCallId }) => refuse(toolCallId, unavailable)
+
+  return [openTeamName, boardName, planBoardName].flatMap((name) => {
+    if (name === openTeamName && refuseOpening) {
+      return [[name, blocked] as const]
+    }
+
+    return request.tools.some((tool) => tool.name === name) ? [[name, stage] as const] : []
+  })
 }

@@ -1,14 +1,15 @@
 import { expect, test } from 'bun:test'
 
 import { ObjectiveId } from '@harness/contracts/board'
-import { InputId, RoomId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { InputId, RoomId, ThreadId } from '@harness/contracts/ids'
 import type { RunId } from '@harness/contracts/ids'
-import { yesNoOptions } from '@harness/contracts/question'
 import { Deferred, Effect, Fiber, Layer, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
 
 import {
   agentLoopLayer,
   exec,
+  loopLayer,
   responseEnded,
   runAndRead,
   runWithDelegation,
@@ -21,9 +22,10 @@ import {
   toolCall,
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
+import { roomScenario } from './room-posts.fixture.ts'
 import { TaskDelegation } from './task-delegation.ts'
 import { ThreadCoordination } from './thread-coordination.ts'
-import { projectPendingQuestion } from './thread-status.ts'
+import { projectPendingQuestion, teamQuestionId } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
 
 const goal = { goal: 'Repair imports', criteria: 'An empty file imports successfully.' }
@@ -49,8 +51,9 @@ const proposal = {
 
 const question = {
   question: 'Share the plan with this group?',
-  field: 'YesNo',
-  options: yesNoOptions,
+  field: 'SingleChoice',
+  options: [{ label: 'Use this group' }, { label: 'Keep it unchanged' }],
+  preview: 'Repair imports with the Build group.',
 } as const
 
 const coordinating = (service: ThreadCoordination['Service']) =>
@@ -59,6 +62,51 @@ const coordinating = (service: ThreadCoordination['Service']) =>
 const open = (id: string) => toolCall('open_team', id, goal)
 const opening = () => Stream.make(open('open'), responseEnded('ToolUse'))
 const ask = () => toolCall('ask', 'ordinary', { questions: [{ question: 'Which file?' }] })
+
+test('a stream missing its end fails the proposed opening before retrying without a prompt', async () => {
+  const proposed = Deferred.makeUnsafe<void>()
+  const provider = scriptedProvider([() => Stream.make(open('proposal')), stop])
+
+  const service = coordinating({
+    allowed: () => Effect.succeed('Room'),
+    execute: () => Effect.die('Unexpected ordinary call'),
+    openTeam: () =>
+      signal(proposed).pipe(Effect.as({ _tag: 'Confirm', question, proposal } as const)),
+  })
+
+  const events = await runWithDelegation(
+    provider,
+    service,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+
+      yield* loop.submit(thread, 'Plan the fix.', 'Interrupt', proposal.inputId)
+
+      const running = yield* Effect.forkChild(runAndRead)
+
+      yield* Deferred.await(proposed)
+
+      yield* TestClock.adjust('3 seconds')
+
+      return yield* Fiber.join(running)
+    }).pipe(Effect.provide(TestClock.layer())),
+  )
+
+  expect(events.filter((event) => event._tag === 'ResponseRetryScheduled')).toMatchObject([
+    { reason: 'MissingResponseEnd', attempt: 1 },
+  ])
+
+  expect(events.filter((event) => event._tag === 'ToolCallFinished')).toMatchObject([
+    { toolCallId: 'proposal', outcome: { _tag: 'Failed' } },
+  ])
+
+  expect(events.filter((event) => event._tag === 'QuestionAsked')).toEqual([])
+
+  expect(provider.requestAt(1).messages.at(-1)).toMatchObject({
+    toolCallId: 'proposal',
+    outcome: { _tag: 'Failed' },
+  })
+})
 
 test('parks only the server proposal and refuses another opening or ask until the user replies', async () => {
   const provider = scriptedProvider([
@@ -81,44 +129,53 @@ test('parks only the server proposal and refuses another opening or ask until th
     },
   })
 
-  await runWithDelegation(
-    provider,
-    service,
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
+  const respond = Effect.gen(function* () {
+    const loop = yield* AgentLoop
 
-      yield* loop.submit(thread, 'Plan the fix.', 'Interrupt', proposal.inputId)
+    yield* loop.submit(thread, 'Plan the fix.', 'Interrupt', proposal.inputId)
 
-      const parked = yield* runAndRead
+    const parked = yield* runAndRead
 
-      expect(projectPendingQuestion(parked)).toMatchObject({
-        toolCallId: 'first',
-        questions: [question],
-        team: proposal,
-      })
+    const pending = yield* Effect.fromNullishOr(projectPendingQuestion(parked))
 
-      expect(parked.filter((event) => event._tag === 'ToolCallFinished')).toMatchObject([
-        { toolCallId: 'second', outcome: { _tag: 'Failed' } },
-        { toolCallId: 'ordinary', outcome: { _tag: 'Failed' } },
-      ])
+    expect(pending).toMatchObject({
+      toolCallId: 'first',
+      questions: [question],
+      team: proposal,
+    })
 
-      expect(yield* runAndRead).toEqual(parked)
+    expect(parked.filter((event) => event._tag === 'ToolCallFinished')).toMatchObject([
+      { toolCallId: 'second', outcome: { _tag: 'Failed' } },
+      { toolCallId: 'ordinary', outcome: { _tag: 'Failed' } },
+    ])
 
-      yield* loop.submit(
-        thread,
-        'Share the plan with this group?\nChosen: "Yes"',
-        'Interrupt',
-        InputId.make('answer'),
-        [],
-        undefined,
-        {
-          toolCallId: ToolCallId.make('first'),
-          reply: { _tag: 'Answered', answers: [{ choices: ['Yes'] }] },
-        },
-      )
+    expect(yield* runAndRead).toEqual(parked)
 
-      yield* loop.run(thread)
-    }),
+    yield* loop.submit(
+      thread,
+      'Share the plan with this group?\nChosen: "Use this group"',
+      'Interrupt',
+      InputId.make('answer'),
+      [],
+      undefined,
+      {
+        toolCallId: teamQuestionId(thread, pending.sequence),
+        reply: { _tag: 'Answered', answers: [{ choices: ['Use this group'] }] },
+      },
+    )
+
+    yield* loop.run(thread)
+  })
+
+  await roomScenario((sql, store) =>
+    sql`INSERT INTO threads (id, cwd) VALUES (${thread}, '/project')`.pipe(
+      Effect.andThen(respond),
+      Effect.provide(
+        loopLayer(provider.layer, [], Layer.succeed(ThreadStore, store)).pipe(
+          Layer.provide(service),
+        ),
+      ),
+    ),
   )
 
   expect(calls).toEqual(['first', 'retry'])

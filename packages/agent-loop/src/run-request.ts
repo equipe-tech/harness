@@ -184,8 +184,7 @@ export const makeModelRequest = (
     const current = modelContext(planned)
 
     const owner = yield* parentToolOwner(inheritance, parent)
-    const selected = yield* select(threadId, runId, planned, owner)
-    const { tools } = selected
+    const { tools, ...execution } = yield* select(threadId, runId, planned, owner)
 
     const compactions = planCompactions(
       model,
@@ -247,5 +246,5 @@ export const makeModelRequest = (
       .refresh(messages)
       .pipe(Effect.map((latest): ModelRequest => ({ ...base, ...latest })))
 
-    return { request, refresh, pipeline: selected.pipeline }
+    return { request, refresh, ...execution }
   })

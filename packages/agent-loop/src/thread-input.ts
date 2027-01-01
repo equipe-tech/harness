@@ -4,7 +4,7 @@ import { attachmentCountLimit } from '@harness/contracts/input-attachment'
 import type { AttachmentId } from '@harness/contracts/input-attachment'
 import { mentionsFit, sameMentions } from '@harness/contracts/mention'
 import type { Mention, SubmittedMention } from '@harness/contracts/mention'
-import { fitsQuestions, QuestionReply, replyText } from '@harness/contracts/question'
+import { QuestionReply } from '@harness/contracts/question'
 import type { RoomId } from '@harness/contracts/room'
 import { ThreadOrigin } from '@harness/contracts/thread-event'
 import type { Delivery, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
@@ -14,10 +14,17 @@ import { Context, Data, Effect, Schema } from 'effect'
 import { AttachmentError } from './attachment-store.ts'
 import type { AttachmentStore } from './attachment-store.ts'
 import type { CoordinationGuard } from './coordination-append.ts'
+import { AnswerRejected, commitAnswer } from './question-answer.ts'
 import { savedAuthority } from './run-authority.ts'
 import { submittedInput } from './thread-projections.ts'
-import { delegatedWorkers, projectPendingQuestion, projectThreadRun } from './thread-status.ts'
-import type { PendingQuestion } from './thread-status.ts'
+import {
+  delegatedWorkers,
+  ordinaryQuestionId,
+  projectPendingQuestion,
+  projectThreadRun,
+  teamQuestionId,
+} from './thread-status.ts'
+import type { PendingQuestion, TeamPlanning } from './thread-status.ts'
 import { ThreadStoreError } from './thread-store-error.ts'
 import type { ThreadStore } from './thread-store.ts'
 
@@ -65,10 +72,6 @@ export const appendInput = Effect.fnUntraced(function* (
 
 class InputIdConflict extends Data.TaggedError('InputIdConflict')<{
   readonly inputId: InputId
-}> {}
-
-class AnswerRejected extends Data.TaggedError('AnswerRejected')<{
-  readonly reason: 'QuestionClosed' | 'InvalidAnswer'
 }> {}
 
 export class InvalidMentions extends Data.TaggedError('InvalidMentions') {}
@@ -157,7 +160,10 @@ export const sameAnswer = (
     ? left === right
     : left.toolCallId === right.toolCallId && sameReply(left.reply, right.reply)
 
-const savedSubmission = (prior: NonNullable<ReturnType<typeof submittedInput>>): Submission =>
+const savedSubmission = (
+  threadId: ThreadId,
+  prior: NonNullable<ReturnType<typeof submittedInput>>,
+): Submission =>
   prior._tag === 'InputQueued'
     ? {
         text: prior.text,
@@ -170,14 +176,21 @@ const savedSubmission = (prior: NonNullable<ReturnType<typeof submittedInput>>):
         text: prior.text,
         attachmentIds: [],
         mentions: [],
-        answer: prior.reply && { toolCallId: prior.toolCallId, reply: prior.reply },
+        answer: prior.reply && {
+          toolCallId:
+            prior.teamQuestionSequence === undefined
+              ? ordinaryQuestionId(prior.toolCallId)
+              : teamQuestionId(threadId, prior.teamQuestionSequence),
+          reply: prior.reply,
+        },
       }
 
 export const matchInput = (
+  threadId: ThreadId,
   prior: NonNullable<ReturnType<typeof submittedInput>>,
   submission: Submission,
 ) => {
-  const saved = savedSubmission(prior)
+  const saved = savedSubmission(threadId, prior)
 
   return (
     saved.text === submission.text &&
@@ -215,55 +228,6 @@ const resolveInputAttachments = Effect.fnUntraced(function* (
   }
 
   return yield* Effect.forEach(ids, store.find)
-})
-
-const commitAnswer = Effect.fnUntraced(function* (
-  store: ThreadStore['Service'],
-  threadId: ThreadId,
-  question: PendingQuestion | undefined,
-  inputId: InputId,
-  { text, attachmentIds, mentions, answer }: Submission,
-) {
-  if (
-    question === undefined ||
-    (answer !== undefined && question.toolCallId !== answer.toolCallId)
-  ) {
-    return yield* new AnswerRejected({ reason: 'QuestionClosed' })
-  }
-
-  if (attachmentIds.length > 0) {
-    return yield* new AttachmentError({ reason: 'QuestionAttachmentsUnsupported' })
-  }
-
-  if (mentions.length > 0) {
-    return yield* new AnswerRejected({ reason: 'InvalidAnswer' })
-  }
-
-  const { runId, toolCallId, questions } = question
-
-  if (
-    answer !== undefined &&
-    !(fitsQuestions(questions, answer.reply) && replyText(questions, answer.reply) === text)
-  ) {
-    return yield* new AnswerRejected({ reason: 'InvalidAnswer' })
-  }
-
-  yield* store.appendBatch(threadId, [
-    {
-      _tag: 'QuestionAnswered',
-      runId,
-      toolCallId,
-      inputId,
-      text,
-      ...(answer !== undefined && { reply: answer.reply }),
-    },
-    {
-      _tag: 'ToolCallFinished',
-      runId,
-      toolCallId,
-      outcome: { _tag: 'Completed', content: text },
-    },
-  ])
 })
 
 const availableWorkers = (
@@ -357,10 +321,11 @@ const commitContinuation = Effect.fnUntraced(function* (
 })
 
 const repeatSubmission = (
+  threadId: ThreadId,
   prior: NonNullable<ReturnType<typeof submittedInput>>,
   submission: Submission,
 ) =>
-  matchInput(prior, submission)
+  matchInput(threadId, prior, submission)
     ? Effect.succeed({ inputId: prior.inputId, interrupt: false })
     : Effect.fail(new InputIdConflict({ inputId: prior.inputId }))
 
@@ -397,6 +362,7 @@ export const commitThreadInput = Effect.fnUntraced(function* (
   submission: ThreadSubmission,
   imageInput: boolean,
   attachmentStore: AttachmentStore['Service'] | undefined,
+  planning: TeamPlanning,
 ) {
   const { text, delivery, mentions, account } = submission
   const inputId = submission.inputId ?? InputId.make(crypto.randomUUID())
@@ -404,7 +370,7 @@ export const commitThreadInput = Effect.fnUntraced(function* (
   const prior = submittedInput(events, inputId)
 
   if (prior) {
-    return yield* repeatSubmission(prior, submission)
+    return yield* repeatSubmission(threadId, prior, submission)
   }
 
   if (submission.origin) {
@@ -424,7 +390,7 @@ export const commitThreadInput = Effect.fnUntraced(function* (
   }
 
   if (question !== undefined || submission.answer !== undefined) {
-    yield* commitAnswer(store, threadId, question, inputId, submission)
+    yield* commitAnswer(store, threadId, events, question, inputId, submission, planning)
 
     return { inputId, interrupt: false }
   }

@@ -311,6 +311,7 @@ export const ThreadEventData = Schema.Union([
     inputId: InputId,
     text: Schema.String,
     reply: Schema.optionalKey(QuestionReply),
+    teamQuestionSequence: Schema.optionalKey(ThreadSequence),
   }),
   Schema.TaggedStruct('TaskDelegated', {
     runId: RunId,

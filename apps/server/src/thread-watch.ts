@@ -16,6 +16,7 @@ import type { ThreadRevision } from './workspace-thread-revision.ts'
 import type { WorkspaceReader } from './workspace.ts'
 
 type Sent = {
+  readonly teamChanged?: Effect.Effect<boolean, WorkspaceError> | undefined
   readonly revision: Omit<ThreadRevision, 'readSequence' | 'quotaCheck'>
   readonly sequence: number
   readonly completedSequence: number | undefined
@@ -325,6 +326,33 @@ export const watchThread = (
           ? readUpdate(id, sent, readSequence, accepts)
           : undefined
 
+      const retainedFrame = Effect.fnUntraced(function* (
+        revision: Sent['revision'],
+        readSequence: number,
+        quotaCheck: ThreadRevision['quotaCheck'],
+        pending?: PendingChanges,
+      ) {
+        if (sent?.teamChanged && sent.sequence === revision.sequence && (yield* sent.teamChanged)) {
+          return
+        }
+
+        const update = readMetadata(revision, readSequence, pending)
+
+        if (update) {
+          if (idle) {
+            idle = { ...idle, quotaCheck }
+          }
+
+          sent = update.sent
+
+          return update
+        }
+
+        const frame = lifecycleOnly(revision, readSequence, pending)
+
+        return frame ? { frame } : undefined
+      })
+
       const refresh = Effect.fnUntraced(function* (
         priority: Priority,
         pending?: PendingChanges,
@@ -340,22 +368,10 @@ export const watchThread = (
         }
 
         const { readSequence, quotaCheck, ...revision } = checked
-        const update = readMetadata(revision, readSequence, pending)
+        const retained = yield* retainedFrame(revision, readSequence, quotaCheck, pending)
 
-        if (update) {
-          if (idle) {
-            idle = { ...idle, quotaCheck }
-          }
-
-          sent = update.sent
-
-          return update.frame
-        }
-
-        const relabeled = lifecycleOnly(revision, readSequence, pending)
-
-        if (relabeled) {
-          return relabeled
+        if (retained) {
+          return retained.frame
         }
 
         const saved = yield* read(readCurrent(priority))
@@ -370,6 +386,7 @@ export const watchThread = (
 
         sent = {
           revision: detailRevision(revision, detail, live),
+          teamChanged: saved.teamChanged,
           sequence: detail.sequence,
           completedSequence: detail.waitingFor
             ? undefined

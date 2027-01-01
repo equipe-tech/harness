@@ -73,7 +73,7 @@ const commitCancellation = (
     return Option.some(result)
   })
 
-const recordRunCancellation = (
+export const recordRunCancellation = (
   store: ThreadStore['Service'],
   threadId: ThreadId,
   runId: RunId,

@@ -265,6 +265,7 @@ test('a preview exposes the demo log but refuses writes even when the supplied r
           watch: () => Stream.empty,
           read: () => Effect.succeed(page),
           refresh: Effect.void,
+          requestRefresh: Effect.void,
         }),
       })
 

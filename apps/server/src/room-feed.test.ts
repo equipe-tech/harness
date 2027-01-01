@@ -27,6 +27,38 @@ const unavailable: Statement.Transformer = (statement, sql) =>
       : statement,
   )
 
+test('closing Rooms interrupts a signaled refresh still reading the summaries', () =>
+  timed(
+    Effect.gen(function* () {
+      const room = yield* deliveryRoom
+      const started = yield* Deferred.make<void>()
+      const interrupted = yield* Deferred.make<void>()
+      let hold = false
+
+      const block: Statement.Transformer = (statement) =>
+        hold && statement.compile()[0].includes('SELECT project, group_id')
+          ? Deferred.succeed(started, undefined).pipe(
+              Effect.andThen(Effect.never),
+              Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+            )
+          : Effect.succeed(statement)
+
+      yield* Effect.gen(function* () {
+        const { rooms } = yield* liveRooms(room).pipe(
+          Effect.provideService(Statement.CurrentTransformer, block),
+        )
+
+        hold = true
+
+        yield* rooms.requestRefresh
+
+        yield* Deferred.await(started)
+      }).pipe(Effect.scoped)
+
+      expect(Deferred.isDoneUnsafe(interrupted)).toBe(true)
+    }),
+  ))
+
 test('a failed summary refresh retries and publishes the committed change without a new write', () =>
   timed(
     Effect.gen(function* () {

@@ -403,6 +403,64 @@ test('keeps the pending answer editable while offline, then releases all rows on
     }),
   ))
 
+const teamAsking = (team: 'Confirm' | 'DismissOnly'): ThreadDetail => ({
+  ...a,
+  ...(a.pendingQuestion && {
+    pendingQuestion: {
+      ...a.pendingQuestion,
+      team,
+      questions: [
+        {
+          question: 'Use the group "Checkout" for this team?',
+          field: 'SingleChoice',
+          options: [{ label: 'Use this group' }, { label: 'Keep it unchanged' }],
+          preview: 'Reader 1 of 1',
+        },
+      ],
+    },
+  }),
+})
+
+test('a team approval refused after planning is disabled reloads as a proposal to dismiss', () =>
+  run(
+    Effect.gen(function* () {
+      const { play, gate, requests } = yield* mounted(
+        roomProps(other, [teamAsking('Confirm'), other]),
+      )
+
+      const approve = HtmlLocator.role('radio', { name: 'Use this group' })
+
+      yield* play.click(approve)
+
+      yield* play.click(submit)
+
+      yield* Deferred.fail(gate, new WorkspaceError({ reason: 'Unavailable' }))
+
+      yield* play.expect(HtmlLocator.role('alert')).toExist()
+
+      expect(
+        play.root.log().flatMap((entry) => (entry._tag === 'CommandEnded' ? [entry.name] : [])),
+      ).toContain('workspace/RetryMemberQuestion')
+
+      play.root.setProps(roomProps(other, [teamAsking('DismissOnly'), other]))
+
+      yield* play.expect(approve).toBeAbsent()
+
+      yield* play.expect(submit).toBeAbsent()
+
+      yield* play.expect(HtmlLocator.role('alert')).toBeAbsent()
+
+      yield* play.expect(Locator.inside(room, Locator.text('Reader 1 of 1'))).toExist()
+
+      yield* play.click(button('Dismiss'))
+
+      expect(requests.map(({ answer }) => answer)).toMatchObject([
+        { toolCallId: 'ask-API-4', reply: { answers: [{ choices: ['Use this group'] }] } },
+        { toolCallId: 'ask-API-4', reply: { _tag: 'Dismissed' } },
+      ])
+    }),
+  ))
+
 test('folds only the member list when large, keeps active rows and opens more finished members', () =>
   run(
     Effect.gen(function* () {

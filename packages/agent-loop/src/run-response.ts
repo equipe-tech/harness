@@ -49,6 +49,7 @@ export type Streaming = {
   readonly retries: number
   readonly startAt: number
   readonly executeCall: ReturnType<typeof makeToolPipeline>
+  readonly refuseOpening?: boolean
 }
 
 type ToolFiber = Fiber.Fiber<void, ThreadStoreError>

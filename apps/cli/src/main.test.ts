@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url'
 import { BunServices } from '@effect/platform-bun'
 import { projectPendingQuestion } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import { InputId, RoomId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
@@ -754,6 +754,103 @@ describe('a pending question', () => {
       { _tag: 'ResponseEnded', runId: question?.runId },
       { _tag: 'RunEnded', runId: question?.runId },
     ])
+  })
+})
+
+describe('a pending team question', () => {
+  const state = join(home, 'team-question')
+  const project = join(state, 'project')
+  const database = join(state, '.harness', 'threads.sqlite')
+  const direction = 'in the web or desktop app: harness open'
+
+  let id: ThreadId
+  let waiting: ReadonlyArray<ThreadEvent>
+  let refused: Awaited<ReturnType<typeof result>>
+  let refusedSettings: Awaited<ReturnType<typeof result>>
+  let afterRefusal: ReadonlyArray<ThreadEvent>
+  let followed: Awaited<ReturnType<typeof result>>
+
+  scheduleScenario(() =>
+    withServer(state, { HARNESS_TEAM_PLANNING: 'true' }, async () => {
+      await mkdir(project)
+
+      const seeded = await seedThread(state, 'claude-opus-5-6', project)
+
+      const inputId = InputId.make('plan')
+      const runId = RunId.make('planning')
+
+      id = seeded.id
+
+      await Effect.runPromise(
+        Effect.flatMap(ThreadStore, (events) =>
+          events.appendBatch(id, [
+            {
+              _tag: 'InputQueued',
+              inputId,
+              text: 'Plan the import repair.',
+              delivery: 'Interrupt',
+              attachments: [],
+              mentions: [],
+            },
+            { _tag: 'InputAccepted', inputId, runId },
+            {
+              _tag: 'QuestionAsked',
+              runId,
+              toolCallId: ToolCallId.make('open-team'),
+              questions: [
+                {
+                  question: 'Use the group "Import" for this team?',
+                  field: 'SingleChoice',
+                  options: [{ label: 'Use this group' }, { label: 'Keep it unchanged' }],
+                  preview: 'The readers can see the goal.',
+                },
+              ],
+              team: {
+                inputId,
+                goal: 'Repair the import',
+                criteria: 'Build passes',
+                audience: {
+                  project,
+                  group: 'import',
+                  room: RoomId.make('import-room'),
+                  members: [id],
+                  sequence: 0,
+                  revision: 0,
+                },
+              },
+            },
+          ]),
+        ).pipe(Effect.provide(seeded.store)),
+      )
+
+      waiting = await readHistory(database, id)
+
+      followed = await result(start(state, other, ['--thread', id]))
+
+      refused = await result(start(state, other, ['--thread', id, 'Use this group']))
+
+      refusedSettings = await result(
+        start(state, other, ['--thread', id, '--thinking', 'high', 'Use this group']),
+      )
+
+      afterRefusal = await readHistory(database, id)
+    }),
+  )
+
+  test('sends the user to the app instead of saving a typed choice as the answer', () => {
+    expect(refused).toMatchObject({ code: 1, out: '', err: expect.stringContaining(direction) })
+    expect(afterRefusal).toEqual(waiting)
+  })
+
+  test('refuses a typed reply before it changes the thread settings', () => {
+    expect(refusedSettings).toMatchObject({ code: 1, err: expect.stringContaining(direction) })
+  })
+
+  test('prints where to respond without offering a typed answer', () => {
+    expect(followed.err).toContain('Question: Use the group "Import" for this team?')
+    expect(followed.err).toContain(direction)
+    expect(followed.err).not.toContain('Use this group')
+    expect(followed.err).not.toContain('"answer"')
   })
 })
 

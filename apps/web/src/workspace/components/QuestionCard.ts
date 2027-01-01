@@ -69,6 +69,7 @@ const QuestionCardDef = Html.component({
     arrived: Schema.optionalKey(Schema.Boolean),
     inline: Schema.optionalKey(Schema.Boolean),
     docked: Schema.optionalKey(DockedPreview),
+    dismissOnly: Schema.optionalKey(Schema.Boolean),
   }),
   model: Schema.Struct({
     ...AnswerDraft.fields,
@@ -139,11 +140,13 @@ const tooLong = ({ questions }: Props, model: Model) =>
   replyText(questions, answeredReply(model)).length > threadInputLength
 
 const noticeOf = (props: Props, model: Model) => {
-  if (model.failure !== null) {
+  if (model.failure !== null && (!props.dismissOnly || model.dismissed)) {
     return answerFailureText(model.failure, model.dismissed)
   }
 
-  return tooLong(props, model) ? 'Shorten your answers to send them.' : undefined
+  return !props.dismissOnly && tooLong(props, model)
+    ? 'Shorten your answers to send them.'
+    : undefined
 }
 
 const replyOf = (props: Props, model: Model): QuestionReply | undefined => {
@@ -185,7 +188,7 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
     PressedDigit: ($, { digit }) => {
       const option = $.props.questions[$.model.active]?.options[digit - 1]
 
-      return option === undefined || $.model.sending
+      return option === undefined || $.model.sending || $.props.dismissOnly
         ? $.model
         : kept($.evolve(redrafted($.props, $.model, pickedDraft, option.label)))
     },
@@ -215,7 +218,7 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
 
       const reply = replyOf($.props, $.model)
 
-      if (reply === undefined || !$.props.live || $.model.sending) {
+      if (reply === undefined || !$.props.live || $.model.sending || $.props.dismissOnly) {
         return $.model
       }
 
@@ -268,23 +271,14 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
         .on('keydown', digitMessage, { preventDefault: true })
         .children(
           questions.length > 1 && questionTabs(h, questions, model.drafts, model.active),
-          h.div.class('question-body').children(
-            questionPrompt(h, h.props, question, docked !== undefined),
-            hasChoices(question)
-              ? [
-                  questionContext(h, h.props, question, false),
-                  questionOptions(h, optionMessages, {
-                    thread: h.props.id,
-                    index: model.active,
-                    question,
-                    draft,
-                    sending: model.sending,
-                    pointed: docked ?? model.pointed,
-                    docked: docked !== undefined,
-                  }),
-                ]
-              : answerField(h, h.props, question, draft, model.sending),
-          ),
+          h.div
+            .class('question-body')
+            .children(
+              questionPrompt(h, h.props, question, docked !== undefined),
+              hasChoices(question)
+                ? questionChoices(h, h.props, model, question, draft)
+                : answerField(h, h.props, question, draft, model.sending),
+            ),
           questionActions(h, h.props, model),
         ),
     )
@@ -348,6 +342,30 @@ const questionContext = (h: H, { id }: Props, question: Question, answerable: bo
       : undefined,
   ).class('question-context')
 
+const questionChoices = (
+  h: H,
+  props: Props,
+  model: Model,
+  question: Question,
+  draft: QuestionDraft,
+) => {
+  const docked = dockedOption(props, model.active)
+
+  return [
+    questionContext(h, props, question, false),
+    !props.dismissOnly &&
+      questionOptions(h, optionMessages, {
+        thread: props.id,
+        index: model.active,
+        question,
+        draft,
+        sending: model.sending,
+        pointed: docked ?? model.pointed,
+        docked: docked !== undefined,
+      }),
+  ]
+}
+
 const previewToggle = (h: H, docked: boolean) => {
   const label = docked ? 'Close the preview panel' : 'Open the preview in the side panel'
 
@@ -380,27 +398,31 @@ const questionPrompt = (h: H, props: Props, question: Question, docked: boolean)
 const nextThread = (h: H, title: string | undefined) =>
   title !== undefined && h.span.class('question-next').children(`Next: ${title}`)
 
-const questionActions = (h: H, props: Props, model: Model) => {
-  const { live } = props
+const primaryAction = (h: H, props: Props, model: Model) => {
   const last = model.active === props.questions.length - 1
   const answered = answeredAt(model.drafts, model.active)
-  const dismissing = model.sending && model.dismissed
   const submitting = last && model.sending && !model.dismissed
+
+  return h.button
+    .class(buttonClass({}))
+    .attrs({ type: 'button', 'aria-busy': `${submitting}` })
+    .disabled(last && (!props.live || model.sending || replyOf(props, model) === undefined))
+    .on('click', pressedPrimary)
+    .children(submitting ? 'Submitting…' : primaryLabel(last, answered))
+}
+
+const questionActions = (h: H, props: Props, model: Model) => {
+  const dismissing = model.sending && model.dismissed
 
   return h.div.class('question-actions').children(
     nextThread(h, props.next),
     h.button
       .class(buttonClass({ variant: 'ghost' }))
       .attrs({ type: 'button', 'aria-busy': `${dismissing}` })
-      .disabled(!live || model.sending)
+      .disabled(!props.live || model.sending)
       .on('click', () => QuestionCardMessage.PressedDismiss({ newInputId: freshInputId() }))
       .children(dismissing ? 'Dismissing…' : 'Dismiss'),
-    h.button
-      .class(buttonClass({}))
-      .attrs({ type: 'button', 'aria-busy': `${submitting}` })
-      .disabled(last && (!live || model.sending || replyOf(props, model) === undefined))
-      .on('click', pressedPrimary)
-      .children(submitting ? 'Submitting…' : primaryLabel(last, answered)),
+    !props.dismissOnly && primaryAction(h, props, model),
   )
 }
 

@@ -120,6 +120,27 @@ const repairRead = Effect.fnUntraced(function* (filename: string) {
   return db.query("SELECT sequence FROM room_unread WHERE thread_id = 'paused'").values().flat()
 })
 
+const upgradeBudget = Effect.fnUntraced(function* (filename: string) {
+  using db = new Database(filename)
+
+  db.exec(`
+    INSERT INTO room_wakes VALUES ('paused', 1, 'room', 'author', 1, 1, 1);
+    DROP TRIGGER room_budget_input;
+    CREATE TRIGGER room_budget_input AFTER INSERT ON thread_events
+    WHEN json_extract(NEW.payload, '$._tag') = 'QuestionAnswered'
+    BEGIN UPDATE room_wakes SET counted = 0; END;
+  `)
+
+  yield* openEvents(filename)
+
+  db.exec(`
+    INSERT INTO thread_events (thread_id, sequence, payload)
+    VALUES ('paused', 3, '{"_tag":"QuestionAnswered","teamQuestionSequence":2}');
+  `)
+
+  return db.query("SELECT counted FROM room_wakes WHERE thread_id = 'paused'").values()
+})
+
 const scenario = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const directory = yield* fs.makeTempDirectoryScoped()
@@ -132,6 +153,7 @@ const scenario = Effect.gen(function* () {
     withoutCatalog: yield* Effect.result(reopen(filename)),
     members: yield* membership(join(directory, 'members.sqlite')),
     unread: yield* repairRead(join(directory, 'members.sqlite')),
+    budget: yield* upgradeBudget(join(directory, 'members.sqlite')),
   }
 })
 
@@ -156,6 +178,10 @@ test('room members include inactive coordinators and placed starts, not children
 
 test('reopening restores a missing read trigger that clears only the covered posts', () => {
   expect(observed.unread).toEqual([2])
+})
+
+test('reopening replaces a budget trigger that used to reset on every answer', () => {
+  expect(observed.budget).toEqual([[1]])
 })
 
 test('a database without the catalog reopens with no migration', () => {

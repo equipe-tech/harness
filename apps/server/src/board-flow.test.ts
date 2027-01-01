@@ -27,6 +27,16 @@ const follow = (client: ServerClient['Service'], id: ThreadId) =>
     Stream.runCollect,
   )
 
+const readPosts = Effect.fnUntraced(function* (client: ServerClient['Service'], id: ThreadId) {
+  const { project, group } = yield* client.GetThread({ id })
+
+  return yield* client.ReadRoomPosts({
+    project,
+    group: (yield* Effect.fromNullishOr(group)).id,
+    limit: 10,
+  })
+})
+
 const prepare = Effect.gen(function* () {
   const client = yield* ServerClient
 
@@ -47,6 +57,7 @@ const prepare = Effect.gen(function* () {
   })
 
   const planned = yield* follow(client, solo)
+  const soloPosts = yield* readPosts(client, solo)
 
   yield* client.SubmitThreadInput({
     id: grouped,
@@ -58,7 +69,7 @@ const prepare = Effect.gen(function* () {
 
   const { pendingQuestion } = yield* client.GetThread({ id: grouped })
 
-  return { planned, pendingQuestion: yield* Effect.fromNullishOr(pendingQuestion) }
+  return { planned, soloPosts, pendingQuestion: yield* Effect.fromNullishOr(pendingQuestion) }
 })
 
 const resume = (before: Effect.Success<typeof prepare>) =>
@@ -76,13 +87,7 @@ const resume = (before: Effect.Success<typeof prepare>) =>
     })
 
     const confirmed = yield* follow(client, grouped)
-    const { project, group } = yield* client.GetThread({ id: grouped })
-
-    const posts = yield* client.ReadRoomPosts({
-      project,
-      group: (yield* Effect.fromNullishOr(group)).id,
-      limit: 10,
-    })
+    const posts = yield* readPosts(client, grouped)
 
     return { before, pendingQuestion, confirmed, posts }
   })
@@ -130,7 +135,7 @@ describe.skipIf(process.platform !== 'darwin')(
     }, 90_000)
 
     test('an existing DM keeps its history private and creates a ready task through the provider', () => {
-      const { planned } = observed.before
+      const { planned, soloPosts } = observed.before
       const board = readBoard(planned)
 
       expect(tagged(planned, 'RunEnded')).toHaveLength(2)
@@ -144,6 +149,7 @@ describe.skipIf(process.platform !== 'darwin')(
       })
 
       expect(JSON.stringify(board)).not.toContain('case-1975')
+      expect(soloPosts).toMatchObject({ posts: [], total: 0 })
     })
 
     test('restarting the server preserves the pending confirmation and original Room history', () => {

@@ -189,6 +189,7 @@ const recoverable = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) => {
 }
 
 const deliveryState = (
+  threadId: ThreadId,
   events: ReadonlyArray<ThreadEvent>,
   { inputId, text, origin }: AgentInput,
   wakes: boolean,
@@ -196,7 +197,7 @@ const deliveryState = (
   const prior = submittedInput(events, inputId)
 
   if (prior) {
-    if (!matchInput(prior, { text, origin, attachmentIds: [], mentions: [] })) {
+    if (!matchInput(threadId, prior, { text, origin, attachmentIds: [], mentions: [] })) {
       return 'InvalidInput'
     }
 
@@ -213,12 +214,13 @@ const deliveryState = (
 }
 
 const sharedState = (
+  threadId: ThreadId,
   events: ReadonlyArray<ThreadEvent>,
   delivery: Arr.NonEmptyReadonlyArray<AgentInput>,
   wakes: boolean,
 ) => {
   const [first, ...joined] = delivery
-  const own = deliveryState(events, first, wakes)
+  const own = deliveryState(threadId, events, first, wakes)
 
   if (own !== 'Ready') {
     return own
@@ -227,7 +229,7 @@ const sharedState = (
   const held =
     waitsForNewInput(events) && delivery.every(({ inputId }) => isQueuedInput(events, inputId))
 
-  return held || joined.some((input) => deliveryState(events, input, wakes) !== 'Ready')
+  return held || joined.some((input) => deliveryState(threadId, events, input, wakes) !== 'Ready')
     ? 'Busy'
     : 'Ready'
 }
@@ -251,7 +253,7 @@ export const prepareAgentDelivery = Effect.fnUntraced(function* (
     return yield* new WorkspaceError({ reason: 'Busy' })
   }
 
-  const state = sharedState(events, attempt.delivery, wakes)
+  const state = sharedState(attempt.id, events, attempt.delivery, wakes)
 
   if (state === 'InvalidInput' || state === 'Busy') {
     return yield* new WorkspaceError({ reason: state })

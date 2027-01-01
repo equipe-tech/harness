@@ -1,3 +1,4 @@
+import { useTeamGroup } from '@harness/agent-loop/run-authority'
 import { BoardError } from '@harness/contracts/board'
 import type { BoardProposal } from '@harness/contracts/board'
 import type { ThreadId } from '@harness/contracts/ids'
@@ -8,8 +9,6 @@ interface Reader {
   readonly id: ThreadId
   readonly title: string | null
 }
-
-export const useTeamGroup = 'Use this group'
 
 const protection =
   'After this, no thread can join or be restored to the group, and neither the group nor its room can be deleted. You cannot undo this.'

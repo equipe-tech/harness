@@ -1,13 +1,19 @@
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { attachmentWithholdingNotice } from '@harness/contracts/input-attachment'
 import type { RunFailure, ThreadEvent } from '@harness/contracts/thread-event'
-import type { ThreadDetail, ThreadOutput, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type {
+  PendingQuestion,
+  ThreadDetail,
+  ThreadOutput,
+  WorkspaceError,
+} from '@harness/contracts/workspace-rpc'
 import { Clock, Deferred, Effect, Exit, Fiber, Option, Stream } from 'effect'
 import type { RpcClientError } from 'effect/rpc/RpcClientError'
 
 import { ServerClient, threadErrorMessage } from './server-client.ts'
 import { terminalInline } from './terminal-inline.ts'
 import { makeWriter, reportError, writeStatus } from './terminal-output.ts'
+import { teamQuestionPlace } from './thread-reply.ts'
 import { makeTimeline } from './timeline.ts'
 import type { TimelineWriter } from './timeline.ts'
 
@@ -90,6 +96,24 @@ const makeProgress = (runId: RunId | undefined) => {
   }
 }
 
+const writePrompts = ({ questions, team }: PendingQuestion, line: TimelineWriter['line']) => {
+  for (const { question, field, options } of questions) {
+    line(`Question: ${terminalInline(question)}`)
+
+    if (team !== undefined) {
+      continue
+    }
+
+    if (field === 'MultipleChoice') {
+      line('  Choose any that apply.')
+    }
+
+    for (const { label, description } of options) {
+      line(`  - ${terminalInline(description === undefined ? label : `${label}: ${description}`)}`)
+    }
+  }
+}
+
 const writeQuestion = (
   detail: Pick<ThreadDetail, 'pendingQuestion' | 'coordinator' | 'sideChat'> | undefined,
   line: TimelineWriter['line'],
@@ -100,16 +124,12 @@ const writeQuestion = (
     return undefined
   }
 
-  for (const { question: text, field, options } of question.questions) {
-    line(`Question: ${terminalInline(text)}`)
+  writePrompts(question, line)
 
-    if (field === 'MultipleChoice') {
-      line('  Choose any that apply.')
-    }
+  if (question.team !== undefined) {
+    line(`Respond ${teamQuestionPlace}`)
 
-    for (const { label, description } of options) {
-      line(`  - ${terminalInline(description === undefined ? label : `${label}: ${description}`)}`)
-    }
+    return 'App'
   }
 
   if (question.questions.length > 1) {

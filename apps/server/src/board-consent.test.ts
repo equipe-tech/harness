@@ -1,76 +1,33 @@
 import { expect, test } from 'bun:test'
 
-import { savePost, turnOffRoom } from '@harness/agent-loop/room-posts'
+import { turnOffRoom } from '@harness/agent-loop/room-posts'
 import { residentDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { BoardReceipt, BoardSnapshot } from '@harness/contracts/board'
-import { InputId, RunId } from '@harness/contracts/ids'
-import { replyText } from '@harness/contracts/question'
+import { InputId, ToolCallId } from '@harness/contracts/ids'
 import type { QuestionReply } from '@harness/contracts/question'
-import { RoomPostId } from '@harness/contracts/room'
-import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect, Schema, Stream } from 'effect'
 
 import { responseEnded, toolCall } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import {
+  answer,
+  approved,
+  ask,
+  grouped,
+  incompleteProposal,
+  peerProposal,
+  pendingQuestion,
+  planInput,
+  post,
+  proposal,
+  rejected,
+  repeat,
+  replacement,
+} from './board-consent.fixture.ts'
 import { deliveryRoom } from './room-delivery.fixture.ts'
 import { pollUntil, reply, resultOf, run, tagged } from './scenario.test-utils.ts'
 import { goal, privateReference, planningServer } from './team-board.fixture.ts'
 import { completed, names, runsEnded } from './thread-requests.fixture.ts'
 import type { Turn } from './thread-requests.fixture.ts'
-
-type Group = Effect.Success<typeof deliveryRoom>
-
-type Waiting = Extract<ThreadEvent, { _tag: 'QuestionAsked' }>
-
-const approved = {
-  _tag: 'Answered',
-  answers: [{ choices: ['Use this group'] }],
-} satisfies QuestionReply
-
-const planInput = InputId.make('request')
-
-const proposal: Turn = () =>
-  Stream.make(toolCall('open_team', 'invite', goal), responseEnded('ToolUse'))
-
-const repeat: Turn = () =>
-  Stream.make(toolCall('open_team', 'confirm', goal), responseEnded('ToolUse'))
-
-const ask = Effect.fnUntraced(function* (
-  server: Effect.Success<ReturnType<typeof planningServer>>,
-  id: Group['source'],
-) {
-  yield* server.execution.submit({
-    id,
-    inputId: planInput,
-    text: `Plan the import repair for ${privateReference}.`,
-  })
-
-  const waiting = yield* pollUntil(
-    server.store.read(id),
-    (history) =>
-      history.some(({ _tag }) => _tag === 'QuestionAsked' || _tag === 'RunEnded') &&
-      !server.execution.agentBusy(id),
-  )
-
-  return yield* Effect.fromNullishOr(tagged(waiting, 'QuestionAsked').at(-1))
-})
-
-const answer = (id: Group['source'], question: Waiting, decision: QuestionReply) => ({
-  id,
-  inputId: InputId.make('decision'),
-  answer: { reply: decision, toolCallId: question.toolCallId },
-  text: replyText(question.questions, decision),
-})
-
-const post = ({ sql, target }: Group, text: string) =>
-  savePost(sql, { threadId: target, runId: RunId.make('post'), post: RoomPostId.make(text), text })
-
-const grouped = Effect.gen(function* () {
-  const room = yield* deliveryRoom
-
-  yield* post(room, 'Earlier')
-
-  return room
-})
 
 test('the agent tells the user when the existing group needs its Room enabled', () =>
   run(
@@ -102,13 +59,13 @@ test('the saved audience and the original input survive a restart before the use
       const room = yield* grouped
       const { source, target, sql, database, group } = room
 
-      const pending = yield* planningServer(room, [proposal]).pipe(
-        Effect.flatMap((server) => ask(server, source)),
+      const { saved, pending } = yield* planningServer(room, [proposal]).pipe(
+        Effect.flatMap((server) => ask(server, room)),
         Effect.provide(residentDatabaseWorkers(database)),
         Effect.scoped,
       )
 
-      expect(pending.team).toMatchObject({
+      expect(saved.team).toMatchObject({
         inputId: planInput,
         ...goal,
         audience: {
@@ -120,7 +77,7 @@ test('the saved audience and the original input survive a restart before the use
         },
       })
 
-      expect(JSON.stringify(pending)).not.toContain(privateReference)
+      expect(JSON.stringify(saved)).not.toContain(privateReference)
       expect(yield* sql`SELECT id FROM board_objectives`).toEqual([])
 
       const resume = Effect.gen(function* () {
@@ -137,7 +94,7 @@ test('the saved audience and the original input survive a restart before the use
         const history = yield* runsEnded(server, source, 1)
 
         expect(yield* server.execution.submit(request)).toBe(request.inputId)
-        expect(tagged(history, 'QuestionAsked')).toEqual([pending])
+        expect(tagged(history, 'QuestionAsked')).toEqual([saved])
         expect(tagged(history, 'QuestionAnswered')).toMatchObject([{ reply: approved }])
         expect(tagged(history, 'InputAccepted')).toMatchObject([{ inputId: planInput }])
 
@@ -218,10 +175,10 @@ test('a grouped proposal stops later sibling tools before they can post, send or
         )
 
       const server = yield* planningServer(room, [combined, reply('No change.')])
-      const question = yield* ask(server, source)
+      const { saved } = yield* ask(server, room)
       const history = yield* server.store.read(source)
 
-      expect(question.team).toMatchObject(goal)
+      expect(saved.team).toMatchObject(goal)
       expect(yield* sql`SELECT text FROM room_posts`.values).toEqual([['Earlier']])
       expect(tagged(history, 'TaskDelegated')).toEqual([])
       expect(tagged(history, 'ThreadRequested')).toEqual([])
@@ -255,7 +212,7 @@ test.each(denials)('leaves the existing group unchanged when $reason', (decision
 
       const before = yield* policy.get(project)
       const posts = yield* sql`SELECT * FROM room_posts`
-      const question = yield* ask(server, source)
+      const { pending: question } = yield* ask(server, room)
 
       yield* server.execution.submit(answer(source, question, decision.reply))
 
@@ -294,7 +251,7 @@ test.each(['goal', 'criteria'])('approval cannot be transferred to another %s', 
         reply('No change.'),
       ])
 
-      const question = yield* ask(server, source)
+      const { pending: question } = yield* ask(server, room)
 
       yield* server.execution.submit(answer(source, question, approved))
 
@@ -311,39 +268,204 @@ test.each(['goal', 'criteria'])('approval cannot be transferred to another %s', 
   ),
 )
 
-test('a late answer cannot approve a new run when the provider recycles a question ID', () =>
+test('an ordinary question cannot take a team question ID supplied by the provider', () =>
+  run(
+    Effect.gen(function* () {
+      const room = yield* deliveryRoom
+      const { source } = room
+      const { pending } = yield* peerProposal(room)
+
+      const ordinary: Turn = () =>
+        Stream.make(
+          toolCall('ask', pending.toolCallId, { questions: [{ question: 'Which file?' }] }),
+          responseEnded('ToolUse'),
+        )
+
+      const server = yield* planningServer(room, [ordinary, reply('Done.')])
+      const { pending: current } = yield* ask(server, room)
+      const dismissed = { _tag: 'Dismissed' } as const
+
+      expect(current.team).toBeUndefined()
+      expect(yield* rejected(server, answer(source, pending, dismissed))).toBe('InvalidInput')
+
+      const request = answer(source, current, dismissed)
+
+      yield* server.execution.submit(request)
+
+      const history = yield* runsEnded(server, source, 1)
+
+      expect(tagged(history, 'QuestionAnswered')).toMatchObject([
+        { toolCallId: pending.toolCallId, reply: dismissed },
+      ])
+
+      expect(yield* server.execution.submit(request)).toBe(request.inputId)
+    }),
+  ))
+
+test('a matching question sequence in another thread cannot authorize this proposal', () =>
+  run(
+    Effect.gen(function* () {
+      const room = yield* deliveryRoom
+      const first = yield* peerProposal(room)
+      const server = yield* planningServer(room, [proposal])
+      const current = yield* ask(server, room)
+      const request = answer(room.source, first.pending, approved)
+
+      expect(first.saved.sequence).toBe(current.saved.sequence)
+      expect(request.text).toBe(answer(room.source, current.pending, approved).text)
+
+      expect(yield* rejected(server, request)).toBe('InvalidInput')
+
+      expect(yield* pendingQuestion(room, server)).toEqual(current.pending)
+    }),
+  ))
+
+test('a saved team proposal without its preview cannot accept an approval', () =>
+  run(
+    Effect.gen(function* () {
+      const room = yield* deliveryRoom
+
+      yield* incompleteProposal(room)
+
+      const server = yield* planningServer(room, [])
+      const current = yield* pendingQuestion(room, server)
+      const request = answer(room.source, current, approved)
+
+      expect(yield* rejected(server, request)).toBe('Unavailable')
+
+      expect(current.team).toBe('DismissOnly')
+      expect(tagged(yield* server.store.read(room.source), 'QuestionAnswered')).toEqual([])
+    }),
+  ))
+
+test('a stale or unstructured reply cannot close the replacement team question after restart', () =>
   run(
     Effect.gen(function* () {
       const room = yield* grouped
-      const { source, sql } = room
-      const server = yield* planningServer(room, [proposal, proposal, repeat, reply('No change.')])
-      const first = yield* ask(server, source)
+      const { source, database } = room
 
-      yield* server.execution.cancel(source, first.runId)
+      const { first, current } = yield* replacement(room).pipe(
+        Effect.provide(residentDatabaseWorkers(database)),
+        Effect.scoped,
+      )
 
-      yield* server.execution.submit({
-        id: source,
-        inputId: InputId.make('again'),
-        text: 'Plan again.',
-      })
+      const server = yield* planningServer(room, [])
+      const raw = { ...current, toolCallId: ToolCallId.make('invite') }
+      const plain = { id: source, inputId: InputId.make('plain'), text: 'Use this group' }
+      const dismiss = answer(source, first, { _tag: 'Dismissed' })
+
+      expect(yield* rejected(server, answer(source, raw, approved))).toBe('InvalidInput')
+      expect(yield* rejected(server, answer(source, first, approved))).toBe('InvalidInput')
+      expect(yield* rejected(server, dismiss)).toBe('InvalidInput')
+      expect(yield* rejected(server, plain)).toBe('InvalidInput')
+      expect(yield* pendingQuestion(room, server)).toEqual(current)
+      expect(tagged(yield* server.store.read(source), 'QuestionAnswered')).toEqual([])
+      expect(server.provider.requests).toEqual([])
+    }),
+  ))
+
+test('fresh consent opens the Board after a cancelled proposal reused the same call ID', () =>
+  run(
+    Effect.gen(function* () {
+      const room = yield* grouped
+      const { source, database } = room
+
+      const { first, current } = yield* replacement(room).pipe(
+        Effect.provide(residentDatabaseWorkers(database)),
+        Effect.scoped,
+      )
+
+      const server = yield* planningServer(room, [
+        repeat,
+        () => Stream.make(toolCall('board'), responseEnded('ToolUse')),
+        reply('Ready.'),
+      ])
+
+      const request = answer(source, current, approved)
+
+      yield* server.execution.submit(request)
+
+      const history = yield* runsEnded(server, source, 1)
+      const last = server.provider.requestAt(2)
+
+      const receipt = Schema.decodeUnknownSync(Schema.fromJsonString(BoardReceipt))(
+        completed(last, 'confirm'),
+      )
+
+      expect(receipt.revision).toBe(1)
+
+      const snapshot = Schema.decodeUnknownSync(Schema.fromJsonString(BoardSnapshot))(
+        completed(last, 'board'),
+      )
+
+      expect(snapshot).toMatchObject({ ...goal, objective: receipt.objective, origin: source })
+
+      expect(tagged(history, 'QuestionAnswered')).toMatchObject([
+        { runId: current.runId, toolCallId: 'invite', reply: approved },
+      ])
+
+      expect(yield* server.execution.submit(request)).toBe(request.inputId)
+
+      expect(yield* rejected(server, answer(source, first, approved))).toBe('InvalidInput')
+    }),
+  ))
+
+test('disabling planning refuses approval and allows explicit dismissal without resuming the run', () =>
+  run(
+    Effect.gen(function* () {
+      const room = yield* grouped
+      const { source, database, sql } = room
+
+      const { pending } = yield* planningServer(room, [proposal]).pipe(
+        Effect.flatMap((server) => ask(server, room)),
+        Effect.provide(residentDatabaseWorkers(database)),
+        Effect.scoped,
+      )
+
+      const server = yield* planningServer(room, [], false)
+      const { submit } = server.execution
+
+      expect(yield* rejected(server, answer(source, pending, approved))).toBe('Unavailable')
+
+      const current = yield* pendingQuestion(room, server)
+
+      expect(pending.team).toBe('Confirm')
+      expect(current).toEqual({ ...pending, team: 'DismissOnly' })
+      expect(tagged(yield* server.store.read(source), 'QuestionAnswered')).toEqual([])
+
+      const dismissal = answer(source, current, { _tag: 'Dismissed' })
+      const before = yield* server.store.read(source)
+
+      yield* sql`
+        CREATE TRIGGER reject_dismissal BEFORE INSERT ON thread_events
+        WHEN json_extract(NEW.payload, '$._tag') = 'RunCancelled'
+        BEGIN SELECT RAISE(ABORT, 'rejected'); END
+      `
+
+      expect(yield* rejected(server, dismissal)).toBe('Unavailable')
+      expect(yield* server.store.read(source)).toEqual(before)
+      expect(yield* pendingQuestion(room, server)).toEqual(current)
+
+      yield* sql`DROP TRIGGER reject_dismissal`
+
+      yield* submit(dismissal)
 
       const history = yield* pollUntil(
         server.store.read(source),
-        (events) =>
-          tagged(events, 'QuestionAsked').length === 2 && !server.execution.agentBusy(source),
+        () => !server.execution.agentBusy(source),
       )
 
-      expect(tagged(history, 'QuestionAsked').at(-1)?.runId).not.toBe(first.runId)
+      expect(tagged(history, 'QuestionAnswered')).toMatchObject([{ reply: { _tag: 'Dismissed' } }])
+      expect(tagged(history, 'RunCancelled')).toMatchObject([{ runId: current.runId }])
 
-      yield* server.execution.submit(answer(source, first, approved))
+      expect(tagged(history, 'ToolCallFinished')).toMatchObject([
+        { toolCallId: 'invite', outcome: { _tag: 'Cancelled' } },
+      ])
 
-      yield* runsEnded(server, source, 1)
-
-      expect(resultOf(server.provider.requestAt(3), 'confirm')?.outcome).toMatchObject({
-        _tag: 'Failed',
-      })
-
-      expect(yield* sql`SELECT * FROM board_operations`).toEqual([])
+      expect(yield* submit(dismissal)).toBe(dismissal.inputId)
+      expect(yield* server.store.read(source)).toEqual(history)
+      expect(server.provider.requests).toEqual([])
+      expect(yield* sql`SELECT room FROM team_boards`).toEqual([])
     }),
   ))
 
@@ -353,7 +475,7 @@ test('a later post invalidates the exact proposal instead of approving the curre
       const room = yield* grouped
       const { source, sql } = room
       const server = yield* planningServer(room, [proposal, repeat, reply('Ask again later.')])
-      const question = yield* ask(server, source)
+      const { pending: question } = yield* ask(server, room)
 
       yield* post(room, 'Later')
 

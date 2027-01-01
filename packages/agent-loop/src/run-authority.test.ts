@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test'
 
-import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { InputId, RoomId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 
-import { coordinationScope, unattendedRequests } from './run-authority.ts'
+import { coordinationScope, planningOrigin, unattendedRequests } from './run-authority.ts'
 import { sequenced } from './thread-events.test-utils.ts'
 
 type Queued = Extract<ThreadEventData, { _tag: 'InputQueued' }>
@@ -112,4 +112,81 @@ test('counts only requests of woken runs since the user last wrote or answered',
   expect(unattendedRequests(sequenced([...woken, sent('two')]))).toBe(2)
   expect(unattendedRequests(sequenced(answered))).toBe(1)
   expect(unattendedRequests(sequenced([...woken, ...input('more', {}, user)]))).toBe(0)
+})
+
+const coordinator = ThreadId.make('member')
+
+const question = {
+  _tag: 'QuestionAsked',
+  runId,
+  toolCallId: ToolCallId.make('invite'),
+  team: {
+    inputId: InputId.make('plan'),
+    goal: 'Upgrade imports',
+    criteria: 'Check imports',
+    audience: {
+      room: RoomId.make('room'),
+      group: 'group',
+      project: '/project',
+      members: [coordinator],
+      sequence: 0,
+      revision: 1,
+    },
+  },
+  questions: [
+    {
+      question: 'Share with the group?',
+      field: 'SingleChoice',
+      options: [{ label: 'Use this group' }, { label: 'Keep it unchanged' }],
+      preview: 'Upgrade imports',
+    },
+  ],
+} as const
+
+const approval = {
+  _tag: 'QuestionAnswered',
+  runId,
+  toolCallId: ToolCallId.make('invite'),
+  inputId: InputId.make('reply'),
+  teamQuestionSequence: 3,
+  text: 'Share with the group?\nChosen: "Use this group"',
+  reply: { _tag: 'Answered', answers: [{ choices: ['Use this group'] }] },
+} as const
+
+const plan = (...events: ReadonlyArray<ThreadEventData>) =>
+  planningOrigin(sequenced([...input('plan'), ...events]), coordinator, runId)
+
+test('only the original user run with the exact saved team question retains its approval', () => {
+  expect(plan(question, approval)).toMatchObject({
+    kind: 'User',
+    approval: { goal: 'Upgrade imports' },
+  })
+
+  expect(plan(question, { ...approval, teamQuestionSequence: 2 })).toBeUndefined()
+
+  expect(plan(question, { ...approval, toolCallId: ToolCallId.make('other') })).toBeUndefined()
+
+  expect(plan({ ...question, runId: RunId.make('other') }, approval)).toBeUndefined()
+
+  const other = { ...question.team, inputId: InputId.make('other') }
+
+  expect(plan({ ...question, team: other }, approval)).toBeUndefined()
+
+  const audience = { ...question.team.audience, members: [ThreadId.make('peer')] } as const
+
+  expect(plan({ ...question, team: { ...question.team, audience } }, approval)).toBeUndefined()
+
+  expect(plan(question, approval, { _tag: 'RunCancelled', runId })).toBeUndefined()
+
+  expect(plan(question, approval, ...input('replacement', {}, RunId.make('new')))).toBeUndefined()
+})
+
+test('a queued private message stops a paused origin before a second input is accepted', () => {
+  const pause = { _tag: 'RunPaused', runId, reason: 'InvalidRequest', message: 'Offline.' } as const
+
+  expect(plan(pause)).toEqual({ kind: 'User', source: null, inputId: InputId.make('plan') })
+
+  expect(plan(pause, ...input('private').slice(0, 1))).toBeUndefined()
+
+  expect(plan({ ...pause, pendingEnd: 'CommandSessionClosure' })).toBeUndefined()
 })

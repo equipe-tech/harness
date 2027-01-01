@@ -1,6 +1,12 @@
 import { BunFileSystem } from '@effect/platform-bun'
 import { ReaderPriority } from '@harness/agent-loop/thread-database'
-import { projectStopSequence, projectThreadStatus } from '@harness/agent-loop/thread-status'
+import {
+  liveTeamQuestionAction,
+  projectStopSequence,
+  projectThreadStatus,
+  readThreadStatus,
+} from '@harness/agent-loop/thread-status'
+import type { TeamPlanning } from '@harness/agent-loop/thread-status'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { AttachmentContent, AttachmentId } from '@harness/contracts/input-attachment'
 import type { ProviderUsage } from '@harness/contracts/provider-account'
@@ -28,6 +34,7 @@ import type { FileSystem, Scope } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import type { backgroundWatch } from './background-watch.ts'
+import { coordinationAccess } from './board-planning.ts'
 import { captureOwnership } from './execution-count.ts'
 import type { QuotaCheck } from './idle-thread-meters.ts'
 import type { makeIdleThreads } from './idle-threads.ts'
@@ -60,6 +67,7 @@ import { unavailable } from './workspace-unavailable.ts'
 type ThreadActivity = Pick<ThreadAuthority, 'running' | 'revision' | 'isLive'>
 
 type ThreadRead = {
+  readonly teamChanged?: Effect.Effect<boolean, WorkspaceError>
   readonly quotaCheck?: QuotaCheck | undefined
   readonly detail: ThreadDetail
   readonly events: ReadonlyArray<ThreadEvent>
@@ -84,6 +92,7 @@ type WorkspaceSnapshots<R = never> = {
 }
 
 type LocalReader = WorkspaceSnapshots<FileSystem.FileSystem> & {
+  readonly planning?: TeamPlanning
   readonly summarizeActive: (
     targets: ReadonlyArray<ActiveThreadTarget>,
   ) => Effect.Effect<
@@ -139,6 +148,7 @@ const makeReader = Effect.fnUntraced(function* (
   filename: string,
   sources: MeterSources,
   activity: ThreadActivity,
+  teamPlanning: boolean,
   cachedHistory?: CachedHistory,
 ) {
   const sql = yield* SqlClient.SqlClient
@@ -154,13 +164,14 @@ const makeReader = Effect.fnUntraced(function* (
   })
 
   const { isLive } = activity
+  const planning = teamPlanning ? coordinationAccess(sql, teamPlanning) : undefined
 
   const statusOf = Effect.fnUntraced(function* (
     { id, readSequence, waits }: Pick<typeof ThreadRow.Type, 'id' | 'readSequence' | 'waits'>,
     history: ReadonlyArray<ThreadEvent>,
     liveBefore: boolean,
   ) {
-    const status = projectThreadStatus(history, readSequence, liveBefore, waits)
+    const status = yield* readThreadStatus(id, history, planning, readSequence, liveBefore, waits)
 
     if (status.runId === undefined || status.status === 'Waiting') {
       return { status, live: liveBefore }
@@ -219,8 +230,9 @@ const makeReader = Effect.fnUntraced(function* (
           preview: false,
         }
       }),
+    planning,
     summarizeActive: summarizeIds,
-    GetThreadSession: threadSessionReader(sources, threads),
+    GetThreadSession: threadSessionReader(sources, threads, planning),
     GetThreadAlertPreviews: ({ keys }) => threads.previews(keys),
     readThread: (id) =>
       Effect.gen(function* () {
@@ -351,6 +363,7 @@ export const localWorkspace = (
   sources: MeterSources & {
     readonly usage?: WorkspaceReader['Service']['GetUsage']
   } = noMeterSources,
+  teamPlanning: boolean = false,
 ) =>
   Layer.effect(
     WorkspaceReader,
@@ -362,9 +375,13 @@ export const localWorkspace = (
       )
 
       const persistentReader = database
-        ? yield* makeReader(filename, sources, activity, database.history.detail).pipe(
-            Effect.provideService(SqlClient.SqlClient, database.reader),
-          )
+        ? yield* makeReader(
+            filename,
+            sources,
+            activity,
+            teamPlanning,
+            database.history.detail,
+          ).pipe(Effect.provideService(SqlClient.SqlClient, database.reader))
         : undefined
 
       const read = <A>(
@@ -381,7 +398,7 @@ export const localWorkspace = (
                 return yield* run(emptyWorkspace)
               }
 
-              return yield* makeReader(filename, sources, activity).pipe(
+              return yield* makeReader(filename, sources, activity, teamPlanning).pipe(
                 Effect.flatMap(run),
                 Effect.provide(sqlite),
                 Effect.scoped,
@@ -415,7 +432,23 @@ export const localWorkspace = (
         })
       }
 
-      const readThread = (id: ThreadId) => read((reader) => reader.readThread(id))
+      const readThread = (id: ThreadId) =>
+        read((reader) => reader.readThread(id)).pipe(
+          Effect.map((saved) => {
+            const question = saved.detail.pendingQuestion
+
+            if (!teamPlanning || !question?.team) {
+              return saved
+            }
+
+            const teamChanged = read((reader) =>
+              liveTeamQuestionAction(id, question, reader.planning),
+            ).pipe(Effect.map((team) => team !== question.team))
+
+            return { ...saved, teamChanged }
+          }),
+        )
+
       const sessionReads = yield* Semaphore.make(2)
       const detailReads = yield* Semaphore.make(2)
 

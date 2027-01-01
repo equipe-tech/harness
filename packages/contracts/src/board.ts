@@ -132,6 +132,20 @@ export const BoardSnapshot = Schema.Struct({
 
 export type BoardSnapshot = typeof BoardSnapshot.Type
 
+const boardCursor = Schema.Struct({
+  revision: Schema.Natural,
+  offset: Schema.Int.check(Schema.isGreaterThan(0), Schema.isLessThan(boardLimits.tasks)),
+})
+
+export const BoardRead = Schema.Struct({ cursor: Schema.optionalKey(boardCursor) })
+
+export const BoardPage = Schema.Struct({
+  ...BoardSnapshot.fields,
+  next: Schema.optionalKey(boardCursor),
+})
+
+export type BoardPage = typeof BoardPage.Type
+
 export class BoardError extends Schema.TaggedError<BoardError>()('BoardError', {
   reason: Schema.Literals([
     'InvalidInput',
