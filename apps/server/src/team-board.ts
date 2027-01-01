@@ -6,6 +6,7 @@ import {
   BoardGoal,
   BoardInvitation,
   BoardMutation,
+  BoardPlan,
   BoardSnapshot,
 } from '@harness/contracts/board'
 import type { BoardReceipt, BoardTaskId, ObjectiveId } from '@harness/contracts/board'
@@ -31,6 +32,7 @@ import {
   reserveMember,
   savedBoardTasks,
 } from './board-journal.ts'
+import { proposeTeam } from './board-proposal.ts'
 import { installBoardSchema } from './board-schema.ts'
 import { readyBoardTasks } from './board-tasks.ts'
 
@@ -44,7 +46,7 @@ type Cancellation = {
 
 const invalid = () => new BoardError({ reason: 'InvalidInput' })
 
-const decoded = <A>(schema: Schema.Codec<A, unknown>, input: A) =>
+const decoded = <A>(schema: Schema.Codec<A, unknown>, input: unknown) =>
   Schema.decodeUnknownEffect(schema, { onExcessProperty: 'error' })(input).pipe(
     Effect.mapError(invalid),
   )
@@ -107,6 +109,62 @@ const snapshot = Effect.fnUntraced(function* (
   })
 })
 
+const boundObjective = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  actor: BoardExecution,
+) {
+  const [binding] = yield* sql<{ readonly objective: ObjectiveId }>`
+    SELECT objective FROM board_runs
+    WHERE thread_id = ${actor.threadId} AND run_id = ${actor.runId}
+      AND input_id = ${actor.inputId} AND revoked = 0
+  `
+
+  return binding?.objective
+})
+
+const userDirection = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  actor: BoardExecution,
+  goal: BoardGoal,
+) {
+  if (actor.kind !== 'User') {
+    return yield* new BoardError({ reason: 'Denied' })
+  }
+
+  const { approval, threadId, inputId } = actor
+
+  if (approval && (approval.goal !== goal.goal || approval.criteria !== goal.criteria)) {
+    return yield* new BoardError({ reason: 'Conflict' })
+  }
+
+  if (!approval && !(yield* boundObjective(sql, actor))) {
+    const audience = yield* boardAudience(sql, actor)
+
+    if (audience) {
+      return yield* proposeTeam(sql, actor, goal, audience)
+    }
+  }
+
+  return { threadId, inputId, audience: approval?.audience ?? null }
+})
+
+const saveMutation = (
+  sql: SqlClient.SqlClient,
+  actor: BoardExecution,
+  input: BoardMutation,
+  approval?: Cancellation,
+) => {
+  const approved = cancellationConfirmed(actor, input, approval)
+
+  return saveChange(
+    sql,
+    actor,
+    JSON.stringify(['Mutate', input, approved]),
+    applyBoardMutation(sql, actor, input, approved),
+    'attempt' in input.action ? 'Settle' : 'Change',
+  )
+}
+
 export const makeTeamBoard = Effect.fnUntraced(function* (
   database: string,
   authority: ThreadAuthority,
@@ -141,21 +199,37 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
       Effect.mapError(translate),
     )
 
-  const open = (identity: ToolCallIdentity, goal: BoardGoal, direction: BoardDirection) =>
+  const form = (identity: ToolCallIdentity, goal: BoardGoal, direction?: BoardDirection) =>
     transaction(
       identity,
       Effect.fnUntraced(function* (actor) {
         const validated = yield* decoded(BoardGoal, goal)
-        const consent = yield* decoded(BoardDirection, direction)
 
-        return yield* saveChange(
+        const consent = yield* direction === undefined
+          ? userDirection(sql, actor, validated)
+          : decoded(BoardDirection, direction)
+
+        if ('_tag' in consent) {
+          return consent
+        }
+
+        const receipt = yield* saveChange(
           sql,
           actor,
           JSON.stringify(['Open', validated, consent]),
           openObjective(sql, actor, validated, consent),
           'Open',
         )
+
+        return { _tag: 'Opened' as const, receipt }
       }),
+    )
+
+  const open = (identity: ToolCallIdentity, goal: BoardGoal, direction: BoardDirection) =>
+    form(identity, goal, direction).pipe(
+      Effect.flatMap((reply) =>
+        reply._tag === 'Opened' ? Effect.succeed(reply.receipt) : Effect.fail(invalid()),
+      ),
     )
 
   const invite = (identity: ToolCallIdentity, invitation: BoardInvitation) =>
@@ -184,20 +258,35 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
       identity,
       Effect.fnUntraced(function* (actor) {
         const input = yield* decoded(BoardMutation, request)
-        const approved = cancellationConfirmed(actor, input, approval)
 
-        return yield* saveChange(
-          sql,
-          actor,
-          JSON.stringify(['Mutate', input, approved]),
-          applyBoardMutation(sql, actor, input, approved),
-          'attempt' in input.action ? 'Settle' : 'Change',
-        )
+        return yield* saveMutation(sql, actor, input, approval)
+      }),
+    )
+
+  const planning = (identity: ToolCallIdentity, plan?: Schema.Json) =>
+    transaction(
+      identity,
+      Effect.fnUntraced(function* (actor) {
+        const objective = yield* boundObjective(sql, actor)
+
+        if (!objective) {
+          return yield* new BoardError({ reason: 'Denied' })
+        }
+
+        if (plan === undefined) {
+          return yield* snapshot(sql, actor, objective)
+        }
+
+        const input = yield* decoded(BoardPlan, plan)
+
+        return yield* saveMutation(sql, actor, { ...input, objective })
       }),
     )
 
   return {
     open,
+    openTeam: (identity: ToolCallIdentity, goal: BoardGoal) => form(identity, goal),
+    planning,
     invite,
     mutate,
     audience: (identity: ToolCallIdentity) =>

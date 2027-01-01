@@ -1,4 +1,6 @@
+import type { BoardGoal, BoardProposal, BoardReceipt } from '@harness/contracts/board'
 import type { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import type { Question } from '@harness/contracts/question'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { TurnItem } from '@harness/contracts/turn-item'
 import { Context, Effect, HashMap, HashSet, Option, Schema } from 'effect'
@@ -17,10 +19,24 @@ type WaitReply = {
   readonly guard: Extract<AppendGuard, { readonly coordination: unknown }>
 }
 
+export type CoordinationAccess = 'Requests' | 'Room' | 'Board'
+
+type TeamOpening =
+  | { readonly _tag: 'Confirm'; readonly question: Question; readonly proposal: BoardProposal }
+  | { readonly _tag: 'Opened'; readonly receipt: BoardReceipt }
+
+export const openTeamName = 'open_team'
+export const boardName = 'board'
+export const planBoardName = 'plan_board'
+
 export class ThreadCoordination extends Context.Service<
   ThreadCoordination,
   {
-    readonly allowed: (thread: ThreadId, run: RunId) => Effect.Effect<false | 'Requests' | 'Room'>
+    readonly allowed: (thread: ThreadId, run: RunId) => Effect.Effect<false | CoordinationAccess>
+    readonly openTeam?: (
+      identity: ToolCallIdentity,
+      goal: BoardGoal,
+    ) => Effect.Effect<TeamOpening, ToolFailure>
     readonly wait?: (
       source: ThreadId,
       request: string,
@@ -36,8 +52,17 @@ export class ThreadCoordination extends Context.Service<
 const authorizedCoordination = Effect.fnUntraced(function* (
   service: ThreadCoordination['Service'] | undefined,
   identity: ToolCallIdentity,
+  name?: string,
 ) {
-  if (!service || !(yield* service.allowed(identity.threadId, identity.runId))) {
+  const access = service && (yield* service.allowed(identity.threadId, identity.runId))
+  const board = name === boardName || name === planBoardName
+
+  if (
+    !service ||
+    !access ||
+    name === openTeamName ||
+    (board && (access !== 'Board' || identity.nested))
+  ) {
     return yield* new ToolFailure({ message: 'Thread coordination is unavailable for this run.' })
   }
 
@@ -50,7 +75,7 @@ export const executeCoordination = (
   name: string,
   args: Schema.Json,
 ) =>
-  Effect.flatMap(authorizedCoordination(service, identity), (authorized) =>
+  Effect.flatMap(authorizedCoordination(service, identity, name), (authorized) =>
     authorized.execute(identity, name, args),
   )
 

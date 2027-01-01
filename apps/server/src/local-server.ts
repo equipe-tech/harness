@@ -232,7 +232,17 @@ const serve = Effect.fnUntraced(function* (
   const threads = Context.get(catalogContext, ThreadCatalog)
   const interrupted = yield* makeInterruptedRuns(database, quitting)
   const authority = yield* makeThreadAuthority
-  const requests = yield* makeThreadRequests(database, authority, residentThread(threads))
+
+  const teamPlanning = yield* Config.Boolean('HARNESS_TEAM_PLANNING').pipe(
+    Config.withDefault(false),
+  )
+
+  const requests = yield* makeThreadRequests(
+    database,
+    authority,
+    residentThread(threads),
+    teamPlanning,
+  )
 
   const namingContext = yield* Layer.build(NamingStore.sqlite(database))
   const naming = Layer.succeedContext(namingContext)

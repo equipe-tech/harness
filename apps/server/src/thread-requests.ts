@@ -1,14 +1,15 @@
-import {
-  coordinationAccessSql,
-  coordinationBindings,
-} from '@harness/agent-loop/coordination-append'
 import { scopeAllows, sendNoticeName } from '@harness/agent-loop/coordination-tools'
 import {
   coordinationScope,
   startedByUser,
   unattendedRequests,
 } from '@harness/agent-loop/run-authority'
-import { ThreadCoordination, WaitThread } from '@harness/agent-loop/thread-coordination'
+import {
+  boardName,
+  planBoardName,
+  ThreadCoordination,
+  WaitThread,
+} from '@harness/agent-loop/thread-coordination'
 import { threadDatabaseReader } from '@harness/agent-loop/thread-database'
 import type { ThreadRequest } from '@harness/agent-loop/thread-requests'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
@@ -22,6 +23,7 @@ import { Context, Deferred, Effect, Layer, Schema, Semaphore } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import type { NoticeDelivery } from './agent-delivery.ts'
+import { boardPlanning, coordinationAccess } from './board-planning.ts'
 import { makeCoordinationOperations } from './coordination-operations.ts'
 import { outcomeText } from './outcome-delivery.ts'
 import { trackRequest } from './request-delivery.ts'
@@ -249,6 +251,7 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
   database: string,
   authority: ThreadAuthority,
   stored: ThreadLookup = (id) => storedThread(database, id),
+  teamPlanning: boolean = false,
 ) {
   const policy = makeCoordination(database)
   const board = yield* makeTeamBoard(database, authority)
@@ -259,28 +262,31 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
     SqlClient.SqlClient,
   )
 
-  const ready = yield* Deferred.make<ThreadCoordination['Service']['execute']>()
+  const ready = yield* Deferred.make<{
+    readonly execute: ThreadCoordination['Service']['execute']
+    readonly planning: ReturnType<typeof boardPlanning> | undefined
+  }>()
 
   const service = ThreadCoordination.of({
-    allowed: (source) =>
-      reader
-        .unsafe<{ readonly member: number }>(
-          `SELECT EXISTS (SELECT 1 FROM room_members WHERE thread_id = ?) AS member
-         WHERE EXISTS (${coordinationAccessSql})`,
-          [source, ...coordinationBindings({ coordination: { source } })],
-        )
-        .pipe(
-          Effect.match({
-            onFailure: () => false,
-            onSuccess: ([row]) => (row ? (row.member ? 'Room' : 'Requests') : false),
-          }),
+    allowed: coordinationAccess(reader, teamPlanning),
+    ...(teamPlanning && {
+      openTeam: (identity, goal) =>
+        Effect.flatMap(Deferred.await(ready), ({ planning }) =>
+          planning ? planning.openTeam(identity, goal) : Effect.fail(unavailable()),
         ),
+    }),
     wait: (source, request) =>
       waitForRequest(store, source, request).pipe(
         Effect.catchTag('ThreadStoreError', () => Effect.fail(unavailable())),
       ),
     execute: (identity, name, args) =>
-      Effect.flatMap(Deferred.await(ready), (execute) => execute(identity, name, args)),
+      Effect.flatMap(Deferred.await(ready), ({ execute, planning }) => {
+        if (name === boardName || name === planBoardName) {
+          return planning ? planning.execute(identity, name, args) : Effect.fail(unavailable())
+        }
+
+        return execute(identity, name, args)
+      }),
   })
 
   const connect = Effect.fnUntraced(function* (
@@ -300,11 +306,12 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
     )
 
     const tracker = yield* makeRequestTracker(database, store, policy, services)
+    const planning = teamPlanning ? boardPlanning(board, rooms) : undefined
 
-    yield* Deferred.succeed(
-      ready,
-      commands(stored, store, policy, services, checkAgent, tracker, operations, rooms),
-    )
+    yield* Deferred.succeed(ready, {
+      execute: commands(stored, store, policy, services, checkAgent, tracker, operations, rooms),
+      planning,
+    })
 
     return rooms
   })

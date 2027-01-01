@@ -118,10 +118,13 @@ export const requestServer = Effect.fnUntraced(function* (
   worktrees?: (project: string) => string,
   afterCheck: Effect.Effect<void> = Effect.void,
   suggest: NameSuggestion = () => Effect.succeed(null),
-  liveRooms?: { readonly beforeSignal?: ((id: ThreadId) => Effect.Effect<void>) | undefined },
+  liveRooms?: {
+    readonly beforeSignal?: ((id: ThreadId) => Effect.Effect<void>) | undefined
+    readonly teamPlanning?: boolean
+  },
 ) {
   const authority = yield* makeThreadAuthority
-  const manager = yield* makeThreadRequests(database, authority)
+  const manager = yield* makeThreadRequests(database, authority, undefined, liveRooms?.teamPlanning)
   const catalogContext = yield* Layer.build(threadCatalogLayer(database))
   const catalog = Layer.succeedContext(catalogContext)
   const { organization } = Context.get(catalogContext, ThreadCatalog)

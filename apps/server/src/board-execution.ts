@@ -12,12 +12,14 @@ import {
 import type { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { ToolCallIdentity } from '@harness/agent-loop/tool-registry'
 import { BoardError } from '@harness/contracts/board'
+import type { BoardProposal } from '@harness/contracts/board'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
+import { confirmedTeam } from './board-proposal.ts'
 import { jsonDigest } from './json-digest.ts'
 
 type Origin =
@@ -31,6 +33,7 @@ type MissingReceipt = {
 }
 
 export type BoardExecution = Origin & {
+  readonly approval?: BoardProposal
   readonly threadId: ThreadId
   readonly runId: RunId
   readonly inputId: InputId
@@ -199,8 +202,7 @@ const admittedInput = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
     input.continuation ||
     input.background ||
     indirectPrefixes.some((prefix) => input.inputId.startsWith(prefix)) ||
-    !acceptedOnce(events, input.inputId) ||
-    !exclusiveAgentRun(events, input.inputId, runId)
+    !acceptedOnce(events, input.inputId)
   ) {
     return
   }
@@ -230,6 +232,23 @@ const executionOrigin = (
   }
 }
 
+const boardOrigin = (events: ReadonlyArray<ThreadEvent>, threadId: ThreadId, runId: RunId) => {
+  const input = admittedInput(events, runId)
+  const origin = input && executionOrigin(threadId, input, coordinationScope(events, runId))
+
+  if (!input || !origin) {
+    return
+  }
+
+  const { inputId } = input
+  const consent = origin.kind === 'User' ? confirmedTeam(events, runId, inputId) : undefined
+  const relevant = consent ? events.filter((event) => event !== consent.answer) : events
+
+  if (exclusiveAgentRun(relevant, inputId, runId)) {
+    return { ...origin, inputId, ...(consent && { approval: consent.proposal }) }
+  }
+}
+
 export const makeBoardExecution = (store: ThreadStore['Service'], authority: ThreadAuthority) =>
   Effect.fnUntraced(function* ({
     threadId,
@@ -247,10 +266,9 @@ export const makeBoardExecution = (store: ThreadStore['Service'], authority: Thr
       return yield* new BoardError({ reason: 'Denied' })
     }
 
-    const input = admittedInput(events, runId)
-    const origin = input && executionOrigin(threadId, input, coordinationScope(events, runId))
+    const origin = boardOrigin(events, threadId, runId)
 
-    if (!input || !origin) {
+    if (!origin) {
       return yield* new BoardError({ reason: 'Denied' })
     }
 
@@ -263,7 +281,6 @@ export const makeBoardExecution = (store: ThreadStore['Service'], authority: Thr
       ...origin,
       threadId,
       runId,
-      inputId: input.inputId,
       operation: jsonDigest([
         threadId,
         runId,

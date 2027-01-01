@@ -9,7 +9,8 @@ import { deliveryRoom, timed } from './room-delivery.fixture.ts'
 import { appendEvents, startedInput } from './scenario.test-utils.ts'
 import { makeTeamBoard } from './team-board.ts'
 import { fromPeer } from './thread-requests.events.fixture.ts'
-import type { projectPair } from './thread-requests.fixture.ts'
+import { conversation, requestServer } from './thread-requests.fixture.ts'
+import type { projectPair, Turn } from './thread-requests.fixture.ts'
 
 export const privateReference = 'case-1975'
 export const goal = { goal: 'Repair the import', criteria: 'Build passes and change is reviewed' }
@@ -82,3 +83,28 @@ export const withTeam = <E>(
       yield* scenario(team).pipe(team.asSource, team.asTarget)
     }),
   )
+
+export const planningServer = Effect.fnUntraced(function* (
+  fixture: { readonly database: string; readonly directory: string } & (
+    | { readonly source: ThreadId }
+    | { readonly id: ThreadId }
+  ),
+  turns: ReadonlyArray<Turn>,
+  teamPlanning: boolean = true,
+) {
+  const { database, directory } = fixture
+  const id = 'source' in fixture ? fixture.source : fixture.id
+  const provider = conversation(new Map([[id, turns]]))
+
+  const server = yield* requestServer(
+    database,
+    directory,
+    provider,
+    undefined,
+    undefined,
+    undefined,
+    { teamPlanning },
+  )
+
+  return { ...server, provider }
+})
