@@ -2,7 +2,6 @@ import {
   BoardGoal,
   BoardMemberWork,
   BoardRecover,
-  BoardReview,
   BoardStart,
   BoardWait,
 } from '@harness/contracts/board'
@@ -10,6 +9,7 @@ import type { ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { Deferred, Effect, Option, Result, Schema } from 'effect'
 
+import { decodeReview } from './board-review-call.ts'
 import type { ProviderError } from './model-provider.ts'
 import { planningOrigin } from './run-authority.ts'
 import type { PlanningOrigin } from './run-authority.ts'
@@ -40,7 +40,6 @@ import type { CallStage, RunWait, StagedCall } from './worker-calls.ts'
 const decodeGoal = Schema.decodeUnknownOption(BoardGoal, { onExcessProperty: 'error' })
 const decodeStart = Schema.decodeUnknownOption(BoardStart, { onExcessProperty: 'error' })
 const decodeWait = Schema.decodeUnknownOption(BoardWait, { onExcessProperty: 'error' })
-const decodeReview = Schema.decodeUnknownOption(BoardReview, { onExcessProperty: 'error' })
 const isWork = Schema.is(BoardMemberWork)
 const decodeRecovery = Schema.decodeUnknownOption(BoardRecover, { onExcessProperty: 'error' })
 const isRecovery = Schema.is(BoardRecover)

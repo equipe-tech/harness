@@ -9,7 +9,6 @@ import type { SqlClient } from 'effect/sql'
 import { accessObjective } from './board-access.ts'
 import type { BoardExecution } from './board-execution.ts'
 import {
-  checkBoardBudget,
   recordBoardChange,
   recordedBoardChange,
   requireBoardSettlement,
@@ -125,8 +124,6 @@ export const reviewObjective = Effect.fnUntraced(function* (
   if (current.sealed !== null) {
     return yield* new BoardError({ reason: 'Conflict' })
   }
-
-  yield* checkBoardBudget(sql, actor)
 
   yield* requireBoardSettlement(sql, actor)
 

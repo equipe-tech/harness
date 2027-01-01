@@ -145,9 +145,13 @@ const memberRuns = (deleting: boolean) => `
     AND json_extract(a.payload,'$.runId')=b.run_id AND json_extract(a.payload,'$.inputId')=b.input_id
   WHERE ${deleting ? 'b.thread_id=leaving.thread_id AND b.run_id=leaving.run_id' : needsSettlement}`
 
+const workerEvent = (payload: 'payload' | 'f.payload') => `CASE WHEN json_valid(${payload}) THEN
+  json_extract(${payload},'$._tag') IN ('TaskDelegated','WorkerMessaged') END`
+
 const uniqueWorkerCall = `NOT EXISTS (
-  SELECT 1 FROM thread_events f WHERE f.thread_id=e.thread_id AND f.sequence<>e.sequence
-    AND ${lifecycle('f')} AND json_extract(f.payload,'$._tag')=json_extract(e.payload,'$._tag')
+  SELECT 1 FROM thread_events f INDEXED BY board_review_worker_call
+  WHERE f.thread_id=e.thread_id AND f.sequence<>e.sequence
+    AND ${workerEvent('f.payload')} AND json_extract(f.payload,'$._tag')=json_extract(e.payload,'$._tag')
     AND json_extract(f.payload,'$.worker')=json_extract(e.payload,'$.worker')
     AND json_extract(f.payload,'$.toolCallId')=json_extract(e.payload,'$.toolCallId')
 )`
@@ -250,6 +254,9 @@ const departing = `SELECT r.thread_id FROM board_reservations r
     AND NOT EXISTS (SELECT 1 FROM board_review_departures WHERE thread_id=r.thread_id)`
 
 export const boardReviewDispositions = [
+  `CREATE INDEX IF NOT EXISTS board_review_worker_call ON thread_events(
+    thread_id,json_extract(payload,'$._tag'),json_extract(payload,'$.worker'),json_extract(payload,'$.toolCallId')
+  ) WHERE ${workerEvent('payload')}`,
   `CREATE TABLE IF NOT EXISTS board_review_departures (
     thread_id TEXT NOT NULL,
     run_id TEXT NOT NULL,

@@ -65,6 +65,14 @@ export const assistantText = (sql: SqlClient.SqlClient) => sql`
     AND json_type(payload, '$.responseId') = 'text' AND json_extract(payload, '$.responseId') <> '' END
 `
 
+export const deliveredReport = (sql: SqlClient.SqlClient) => sql`
+  CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'BoardReportDelivered'
+    AND json_type(payload, '$.text') = 'text'
+    AND json_type(payload, '$.objective') = 'text' AND json_extract(payload, '$.objective') <> ''
+    AND json_type(payload, '$.revision') = 'integer' AND json_extract(payload, '$.revision') > 0
+    AND json_type(payload, '$.deliveryId') = 'text' AND json_extract(payload, '$.deliveryId') <> '' END
+`
+
 export const settledDelivery = storedTagIn([
   'InputWithdrawn',
   'ThreadRequestClosed',

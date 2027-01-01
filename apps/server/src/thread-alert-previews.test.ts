@@ -171,27 +171,37 @@ test('previews a report as the result of the run that submitted it and never of 
       ${workspaceCatalogTables}
       INSERT INTO threads (id, cwd, model, thinking) VALUES
         ('silent', '/a', 'stub', 'low'), ('spoken', '/b', 'stub', 'low'),
-        ('during', '/c', 'stub', 'low'), ('after', '/d', 'stub', 'low');
+        ('during', '/c', 'stub', 'low'), ('after', '/d', 'stub', 'low'),
+        ('recovered', '/e', 'stub', 'low'), ('read', '/f', 'stub', 'low');
     `)
 
     yield* Effect.gen(function* () {
       const store = yield* ThreadStore
       const reader = yield* WorkspaceReader
       const other = { runId: RunId.make('other'), inputId: InputId.make('other') }
-      const review = ToolCallId.make('review')
       const receipt = { objective: ObjectiveId.make('import'), revision: 8 }
 
-      const submitted = [
-        { _tag: 'ToolCallStarted', runId, toolCallId: review },
-        {
-          _tag: 'ToolCallFinished',
-          runId,
-          toolCallId: review,
-          outcome: { _tag: 'Completed', content: JSON.stringify(receipt) },
-        },
-        response(final, 'End'),
-        ended,
-      ] as const satisfies ReadonlyArray<ThreadEventData>
+      const called = (name: string) =>
+        [
+          {
+            _tag: 'ItemCompleted',
+            responseId: final,
+            runId,
+            item: { _tag: 'ToolCall', toolCallId: ToolCallId.make(name), name, arguments: {} },
+          },
+          { _tag: 'ToolCallStarted', runId, toolCallId: ToolCallId.make(name) },
+          {
+            _tag: 'ToolCallFinished',
+            runId,
+            toolCallId: ToolCallId.make(name),
+            outcome: { _tag: 'Completed', content: JSON.stringify(receipt) },
+          },
+        ] as const satisfies ReadonlyArray<ThreadEventData>
+
+      const sealed = [...called('review_board'), response(final, 'End')]
+      const boardRead = called('board').map((event) => ({ ...event, runId: other.runId }))
+
+      const submitted = [...sealed, ended]
 
       const report = {
         _tag: 'BoardReportDelivered',
@@ -200,11 +210,13 @@ test('previews a report as the result of the run that submitted it and never of 
         text: 'The import **works**.\n\n- Build passes.',
       } as const satisfies ThreadEventData
 
-      const silent = { id: ThreadId.make('silent'), kind: 'Done', sequence: 5 } as const
-      const spoken = { id: ThreadId.make('spoken'), kind: 'Done', sequence: 6 } as const
-      const during = { id: ThreadId.make('during'), kind: 'Done', sequence: 10 } as const
-      const after = { id: ThreadId.make('after'), kind: 'Done', sequence: 8 } as const
-      const keys = [silent, spoken, during, after]
+      const silent = { id: ThreadId.make('silent'), kind: 'Done', sequence: 6 } as const
+      const spoken = { id: ThreadId.make('spoken'), kind: 'Done', sequence: 7 } as const
+      const recovered = { id: ThreadId.make('recovered'), kind: 'Done', sequence: 7 } as const
+      const during = { id: ThreadId.make('during'), kind: 'Done', sequence: 11 } as const
+      const after = { id: ThreadId.make('after'), kind: 'Done', sequence: 9 } as const
+      const read = { id: ThreadId.make('read'), kind: 'Done', sequence: 12 } as const
+      const keys = [silent, spoken, during, after, recovered, read]
 
       yield* store.appendBatch(silent.id, [accepted, ...submitted])
 
@@ -232,6 +244,17 @@ test('previews a report as the result of the run that submitted it and never of 
         { ...ended, runId: other.runId },
       ])
 
+      yield* store.appendBatch(recovered.id, [accepted, ...sealed, report, ended])
+
+      yield* store.appendBatch(read.id, [
+        accepted,
+        ...submitted,
+        { ...accepted, ...other },
+        ...boardRead,
+        { ...response(final, 'End'), runId: other.runId },
+        { ...ended, runId: other.runId },
+      ])
+
       const rows = Effect.map(reader.readWorkspace(), ({ threads }) =>
         threads.map(({ id, status, alert }) => ({ id, status, alert })),
       )
@@ -251,9 +274,11 @@ test('previews a report as the result of the run that submitted it and never of 
         ['spoken', 'Submitting the report.'],
         ['during', 'Other answer.'],
         ['after', null],
+        ['recovered', 'The import works.'],
+        ['read', null],
       ])
 
-      for (const { id } of [silent, spoken, after]) {
+      for (const { id } of [silent, spoken, after, read]) {
         yield* store.append(id, report)
       }
 
@@ -264,6 +289,8 @@ test('previews a report as the result of the run that submitted it and never of 
         ['spoken', 'The import works.'],
         ['during', 'Other answer.'],
         ['after', null],
+        ['recovered', 'The import works.'],
+        ['read', null],
       ])
     }).pipe(
       Effect.provide(ThreadStore.sqlite(filename)),

@@ -1,6 +1,10 @@
 import { coordinationCheck } from '@harness/agent-loop/coordination-append'
 import { eventWriter } from '@harness/agent-loop/event-writer'
-import { reviewBoardName, waitBoardName } from '@harness/agent-loop/thread-coordination'
+import {
+  reviewBoardName,
+  reviewProof,
+  waitBoardName,
+} from '@harness/agent-loop/thread-coordination'
 import type { ToolCallIdentity } from '@harness/agent-loop/tool-registry'
 import { BoardError } from '@harness/contracts/board'
 import type { AttemptId, BoardWait, BoardReview, ObjectiveId } from '@harness/contracts/board'
@@ -78,6 +82,7 @@ export const guardBoardCall = Effect.fnUntraced(function* (
   end: End,
 ) {
   const wait = 'until' in command
+  const expected = JSON.stringify(wait ? command : reviewProof(command))
 
   const [item] = yield* sql`
    WITH response AS (
@@ -97,8 +102,8 @@ export const guardBoardCall = Effect.fnUntraced(function* (
      AND json_extract(e.payload,'$.item.toolCallId')=${identity.toolCallId}
      AND json_extract(e.payload,'$.item.name')=${wait ? waitBoardName : reviewBoardName}
      AND NOT EXISTS (SELECT key,value,type FROM json_each(e.payload,'$.item.arguments')
-       EXCEPT SELECT key,value,type FROM json_each(${JSON.stringify(command)}))
-     AND NOT EXISTS (SELECT key,value,type FROM json_each(${JSON.stringify(command)})
+       EXCEPT SELECT key,value,type FROM json_each(${expected}))
+     AND NOT EXISTS (SELECT key,value,type FROM json_each(${expected})
        EXCEPT SELECT key,value,type FROM json_each(e.payload,'$.item.arguments'))
      AND NOT EXISTS (
        SELECT 1 FROM response other WHERE other.sequence<>e.sequence AND CASE

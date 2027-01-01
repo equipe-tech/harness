@@ -1,11 +1,12 @@
 import { expect, test } from 'bun:test'
 
+import type { BoardAction, BoardTaskId } from '@harness/contracts/board'
 import { ResponseId } from '@harness/contracts/ids'
 import type { RunId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
 
 import { opened } from './board-dispatch.fixture.ts'
-import { run } from './scenario.test-utils.ts'
+import { run, tagged } from './scenario.test-utils.ts'
 import { withTeam } from './team-board.fixture.ts'
 
 const end = (runId: RunId) =>
@@ -72,44 +73,50 @@ const assessment = {
   report: 'Import verified.',
 }
 
-const completed = Effect.gen(function* () {
+const completed = Effect.fnUntraced(function* (count = 1, links = 0) {
   const room = yield* opened
   const { board, plan, asSource, objective } = room
 
-  yield* asSource(
-    board.mutate(plan('new'), {
-      objective,
-      revision: 1,
-      action: { _tag: 'Create', title: 'Verify import', expected: 'Test and review', needs: [] },
-    }),
-  )
+  const mutate = (revision: number, action: BoardAction) =>
+    asSource(board.mutate(plan('work-' + revision), { objective, revision, action }))
 
-  const claim = yield* asSource(
-    board.mutate(plan('claim'), { objective, revision: 2, action: { _tag: 'Claim' } }),
-  )
+  let previous: BoardTaskId | undefined
+  let revision = 1
 
-  const task = yield* Effect.fromNullishOr(claim.task)
-  const attempt = yield* Effect.fromNullishOr(claim.attempt)
+  for (let i = 0; i < count; i++) {
+    const created = yield* mutate(revision++, {
+      _tag: 'Create',
+      title: 'Verify import',
+      expected: 'Test and review',
+      needs: [],
+    })
 
-  yield* asSource(
-    board.mutate(plan('submit'), {
-      objective,
-      revision: 3,
-      action: {
-        _tag: 'Complete',
-        task,
-        attempt,
-        result: 'Pass',
-        evidence: 'Checked test and review.',
-      },
-    }),
-  )
+    const task = yield* Effect.fromNullishOr(created.task)
 
-  return room
+    if (previous && i <= links) {
+      yield* mutate(revision++, { _tag: 'Link', task, needs: [previous] })
+    }
+
+    const claim = yield* mutate(revision++, { _tag: 'Claim', task })
+    const attempt = yield* Effect.fromNullishOr(claim.attempt)
+
+    yield* mutate(revision++, {
+      _tag: 'Complete',
+      task,
+      attempt,
+      result: 'Pass',
+      evidence: 'Checked test and review.',
+    })
+
+    previous = task
+  }
+
+  return { ...room, revision }
 })
 
-const ready = Effect.gen(function* () {
-  const room = yield* completed
+const ready = Effect.fnUntraced(function* (count = 1, links = 0) {
+  const room = yield* completed(count, links)
+  const decision = { ...assessment, revision: room.revision }
   const { board, plan, asSource, store, source } = room
   const identity = plan('judge')
   const boundary = end(identity.runId)
@@ -122,11 +129,11 @@ const ready = Effect.gen(function* () {
       _tag: 'ToolCall',
       toolCallId: identity.toolCallId,
       name: 'review_board',
-      arguments: assessment,
+      arguments: decision,
     },
   })
 
-  const decide = (input = assessment) => asSource(board.review(identity, input, boundary))
+  const decide = (input = decision) => asSource(board.review(identity, input, boundary))
 
   return { ...room, identity, decide }
 })
@@ -134,7 +141,7 @@ const ready = Effect.gen(function* () {
 test('task completion offers review, not a seal; stale assignment, changed evidence and conflicting replay cannot deliver', () =>
   run(
     Effect.gen(function* () {
-      const { board, objective, plan, decide, asSource, sql, source, store } = yield* ready
+      const { board, objective, plan, decide, asSource, sql, source, store } = yield* ready()
       const read = asSource(board.read(plan('status'), objective))
 
       expect((yield* read).review).toEqual({ status: 'Ready', reviewer: source, generation: 1 })
@@ -188,39 +195,119 @@ test('task completion offers review, not a seal; stale assignment, changed evide
     }),
   ))
 
-test.each(['ABORT', 'IGNORE'])(
-  'an outbox failure (%s) rolls back seal, tool settlement and journal before a clean retry',
-  (mode) =>
+test.each([31, 32, 33])(
+  'the reviewer can seal once after %i journaled Board operations',
+  (revision) =>
     run(
       Effect.gen(function* () {
-        const { sql, decide, store, source } = yield* ready
-        const history = yield* store.read(source)
-        const statement = mode === 'IGNORE' ? 'RAISE(IGNORE)' : "RAISE(ABORT, 'Outbox unavailable')"
+        const { asSource, board, decide, plan, objective, sql, source, store } = yield* ready(
+          10,
+          revision - 31,
+        )
 
-        yield* sql.unsafe(`CREATE TRIGGER refuse_delivery BEFORE INSERT ON board_reports
-    WHEN (SELECT sealed_revision FROM board_reviewers WHERE objective=NEW.objective)=4
-    BEGIN SELECT ${statement}; END`)
+        const read = asSource(board.read(plan('status'), objective))
 
-        expect(yield* Effect.flip(decide())).toMatchObject({ reason: 'Unavailable' })
-        expect(yield* sql`SELECT sealed_revision FROM board_reviewers`.values).toEqual([[null]])
-        expect(yield* sql`SELECT count(*) FROM board_operations`.values).toEqual([[4]])
-        expect(yield* store.read(source)).toEqual(history)
-
-        yield* sql`DROP TRIGGER refuse_delivery`
+        expect(yield* read).toMatchObject({ revision, review: { status: 'Ready' } })
+        expect(yield* sql`SELECT count(*) FROM board_operations`.values).toEqual([[revision]])
 
         yield* decide()
 
-        expect(yield* sql`SELECT revision, text FROM board_reports`.values).toEqual([
-          [4, 'Import verified.'],
+        yield* decide()
+
+        expect(yield* read).toMatchObject({ revision, review: { status: 'Sealed' } })
+        expect(yield* sql`SELECT revision FROM board_reports`.values).toEqual([[revision]])
+
+        expect(tagged(yield* store.read(source), 'ToolCallFinished')).toMatchObject([
+          { toolCallId: 'judge', outcome: { _tag: 'Completed' } },
         ])
       }),
     ),
 )
 
+const retryReview = (trigger: string) =>
+  run(
+    Effect.gen(function* () {
+      const { sql, decide, store, source, identity, objective } = yield* ready()
+      const history = yield* store.read(source)
+
+      const reviews =
+        sql`SELECT receipt FROM board_operations WHERE json_extract(command,'$[0]')='Review'`.values
+
+      const reports = sql`SELECT delivery_id, revision, text FROM board_reports`.values
+      const operations = sql`SELECT count(*) FROM board_operations`.values
+
+      const revisions = sql`
+        SELECT b.revision, o.revision, r.sealed_revision
+        FROM team_boards b JOIN board_objectives o USING(room)
+        JOIN board_reviewers r ON r.objective=o.id
+      `.values
+
+      yield* sql.unsafe(`CREATE TRIGGER refuse_review BEFORE ${trigger}`)
+
+      expect(yield* Effect.flip(decide())).toMatchObject({ reason: 'Unavailable' })
+      expect(yield* store.read(source)).toEqual(history)
+      expect(yield* revisions).toEqual([[4, 4, null]])
+      expect(yield* operations).toEqual([[4]])
+      expect(yield* reports).toEqual([])
+      expect(yield* reviews).toEqual([])
+
+      expect(yield* sql`SELECT * FROM board_report_receipts`).toEqual([])
+
+      yield* sql`DROP TRIGGER refuse_review`
+
+      const deliveryId = yield* Effect.fromNullishOr(yield* decide())
+      const receipt = JSON.stringify({ objective, revision: 4 })
+
+      expect(yield* decide()).toBeUndefined()
+
+      expect((yield* store.read(source)).slice(history.length)).toMatchObject([
+        { _tag: 'ToolCallStarted', toolCallId: 'judge', runId: identity.runId },
+        {
+          _tag: 'ToolCallFinished',
+          toolCallId: 'judge',
+          runId: identity.runId,
+          outcome: { _tag: 'Completed', content: receipt },
+        },
+        { _tag: 'ResponseEnded', runId: identity.runId, responseId: 'assessment', decision: 'End' },
+      ])
+
+      expect(yield* revisions).toEqual([[5, 4, 4]])
+      expect(yield* operations).toEqual([[5]])
+      expect(yield* reports).toEqual([[deliveryId, 4, 'Import verified.']])
+      expect(yield* reviews).toEqual([[receipt]])
+    }),
+  )
+
+test('a failed review ResponseEnded rolls back the seal, outbox, journal and result before retry', () =>
+  retryReview(`INSERT ON thread_events
+    WHEN json_extract(NEW.payload,'$._tag')='ResponseEnded'
+      AND json_extract(NEW.payload,'$.responseId')='assessment'
+      AND EXISTS (SELECT 1 FROM board_reviewers WHERE sealed_revision=4)
+      AND EXISTS (
+        SELECT 1 FROM thread_events WHERE thread_id=NEW.thread_id
+          AND sequence=NEW.sequence-1 AND json_extract(payload,'$._tag')='ToolCallFinished'
+          AND json_extract(payload,'$.toolCallId')='judge'
+          AND json_extract(payload,'$.outcome._tag')='Completed'
+      )
+    BEGIN SELECT RAISE(ABORT, 'Review boundary unavailable'); END`))
+
+test.each([
+  ['outbox abort', 'INSERT ON board_reports', "RAISE(ABORT, 'Outbox unavailable')"],
+  ['missing outbox', 'INSERT ON board_reports', 'RAISE(IGNORE)'],
+  ['missing receipt', 'INSERT ON board_operations', 'RAISE(IGNORE)'],
+  ['missing revision', 'UPDATE OF revision ON team_boards', 'RAISE(IGNORE)'],
+])(
+  'a failed write (%s) rolls back seal, tool settlement and journal before a clean retry',
+  (_, write, statement) =>
+    retryReview(`${write}
+      WHEN EXISTS (SELECT 1 FROM board_reviewers WHERE sealed_revision=4)
+      BEGIN SELECT ${statement}; END`),
+)
+
 test('a read cannot attribute legacy evidence but a later revision keeps its real actor', () =>
   run(
     Effect.gen(function* () {
-      const { source, store, sql, reopen, objective, asSource, plan, board } = yield* completed
+      const { source, store, sql, reopen, objective, asSource, plan, board } = yield* completed()
 
       yield* sql`DELETE FROM board_reviews`
 

@@ -14,6 +14,7 @@ import type { TurnItem } from '@harness/contracts/turn-item'
 import { Context, Effect, HashMap, HashSet, Option, Schema } from 'effect'
 import type { Scope } from 'effect'
 
+import { reviewBoardName } from './board-review-call.ts'
 import { callRecoveryDraft, emptyCallRecovery } from './call-recovery.ts'
 import type { CallRecovery } from './call-recovery.ts'
 import { callKey } from './cell-collection.ts'
@@ -64,8 +65,9 @@ export const boardName = 'board'
 export const planBoardName = 'plan_board'
 export const workBoardName = 'work_board'
 export const waitBoardName = 'wait_board'
-export const reviewBoardName = 'review_board'
 export const invitePeerName = 'invite_peer'
+
+export { reviewBoardName, reviewProof } from './board-review-call.ts'
 
 export const isBoardBoundary = (name: string) => name === waitBoardName || name === reviewBoardName
 

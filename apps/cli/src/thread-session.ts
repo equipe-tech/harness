@@ -172,6 +172,34 @@ const summary = (
 ) =>
   `Thread ${id} | Resume: harness --thread ${id}${waiting ? ' "answer"' : ''} | Responses: ${responses} | Tokens: input ${input}, output ${output}, cache read ${cacheRead}, cache write ${cacheWrite} | Wall time: ${elapsed.toFixed(2)}s`
 
+const latestReports = (timeline: ThreadDetail['timeline']) => {
+  const messages = timeline.filter((entry) => entry._tag === 'Message')
+
+  return messages.slice(messages.findLastIndex(({ report }) => !report) + 1)
+}
+
+const writeSavedReports = Effect.fnUntraced(function* (id: ThreadId, writer: TimelineWriter) {
+  const server = yield* ServerClient
+  const detail = yield* server.GetThread({ id }).pipe(Effect.orElseSucceed(() => undefined))
+
+  if (detail === undefined) {
+    return undefined
+  }
+
+  const reports = latestReports(detail.timeline)
+
+  if (reports.length === 0) {
+    return undefined
+  }
+
+  writer.text(reports.map(({ text }) => text).join('\n\n'))
+
+  const continued = detail.timeline.findLast(({ _tag }) => _tag === 'RunContinued')?.sequence ?? 0
+  const answersLatestRun = reports.some(({ final, sequence }) => final && sequence > continued)
+
+  return answersLatestRun && detail.alert?.kind === 'Done' ? detail.alert.sequence : undefined
+})
+
 export const followThread = Effect.fnUntraced(function* (
   { id, cwd, after, inputId, runId }: ThreadSession,
   interrupted: Deferred.Deferred<void>,
@@ -268,6 +296,7 @@ export const followThread = Effect.fnUntraced(function* (
     : yield* reportLostThread(followed, cwd, writer)
 
   const asked = writeQuestion(detail, writer.line)
+  let readSequence = progress.endSequence
 
   if (
     Exit.isSuccess(followed) &&
@@ -275,6 +304,8 @@ export const followThread = Effect.fnUntraced(function* (
     progress.outputs === 0 &&
     asked === undefined
   ) {
+    readSequence = yield* writeSavedReports(id, writer)
+
     writer.line('Nothing to run. Supply a prompt to continue this thread.')
   }
 
@@ -282,7 +313,7 @@ export const followThread = Effect.fnUntraced(function* (
 
   writer.line(summary(id, asked === 'User', progress.usage, elapsed))
 
-  if (progress.endSequence !== undefined) {
-    yield* server.MarkThreadRead({ id, sequence: progress.endSequence })
+  if (readSequence !== undefined) {
+    yield* server.MarkThreadRead({ id, sequence: readSequence })
   }
 })

@@ -13,6 +13,8 @@ import { SqlClient } from 'effect/sql'
 
 import type { ThreadExecution } from './thread-execution.ts'
 
+const originalRecipient = 'SELECT id FROM board_objectives WHERE origin = OLD.id'
+
 export const boardReportSchema: ReadonlyArray<string> = [
   `CREATE TABLE IF NOT EXISTS board_reports (
     objective TEXT NOT NULL REFERENCES board_reviewers(objective),
@@ -32,6 +34,11 @@ export const boardReportSchema: ReadonlyArray<string> = [
     PRIMARY KEY (objective, revision),
     FOREIGN KEY (objective, revision) REFERENCES board_reports(objective, revision)
   ) STRICT, WITHOUT ROWID`,
+  `CREATE TRIGGER IF NOT EXISTS board_report_delete AFTER DELETE ON threads
+  BEGIN
+    DELETE FROM board_report_receipts WHERE objective IN (${originalRecipient});
+    DELETE FROM board_reports WHERE objective IN (${originalRecipient});
+  END`,
 ]
 
 const pending = (sql: SqlClient.SqlClient) => sql`

@@ -1,6 +1,7 @@
-import { Context, Effect, Layer } from 'effect'
+import { Context, Effect, Layer, Predicate } from 'effect'
 import { SqlClient } from 'effect/sql'
 import type { Statement } from 'effect/sql'
+import type { SqlError } from 'effect/sql/SqlError'
 
 import { backgroundWaitsReady, installBackgroundWaits } from './background-waits.ts'
 import { cellStorageReady, installCellStorage } from './cell-persistence.ts'
@@ -22,10 +23,11 @@ import { installRetainedOutputs, retainedOutputsReady } from './retained-output.
 import { installRooms, roomsReady } from './room-schema.ts'
 import { ReadSavedHistory, reportUpdate } from './schema-update.ts'
 import { installSearchStorage, searchStorageReady } from './search-schema.ts'
-import { serverDatabase, threadDatabaseWriter } from './thread-database.ts'
+import { serverDatabase, threadDatabaseReader, threadDatabaseWriter } from './thread-database.ts'
 import {
   acceptedEvent,
   assistantText,
+  deliveredReport,
   deliverySettlement,
   lifecycleEvent,
   receiptEvent,
@@ -49,7 +51,7 @@ const accountBinding = (sql: SqlClient.SqlClient) => sql`
     AND json_type(payload, '$.account') = 'text' AND json_extract(payload, '$.account') <> '' END
 `
 
-const storeIndexes = [
+const preReportIndexes = [
   'thread_events_account_binding',
   'thread_events_input_receipt',
   'thread_events_accepted_run',
@@ -60,6 +62,10 @@ const storeIndexes = [
   workerProgressIndex,
   lifecycleIndex,
 ]
+
+const reportIndex = 'thread_events_board_report'
+
+const storeIndexes = [...preReportIndexes, reportIndex]
 
 const savedIndexes = [...storeIndexes, ...replacedIndexes]
 
@@ -92,16 +98,19 @@ const storageChecks = [
   searchStorageReady,
 ]
 
-const needsEventMigration = Effect.fnUntraced(function* (reader: SqlClient.SqlClient) {
+const needsEventMigration = Effect.fnUntraced(function* (
+  reader: SqlClient.SqlClient,
+  required: ReadonlyArray<string> = storeIndexes,
+) {
   const columns = yield* eventColumns(reader)
 
   if (!columns.some(isOutputColumn)) {
     return true
   }
 
-  const indexes = yield* eventIndexes(reader, savedIndexes)
+  const indexes = yield* eventIndexes(reader, [...required, ...replacedIndexes])
 
-  if (indexes.length < storeIndexes.length || indexes.some((index) => index.outdated)) {
+  if (indexes.length < required.length || indexes.some((index) => index.outdated)) {
     return true
   }
 
@@ -162,6 +171,11 @@ const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
       yield* sql`
       CREATE INDEX IF NOT EXISTS thread_events_assistant_text
       ON thread_events (thread_id, sequence) WHERE ${assistantText(sql)}
+    `
+
+      yield* sql`
+      CREATE INDEX IF NOT EXISTS thread_events_board_report
+      ON thread_events (thread_id, sequence) WHERE ${deliveredReport(sql)}
     `
 
       for (const index of yield* eventIndexes(sql, savedIndexes)) {
@@ -295,3 +309,26 @@ export const openEventDatabase = Effect.fnUntraced(function* (
 
   return { sql, database, receipt: undefined }
 })
+
+export const isReadOnlyDatabase = ({ reason }: SqlError) =>
+  Predicate.hasProperty(reason.cause, 'code') && reason.cause.code === 'SQLITE_READONLY'
+
+export const openMessageFileDatabase = (filename: string) =>
+  openEventDatabase(filename).pipe(
+    Effect.map(({ sql }) => ({ sql, useReportIndex: true })),
+    Effect.catchIf(isReadOnlyDatabase, (error) =>
+      Effect.gen(function* () {
+        const context = yield* Layer.build(threadDatabaseReader(filename))
+        const sql = Context.get(context, SqlClient.SqlClient)
+
+        if (
+          !(yield* missesIndex(sql, [reportIndex])) ||
+          (yield* needsEventMigration(sql, preReportIndexes))
+        ) {
+          return yield* Effect.fail(error)
+        }
+
+        return { sql, useReportIndex: false }
+      }),
+    ),
+  )

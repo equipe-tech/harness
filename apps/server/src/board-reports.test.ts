@@ -9,6 +9,7 @@ import { projectThreadStatus } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId } from '@harness/contracts/ids'
 import { Context, Deferred, Effect, Layer, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
 
 import {
   parkedRun,
@@ -16,8 +17,9 @@ import {
   signal,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { makeBoardReports, pendingBoardReports } from './board-reports.ts'
-import { reply, run, serve, tagged } from './scenario.test-utils.ts'
-import { directedBoard, goal } from './team-board.fixture.ts'
+import { timed } from './room-delivery.fixture.ts'
+import { pollUntil, reply, run, serve, tagged } from './scenario.test-utils.ts'
+import { directedBoard, goal, planningServer } from './team-board.fixture.ts'
 
 const deliveryId = 'report-1'
 const text = 'Import and build verified.'
@@ -41,7 +43,18 @@ const sealed = Effect.gen(function* () {
     FROM board_report_receipts
   `
 
-  return { ...team, objective, receipts }
+  const rejectReceipt = sql`
+    CREATE TRIGGER reject_report_receipt BEFORE INSERT ON board_report_receipts
+    WHEN EXISTS (
+      SELECT 1 FROM thread_events WHERE thread_id=NEW.recipient AND sequence=NEW.sequence
+        AND json_extract(payload, '$._tag')='BoardReportDelivered'
+    )
+    BEGIN
+      SELECT RAISE(ABORT, 'Failed receipt');
+    END
+  `
+
+  return { ...team, objective, receipts, rejectReceipt }
 })
 
 const delivery = Effect.gen(function* () {
@@ -129,19 +142,10 @@ test('a reopened resident writer commits one DM event and receipt across racing 
 test('a failed receipt rolls back the append and leaves the saved delivery retryable', () =>
   run(
     Effect.gen(function* () {
-      const { objective, source, store, sql, deliver, receipts } = yield* delivery
+      const { objective, source, store, sql, deliver, receipts, rejectReceipt } = yield* delivery
       const before = yield* store.read(source)
 
-      yield* sql`
-        CREATE TRIGGER reject_report_receipt BEFORE INSERT ON board_report_receipts
-        WHEN EXISTS (
-          SELECT 1 FROM thread_events WHERE thread_id=NEW.recipient AND sequence=NEW.sequence
-            AND json_extract(payload, '$._tag')='BoardReportDelivered'
-        )
-        BEGIN
-          SELECT RAISE(ABORT, 'Failed receipt');
-        END
-      `
+      yield* rejectReceipt
 
       expect(yield* Effect.flip(deliver(deliveryId))).toMatchObject({ reason: 'Unavailable' })
       expect(yield* store.read(source)).toEqual(before)
@@ -155,6 +159,48 @@ test('a failed receipt rolls back the append and leaves the saved delivery retry
       expect(yield* receipts).toEqual([
         { objective, revision: 1, recipient: source, deliveryId, sequence: 4 },
       ])
+    }),
+  ))
+
+test('the dispatcher retries a failed report receipt on schedule without a refresh or provider turn', () =>
+  timed(
+    Effect.gen(function* () {
+      const team = yield* sealed
+      const { objective, source, store, sql, receipts, rejectReceipt } = team
+
+      yield* rejectReceipt
+
+      const { provider } = yield* planningServer(team, [])
+      const clock = yield* TestClock.testClockWith(Effect.succeed)
+      const retryAt = clock.currentTimeMillisUnsafe() + 2000
+
+      yield* TestClock.withLive(
+        pollUntil(
+          Effect.sync(() => clock.stateUnsafe().sleeps),
+          (sleeps) => sleeps.some(([deadline]) => deadline === retryAt),
+        ),
+      )
+
+      expect(yield* pendingBoardReports(sql)).toEqual([{ deliveryId, threadId: source }])
+      expect(yield* receipts).toEqual([])
+      expect(tagged(yield* store.read(source), 'BoardReportDelivered')).toEqual([])
+
+      yield* sql`DROP TRIGGER reject_report_receipt`
+
+      yield* TestClock.setTime(retryAt)
+
+      const saved = yield* TestClock.withLive(pollUntil(receipts, (rows) => rows.length > 0))
+
+      expect(saved).toEqual([
+        { objective, revision: 1, recipient: source, deliveryId, sequence: 4 },
+      ])
+
+      expect(tagged(yield* store.read(source), 'BoardReportDelivered')).toMatchObject([
+        { objective, revision: 1, deliveryId, text, sequence: 4 },
+      ])
+
+      expect(yield* pendingBoardReports(sql)).toEqual([])
+      expect(provider.requests).toEqual([])
     }),
   ))
 

@@ -4,6 +4,7 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Array as Arr, Effect, Option, Schema, SchemaIssue } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
 
+import { reviewHistory } from './board-review-call.ts'
 import { compressReply, shareReplies } from './history-compression.ts'
 import { parseEventPayload } from './stored-tool-output.ts'
 import type { StoredPayload } from './stored-tool-output.ts'
@@ -15,7 +16,7 @@ export const EventRow = Schema.Struct({
 })
 
 export const toEvent = ({ sequence, payload, recordedAt }: typeof EventRow.Type): ThreadEvent => ({
-  ...payload,
+  ...reviewHistory(payload, 'Read'),
   sequence,
   recordedAt,
 })

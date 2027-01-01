@@ -186,6 +186,17 @@ export const installBoardSchema = Effect.fnUntraced(function* (sql: SqlClient.Sq
 
       yield* installBoardMembership(sql)
 
+      const [legacy] = yield* sql`
+        SELECT 1 FROM sqlite_schema WHERE name IN ('board_review_ready','board_review_departure')
+          AND instr(sql,'board_review_worker_call')=0
+      `
+
+      if (legacy) {
+        yield* sql`DROP TRIGGER IF EXISTS board_review_departure`
+
+        yield* sql`DROP VIEW IF EXISTS board_review_ready`
+      }
+
       for (const statement of boardReviewDispositions) {
         yield* sql.unsafe(statement)
       }

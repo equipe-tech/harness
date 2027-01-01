@@ -182,7 +182,11 @@ export const threadExecutionLayer = <E>(
         observer.observe,
         {
           settled: (id) => completions.recover(id),
-          changed: (id) => changes.publish(id, 'Durable'),
+          changed: (id) => {
+            changes.publish(id, 'Durable')
+
+            changes.recheckBoard({ thread: id })
+          },
           verify: (id) => (recovery ? verifyCheckout(database, recovery, id) : Effect.void),
         },
         home,

@@ -7,6 +7,7 @@ import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/threa
 import { Context, Effect, Layer } from 'effect'
 
 import { reviewer } from './board-dispatch.fixture.ts'
+import { boundary } from './board-review-readiness.fixture.ts'
 import { continuation, inputId, readyPeer } from './board-wake-dispatch.fixture.ts'
 import { run, startedInput } from './scenario.test-utils.ts'
 import { ended } from './thread-requests.events.fixture.ts'
@@ -39,16 +40,6 @@ const peer = Effect.gen(function* () {
 
 type Peer = Effect.Success<typeof peer>
 
-const boundary = (runId: RunId, decision: 'End' | 'Continue') => ({
-  _tag: 'ResponseEnded' as const,
-  runId,
-  responseId: ResponseId.make('result'),
-  decision,
-  model: 'stub',
-  usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-  promptCharacters: 0,
-})
-
 const seal = Effect.fnUntraced(function* (team: Peer, revision: number) {
   const { store, source, plan, asSource, board, sql } = team
   const call = plan('review')
@@ -64,12 +55,15 @@ const seal = Effect.fnUntraced(function* (team: Peer, revision: number) {
   })
 
   const result = yield* Effect.result(asSource(board.review(call, decision, end)))
+  const reports = yield* sql`SELECT revision FROM board_reports`.values
 
   if (result._tag === 'Failure') {
     expect(result.failure).toMatchObject({ reason: 'NotReady' })
+  } else {
+    expect(reports).toEqual([[revision]])
   }
 
-  return yield* sql`SELECT revision FROM board_reports`.values
+  return reports
 })
 
 const runId = reviewer
@@ -467,4 +461,39 @@ test.each([
         expect(yield* seal(team, 6)).toEqual(reports)
       }),
     ),
+)
+
+const build = CellId.make('build')
+
+const delivery = (cellId: CellId, status: 'Yielded' | 'Collected') => ({
+  _tag: 'ToolCallFinished' as const,
+  runId,
+  toolCallId: status === 'Yielded' ? toolCallId : ToolCallId.make('collect'),
+  cellDelivery: { cellId, status },
+  outcome: { _tag: 'Completed' as const, content: 'Done' },
+})
+
+test.each([
+  { receipt: 'Yielded', extra: [], reports: [] },
+  { receipt: 'another cell', extra: [delivery(CellId.make('other'), 'Collected')], reports: [] },
+  { receipt: 'Collected', extra: [delivery(build, 'Collected')], reports: [[5]] },
+] as const)('a peer cell must deliver its output before sealing: $receipt', ({ extra, reports }) =>
+  run(
+    Effect.gen(function* () {
+      const team = yield* peer
+      const { target, store, complete } = team
+
+      yield* complete
+
+      yield* store.appendBatch(target, [
+        { _tag: 'CellStarted', runId, toolCallId, cellId: build },
+        { _tag: 'CellEnded', runId, cellId: build, status: 'Completed' },
+        delivery(build, 'Yielded'),
+        ...extra,
+        ended(runId),
+      ])
+
+      expect(yield* seal(team, 5)).toEqual(reports)
+    }),
+  ),
 )

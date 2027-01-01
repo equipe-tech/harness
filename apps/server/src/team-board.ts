@@ -33,7 +33,7 @@ import { SqlClient } from 'effect/sql'
 import { boardAudience, BoardDirection, guardBoardRun, openObjective } from './board-access.ts'
 import { recoverSuspendedAttempt } from './board-attempt-recovery.ts'
 import { dispatchPeer, savedDispatch } from './board-dispatch.ts'
-import { makeBoardExecution } from './board-execution.ts'
+import { boardWriterFailure, makeBoardExecution } from './board-execution.ts'
 import type { BoardExecution } from './board-execution.ts'
 import { expandBoard } from './board-expansion.ts'
 import {
@@ -197,7 +197,10 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
               return yield* run(actor)
             }),
           )
-          .pipe(Effect.provideService(WriterOperation, operation === 'Wait' ? 'SQL' : operation)),
+          .pipe(
+            Effect.provideService(WriterOperation, operation === 'Wait' ? 'SQL' : operation),
+            boardWriterFailure,
+          ),
       ),
       Effect.mapError(translate),
     )

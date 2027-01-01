@@ -35,6 +35,7 @@ export const boardReviewSignals = [
     operation TEXT REFERENCES board_waits(operation),
     PRIMARY KEY(objective,revision,generation)
   ) STRICT, WITHOUT ROWID`,
+  `CREATE INDEX IF NOT EXISTS board_review_invitee ON board_invitations(thread_id,objective)`,
   `CREATE INDEX IF NOT EXISTS board_review_pending ON board_waits(objective,generation)
     WHERE until='Review' AND state='Waiting'`,
   `CREATE VIEW IF NOT EXISTS board_pending_reviews AS

@@ -10,6 +10,7 @@ import type { Schema } from 'effect'
 
 import { acceptedInputEntry, noticeEntry, queuedEntries } from './accepted-input-entry.ts'
 import { backgroundFinished } from './background-finished.ts'
+import { trackBoardReports } from './board-report-entry.ts'
 import { trackQueuedInputs } from './queued-inputs.ts'
 import type { RunBoundary } from './run-boundary.ts'
 import { pauseSettled } from './run-pause.ts'
@@ -69,6 +70,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
   const queued = trackQueuedInputs(sealed.queued)
   const notices = new Map(sealed.notices)
   const requests = timelineRequests()
+  const reports = trackBoardReports()
   const calls = new Map<string, Call>()
   const asked = new Map<string, ReadonlyArray<Question>>()
   const tools = new Map<string, ToolDraft>()
@@ -80,7 +82,6 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
   let work: WorkDraft | undefined
   let boundaryAt = sealed.boundaryAt
   let limitPause: Tagged<'RunPaused'> | undefined
-  let endedCleanly = false
 
   const closeWork = (at: At) => {
     if (work) {
@@ -189,23 +190,15 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
 
         inputRuns.add(event.runId)
 
-        endedCleanly = false
+        reports.startRun()
 
         if (input) {
           pushEntry(acceptedInputEntry(event, input, joined), event.recordedAt)
         }
       },
       InputWithdrawn: queued.withdraw,
-      BoardReportDelivered: ({ sequence, text, recordedAt }) => {
-        entries.push({
-          _tag: 'Message',
-          sequence,
-          role: 'Assistant',
-          text,
-          report: true,
-          ...(endedCleanly && { final: true }),
-          sentAt: recordedAt,
-        })
+      BoardReportDelivered: (event) => {
+        entries.push(reports.deliver(event))
       },
       ItemCompleted: (event) => {
         const { item } = event
@@ -287,6 +280,8 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
         const cell = cells.get(tool)
 
         addImages(event)
+
+        reports.submit(event, calls.get(callKey(event))?.name)
 
         if (event.outcome._tag === 'Completed' && cell !== undefined && cell !== 'Completed') {
           return
@@ -411,7 +406,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
       RunEnded: (event) => {
         queued.closeRun()
 
-        endedCleanly = event.failure === undefined
+        reports.endRun(event)
 
         if (event.failure) {
           pushStop(event, { cause: 'Failed', reason: event.failure.reason })

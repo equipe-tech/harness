@@ -5,42 +5,11 @@ import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harne
 import { Effect } from 'effect'
 
 import { dispatched, opened, reviewer } from './board-dispatch.fixture.ts'
+import { create, finishTask, readiness, waitingPeer } from './board-review-readiness.fixture.ts'
 import { approvedStart } from './peer-recovery.fixture.ts'
 import { run, startedInput } from './scenario.test-utils.ts'
 import { goal, startBoard } from './team-board.fixture.ts'
 import { ended, fails, startedTests, userStops } from './thread-requests.events.fixture.ts'
-
-type Team = Effect.Success<typeof opened>
-
-const create = { _tag: 'Create', title: 'Build', expected: 'Artifact', needs: [] } as const
-
-const readiness = ({ sql, objective }: Team) =>
-  sql`SELECT revision,reviewer,generation,room FROM board_review_ready WHERE objective=${objective}`
-
-const finishTask = Effect.fnUntraced(function* (team: Team, revision = 2) {
-  const { board, plan, asSource, objective } = team
-
-  yield* asSource(board.mutate(plan('create'), { objective, revision, action: create }))
-
-  const claimed = yield* asSource(
-    board.mutate(plan('claim'), { objective, revision: revision + 1, action: { _tag: 'Claim' } }),
-  )
-
-  const task = yield* Effect.fromNullishOr(claimed.task)
-  const attempt = yield* Effect.fromNullishOr(claimed.attempt)
-
-  const action = {
-    _tag: 'Complete',
-    task,
-    attempt,
-    result: 'Built',
-    evidence: 'Build passed',
-  } as const
-
-  yield* asSource(board.mutate(plan('finish'), { objective, revision: revision + 2, action }))
-
-  return task
-})
 
 test('a user cancellation can close part of a plan but every result still needs evidence', () =>
   run(
@@ -123,18 +92,6 @@ test('only the withdrawal of the scheduled invitation releases an unaccepted sta
       expect(yield* ready).toMatchObject([{ revision: 5 }])
     }),
   ))
-
-const waitingPeer = Effect.gen(function* () {
-  const team = yield* dispatched
-  const { store, target, receipt, accepted } = team
-  const ready = readiness(team)
-
-  yield* finishTask(team)
-
-  yield* store.appendBatch(target, [receipt, accepted])
-
-  return { ...team, ready }
-})
 
 test('only an attempt-free parked peer is idle, not its consumed wake or a paused run', () =>
   run(
@@ -395,6 +352,43 @@ test('a worker receipt cannot settle two delegations reusing the same input ID',
         replied,
         ended(reviewer),
       ])
+
+      expect(yield* ready).toEqual([])
+    }),
+  ))
+
+test('review seeks duplicate worker calls by coordinator, event kind, worker and call ID', () =>
+  run(
+    Effect.gen(function* () {
+      const { sql, objective } = yield* opened
+
+      const plan = yield* sql<{ readonly detail: string }>`
+        EXPLAIN QUERY PLAN SELECT revision FROM board_review_ready WHERE objective=${objective}
+      `
+
+      const lookup = plan.find(({ detail }) => detail.includes('board_review_worker_call'))
+
+      expect(lookup?.detail).toContain('(thread_id=? AND <expr>=? AND <expr>=? AND <expr>=?)')
+    }),
+  ))
+
+test('a later private run cannot reuse the same worker call receipt', () =>
+  run(
+    Effect.gen(function* () {
+      const { store, target, ready } = yield* finishedCall
+      const runId = RunId.make('private')
+
+      yield* store.appendBatch(worker, [...startedInput(input, workerRun), ended(workerRun)])
+
+      yield* store.appendBatch(target, [
+        ...startedInput(InputId.make('other'), runId),
+        { _tag: 'WorkerMessaged', runId, worker, toolCallId, text: 'Follow up' },
+        { ...delegated, runId, worker: ThreadId.make('other-worker') },
+      ])
+
+      expect(yield* ready).toMatchObject([{ revision: 5 }])
+
+      yield* store.append(target, { ...delegated, runId })
 
       expect(yield* ready).toEqual([])
     }),

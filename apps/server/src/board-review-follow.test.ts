@@ -170,3 +170,43 @@ test('an automatic transaction rollback on the resident writer releases follow a
       }).pipe(Effect.provide(residentDatabaseWorkers(database)), Effect.scoped)
     }),
   ))
+
+test('an automatic rollback of the seal returns a tool failure and releases the resident run', () =>
+  run(
+    Effect.gen(function* () {
+      const team = yield* threadProject
+      const { id, database } = team
+
+      yield* Effect.gen(function* () {
+        const {
+          writer: { sql },
+        } = yield* Effect.fromNullishOr(yield* serverDatabase(database))
+
+        const { execution, store } = yield* planningServer(team, [
+          ...start,
+          turn('review_board', 'seal', review),
+          reply('The review could not be saved.'),
+        ])
+
+        yield* sql`CREATE TRIGGER rollback_seal BEFORE INSERT ON board_reports
+          BEGIN SELECT RAISE(ROLLBACK,'Seal refused'); END`
+
+        yield* execution.submit({ id, inputId: InputId.make('one'), text: 'Fix and review.' })
+
+        yield* execution.follow({ id, after: 0, resume: false }).pipe(Stream.runDrain)
+
+        const history = yield* store.read(id)
+
+        expect(yield* sql`SELECT sealed_revision FROM board_reviewers`.values).toEqual([[null]])
+        expect(yield* sql`SELECT * FROM board_reports`).toEqual([])
+
+        expect(tagged(history, 'ToolCallFinished').at(-1)).toMatchObject({
+          toolCallId: 'seal',
+          outcome: { _tag: 'Failed' },
+        })
+
+        expect(history.at(-1)?._tag).toBe('RunEnded')
+        expect(execution.agentBusy(id)).toBe(false)
+      }).pipe(Effect.provide(residentDatabaseWorkers(database)), Effect.scoped)
+    }),
+  ))

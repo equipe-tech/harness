@@ -425,6 +425,31 @@ const reportEntry = {
   report: true,
 } as const
 
+const called = (runId: RunId, name: string): ReadonlyArray<ThreadEventData> => {
+  const toolCallId = ToolCallId.make(`${runId}-${name}`)
+
+  return [
+    {
+      _tag: 'ItemCompleted',
+      runId,
+      responseId: ResponseId.make(`${runId}-${name}`),
+      item: { _tag: 'ToolCall', toolCallId, name, arguments: {} },
+    },
+    { _tag: 'ToolCallStarted', runId, toolCallId },
+    {
+      _tag: 'ToolCallFinished',
+      runId,
+      toolCallId,
+      outcome: { _tag: 'Completed', content: '{"objective":"import","revision":8}' },
+    },
+  ]
+}
+
+const reviewed: ReadonlyArray<ThreadEventData> = [
+  ...turn(firstRun, 'First'),
+  ...called(firstRun, 'review_board'),
+]
+
 const readEach = (saved: ReadonlyArray<ThreadEventData>) => {
   const project = makeTimelineProjection()
   const history = recorded(saved)
@@ -460,7 +485,7 @@ test('a Board report leaves the parked work of an open run unfinished', () => {
 })
 
 test('a Board report settles its turn only after a run that ended without a failure', () => {
-  const ended = [...turn(firstRun, 'First'), ...answer(firstRun)]
+  const ended: ReadonlyArray<ThreadEventData> = [...reviewed, { _tag: 'RunEnded', runId: firstRun }]
 
   const failed: ReadonlyArray<ThreadEventData> = [
     ...turn(secondRun, 'Second'),
@@ -474,12 +499,50 @@ test('a Board report settles its turn only after a run that ended without a fail
   const { timeline, runUsage } = readEach([...ended, report, ...failed, report])
 
   expect(timeline.filter((entry) => entry._tag === 'Message' && entry.report)).toEqual([
-    { ...reportEntry, sequence: 6, final: true, sentAt: null },
-    { ...reportEntry, sequence: 10, sentAt: null },
+    { ...reportEntry, sequence: 7, final: true, sentAt: null },
+    { ...reportEntry, sequence: 11, sentAt: null },
   ])
 
   expect(runUsage).toEqual(readEach([...ended, ...failed]).runUsage)
 })
+
+const reports = ({ timeline }: ReturnType<typeof projectWork>) =>
+  timeline.filter((entry) => entry._tag === 'Message' && entry.role === 'Assistant')
+
+test('a late Board report is not the answer of a later run that only read the Board', () => {
+  const late: ReadonlyArray<ThreadEventData> = [
+    ...reviewed,
+    { _tag: 'RunEnded', runId: firstRun },
+    ...turn(secondRun, 'Second'),
+    ...called(secondRun, 'board'),
+    { _tag: 'RunEnded', runId: secondRun },
+    report,
+  ]
+
+  const expected = [{ ...reportEntry, sequence: 13, sentAt: null }]
+
+  expect(reports(projectWork(recorded(late)))).toEqual(expected)
+  expect(reports(readEach(late))).toEqual(expected)
+})
+
+test.each([
+  ['cleanly', undefined, { final: true }],
+  ['with a failure', { reason: 'StreamFailed', message: 'Lost.' }, {}],
+] as const)(
+  'a Board report saved before its recovered run ends %s settles with that run',
+  (_, failure, settled) => {
+    const recovered: ReadonlyArray<ThreadEventData> = [
+      ...reviewed,
+      report,
+      { _tag: 'RunEnded', runId: firstRun, ...(failure && { failure }) },
+    ]
+
+    const expected = [{ ...reportEntry, sequence: 6, sentAt: null, ...settled }]
+
+    expect(reports(projectWork(recorded(recovered)))).toEqual(expected)
+    expect(reports(readEach(recovered))).toEqual(expected)
+  },
+)
 
 const stopsAndQueued = (saved: ReadonlyArray<ThreadEventData>) =>
   readEach(saved).timeline.flatMap((entry) => {

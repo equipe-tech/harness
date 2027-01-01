@@ -75,16 +75,21 @@ export const recordBoardChange = Effect.fnUntraced(function* (
   command: string,
   receipt: BoardReceipt,
 ) {
-  yield* sql`
+  const [recorded] = yield* sql`
     INSERT INTO board_operations(id, actor, run_id, objective, command, receipt)
     VALUES (${actor.operation}, ${actor.threadId}, ${actor.runId}, ${receipt.objective},
-      ${command}, ${JSON.stringify(receipt)})
+      ${command}, ${JSON.stringify(receipt)}) RETURNING id
   `
 
-  yield* sql`
+  const [advanced] = yield* sql`
     UPDATE team_boards SET revision = revision + 1
     WHERE room = (SELECT room FROM board_objectives WHERE id = ${receipt.objective})
+    RETURNING revision
   `
+
+  if (!recorded || !advanced) {
+    return yield* new BoardError({ reason: 'Unavailable' })
+  }
 
   yield* sql`
     UPDATE board_reviewers SET cause=${actor.threadId}, cause_at=${yield* Clock.currentTimeMillis}

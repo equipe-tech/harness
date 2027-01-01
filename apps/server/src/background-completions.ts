@@ -1,11 +1,17 @@
 import { releaseThreadWaits, savedWaits } from '@harness/agent-loop/background-waits'
 import type { SavedWait } from '@harness/agent-loop/background-waits'
 import { coordinationCheck } from '@harness/agent-loop/coordination-append'
+import { eventWriter } from '@harness/agent-loop/event-writer'
 import { decidingRunSucceeded } from '@harness/agent-loop/outcome-wakes'
-import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
+import {
+  serverDatabase,
+  threadDatabaseReader,
+  threadDatabaseWriter,
+  WriterOperation,
+} from '@harness/agent-loop/thread-database'
 import { submittedInput } from '@harness/agent-loop/thread-projections'
 import { followRequest } from '@harness/agent-loop/thread-requests'
-import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { ThreadStore, ThreadStoreError } from '@harness/agent-loop/thread-store'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { RoomId } from '@harness/contracts/room'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
@@ -13,7 +19,7 @@ import type { SubmitThreadInput, WorkspaceError } from '@harness/contracts/works
 import { isWorker } from '@harness/thread-runtime/thread-runtime'
 import type { SavedThread, ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import type { CommandSessions } from '@harness/tools/command-sessions'
-import { Data, Effect, Option, Queue, Schedule } from 'effect'
+import { Array as Arr, Data, Effect, Filter, Option, Queue, Schedule } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { completionBatch } from './completion-batch.ts'
@@ -21,6 +27,30 @@ import type { ThreadChanges } from './thread-changes.ts'
 import type { ThreadLookup } from './thread-lookup.ts'
 
 type Commands = CommandSessions['Service']['background']
+
+const partitionClosures = (
+  { batch, released, inputId }: ReturnType<typeof completionBatch>,
+  waits: ReadonlyArray<SavedWait>,
+) => {
+  if (!released.length) {
+    return [[], batch] as const
+  }
+
+  if (!inputId) {
+    return [batch, []] as const
+  }
+
+  const watches = new Set(
+    waits.flatMap(({ watch, id }) => (watch && released.includes(id) ? [id] : [])),
+  )
+
+  return Arr.partition(
+    batch,
+    Filter.fromPredicate(
+      (event) => event._tag === 'CommandSessionClosed' && watches.has(event.sessionId),
+    ),
+  )
+}
 
 class RoomWatchChanged extends Data.TaggedError('RoomWatchChanged') {}
 
@@ -68,6 +98,8 @@ export const makeBackgroundCompletions = (
 ) =>
   Effect.gen(function* () {
     const queue = yield* Queue.unbounded<ThreadId>()
+    const { changes } = delivery
+    const resident = yield* serverDatabase(database)
     const pending = commands.exits
     const queued = new Set<ThreadId>()
     const delivering = new Set<ThreadId>()
@@ -95,19 +127,48 @@ export const makeBackgroundCompletions = (
         Effect.provide(threadDatabaseReader(database)),
       )
 
-    const release = Effect.fnUntraced(function* (
-      sql: SqlClient.SqlClient,
-      thread: ThreadId,
-      waits: ReadonlyArray<SavedWait>,
-      released: ReadonlyArray<number>,
-    ) {
-      yield* savedWaits(sql).release(thread, released)
+    const changed = (thread: ThreadId) => {
+      changes.recheckBoard({ thread })
 
-      refreshRooms(
-        delivery,
-        waits.filter(({ id }) => released.includes(id)),
-      )
-    }, Effect.uninterruptible)
+      changes.publish(thread, 'Durable')
+    }
+
+    const release = Effect.fnUntraced(
+      function* (
+        sql: SqlClient.SqlClient,
+        thread: ThreadId,
+        waits: ReadonlyArray<SavedWait>,
+        released: ReadonlyArray<number>,
+        closures: ReadonlyArray<ThreadEventData>,
+      ) {
+        yield* savedWaits(sql).release(thread, released)
+
+        const write = eventWriter(sql)
+
+        for (const closure of closures) {
+          yield* write(thread, closure).pipe(
+            Effect.mapError((cause) => new ThreadStoreError({ operation: 'append', cause })),
+          )
+        }
+
+        yield* sql.afterCommit(
+          Effect.sync(() => {
+            if (closures.length > 0) {
+              resident?.notifyHistory(thread)
+            }
+
+            refreshRooms(
+              delivery,
+              waits.filter(({ id }) => released.includes(id)),
+            )
+          }),
+        )
+
+        yield* sql.afterCommit(Effect.sync(() => changed(thread)))
+      },
+      (effect, sql) =>
+        sql.withTransaction(effect).pipe(Effect.provideService(WriterOperation, 'SQL')),
+    )
 
     const saveInvitation = Effect.fnUntraced(function* (
       store: ThreadStore['Service'],
@@ -152,19 +213,18 @@ export const makeBackgroundCompletions = (
       }
 
       if (batch.length > 0) {
-        yield* appendBatch(store, id, batch.slice(0, -1))
-
         yield* release(
           sql,
           id,
           waits,
           background.map(({ id }) => id),
+          batch.slice(0, -1),
         )
       } else {
         yield* store.append(id, { _tag: 'InputWithdrawn', inputId })
-      }
 
-      delivery.changes.publish(id, 'Durable')
+        changed(id)
+      }
 
       return 'Discarded' as const
     })
@@ -190,7 +250,7 @@ export const makeBackgroundCompletions = (
         yield* appendBatch(store, id, batch).pipe(
           Effect.tapErrorTag('RoomWatchChanged', () =>
             Effect.sync(() => {
-              delivery.changes.publish(id, 'Durable')
+              changes.publish(id, 'Durable')
 
               refreshRooms(delivery, waits)
             }),
@@ -198,8 +258,12 @@ export const makeBackgroundCompletions = (
         )
       }
 
+      if (batch.length > 0 && invited !== 'Discarded') {
+        changed(id)
+      }
+
       return invited
-    })
+    }, Effect.uninterruptible)
 
     const saveBatch = Effect.fnUntraced(function* (
       id: ThreadId,
@@ -221,7 +285,7 @@ export const makeBackgroundCompletions = (
       const mayContinue =
         waits.length > 0 || Array.from(exits.keys()).some((key) => commands.pending(id, key))
 
-      const { batch, done, released, inputId, held } = completionBatch({
+      const result = completionBatch({
         id,
         commands,
         exits,
@@ -231,13 +295,14 @@ export const makeBackgroundCompletions = (
         continues: mayContinue && (yield* decidingRunSucceeded(sql, id)),
       })
 
-      yield* release(sql, id, waits, released)
+      const { done, released, inputId, held } = result
+      const [closures, reports] = partitionClosures(result, waits)
 
-      const invited = yield* saveReports(store, sql, id, events, batch, waits, inputId)
-
-      if (batch.length > 0 || released.length > 0) {
-        delivery.changes.publish(id, 'Durable')
+      if (released.length > 0) {
+        yield* release(sql, id, waits, released, closures)
       }
+
+      const invited = yield* saveReports(store, sql, id, events, reports, waits, inputId)
 
       commands.delivered(id, done)
 
