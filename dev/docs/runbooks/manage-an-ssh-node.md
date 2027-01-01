@@ -7,7 +7,7 @@ Use [SSH node management](../ARCHITECTURE.md#ssh-node-management) from a trusted
 - Obtain permission for full workspace access. The monitor only reads, but a paired session can also write. Installing a persistent user service needs separate authorization.
 - Use the project's Bun version and installed dependencies. Run the commands from the repository root. Keep the route, manifest, keys and registry outside the checkout.
 - Follow the [SSH prerequisites](watch-an-ssh-workspace.md#before-you-start) and create only the [route file from step 3](watch-an-ssh-workspace.md#steps). Verify the host key independently. Do not transfer a pairing file. Use an account with a trusted POSIX login shell, a trusted PATH and no startup messages on standard output. Preparation needs noninteractive command sessions as well as Unix socket forwarding.
-- The remote account owns the default database at `~/.harness/threads.sqlite`. A running installation needs a compatible CLI at `~/.harness/node/harness` or on the noninteractive PATH and a server that publishes its environment. Custom database paths are not selected by these commands.
+- The remote account owns the default database at `~/.harness/threads.sqlite`. A running installation needs a compatible CLI at `~/.harness/node/harness` or on the noninteractive PATH and a server that publishes its environment. Discovery checks that the preferred executable and its directories belong to the account and are not writable by other users. Symlinks and unsafe ancestors are rejected. Use a trusted PATH installation only when the private installation is absent. Custom database paths are not selected by these commands.
 
 ## Steps
 
@@ -35,9 +35,9 @@ Use [SSH node management](../ARCHITECTURE.md#ssh-node-management) from a trusted
 
 ### Install a new service
 
-Use only on a fresh Linux account installation with GNU coreutils, a running systemd user manager, `systemctl` and `busctl`. The service starts now and at login, independently of Desktop. Availability after logout depends on the host's existing user manager policy. The installer neither changes that policy nor uses sudo.
+Use only on a fresh Linux account installation with GNU coreutils, a running systemd user manager, `systemctl` and `busctl`. The service starts now and at login, independently of Desktop. Availability after logout depends on the host's existing user manager policy. The installer neither changes that policy nor uses sudo. The service keeps the absolute entries of the account's trusted noninteractive PATH. Include the locations of tools such as `gh` there before installing.
 
-Use a trusted build for the target architecture. For development, run `bun run build:native` in a trusted matching Linux checkout. Supply the resulting `apps/cli/dist/native/harness` and `runtime/rg` to the client in the same layout. Keep the files in directories you own, without symlinks or group or other write access. The client does not download a release or establish the build's provenance.
+Use a trusted build for the target architecture. For development, run `bun run build:native` in a trusted matching Linux checkout. Supply the resulting `apps/cli/dist/native/harness` and `runtime/rg` to the client in the same layout. Keep the files in directories you own, without symlinks or group or other write access. The client does not download a release or establish the build's provenance. Allow temporary space on the client for one private copy of both files, at most 352 MiB.
 
 Place a private `manifest.json` (mode `0600`) beside `harness`. Set `version` to the exact value from the trusted build's `harness --version` without the `harness v` prefix, `arch` to `aarch64` or `x86_64`, and `harness` and `rg` to their 64-character lowercase SHA-256 digests. Obtain these values from the trusted build, not from an unverified download. For example, on that build host, from the native output directory:
 
@@ -66,7 +66,9 @@ For a disposable loopback test as a non-root user with OpenSSH installed, run `H
 
 Stop each monitor with Ctrl-C. Run `nodes remove "$id"` and then `nodes list`. This removes the local registration only. It does not close other clients, revoke a session, stop the node, interrupt runs or remove remote data. The private session in `~/.harness/nodes/nodes.sqlite` is not separately encrypted. Protect that directory and its backups. For exposure, see [session revocation](watch-an-ssh-workspace.md#back-out).
 
-Removing the service is a different operation. Only with explicit permission and after checking for active work, have the owner run `~/.harness/node/harness service status` and then `~/.harness/node/harness service uninstall` on the node for the default database. This stops the service but retains the database and binaries.
+Removing the service is a separate operation. Only with explicit permission, have the owner use the CLI that installed the service on the node. For `nodes install`, use `~/.harness/node/harness`. For an existing PATH installation, use its `harness` executable. Use the same account, `HARNESS_DATABASE` and `XDG_CONFIG_HOME` as the registration, leaving overrides unset if the service uses the defaults. Run `service status` with that CLI, confirm the intended service and check for active work before running `service uninstall`. This stops the service but retains the database and binaries.
+
+A failed start can leave a `threads.sqlite.server-owner` lock file even after rollback removed the empty database and unit. Discovery reports this partial state as `Unavailable`. Inspect the account and service before further setup. Do not delete an owner lock to force a retry.
 
 ## If it fails
 

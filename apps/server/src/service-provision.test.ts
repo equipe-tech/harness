@@ -1,100 +1,11 @@
 import { expect, test } from 'bun:test'
-import { basename, dirname, join } from 'node:path'
+import { dirname, join } from 'node:path'
 
-import { BunFileSystem } from '@effect/platform-bun'
 import { Clock, Deferred, Effect, Fiber, FileSystem } from 'effect'
-import type { Scope } from 'effect'
-import { ChildProcessSpawner } from 'effect/process'
 import { TestClock } from 'effect/testing'
 
 import { serviceChange } from './service-change.ts'
-import { ServiceError, userService } from './service-manager.ts'
-import type { provisionManager } from './service-manager.ts'
-import { provisionService } from './service-provision.ts'
-
-type Manager = ReturnType<typeof provisionManager>
-
-type Requirements = Scope.Scope | FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner
-
-const run = <A, E>(scenario: Effect.Effect<A, E, Requirements>) =>
-  scenario.pipe(
-    Effect.scoped,
-    Effect.provide(BunFileSystem.layer),
-    Effect.provideService(
-      ChildProcessSpawner.ChildProcessSpawner,
-      ChildProcessSpawner.make(() => Effect.die('No manager commands in a fixture')),
-    ),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
-
-const rejected = Effect.fail(new ServiceError({ message: 'private manager output' }))
-
-const fixture = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem
-  const home = yield* fs.realPath(yield* fs.makeTempDirectoryScoped())
-  const database = join(home, 'threads.sqlite')
-  const executable = join(home, 'harness')
-  const service = userService('linux', home, 1000, database, join(home, '.config'))
-  const { file, render } = service
-  const wants = join(dirname(file), 'default.target.wants', basename(file))
-  const launch = { database, executable, home, entry: undefined, path: '/usr/bin', port: 9411 }
-  const published = `${database}.server.json`
-  const socket = join(home, 'server.sock')
-  const owner = { pid: process.pid, socket, url: 'http://127.0.0.1:9411' }
-
-  yield* fs.writeFileString(executable, 'native', { mode: 0o700 })
-
-  const binary = yield* fs.stat(executable)
-  const state = { loaded: false, pid: 0, invocation: '1'.repeat(32) }
-
-  const status = () =>
-    [
-      `LoadState=${state.loaded ? 'loaded' : 'not-found'}`,
-      `ActiveState=${state.pid ? 'active' : 'inactive'}`,
-      `MainPID=${state.pid}`,
-      `FragmentPath=${state.loaded ? file : ''}`,
-      `UnitFileState=${state.loaded ? 'enabled' : ''}`,
-      'DropInPaths=',
-      'Job=',
-      'NeedDaemonReload=no',
-      `InvocationID=${state.pid ? state.invocation : ''}`,
-    ].join('\n')
-
-  const publish = fs.writeFileString(published, JSON.stringify(owner), { mode: 0o600 })
-
-  const manager: Manager = {
-    file,
-    render,
-    show: Effect.sync(status),
-    matchesProgram: () => Effect.succeed(true),
-    reload: Effect.gen(function* () {
-      state.loaded = yield* fs.exists(file)
-    }).pipe(Effect.orDie),
-    start: Effect.gen(function* () {
-      state.pid = process.pid
-
-      yield* publish
-    }).pipe(Effect.orDie),
-  }
-
-  const provision = (overrides: Partial<Manager> = {}) =>
-    provisionService({ ...manager, ...overrides }, launch, binary)
-
-  return {
-    fs,
-    database,
-    executable,
-    file,
-    wants,
-    state,
-    manager,
-    provision,
-    published,
-    home,
-    publish,
-  }
-})
+import { fixture, rejected, run } from './service-provision.fixture.ts'
 
 test('provisions the quiet native service for login and never claims an existing installation', async () => {
   await run(
@@ -189,9 +100,11 @@ test('does not overwrite a unit that arrives between inspection and publication'
         Effect.provideService(FileSystem.FileSystem, {
           ...fs,
           link: (from, to) =>
-            fs
-              .writeFileString(to, 'other service', { flag: 'wx' })
-              .pipe(Effect.andThen(fs.link(from, to))),
+            to === file
+              ? fs
+                  .writeFileString(to, 'other service', { flag: 'wx' })
+                  .pipe(Effect.andThen(fs.link(from, to)))
+              : fs.link(from, to),
         }),
         Effect.flip,
       )

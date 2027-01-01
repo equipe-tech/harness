@@ -1,3 +1,4 @@
+import { dlopen } from 'bun:ffi'
 import { Database, SQLiteError } from 'bun:sqlite'
 import { join, resolve } from 'node:path'
 
@@ -56,6 +57,39 @@ const storageError = (error: unknown) => {
   return new NodeRegistryError({ reason: corrupt ? 'Corrupt' : 'Storage' })
 }
 
+const publishRegistry = (draft: string, file: string) => {
+  const encoder = new TextEncoder()
+  const source = encoder.encode(`${draft}\0`)
+  const target = encoder.encode(`${file}\0`)
+
+  if (process.platform === 'darwin') {
+    const library = dlopen('libSystem.B.dylib', {
+      renamex_np: { args: ['ptr', 'ptr', 'u32'], returns: 'int' },
+    })
+
+    try {
+      const exclusive = 4
+
+      return library.symbols.renamex_np(source, target, exclusive) === 0
+    } finally {
+      library.close()
+    }
+  }
+
+  const library = dlopen('libc.so.6', {
+    renameat2: { args: ['int', 'ptr', 'int', 'ptr', 'u32'], returns: 'int' },
+  })
+
+  try {
+    const atCwd = -100
+    const noReplace = 1
+
+    return library.symbols.renameat2(atCwd, source, atCwd, target, noReplace) === 0
+  } finally {
+    library.close()
+  }
+}
+
 const initialize = Effect.fnUntraced(function* (directory: string, file: string) {
   const fs = yield* FileSystem.FileSystem
   const draft = join(yield* fs.makeTempDirectoryScoped({ directory }), 'nodes.sqlite')
@@ -68,22 +102,17 @@ const initialize = Effect.fnUntraced(function* (directory: string, file: string)
     db.run('CREATE TABLE nodes (id TEXT NOT NULL PRIMARY KEY, entry TEXT NOT NULL)')
   })
 
-  yield* fs.link(draft, file).pipe(
-    Effect.catchIf(
-      (error) => error.reason._tag === 'AlreadyExists',
-      () => Effect.void,
-    ),
-  )
+  const published = yield* Effect.try(() => publishRegistry(draft, file))
+
+  if (!published && !(yield* fs.exists(file))) {
+    return yield* new NodeRegistryError({ reason: 'Storage' })
+  }
 }, Effect.scoped)
 
 const inspect = Effect.fnUntraced(function* (file: string, create: boolean) {
   const info = yield* inspectUserFile(file, create).pipe(
     Effect.retry({
       while: (error) => error._tag === 'PlatformError' && error.reason._tag === 'AlreadyExists',
-      times: 3,
-    }),
-    Effect.repeat({
-      while: (current) => current !== undefined && Option.contains(current.nlink, 2n),
       times: 3,
     }),
   )
@@ -120,7 +149,9 @@ const prepare = Effect.fnUntraced(function* (directory: string, create: boolean)
 
     yield* initialize(directory, file)
 
-    yield* inspect(file, false)
+    if (!(yield* inspect(file, false))) {
+      return yield* new NodeRegistryError({ reason: 'Storage' })
+    }
   }
 
   return file

@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 
 import { inspectUserFile } from '@harness/server/private-file'
-import { ByteSize, Effect, Fiber, FileSystem, Schedule, Stream } from 'effect'
+import { Effect, Fiber, FileSystem, Schedule, Stream } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
 import { SshError } from './ssh-pairing.ts'
@@ -76,6 +76,48 @@ const failure = (line: string): SshError['reason'] => {
   return /timed out/iu.test(line) ? 'Timeout' : 'Connection'
 }
 
+const stderrLineBytes = 4096
+
+const classifyStderr = (stderr: ChildProcessSpawner.ChildProcessHandle['stderr']) =>
+  Effect.suspend(() => {
+    const line = new Uint8Array(stderrLineBytes)
+    const decoder = new TextDecoder()
+    let length = 0
+
+    const classifyLine = () =>
+      length === 0 ? 'Connection' : failure(decoder.decode(line.subarray(0, length)))
+
+    return stderr.pipe(
+      Stream.runFold(
+        (): SshError['reason'] => 'Connection',
+        (reason, chunk) => {
+          if (reason !== 'Connection') {
+            return reason
+          }
+
+          for (const byte of chunk) {
+            if (byte === 10 || byte === 13) {
+              const found = classifyLine()
+
+              length = 0
+
+              if (found !== 'Connection') {
+                return found
+              }
+            } else if (length < line.length) {
+              line[length] = byte
+
+              length += 1
+            }
+          }
+
+          return reason
+        },
+      ),
+      Effect.map((reason) => (reason === 'Connection' ? classifyLine() : reason)),
+    )
+  })
+
 const unavailable = () => new SshError({ reason: 'Connection' })
 
 export const spawnSsh = Effect.fnUntraced(
@@ -89,19 +131,7 @@ export const spawnSsh = Effect.fnUntraced(
 
     const child = yield* spawner.spawn(command(ssh, channel))
 
-    const diagnostics = yield* Stream.limitBytes(
-      child.stderr,
-      ByteSize.bytes(65_536),
-      () => Stream.empty,
-    ).pipe(
-      Stream.decodeText(),
-      Stream.splitLines,
-      Stream.runFold(
-        (): SshError['reason'] => 'Connection',
-        (reason, line) => (reason === 'Connection' ? failure(line) : reason),
-      ),
-      Effect.forkScoped,
-    )
+    const diagnostics = yield* classifyStderr(child.stderr).pipe(Effect.forkScoped)
 
     return { child, reason: Fiber.join(diagnostics) }
   },

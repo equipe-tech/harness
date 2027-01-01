@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { BunFileSystem } from '@effect/platform-bun'
 import { EnvironmentId } from '@harness/contracts/ids'
 import { workspaceEnvironment } from '@harness/contracts/workspace-environment'
-import { Effect, FileSystem, Redacted } from 'effect'
+import { Effect, FileSystem, Option, Redacted } from 'effect'
 import type { Scope } from 'effect'
 
 import { nodeRegistry, NodeRegistryError } from './node-registry.ts'
@@ -74,6 +74,54 @@ test('persists independent IDs on one route and lists only their environments', 
 
       expect((yield* Effect.flip(registry.get(first))).reason).toBe('NotFound')
       expect(yield* registry.list).toEqual([b.server.environment])
+    }),
+  )
+})
+
+test('the registry reopens even if the publisher never cleans its staging directory', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { fs, directory, file, registry } = yield* fixture
+      const original = destination(first)
+
+      yield* registry.add(original).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          makeTempDirectoryScoped: fs.makeTempDirectory,
+        }),
+      )
+
+      const reopened = nodeRegistry(directory)
+
+      expect((yield* fs.stat(file)).nlink).toEqual(Option.some(1n))
+      expect(yield* reopened.list).toEqual([original.server.environment])
+    }),
+  )
+})
+
+test('a publisher that started first cannot replace a registry that won the race', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { fs, directory, registry } = yield* fixture
+      const earlier = destination(first)
+      const winner = destination(second)
+
+      const arrive = registry
+        .add(winner)
+        .pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.orDie)
+
+      yield* registry.add(earlier).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          makeTempDirectoryScoped: (options) =>
+            fs.makeTempDirectoryScoped(options).pipe(Effect.tap(() => arrive)),
+        }),
+      )
+
+      expect(yield* nodeRegistry(directory).list).toEqual([
+        winner.server.environment,
+        earlier.server.environment,
+      ])
     }),
   )
 })

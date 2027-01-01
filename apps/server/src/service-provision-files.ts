@@ -1,5 +1,8 @@
+import { Database } from 'bun:sqlite'
 import { basename, dirname, join } from 'node:path'
 
+import { serverOwnerFile } from '@harness/contracts/server-state'
+import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
 import { Data, Effect, FileSystem, Option } from 'effect'
 
 import { optionalInfo } from './optional-path.ts'
@@ -14,17 +17,27 @@ const sameFile = (original: FileSystem.File.Info, current: FileSystem.File.Info 
   Option.isSome(original.ino) &&
   Option.contains(current.ino, original.ino.value)
 
-const databaseSidecars = Effect.fnUntraced(function* (database: string, locked: boolean) {
+const databaseSidecars = Effect.fnUntraced(function* (
+  database: string,
+  phase: 'Fresh' | 'Reserved' | 'Discard',
+) {
   const fs = yield* FileSystem.FileSystem
   const name = basename(database)
   const names = yield* fs.readDirectory(dirname(database))
   const lock = `${name}.service-lock`
+  const allowed = new Set([lock])
+
+  if (phase !== 'Fresh') {
+    allowed.add(`${lock}-journal`)
+  }
+
+  if (phase === 'Discard') {
+    allowed.add(serverOwnerFile(name))
+  }
 
   return names.some(
     (entry) =>
-      (entry.startsWith(`${name}.`) || entry.startsWith(`${name}-`)) &&
-      entry !== lock &&
-      !(locked && entry === `${lock}-journal`),
+      (entry.startsWith(`${name}.`) || entry.startsWith(`${name}-`)) && !allowed.has(entry),
   )
 })
 
@@ -45,9 +58,87 @@ export const checkFreshDatabase = Effect.fnUntraced(function* (database: string)
 
   const lock = yield* inspectUserFile(`${database}.service-lock`, false)
 
-  if ((lock && !Option.contains(lock.nlink, 1n)) || (yield* databaseSidecars(database, false))) {
+  if ((lock && !Option.contains(lock.nlink, 1n)) || (yield* databaseSidecars(database, 'Fresh'))) {
     return yield* new ExistingInstallation()
   }
+})
+
+const inspectReservation = Effect.fnUntraced(function* (
+  path: string,
+  original: FileSystem.File.Info,
+) {
+  const current = yield* inspectUserFile(path, false)
+
+  if (!current || !sameFile(original, current) || !Option.contains(current.nlink, 1n)) {
+    return yield* serviceChanged()
+  }
+
+  return current
+})
+
+const publishOwnerLock = Effect.fnUntraced(function* (path: string, token: string) {
+  const fs = yield* FileSystem.FileSystem
+  const staging = yield* fs.makeTempDirectoryScoped({ directory: dirname(path) })
+  const draft = join(staging, 'owner')
+
+  const bytes = yield* Effect.try({
+    try: () => {
+      using owner = new Database(':memory:')
+
+      owner.run('CREATE TABLE provision_owner (token TEXT NOT NULL)')
+
+      owner.run('INSERT INTO provision_owner VALUES (?)', [token])
+
+      return owner.serialize()
+    },
+    catch: serviceChanged,
+  })
+
+  yield* fs.writeFile(draft, bytes, { flag: 'wx', mode: 0o600 })
+
+  const original = yield* fs.lstat(draft)
+
+  yield* fs.link(draft, path)
+
+  return original
+}, Effect.scoped)
+
+const discardReservation = Effect.fnUntraced(function* (
+  database: string,
+  original: FileSystem.File.Info,
+) {
+  const fs = yield* FileSystem.FileSystem
+  const path = serverOwnerFile(database)
+  const token = crypto.randomUUID()
+  const owner = yield* publishOwnerLock(path, token)
+
+  const prepare = (lock: Database) => {
+    if (!lock.query('SELECT 1 FROM provision_owner WHERE token = ?').get(token)) {
+      throw serviceChanged()
+    }
+  }
+
+  const validate = Effect.gen(function* () {
+    if (
+      (yield* databaseSidecars(database, 'Discard')) ||
+      (yield* inspectReservation(path, owner)).size !== owner.size ||
+      Number((yield* inspectReservation(database, original)).size) !== 0
+    ) {
+      return yield* serviceChanged()
+    }
+  })
+
+  yield* validate
+
+  const remove = Effect.gen(function* () {
+    yield* validate
+
+    yield* Effect.uninterruptible(fs.remove(database))
+  })
+
+  yield* SqliteFileLock.use((lock) => lock.exclusive(() => remove)).pipe(
+    Effect.provide(SqliteFileLock.layer(path, 0, prepare)),
+  )
 })
 
 const claimDatabase = Effect.fnUntraced(function* (database: string) {
@@ -59,24 +150,17 @@ const claimDatabase = Effect.fnUntraced(function* (database: string) {
 
   const file = yield* fs.open(database, { flag: 'wx', noFollow: true, mode: 0o600 })
   const original = yield* file.stat
-
-  const inspect = Effect.gen(function* () {
-    const current = yield* inspectUserFile(database, false)
-
-    if (!current || !sameFile(original, current) || !Option.contains(current.nlink, 1n)) {
-      return yield* serviceChanged()
-    }
-
-    return current
-  })
+  const inspect = inspectReservation(database, original)
 
   const untouched = Effect.gen(function* () {
-    if (Number((yield* inspect).size) !== 0 || (yield* databaseSidecars(database, true))) {
+    if (Number((yield* inspect).size) !== 0 || (yield* databaseSidecars(database, 'Reserved'))) {
       return yield* new ExistingInstallation()
     }
   })
 
-  return { inspect, untouched, discard: Effect.andThen(untouched, fs.remove(database)) }
+  const discard = Effect.andThen(untouched, discardReservation(database, original))
+
+  return { inspect, untouched, discard }
 })
 
 export const provisionFiles = Effect.fnUntraced(function* (

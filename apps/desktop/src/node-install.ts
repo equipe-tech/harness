@@ -1,9 +1,10 @@
 import { dirname, join } from 'node:path'
 
 import { inspectUserFile, readPrivateFile } from '@harness/server/private-file'
-import { Effect, FileSystem, Schema, Stream } from 'effect'
+import { ByteSize, Effect, FileSystem, Option, Schema, Stream } from 'effect'
 
 import { discoverNode, nodeCommand } from './node-discovery.ts'
+import { nodePaths } from './node-shell.ts'
 import { SshError } from './ssh-pairing.ts'
 import type { SshRoute } from './ssh-pairing.ts'
 
@@ -21,31 +22,76 @@ const manifest = Schema.fromJsonString(
 const invalid = () => new SshError({ reason: 'Artifact' })
 const uncertain = () => new SshError({ reason: 'InstallUnconfirmed' })
 
-const binary = Effect.fnUntraced(function* (path: string, expected: string, limit: number) {
-  const fs = yield* FileSystem.FileSystem
-  const info = yield* inspectUserFile(path, false)
+const chunks = (file: FileSystem.File) =>
+  Stream.unfold(0, (position) =>
+    file
+      .readAlloc(64 * 1024, { position: BigInt(position) })
+      .pipe(
+        Effect.map((next) =>
+          Option.isSome(next) ? ([next.value, position + next.value.length] as const) : undefined,
+        ),
+      ),
+  )
 
-  if (!info) {
+const openBinary = Effect.fnUntraced(function* (path: string) {
+  const fs = yield* FileSystem.FileSystem
+  const trusted = yield* inspectUserFile(path, false)
+
+  if (!trusted || Option.isNone(trusted.ino)) {
     return yield* invalid()
   }
 
+  const source = yield* fs.open(path, { flag: 'r', noFollow: true })
+  const info = yield* source.stat
+
+  if (
+    !Option.contains(info.ino, trusted.ino.value) ||
+    info.dev !== trusted.dev ||
+    info.type !== 'File' ||
+    info.mode !== trusted.mode ||
+    !Option.contains(info.uid, Option.getOrThrow(trusted.uid))
+  ) {
+    return yield* invalid()
+  }
+
+  return { source, info }
+})
+
+const binary = Effect.fnUntraced(function* (
+  path: string,
+  expected: string,
+  limit: number,
+  snapshot: string,
+) {
+  const fs = yield* FileSystem.FileSystem
+  const { source, info } = yield* openBinary(path)
   const size = Number(info.size)
 
   if (size === 0 || size > limit) {
     return yield* invalid()
   }
 
-  const bytes = fs.stream(path, { bytesToRead: size })
+  const draft = yield* fs.open(snapshot, { flag: 'wx+', noFollow: true, mode: 0o600 })
+
+  yield* fs.remove(snapshot)
 
   const hash = new Bun.CryptoHasher('sha256')
 
-  yield* Stream.runForEach(bytes, (chunk) => Effect.sync(() => hash.update(chunk)))
+  yield* chunks(source).pipe(
+    Stream.mapError(invalid),
+    Stream.limitBytes(ByteSize.bytes(size), () => Stream.fail(invalid())),
+    Stream.runForEach((chunk) => {
+      hash.update(chunk)
 
-  if (hash.digest('hex') !== expected) {
+      return draft.writeAll(chunk)
+    }),
+  )
+
+  if ((yield* draft.stat).size !== info.size || hash.digest('hex') !== expected) {
     return yield* invalid()
   }
 
-  return { size, bytes }
+  return { size, bytes: chunks(draft) }
 })
 
 const verifiedBuild = Effect.fnUntraced(function* (path: string) {
@@ -54,8 +100,22 @@ const verifiedBuild = Effect.fnUntraced(function* (path: string) {
   const text = new TextDecoder().decode(yield* readPrivateFile(path))
   const build = yield* Schema.decodeUnknownEffect(manifest)(text, { onExcessProperty: 'error' })
   const directory = dirname(path)
-  const harness = yield* binary(join(directory, 'harness'), build.harness, 320 * 1024 * 1024)
-  const rg = yield* binary(join(directory, 'runtime', 'rg'), build.rg, 32 * 1024 * 1024)
+  const fs = yield* FileSystem.FileSystem
+  const staging = yield* fs.makeTempDirectoryScoped()
+
+  const harness = yield* binary(
+    join(directory, 'harness'),
+    build.harness,
+    320 * 1024 * 1024,
+    join(staging, 'harness'),
+  )
+
+  const rg = yield* binary(
+    join(directory, 'runtime', 'rg'),
+    build.rg,
+    32 * 1024 * 1024,
+    join(staging, 'rg'),
+  )
 
   return {
     build,
@@ -70,26 +130,14 @@ const provision = ({
   harnessSize,
   rgSize,
 }: Effect.Success<ReturnType<typeof verifiedBuild>>) =>
-  `set -eu
+  `${nodePaths}
 umask 077
-unset HARNESS_DATABASE HARNESS_PORT
-[ "$(uname -s)" = Linux ] && [ "$(uname -m)" = '${build.arch}' ] || exit 21
-if command -v harness >/dev/null; then exit 24; fi
-PATH=/usr/bin:/bin
-export PATH
-safe() {
-  [ -d "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %u "$1")" = "$(id -u)" ] &&
-    [ "$((0$(stat -c %a "$1") & 022))" = 0 ]
-}
-safe "$HOME" || exit 23
-root="$HOME/.harness"
+[ "$(uname -m)" = '${build.arch}' ] || exit 21
+if (PATH="$account_path"; command -v harness >/dev/null); then exit 24; fi
 if [ ! -e "$root" ]; then mkdir "$root"; fi
-safe "$root" || exit 23
+[ -d "$root" ] && safe "$root" || exit 23
+fresh
 cd "$root"
-for path in node threads.sqlite threads.sqlite.* threads.sqlite-*; do
-  [ "$path" = threads.sqlite.service-lock ] && continue
-  [ ! -e "$path" ] && [ ! -L "$path" ] || exit 24
-done
 stage=$(mktemp -d .prepare.XXXXXXXXXX)
 identity=$(stat -c %d:%i "$stage")
 owns() {
@@ -120,7 +168,7 @@ trap - EXIT HUP INT TERM
 stage=node
 owns || exit 27
 result=0
-reply=$(node/harness service provision) || result=$?
+reply=$(PATH="$account_path" node/harness service provision) || result=$?
 if [ "$result" = 0 ] && [ "$reply" = HARNESS_SERVICE_PROVISIONED ]; then
   printf '%s' "$reply"
 elif [ "$result" = 10 ] && [ "$reply" = HARNESS_SERVICE_ROLLED_BACK ] && owns; then
@@ -161,7 +209,7 @@ const install = Effect.fnUntraced(function* (ssh: typeof SshRoute.Type, manifest
   const { environment } = yield* discoverNode(ssh).pipe(Effect.mapError(uncertain))
 
   return { installed: true, environment }
-})
+}, Effect.scoped)
 
 export const prepareNode = (ssh: typeof SshRoute.Type, manifestPath: string) =>
   discoverNode(ssh).pipe(

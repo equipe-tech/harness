@@ -2,6 +2,7 @@ import type { EnvironmentId } from '@harness/contracts/ids'
 import { ByteSize, Effect, Schema, Stream } from 'effect'
 import type { ChildProcess } from 'effect/process'
 
+import { nodePaths } from './node-shell.ts'
 import { SshEndpoint, SshError } from './ssh-pairing.ts'
 import type { SshRoute } from './ssh-pairing.ts'
 import { spawnSsh } from './ssh-tunnel.ts'
@@ -40,20 +41,25 @@ export const nodeCommand = Effect.fnUntraced(
   Effect.catchTag('PlatformError', () => Effect.fail(new SshError({ reason: 'Connection' }))),
 )
 
-const lookup = `set -eu
-[ "$(uname -s)" = Linux ] || exit 21
-unset HARNESS_DATABASE HARNESS_PORT
-node="$HOME/.harness/node/harness"
-if [ ! -x "$node" ]; then
-  if command -v harness >/dev/null; then
-    node=harness
-  elif [ -e "$HOME/.harness/node" ] || [ -e "$HOME/.harness/threads.sqlite" ] || [ -e "$HOME/.harness/threads.sqlite.server.json" ]; then
-    exit 24
-  else
-    exit 20
-  fi
+const lookup = `${nodePaths}
+node="$root/node/harness"
+if [ -e "$root/node" ]; then
+  [ -d "$root/node" ] && safe "$root/node" || exit 23
+elif [ -L "$root/node" ]; then
+  exit 24
 fi
-"$node" --help | grep -Eq '^[[:space:]]+node-info[[:space:]]' || exit 21
+if [ -e "$node" ]; then
+  [ -f "$node" ] && [ -x "$node" ] && safe "$node" || exit 23
+elif [ -L "$node" ]; then
+  exit 24
+elif (PATH="$account_path"; command -v harness >/dev/null); then
+  node=harness
+else
+  fresh
+  exit 20
+fi
+PATH="$account_path"
+"$node" --help | /usr/bin/grep -Eq '^[[:space:]]+node-info[[:space:]]' || exit 21
 exec "$node" node-info`
 
 const errors = new Map<number, SshError['reason']>([

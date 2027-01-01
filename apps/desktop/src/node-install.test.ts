@@ -3,6 +3,7 @@ import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { Effect, FileSystem } from 'effect'
+import type { PlatformError } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
 import { prepareNode } from './node-install.ts'
@@ -15,7 +16,13 @@ const artifact = {
 }
 
 const remote =
-  (probe: number, upload: number, record: string, calls: Array<string>) =>
+  (
+    probe: number,
+    upload: number,
+    record: string,
+    calls: Array<string>,
+    beforeUpload: Effect.Effect<void, PlatformError.PlatformError>,
+  ) =>
   (spawner: ChildProcessSpawner.ChildProcessSpawner['Service']) =>
     ChildProcessSpawner.make((command) => {
       if (command._tag !== 'StandardCommand' || command.command !== '/usr/bin/ssh') {
@@ -28,18 +35,21 @@ const remote =
 
       const script = incoming ? 'cat > "$1"; exit "$2"' : 'exit "$2"'
 
-      return spawner.spawn(
-        ChildProcess.make(
-          '/bin/sh',
-          ['-c', script, 'node', record, String(incoming ? upload : probe)],
-          {
-            stdin: command.options.stdin,
-          },
+      return Effect.andThen(
+        incoming ? beforeUpload : Effect.void,
+        spawner.spawn(
+          ChildProcess.make(
+            '/bin/sh',
+            ['-c', script, 'node', record, String(incoming ? upload : probe)],
+            {
+              stdin: command.options.stdin,
+            },
+          ),
         ),
       )
     })
 
-const attempt = (probe: number, upload = 0, harness = 'abc', rg = 'hello') =>
+const attempt = (probe: number, upload = 0, harness = 'abc', rg = 'hello', rebuild = false) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const root = yield* fs.makeTempDirectoryScoped({ directory: '/tmp', prefix: 'install-' })
@@ -67,10 +77,18 @@ const attempt = (probe: number, upload = 0, harness = 'abc', rg = 'hello') =>
 
     yield* fs.writeFileString(join(root, 'runtime', 'rg'), rg, { mode: 0o700 })
 
+    const replace = Effect.gen(function* () {
+      yield* fs.writeFileString(join(root, 'harness'), 'xyz')
+
+      yield* fs.remove(join(root, 'runtime/rg'))
+
+      yield* fs.writeFileString(join(root, 'runtime/rg'), 'other')
+    })
+
     const error = yield* prepareNode(route, manifest).pipe(
       Effect.updateService(
         ChildProcessSpawner.ChildProcessSpawner,
-        remote(probe, upload, record, calls),
+        remote(probe, upload, record, calls, rebuild ? replace : Effect.void),
       ),
       Effect.flip,
     )
@@ -112,6 +130,14 @@ test.each([
 ] as const)('a missing receipt or failed transfer (%i) is never retried', async (exit, reason) => {
   expect(await attempt(20, exit)).toEqual({
     reason,
+    calls: ['discovery', 'upload'],
+    received: 'abchello',
+  })
+})
+
+test('the upload uses the verified bytes even if a build edits and replaces the source files', async () => {
+  expect(await attempt(20, 26, 'abc', 'hello', true)).toEqual({
+    reason: 'Artifact',
     calls: ['discovery', 'upload'],
     received: 'abchello',
   })
