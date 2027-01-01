@@ -44,11 +44,11 @@ export const contextFact = <M>(h: Html.H<M>, name: IconName, label: string, titl
     .children(...contextLabel(h, name, label))
 
 export type ChatPlace = Pick<ThreadSummary, 'project' | 'projectName'> &
-  Pick<ThreadDetail, 'branch' | 'host'>
+  Pick<ThreadDetail, 'branch' | 'host'> & { readonly remote?: boolean | undefined }
 
 export const placeContext = <M, R = never>(
   h: Html.H<M>,
-  { project, projectName, branch, host }: ChatPlace,
+  { project, projectName, branch, host, remote }: ChatPlace,
   model: View.Content<M, R> | undefined,
 ) =>
   composerContext(h, {
@@ -56,14 +56,19 @@ export const placeContext = <M, R = never>(
       contextFact(h, 'folder', projectName, `${projectName} (${project})`).class('project-context'),
       branch !== undefined && contextFact(h, 'branch', branch),
     ],
-    run: [model, host !== undefined && contextFact(h, 'screen', host).class('host-context')],
+    run: [
+      model,
+      host !== undefined &&
+        contextFact(h, remote ? 'server' : 'screen', host).class('host-context'),
+    ],
   })
 
 export const threadContext = <M, R = never>(
   h: Html.H<M>,
   thread: ThreadDetail,
   model: View.Content<M, R>,
+  remote?: boolean,
 ) =>
   isSideChat(thread)
     ? composerContext(h, { place: [], run: [model] })
-    : placeContext(h, thread, model)
+    : placeContext(h, { ...thread, remote }, model)

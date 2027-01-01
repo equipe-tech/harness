@@ -24,6 +24,7 @@ import { clearedThreadChanges } from './app-thread-changes.ts'
 import { withoutArchiveError, withoutNoticed } from './workspace/components/ThreadArchive.ts'
 import { deletedThread } from './workspace/components/ThreadDeletion.ts'
 import { draftSubmission, unchangedDraft } from './workspace/draft-submission.ts'
+import { isRemote } from './workspace/environments.ts'
 import { confirmedAgentDelivery } from './workspace/pull-request-state.ts'
 import { blankRoomDraft } from './workspace/room-draft.ts'
 import type { RoomDraft, RoomPanel } from './workspace/room-panel.ts'
@@ -137,7 +138,12 @@ export const submittedDraft = AppDef.update('SubmittedDraft', ($, { id, newInput
     SaveDraft.make(record).pipe(
       Command.match({
         onSuccess: () =>
-          AppMessage.SavedSubmission({ id, inputId, pending: record.pending === true }),
+          AppMessage.SavedSubmission({
+            id,
+            inputId,
+            pending: record.pending === true,
+            ...(isRemote($.model) && { navigation: $.model.manualNavigation }),
+          }),
         onFailure: (reason) =>
           AppMessage.RejectedDraft({
             id,

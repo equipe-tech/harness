@@ -1,5 +1,4 @@
 import { InputId } from '@harness/contracts/ids'
-import type { ThreadId } from '@harness/contracts/ids'
 import type { ProviderUsage } from '@harness/contracts/provider-account'
 import {
   ContinueWithModel,
@@ -58,6 +57,7 @@ const QuotaResumeProps = Schema.Struct({
   blocked: Schema.Boolean,
   retry: Schema.Boolean,
   preferences: ModelPreferences,
+  remote: Schema.optionalKey(Schema.Boolean),
 })
 
 const Failure = Schema.Struct({
@@ -80,8 +80,12 @@ const failures = {
   Continue: 'Could not continue with the other model. Try again.',
 } as const
 
-const failureNotice = <M>(h: Html.H<M>, id: ThreadId, { action, reason }: typeof Failure.Type) =>
-  checkoutRecovery(h, id, reason) ??
+const failureNotice = <M>(
+  h: Html.H<M>,
+  { id, remote }: typeof QuotaResumeProps.Type,
+  { action, reason }: typeof Failure.Type,
+) =>
+  (remote ? undefined : checkoutRecovery(h, id, reason)) ??
   h.p
     .attr('role', 'alert')
     .children(
@@ -158,6 +162,17 @@ const pauseAction = <M>(
       .children('Retry')
   )
 }
+
+const accountAction = (
+  h: Html.H<typeof QuotaResumeMessage.Type>,
+  { provider, remote }: typeof QuotaResumeProps.Type,
+) =>
+  !remote &&
+  h.button
+    .class(buttonClass({ variant: 'secondary', size: 'xs' }))
+    .attr('type', 'button')
+    .on('click', QuotaResumeMessage.ClickedAccount())
+    .children(`Add ${provider} account`)
 
 export const QuotaResumeNoDeps = Html.component({
   name: 'QuotaResume',
@@ -261,11 +276,7 @@ export const QuotaResumeNoDeps = Html.component({
               : stateBadge(h, 'Paused', false),
           ),
         h.div.class('quota-limit-actions').children(
-          h.button
-            .class(buttonClass({ variant: 'secondary', size: 'xs' }))
-            .attr('type', 'button')
-            .on('click', QuotaResumeMessage.ClickedAccount())
-            .children(`Add ${provider} account`),
+          accountAction(h, h.props),
           target &&
             h.button
               .class(buttonClass({ variant: 'secondary', size: 'xs' }))
@@ -277,7 +288,7 @@ export const QuotaResumeNoDeps = Html.component({
               .children(`Continue with ${target.name}`),
           pauseAction(h, h.props, h.queries.usage, pending, QuotaResumeMessage.ClickedChange()),
         ),
-        failed && failureNotice(h, h.props.id, failed),
+        failed && failureNotice(h, h.props, failed),
       )
   },
 })
@@ -297,7 +308,7 @@ export type QuotaControls<M> = {
   readonly blocked: boolean
   readonly retry: boolean
   readonly preferences: ModelPreferences
-  readonly addAccount: M
+  readonly addAccount: M | false
 }
 
 export const quotaResume = <M>(
@@ -315,7 +326,21 @@ export const quotaResume = <M>(
 
   return QuotaResume(h, {
     key: JSON.stringify([id, resume.runId, resume.stopSequence, resume.schedule?.token]),
-    props: { id, model, provider, thinking, speed, ...resume, now, blocked, retry, preferences },
-    onEmit: { RequestedAccount: () => controls.addAccount },
+    props: {
+      id,
+      model,
+      provider,
+      thinking,
+      speed,
+      ...resume,
+      now,
+      blocked,
+      retry,
+      preferences,
+      ...(controls.addAccount === false && { remote: true }),
+    },
+    onEmit: {
+      RequestedAccount: () => (controls.addAccount === false ? undefined : controls.addAccount),
+    },
   })
 }

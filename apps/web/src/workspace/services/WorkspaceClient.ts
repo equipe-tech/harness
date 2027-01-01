@@ -68,8 +68,12 @@ export type OpenWatch = <A, E extends { readonly _tag: string }>(
   request: (
     client: Effect.Success<typeof watchClient>,
     headers: Headers.Input | undefined,
-  ) => Stream.Stream<A, E>,
+  ) => Stream.Stream<A, E, RpcClient.Protocol>,
 ) => Stream.Stream<A, WorkspaceError>
+
+export class WorkspaceLive extends Context.Service<WorkspaceLive, OpenWatch>()(
+  'web/WorkspaceLive',
+) {}
 
 const WorkspacePingTimeout = Context.Reference<Effect.Effect<void>>('web/WorkspacePingTimeout', {
   defaultValue: () => Effect.void,
@@ -413,7 +417,7 @@ export const workspaceWatches = (
       exchange: (challenge: string) => Effect.Effect<string, WorkspaceError>,
     ) => Effect.Effect<void, WorkspaceError>
     readonly redirect?: () => void
-    readonly guard?: <A, E>(stream: Stream.Stream<A, E>) => Stream.Stream<A, E>
+    readonly guard?: <A, E>(stream: Stream.Stream<A, E>) => Stream.Stream<A, E | WorkspaceError>
   },
 ) => {
   const open: OpenWatch = (request) =>
@@ -448,6 +452,7 @@ export const workspaceWatches = (
     )
 
   return Layer.mergeAll(
+    Layer.succeed(WorkspaceLive, open),
     Layer.succeed(BackgroundWatch, {
       commands: (id) =>
         open((client, headers) => client.WatchBackgroundCommands({ id }, { headers })).pipe(

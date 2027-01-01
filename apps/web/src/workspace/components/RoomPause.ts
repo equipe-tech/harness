@@ -8,6 +8,7 @@ import { ReturnFocus } from '#components/ReturnFocus'
 import type { RoomPart, RoomView } from '../../app-room-view.ts'
 import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
+import { isRemote } from '../environments.ts'
 import { roomPause, roomPauseTime } from '../room-budget.ts'
 import { changeableRoom } from '../room-changes.ts'
 import { roomBudgetFailureText } from '../room-failure.ts'
@@ -105,7 +106,7 @@ export const roomPauseControls = (h: H, view: RoomView, name: string | undefined
   const pending = error === null
   const phrase = headerPhrase(pause, pending, state.sidebarNow)
 
-  if (!name || workspace.preview || !page) {
+  if (!name || workspace.preview || !page || isRemote(state)) {
     return { phrase }
   }
 

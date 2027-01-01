@@ -6,6 +6,7 @@
     "./background-command": "./src/background-command.ts",
     "./cell-script": "./src/cell-script.ts",
     "./coordination": "./src/coordination.ts",
+    "./desktop-nodes": "./src/desktop-nodes.ts",
     "./desktop-update": "./src/desktop-update.ts",
     "./github-connection": "./src/github-connection.ts",
     "./github-links": "./src/github-links.ts",

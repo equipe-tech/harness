@@ -22,6 +22,7 @@ type HeadingActions<M> = {
   readonly changedViewMenu: (open: boolean) => M
   readonly changedProjectMenu: (open: boolean) => M
   readonly pickedProjectSource: ((source: ProjectSource) => M) | false
+  readonly preparedRepository?: M
 }
 
 const control = buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })
@@ -74,6 +75,12 @@ export const sidebarHeading = <M>(
       })),
       changed: actions.changedViewMenu,
     }),
+    actions.preparedRepository !== undefined &&
+      h.button
+        .class(control)
+        .attrs({ type: 'button', 'aria-label': 'Prepare repository' })
+        .on('click', actions.preparedRepository)
+        .children(icon(h, 'folderPlus')),
     actions.pickedProjectSource !== false &&
       sourcesMenu(h, {
         key: 'sidebar-project-sources',

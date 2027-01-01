@@ -8,6 +8,7 @@ import type { AppModel } from './app-state.ts'
 import { changingThread } from './app-thread-delivery.ts'
 import type { ShownRow } from './workspace/components/ComposerDrawer.ts'
 import type { StopRetry } from './workspace/components/RunStop.ts'
+import { isDisconnected } from './workspace/environments.ts'
 import { runContinuation } from './workspace/run-continuation.ts'
 import { idleStop, stopBlocksRun } from './workspace/run-stop-state.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
@@ -25,7 +26,11 @@ export const stopRetry = (
 ): StopRetry<typeof AppMessage.Type> | undefined => {
   const draft = state.drafts[thread.id] ?? blankDraft
 
-  if (!editable || hasInputContent(draft.message.text, draft.images.length)) {
+  if (
+    !editable ||
+    isDisconnected(state) ||
+    hasInputContent(draft.message.text, draft.images.length)
+  ) {
     return undefined
   }
 

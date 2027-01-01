@@ -8,6 +8,7 @@ import { resizer } from '#components/Resizer'
 import type { ResizerActions } from '#components/Resizer'
 import { styleLength } from '#components/StyleLength'
 
+import { outdatedMark } from '../environments.ts'
 import { panelWidthLimits, showsPullRequest } from '../worker-panel.ts'
 import type { WorkerPanel } from '../worker-panel.ts'
 import { pullRequestBar } from './PullRequestTabs.ts'
@@ -72,16 +73,19 @@ const panelActions = <M, R>(
 
 export const panelFrame = <M, R, B extends View.Input<M, unknown>>(
   h: Html.H<M>,
-  view: Pick<PanelView<M, R>, 'panel' | 'pullRequest'>,
+  view: Pick<PanelView<M, R>, 'panel' | 'pullRequest' | 'outdated' | 'notice'>,
   actions: WorkerActions<M>,
   label: string,
   tabs: View.Input<M, R | Scope.Scope>,
   body: B,
   options?: { readonly focused?: M | undefined; readonly header?: View.Input<M, R> },
 ) => {
-  const { panel } = view
+  const { panel, outdated, notice } = view
   const { focused, header } = options ?? {}
-  const aside = h.aside.class('worker-panel').attr('aria-label', label)
+
+  const aside = h.aside
+    .class('worker-panel')
+    .attrs({ 'aria-label': label, 'data-outdated': outdatedMark(outdated) })
 
   return h.div
     .class('worker-dock')
@@ -93,6 +97,7 @@ export const panelFrame = <M, R, B extends View.Input<M, unknown>>(
         : aside.on('focusin', focused).on('pointerdown', focused)
       ).children(
         h.header.class('worker-tabs').children(tabs, panelActions(h, view, actions)),
+        notice,
         header,
         body,
       ),

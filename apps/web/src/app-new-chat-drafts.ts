@@ -115,6 +115,11 @@ const submittedGroupChat = AppDef.update('SubmittedChat', ($, { inputId, request
   )
 })
 
+const retainedStart = (
+  draft: AppModel['newChatDraft'],
+  starting: AppModel['starting'] | undefined,
+) => (starting?.request.remoteProject && draft ? { ...draft, submitted: starting.request } : null)
+
 const submittedChat = AppDef.update('SubmittedChat', ($, event) => {
   const { inputId, request, start, starting } = event
   const { chatStart, chatGroup, newChatDraft, newChatRevision } = $.model
@@ -126,24 +131,36 @@ const submittedChat = AppDef.update('SubmittedChat', ($, event) => {
   if (chatGroup === null && request === undefined) {
     const revision = newChatRevision + 1
 
+    const retained = retainedStart(newChatDraft, starting)
+
     return $.evolve({
       composing: true,
       inboxOpen: false,
       creating: inputId,
       starting: starting ?? null,
-      newChatDraft: null,
+      newChatDraft: retained,
       newChatRevision: revision,
       newChatSave: newChatDraft ? 'Saving' : 'Saved',
     }).run(
       ...(starting ? [GlideComposer.make({ input: inputId })] : []),
-      ...(newChatDraft ? [writeNewChat(null, revision)] : []),
+      ...(newChatDraft ? [writeNewChat(retained, revision)] : []),
     )
   }
 
   return submittedGroupChat($, event)
 })
 
-export const acceptedGroupChat = AppDef.update('CreatedThread', ($, { submitted }) => {
+export const acceptedChat = AppDef.update('CreatedThread', ($, { submitted, pending }) => {
+  if (!submitted && $.model.newChatDraft?.submitted?.inputId === pending.inputId) {
+    const revision = $.model.newChatRevision + 1
+
+    return $.evolve({
+      newChatDraft: null,
+      newChatRevision: revision,
+      newChatSave: 'Saving',
+    }).run(writeNewChat(null, revision))
+  }
+
   const { groupDrafts } = $.model
   const entry = submitted && groupDrafts[submitted.key]
 

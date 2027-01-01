@@ -14,6 +14,7 @@ import { threadOptions } from './workspace/components/ThreadOptions.ts'
 import { threadTitleBar } from './workspace/components/ThreadTitleBar.ts'
 import { threadUsage } from './workspace/components/ThreadUsage.ts'
 import { workersOpener } from './workspace/components/WorkerBadges.ts'
+import { isDisconnected, isRemote } from './workspace/environments.ts'
 import { onScreenRoom, roomKey } from './workspace/room-panel.ts'
 import { archiveState } from './workspace/thread-summary.ts'
 
@@ -44,10 +45,11 @@ const optionsControl = (h: H, state: AppModel, { detail: thread, summary }: Titl
   threadOptions(h, {
     open: state.threadOptions,
     ...archiveState(thread, state.archives[thread.id], summary),
+    ...(isDisconnected(state) && { archiveDisabled: true }),
     changedOpen: (open) => AppMessage.ChangedThreadOptions({ open }),
     archive: AppMessage.RequestedArchive({ id: thread.id }),
     unarchive: AppMessage.RequestedUnarchive({ id: thread.id }),
-    remove: AppMessage.RequestedDelete({ id: thread.id }),
+    remove: !isRemote(state) && AppMessage.RequestedDelete({ id: thread.id }),
   })
 
 const sidebarKeys = 'Meta+B Control+B'
@@ -94,7 +96,7 @@ export const sheetHeader = (
     .class('sheet-header')
     .children(
       ...sidebarToggles(h, state),
-      ...threadTitleBar(h, bar),
+      ...threadTitleBar(h, { ...bar, outdated: isDisconnected(state) }),
       triage,
       bar.detail && threadUsage(h, bar.detail),
       live && optionsControl(h, state, bar),

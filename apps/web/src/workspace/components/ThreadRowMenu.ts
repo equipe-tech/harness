@@ -32,6 +32,7 @@ type ThreadRowMenuActions<M> = {
   readonly movedThread: ((id: ThreadId, side: PlacementSide) => M) | undefined
   readonly requestedLifecycle: ((id: ThreadId, action: LifecycleAction) => M) | undefined
   readonly groupingDisabled: boolean | undefined
+  readonly revealsFolders: false | undefined
   readonly deleted: ((id: ThreadId) => M) | false
 }
 
@@ -209,6 +210,21 @@ const placing = <M>(
         },
       ]
 
+const revealing = <M>({
+  picked,
+  revealsFolders,
+}: ThreadRowMenuActions<M>): ReadonlyArray<Choice<M>> =>
+  revealsFolders === false
+    ? []
+    : [
+        {
+          value: 'Reveal',
+          label: 'Open in file manager',
+          icon: 'folder',
+          message: picked('Reveal'),
+        },
+      ]
+
 const removal = <M>(
   { thread }: ThreadRowMenu,
   { deleted }: ThreadRowMenuActions<M>,
@@ -242,7 +258,7 @@ export const threadRowMenu = <M>(
       ...selecting(row, actions),
       ...nested(row, actions, 'Group', 'stack', grouping(row, actions)),
       ...nested(row, actions, 'Copy', 'copy', copying(menu, picked)),
-      { value: 'Reveal', label: 'Open in file manager', icon: 'folder', message: picked('Reveal') },
+      ...revealing(actions),
     ],
     removal(row, actions),
   ])

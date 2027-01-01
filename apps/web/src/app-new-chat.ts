@@ -7,7 +7,11 @@ import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import type { CheckoutDefaults } from './settings/checkout-defaults.ts'
 import { checkoutDefaults } from './settings/preferences.ts'
+import { environmentBanner } from './workspace/components/EnvironmentNotice.ts'
+import { EnvironmentPicker } from './workspace/components/EnvironmentPicker.ts'
+import { preparationNotice } from './workspace/components/EnvironmentSections.ts'
 import { NewChat } from './workspace/components/NewChat.ts'
+import { isRemote, remoteEnvironment } from './workspace/environments.ts'
 import { leavingThreads } from './workspace/leaving-threads.ts'
 import { mentionRows } from './workspace/mention-rows.ts'
 import { groupDraftKey, startedDraft } from './workspace/new-chat-draft.ts'
@@ -37,6 +41,32 @@ const chatDraft = (model: AppModel, defaults: CheckoutDefaults) => {
   return normalDraft(model)
 }
 
+const environmentPicker = (h: H, { environments }: AppModel) =>
+  environments === null
+    ? undefined
+    : EnvironmentPicker(h, {
+        key: 'environment',
+        props: {
+          active: environments.active,
+          entries: environments.entries.map(({ id, name, state, reason }) => ({
+            id,
+            name,
+            state,
+            ...(reason !== undefined && { reason }),
+          })),
+        },
+        onEmit: {
+          Chose: ({ id }) => AppMessage.ChoseEnvironment({ id, newChat: true }),
+          RequestedConnection: ({ id }) => AppMessage.ConnectedEnvironment({ id }),
+          RequestedRefresh: () => AppMessage.RefreshedEnvironments(),
+        },
+      })
+
+const destination = (model: AppModel) =>
+  isRemote(model)
+    ? { remote: true, offline: remoteEnvironment(model)?.state !== 'Online' }
+    : undefined
+
 export const newChat = (
   h: H,
   model: AppModel,
@@ -52,7 +82,15 @@ export const newChat = (
 
   return NewChat(h, {
     key: `new-chat-${chatStart}`,
-    slots: { header, recovery: groupDraftRecovery(h, model, workspace) },
+    slots: {
+      header,
+      environment: environmentPicker(h, model),
+      recovery: [
+        environmentBanner(h, model, true),
+        preparationNotice(h, model),
+        groupDraftRecovery(h, model, workspace),
+      ],
+    },
     props: {
       project,
       models,
@@ -61,6 +99,7 @@ export const newChat = (
       leaving: leavingThreads(model),
       ...(AsyncResult.isSuccess(workspace) && { threads: mentionRows(workspace.value.threads) }),
       ...editor,
+      ...destination(model),
     },
     onEmit: {
       ChangedDraft: ({ draft }) => AppMessage.ChangedNewChatDraft({ draft, start: chatStart }),
@@ -68,6 +107,7 @@ export const newChat = (
         AppMessage.SubmittedChat({ ...submitted, start: chatStart }),
       FailedSubmission: AppMessage.FailedChatSubmission,
       Created: AppMessage.CreatedThread,
+      PreparedRepository: ({ repository }) => AppMessage.PreparedRepository({ repository }),
     },
     fallback: () =>
       h.div

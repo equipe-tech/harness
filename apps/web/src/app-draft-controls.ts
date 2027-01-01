@@ -10,11 +10,13 @@ import type { AppModel } from './app-state.ts'
 import { enterDraft, submitDraft } from './app-stop-retry.ts'
 import type { FileRejection } from './workspace/attachment-draft.ts'
 import { isUploading } from './workspace/attachment-draft.ts'
+import { checkoutCopy } from './workspace/checkout-failure.ts'
 import type { ImageControls } from './workspace/components/Composer.ts'
 import { shownRow } from './workspace/components/ComposerDrawer.ts'
 import { idleSettingsSave } from './workspace/components/ThreadModelMenu.ts'
 import type { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
 import type { Caret } from './workspace/composer-trigger.ts'
+import { isDisconnected, isRemote } from './workspace/environments.ts'
 import type { MessageDraft } from './workspace/message-draft.ts'
 import { steppedPrompt } from './workspace/prompt-history.ts'
 import type { HistoryStep } from './workspace/prompt-history.ts'
@@ -30,6 +32,8 @@ import { isRunning } from './workspace/thread-summary.ts'
 import { composerFocus, threadComposerOwner } from './workspace/worker-panel.ts'
 
 export type ChatMentions = Mentionable & { readonly connected: boolean }
+
+type DraftDrawer = ReturnType<typeof threadDrawer>
 
 const historyKey = (
   thread: ThreadDetail,
@@ -85,6 +89,46 @@ const sideSettings = (id: ThreadId, { side }: ThreadDraft, summary: ThreadSummar
     ? (settings: typeof PickedSettings.Type) => AppMessage.PickedSideSettings({ id, settings })
     : undefined
 
+const shownNotice = (
+  state: AppModel,
+  draft: ThreadDraft,
+  { recovery, notice }: ReturnType<typeof composerNotice>,
+) => {
+  const remote = isRemote(state)
+  const failure = remote && recovery ? checkoutCopy[recovery] : notice
+
+  return {
+    remote,
+    recovery: remote ? undefined : recovery,
+    notice: outboxNotice(draft, state.manualNavigation) ?? failure,
+  }
+}
+
+const accountSettings = (state: AppModel) =>
+  !isRemote(state) && AppMessage.PickedSettingsArea({ area: 'Providers' })
+
+const disconnectedControls = (id: ThreadId, state: AppModel, drawer: DraftDrawer) => {
+  if (!isDisconnected(state)) {
+    return undefined
+  }
+
+  const shown = shownRow(drawer)
+
+  return {
+    disconnected: true,
+    blocked: true,
+    continuation: undefined,
+    running: false,
+    stopping: false,
+    stop: undefined,
+    retry: undefined,
+    cancelRetry: undefined,
+    retryCancellation: undefined,
+    submit: undefined,
+    entered: shown?.row ? enterDraft(id, shown) : undefined,
+  }
+}
+
 export const renderDraft = (
   thread: ThreadDetail,
   state: AppModel,
@@ -97,11 +141,12 @@ export const renderDraft = (
   const { id, runId } = thread
   const draft = state.drafts[id] ?? blankDraft
   const save = state.settingsSaves[id] ?? idleSettingsSave
-  const busy = save.saving || pending
+  const busy = save.saving || pending || isDisconnected(state)
+  const addAccount = accountSettings(state)
   const context = threadCommandContext(thread, state, summary, mentionable.connected)
   const { stop, archive } = context
   const stopping = stopBlocksRun(stop, runId)
-  const { recovery, notice } = composerNotice(thread, draft, stop, save.failure, archive.error)
+  const notice = composerNotice(thread, draft, stop, save.failure, archive.error)
   const drawer = threadDrawer(draft, context, mentionable, state.preferences.skillsInSlashMenu)
 
   return {
@@ -112,15 +157,14 @@ export const renderDraft = (
     quota: {
       blocked: busy || stopping || draft.sending,
       preferences: state.preferences.models,
-      addAccount: AppMessage.PickedSettingsArea({ area: 'Providers' }),
+      addAccount,
     },
     sending: draft.sending,
     running: isRunning(thread),
     ...retryActions(thread, draft, save.saving, stopping),
-    recovery,
+    ...shownNotice(state, draft, notice),
     stopping,
     picker: state.preferences.models.picker,
-    notice: outboxNotice(draft, state.manualNavigation) ?? notice,
     edit: (message: MessageDraft, caret: Caret, rejected: ReadonlyArray<FileRejection>) =>
       AppMessage.EditedDraft({ id, message, caret, rejected }),
     moved: (caret: Caret) => AppMessage.MovedCaret({ id, caret }),
@@ -142,5 +186,6 @@ export const renderDraft = (
     focus: composerFocus(state.workerPanel, threadComposerOwner(thread)),
     pickedSettings: sideSettings(id, draft, summary),
     ...askControls(thread, draft, context, mentionable.connected && !save.saving),
+    ...disconnectedControls(id, state, drawer),
   }
 }

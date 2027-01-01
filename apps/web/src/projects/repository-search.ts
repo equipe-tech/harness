@@ -56,11 +56,16 @@ const repositoryPath = (input: string) => {
   return parts.slice(0, 2).join('/')
 }
 
+export const repositoryReference = (text: string) => {
+  const path = repositoryPath(text.trim())?.replace(/\.git$/u, '')
+
+  return path !== undefined && isGitHubRepositoryPath(path) ? path : undefined
+}
+
 export const searchText = (search: string) => {
   const input = search.trim().toLowerCase()
-  const path = repositoryPath(input)?.replace(/\.git$/u, '')
 
-  return path !== undefined && isGitHubRepositoryPath(path) ? path : input
+  return repositoryReference(input) ?? input
 }
 
 const searchFor = (text: string, owner: string | null) => {

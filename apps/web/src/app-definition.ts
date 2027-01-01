@@ -6,12 +6,14 @@ import { Html } from 'effect/ui/html'
 import { workspaceQueries } from './app-queries.ts'
 import { AppMessage, AppModel } from './app-state.ts'
 import { Preferences } from './settings/preferences.ts'
+import { EnvironmentDirectory, environmentActions } from './workspace/environment-directory.ts'
 import { NewChatDraft } from './workspace/new-chat-draft.ts'
 import { SavedDraft } from './workspace/saved-drafts.ts'
 import { SavedRoomDraft } from './workspace/saved-room-drafts.ts'
 import { ShellLayout } from './workspace/shell-layout.ts'
 
 export const AppEvents = UiSchema.TaggedEnum({
+  ...environmentActions,
   FlushedDrafts: { saved: Schema.Boolean },
 })
 
@@ -19,6 +21,8 @@ export const AppDef = Html.component({
   name: 'App',
   props: Schema.Struct({
     selected: Schema.NullOr(ThreadId),
+    directory: Schema.optionalKey(EnvironmentDirectory),
+    parked: Schema.optionalKey(Schema.Boolean),
     initialFocus: Schema.optionalKey(Schema.Boolean),
     initialPreferences: Schema.optionalKey(Preferences),
     initialBackground: Schema.optionalKey(Schema.NullOr(Schema.instanceOf(Blob))),

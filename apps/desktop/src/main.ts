@@ -5,6 +5,7 @@ import { app, autoUpdater, BrowserWindow, dialog, screen, shell } from 'electron
 
 import { appShutdown } from './app-shutdown.ts'
 import { destination, pairingUrl, previewFrame, serviceAction } from './navigation.ts'
+import { nodeChannels } from './node-channels.ts'
 import { desktopMessages, launchRuntime } from './packaged-runtime.ts'
 import { confirmService, confirmServiceUpgrade } from './service-confirmation.ts'
 import { smokeFlag, watchWorkspace } from './smoke.ts'
@@ -13,6 +14,7 @@ import { startupReply } from './startup-reply.ts'
 import type { Connection } from './startup-reply.ts'
 import { startUpdates } from './update.ts'
 import { windowDrafts } from './window-drafts.ts'
+import { windowNodes } from './window-nodes.ts'
 import { windowPlacement } from './window-state.ts'
 import { bindWorkspace } from './workspace-proxy.ts'
 import { workspaceReplacement } from './workspace-replacement.ts'
@@ -133,6 +135,7 @@ const openWindow = () => {
   const trusted = (url: string) => targetOf(url) === 'Workspace'
 
   const saveDrafts = windowDrafts(window, () => trusted(contents.getURL()))
+  const nodes = windowNodes(window, trusted, request)
 
   if (app.isPackaged) {
     installing = startUpdates({
@@ -332,7 +335,7 @@ const openWindow = () => {
     return active ? replaceWorkspace(load) : load()
   }
 
-  return startupReply({
+  const startup = startupReply({
     waiting: () => {
       if (!active && canInteract()) {
         deadline.waitForService()
@@ -396,6 +399,8 @@ const openWindow = () => {
       }
     },
   })
+
+  return (line: string) => (line.startsWith(nodeChannels.prefix) ? nodes(line) : startup(line))
 }
 
 app.on('window-all-closed', () => app.quit())

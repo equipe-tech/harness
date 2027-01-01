@@ -35,6 +35,7 @@ import {
 import { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
 import { composerMessages } from './workspace/composer-messages.ts'
 import { DeletionPrompt } from './workspace/deletion-prompts.ts'
+import { EnvironmentDirectory, environmentMessages } from './workspace/environment-directory.ts'
 import { FinishedList } from './workspace/finished-fold.ts'
 import { inboxFields, inboxMessages, initialInbox } from './workspace/inbox.ts'
 import { InlineRename } from './workspace/inline-rename.ts'
@@ -79,6 +80,7 @@ import {
 import { closedWorkerPanel, DockedPreview, WorkerPanel } from './workspace/worker-panel.ts'
 
 export const AppMessage = UiSchema.TaggedEnum({
+  ...environmentMessages,
   ...sidebarGroupMessages,
   ...bulkThreadMessages,
   ...lifecycleMessages,
@@ -274,6 +276,8 @@ export const AppMessage = UiSchema.TaggedEnum({
 })
 
 export const AppModel = Schema.Struct({
+  environments: Schema.NullOr(EnvironmentDirectory),
+  parked: Schema.Boolean,
   lifecycleBatch: Schema.NullOr(LifecycleBatch),
   lifecycleRefusals: Schema.Array(LifecycleBatch),
   lifecycleRequest: Schema.Natural,
@@ -383,7 +387,7 @@ export const startupRetry = (
   return retry?.revision === revision ? retry?.status : undefined
 }
 
-export const foreground = (model: AppModel) => model.focused && model.visible
+export const foreground = (model: AppModel) => !model.parked && model.focused && model.visible
 
 export const commandListFor = (
   { commandList, commandRemovals }: AppModel,
@@ -401,6 +405,8 @@ export const initialModel = (
   groupDrafts: ReadonlyArray<NewChatDraft> = [],
   roomDrafts: RoomPanel['drafts'] = {},
 ): AppModel => ({
+  environments: null,
+  parked: false,
   lifecycleBatch: null,
   lifecycleRefusals: [],
   lifecycleRequest: 0,

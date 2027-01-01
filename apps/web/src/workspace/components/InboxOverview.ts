@@ -71,11 +71,12 @@ const summary = (queue: ReadonlyArray<ThreadSummary>) => {
   return waiting > 0 ? `${waiting} waiting for you` : ''
 }
 
-export const inboxOverview = <M>(
+export const inboxOverview = <M, R = never>(
   h: Html.H<M>,
   overview: Overview,
   { picked, markSeen }: Actions<M>,
   toggles: View.Children<M, never>,
+  notice?: View.Input<M, R>,
 ) => {
   const { queue, arrived = false } = overview
   const heading = h.h1.attrs(arrivalAttributes(arrived)).children('Inbox')
@@ -97,6 +98,7 @@ export const inboxOverview = <M>(
           .children('Mark results as seen'),
     ),
     h.div.class('inbox-overview').children(
+      notice,
       queue.length === 0 && h.p.class('inbox-empty').children('All caught up.'),
       queue.length > 0 &&
         threadSections(h, {

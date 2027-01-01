@@ -18,6 +18,7 @@ export const OpenAlert = Schema.Struct({
 })
 
 const Delivery = Schema.Struct({
+  environment: Schema.optionalKey(Schema.String),
   id: ThreadId,
   key: Schema.String,
   channel: OpenAlert.fields.channel,
@@ -80,7 +81,11 @@ const announce = Effect.gen(function* () {
     const { title, description } = alertText(notice.content, excerpt)
 
     const clicked = yield* system.show(
-      { title, body: description, tag: notice.id },
+      {
+        title,
+        body: description,
+        tag: notice.environment ? JSON.stringify([notice.environment, notice.id]) : notice.id,
+      },
       Struct.pick(notice.content, ['level', 'status']),
     )
 

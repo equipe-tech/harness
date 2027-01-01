@@ -2,6 +2,7 @@ import { join } from 'node:path'
 
 import { WorkspaceError, workspaceSocketPath } from '@harness/contracts/workspace-rpc'
 import { Context, Deferred, Effect, FileSystem, Layer, Schedule } from 'effect'
+import type { Scope } from 'effect'
 import { FetchHttpClient, HttpClient } from 'effect/http'
 import { Socket } from 'effect/socket'
 
@@ -12,6 +13,7 @@ import {
 import type {
   CloneRepositoryStream,
   ThreadWatch,
+  WorkspaceLive,
   WorkspaceWatch,
 } from '../../web/src/workspace/services/WorkspaceClient.ts'
 import { WorkspaceClient } from '../../web/src/workspace/services/WorkspaceClient.ts'
@@ -20,7 +22,19 @@ import { openTunnel } from './ssh-tunnel.ts'
 
 type Destination = Effect.Success<ReturnType<typeof sshDestination>>
 
-export type SshWorkspace = WorkspaceClient | WorkspaceWatch | CloneRepositoryStream | ThreadWatch
+export type SshWorkspace =
+  | WorkspaceClient
+  | WorkspaceWatch
+  | CloneRepositoryStream
+  | ThreadWatch
+  | WorkspaceLive
+  | WorkspaceTransport
+  | HttpClient.HttpClient
+
+export type TunnelLifetime = {
+  readonly online: Effect.Effect<never, WorkspaceError, SshWorkspace | Scope.Scope>
+  readonly reconnecting: Effect.Effect<void>
+}
 
 const privateClient = (url: URL, socket: () => string) => {
   const http = Layer.effect(
@@ -96,6 +110,7 @@ const supervise = (
   directory: string,
   connect: Effect.Success<ReturnType<typeof workspace>>['connect'],
   ready: Deferred.Deferred<void>,
+  lifetime?: TunnelLifetime,
 ) =>
   Effect.gen(function* () {
     const tunnel = yield* openTunnel(destination, directory)
@@ -104,9 +119,14 @@ const supervise = (
 
     yield* Deferred.succeed(ready, undefined)
 
-    return yield* tunnel.exited
+    return yield* lifetime
+      ? Effect.raceFirst(tunnel.exited, Effect.scoped(lifetime.online))
+      : tunnel.exited
   }).pipe(
     Effect.scoped,
+    Effect.tapError(() =>
+      lifetime && Deferred.isDoneUnsafe(ready) ? lifetime.reconnecting : Effect.void,
+    ),
     Effect.retry({
       while: (error) =>
         Deferred.isDoneUnsafe(ready) &&
@@ -121,6 +141,7 @@ const supervise = (
 export const withSshDestination = <A, E, R>(
   destination: Destination,
   use: Effect.Effect<A, E, R | SshWorkspace>,
+  lifetime?: TunnelLifetime,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
@@ -135,7 +156,11 @@ export const withSshDestination = <A, E, R>(
     return yield* Deferred.await(ready).pipe(
       Effect.andThen(Effect.scoped(Effect.provideContext(use, services))),
       Effect.raceFirst(denied),
-      Effect.raceFirst(supervise(destination, directory, connect, ready)),
+      Effect.raceFirst(
+        supervise(destination, directory, connect, ready, lifetime).pipe(
+          Effect.provideContext(services),
+        ),
+      ),
     )
   }).pipe(Effect.scoped)
 

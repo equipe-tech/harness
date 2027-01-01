@@ -17,44 +17,10 @@ import {
   WorkspaceWatch,
   workspaceFailure,
 } from '../../web/src/workspace/services/WorkspaceClient.ts'
-import { loopbackPort, sshNode, sshServer } from './ssh-server.fixture.ts'
+import { capture, loopbackPort, sshNode, sshServer } from './ssh-server.fixture.ts'
 import { withSshWorkspace } from './ssh-workspace.ts'
 
 const real = process.env.HARNESS_TEST_SSHD === '1'
-
-const capture = () => {
-  const tunnels: Array<{ child: ChildProcessSpawner.ChildProcessHandle; path: string }> = []
-
-  const observe = (spawner: ChildProcessSpawner.ChildProcessSpawner['Service']) =>
-    ChildProcessSpawner.make((command) =>
-      Effect.gen(function* () {
-        if (command._tag !== 'StandardCommand' || command.command !== '/usr/bin/ssh') {
-          return yield* Effect.die('Expected the system SSH client')
-        }
-
-        const spec = command.args[command.args.indexOf('-L') + 1]
-        const [path, remote] = String(spec).split(':')
-
-        if (!path || !remote) {
-          return yield* Effect.die('Expected a private local forward')
-        }
-
-        const forward = ChildProcess.make(process.execPath, [
-          join(import.meta.dir, 'ssh-forward.fixture.ts'),
-          path,
-          remote,
-        ])
-
-        const child = yield* spawner.spawn(real ? command : forward)
-
-        tunnels.push({ child, path })
-
-        return child
-      }),
-    )
-
-  return { tunnels, observe }
-}
 
 const denied = (config: string, credentials: string) =>
   withSshWorkspace(config, credentials, Effect.void).pipe(

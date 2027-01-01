@@ -1,5 +1,5 @@
 import type { InputId } from '@harness/contracts/ids'
-import type { Checkout, NewChat } from '@harness/contracts/workspace-rpc'
+import type { Checkout, NewChat, ProjectCheckout } from '@harness/contracts/workspace-rpc'
 
 import { attachmentIds } from './attachment-draft.ts'
 import { submittedMentions } from './image-chips.ts'
@@ -12,6 +12,7 @@ export const newChatSubmission = (
   data: NewChat,
   project: string,
   checkout: Checkout,
+  remoteProject?: ProjectCheckout['remoteProject'],
 ) => {
   const { model, thinking, speed, account } = newChatModel(data, draft)
 
@@ -23,6 +24,7 @@ export const newChatSubmission = (
     ...(draft.images.length > 0 && { attachmentIds: attachmentIds(draft) }),
     ...(mentions.length > 0 && { mentions }),
     project,
+    ...(remoteProject && { remoteProject, background: true }),
     ...(draft.group !== undefined && { group: draft.group }),
     checkout,
     model,

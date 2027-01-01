@@ -68,6 +68,7 @@ const QuestionCardDef = Html.component({
     next: Schema.optionalKey(Schema.String),
     arrived: Schema.optionalKey(Schema.Boolean),
     inline: Schema.optionalKey(Schema.Boolean),
+    remote: Schema.optionalKey(Schema.Boolean),
     docked: Schema.optionalKey(DockedPreview),
   }),
   model: Schema.Struct({
@@ -137,6 +138,8 @@ const answeredReply = ({ drafts }: Model): QuestionReply => ({
 
 const tooLong = ({ questions }: Props, model: Model) =>
   replyText(questions, answeredReply(model)).length > threadInputLength
+
+const repairs = ({ live, remote }: Props) => live && !remote
 
 const noticeOf = (props: Props, model: Model) => {
   if (model.failure !== null) {
@@ -257,7 +260,8 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
       return h.div.class('question-area')
     }
 
-    const recovery = h.props.live && checkoutRecovery(h, h.props.id, model.failure)
+    const recovery = repairs(h.props) && checkoutRecovery(h, h.props.id, model.failure)
+
     const notice = noticeOf(h.props, model)
 
     return h.div.class('question-area').children(

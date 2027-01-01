@@ -2,7 +2,7 @@ import { ThreadId } from '@harness/contracts/ids'
 import { claudeModelFamily, Quota } from '@harness/contracts/provider-quota'
 import { ThreadSettingsError } from '@harness/contracts/thread-settings'
 import { ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { ModelChoice, ThreadDetail } from '@harness/contracts/workspace-rpc'
+import type { ModelChoice, NewChat, ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
@@ -158,6 +158,7 @@ const ThreadModelMenuDef = Html.component({
     editable: Schema.Boolean,
     open: Schema.Boolean,
     unsent: Schema.optionalKey(Schema.Boolean),
+    remote: Schema.optionalKey(Schema.Boolean),
     picker: Schema.NullOr(Schema.Array(Schema.String)),
   }),
   model: Schema.Struct({
@@ -179,6 +180,12 @@ const ThreadModelMenuDef = Html.component({
   },
 })
 
+const menuAccounts = (
+  { accounts }: NewChat,
+  usage: Parameters<typeof pickerAccounts>[1],
+  remote: boolean | undefined,
+) => (remote ? [] : pickerAccounts(accounts, usage))
+
 const unsentPick = (
   { account, ...picks }: ModelSettings,
   { provider, imageInput }: Pick<ModelChoice, 'provider' | 'imageInput'>,
@@ -197,7 +204,8 @@ const picked = ThreadModelMenuDef.update('PickedModelSettings', ($, { settings }
     return $.model
   }
 
-  const accounts = pickerAccounts(choices.value.accounts, $.queries.usage)
+  const { remote } = $.props
+  const accounts = menuAccounts(choices.value, $.queries.usage, remote)
   const shown = chosenModel(choices.value.models, $.props, null, accounts)
 
   const selection = pickedModel(choices.value.models, $.props, shown, settings, accounts)
@@ -213,7 +221,9 @@ const picked = ThreadModelMenuDef.update('PickedModelSettings', ($, { settings }
     account: choice?.provider === $.props.provider ? shown.account : ($.props.account ?? null),
   }
 
-  const changed = SettingsField.literals.filter((field) => next[field] !== saved[field])
+  const changed = SettingsField.literals.filter(
+    (field) => next[field] !== saved[field] && !(remote && field === 'account'),
+  )
 
   if (choice === undefined || changed.length === 0) {
     return $.model
@@ -272,7 +282,7 @@ export const ThreadModelMenuNoDeps = ThreadModelMenuDef.make({
       return modelLabel(h, h.props, h.props.quota)
     }
 
-    const accounts = pickerAccounts(choices.value.accounts, h.queries.usage)
+    const accounts = menuAccounts(choices.value, h.queries.usage, h.props.remote)
     const chosen = chosenModel(choices.value.models, h.props, null, accounts)
 
     return modelMenu(h, {

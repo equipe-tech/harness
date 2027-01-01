@@ -14,6 +14,7 @@ import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { terminalCloseDialog, terminalsView } from './workspace/components/Terminals.ts'
 import type { TerminalActions, TerminalTab } from './workspace/components/Terminals.ts'
+import { isRemote } from './workspace/environments.ts'
 import { coversThread } from './workspace/inbox.ts'
 import type { TerminalInput } from './workspace/services/TerminalInput.ts'
 import { TerminalWatch } from './workspace/services/TerminalWatch.ts'
@@ -63,7 +64,10 @@ export const terminalHost = ({ model, props, queries }: AppScope) => {
   const id = selectedId(queries.workspace, model, props.selected)
   const thread = AsyncResult.isSuccess(queries.thread) ? queries.thread.value : undefined
 
-  return !model.composing && thread?.id === id && hostsTerminals(queries.workspace, thread)
+  return !isRemote(model) &&
+    !model.composing &&
+    thread?.id === id &&
+    hostsTerminals(queries.workspace, thread)
     ? id
     : undefined
 }
@@ -257,13 +261,15 @@ export const terminalTab = (
   h: H,
   workspace: WorkspaceResult,
   thread: ThreadDetail,
-  { terminals, preferences }: AppModel,
+  model: AppModel,
 ):
   | TerminalTab<typeof AppMessage.Type, TerminalInput | TerminalWatch | WorkspaceClient>
   | undefined => {
-  if (!hostsTerminals(workspace, thread)) {
+  if (isRemote(model) || !hostsTerminals(workspace, thread)) {
     return undefined
   }
+
+  const { terminals, preferences } = model
 
   const actions = terminalActions(thread.id)
   const panel = terminalPanelFor(terminals, thread.id)

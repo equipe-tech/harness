@@ -4,6 +4,7 @@ import { delimiter, isAbsolute, join } from 'node:path'
 
 import { Schema, Stream } from 'effect'
 
+import { nodeChannels } from './node-channels.ts'
 import { schedule } from './startup-deadline.ts'
 
 export async function* desktopMessages(input: AsyncIterable<Uint8Array>, prefix = '') {
@@ -76,7 +77,9 @@ export const launchRuntime = (
 
   async function* responses() {
     for await (const reply of replies) {
-      changing = false
+      if (!reply.startsWith(nodeChannels.prefix)) {
+        changing = false
+      }
 
       yield reply
     }
@@ -91,7 +94,9 @@ export const launchRuntime = (
       return readProfile(first.value)
     },
     request: (action: string) => {
-      changing = action !== 'connect'
+      if (!action.startsWith(nodeChannels.prefix)) {
+        changing = action !== 'connect'
+      }
 
       child.stdin.write(`${action}\n`)
     },

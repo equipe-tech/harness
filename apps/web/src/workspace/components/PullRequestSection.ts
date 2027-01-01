@@ -144,7 +144,8 @@ export const holdLine = <M>(
     .class('environment-note')
     .children(
       holdText(hold, pullRequests[0]?.pullRequest.observedAt, clockTime),
-      (hold.reason === 'SignedOut' || hold.reason === 'MissingCli') &&
+      actions.openedGitHub !== false &&
+        (hold.reason === 'SignedOut' || hold.reason === 'MissingCli') &&
         h.button
           .class(buttonClass({ variant: 'link', size: 'xs' }))
           .attr('type', 'button')

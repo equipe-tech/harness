@@ -14,7 +14,7 @@ import { newChat } from './app-new-chat.ts'
 import { questionArea } from './app-question.ts'
 import { retainedEditor } from './app-retained-thread.ts'
 import { sheetHeader } from './app-sheet-header.ts'
-import { threadStartup } from './app-startup.ts'
+import { startupView } from './app-startup.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { stopRetry } from './app-stop-retry.ts'
@@ -27,17 +27,19 @@ import { pickedImages } from './workspace/attachment-draft.ts'
 import { composer, imageDropArea } from './workspace/components/Composer.ts'
 import type { ImageControls } from './workspace/components/Composer.ts'
 import { disabledComposer, startingChatView } from './workspace/components/DisabledComposer.ts'
+import { environmentBanner, environmentStatus } from './workspace/components/EnvironmentNotice.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { JumpToLatest } from './workspace/components/JumpToLatest.ts'
 import { JumpToQuestion } from './workspace/components/JumpToQuestion.ts'
 import { PassageAction } from './workspace/components/PassageAction.ts'
 import { memberRoom } from './workspace/components/RoomOpener.ts'
 import { TurnNavigator } from './workspace/components/TurnNavigator.ts'
+import { hostedThread, isDisconnected, isRemote, outdatedMark } from './workspace/environments.ts'
 import { unrecordedStopText } from './workspace/run-stop.ts'
 import type { PartialThread } from './workspace/services/thread-frames.ts'
 import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
 import { hostsSideChats } from './workspace/side-chats.ts'
-import { openedInput, sendingInput, startupBranch } from './workspace/starting-chat.ts'
+import { openedInput, sendingInput } from './workspace/starting-chat.ts'
 import { acceptsImages, blankDraft, pendingMessage } from './workspace/thread-draft.ts'
 import { isSideChat, isWorker } from './workspace/thread-summary.ts'
 import { turnQuestions } from './workspace/turn-questions.ts'
@@ -98,7 +100,12 @@ const composerSlots = (
     props: { progress: visibleProgress(thread, state.preferences.workDisplay) },
   })
 
-  return { above: h.div.class('composer-pills').children(jump, pullRequest, badge, commands), tray }
+  return {
+    above: h.div.class('composer-pills').children(jump, pullRequest, badge, commands),
+    tray,
+    status: isSideChat(thread) ? undefined : environmentBanner(h, state, true),
+    remote: isRemote(state),
+  }
 }
 
 const turnNavigator = (
@@ -168,7 +175,7 @@ export const imageControls = (
     images: draft.images,
     uploadErrors: draft.uploadErrors,
     sending: draft.sending,
-    accepting: acceptsImages(thread, draft, saving),
+    accepting: acceptsImages(thread, draft, saving) && !isDisconnected(state),
     add: (files) => AppMessage.AddedImages({ id, images: pickedImages(files) }),
     remove: (key) => AppMessage.RemovedImage({ id, key }),
     draggedIn: AppMessage.DraggedFilesIn({ id }),
@@ -178,7 +185,7 @@ export const imageControls = (
 const threadArea = (
   h: H,
   workspace: WorkspaceResult,
-  data: ThreadDetail,
+  detail: ThreadDetail,
   state: AppModel,
   images: ImageControls<typeof AppMessage.Type> | undefined,
   mentions: ChatMentions,
@@ -187,7 +194,8 @@ const threadArea = (
   retained: boolean,
   next: string | undefined,
 ) => {
-  const live = !retained && isLive(workspace)
+  const data = hostedThread(state, detail)
+  const live = !retained && isLive(workspace) && !isDisconnected(state)
   const slots = composerSlots(h, data, state, mentions.workers, live)
 
   const question = pendingQuestion(data)
@@ -197,7 +205,7 @@ const threadArea = (
   }
 
   if (retained) {
-    return retainedEditor(h, data, state, mentions.scope)
+    return retainedEditor(h, data, state, mentions.scope, slots)
   }
 
   const controls = images && renderDraft(data, state, images, mentions, pending, summary, workspace)
@@ -220,18 +228,22 @@ const openingView = (
   h: H,
   workspace: WorkspaceResult,
   thread: ThreadResult,
-  { selected, starting }: AppModel,
+  state: AppModel,
   pending: ReturnType<typeof shownPending>,
   summary: ThreadSummary | undefined,
-) =>
-  pending !== undefined &&
-  starting?.request.inputId === pending.inputId &&
-  !AsyncResult.isFailure(thread)
+) => {
+  const { selected, starting } = state
+
+  return pending !== undefined &&
+    starting?.request.inputId === pending.inputId &&
+    !AsyncResult.isFailure(thread)
     ? startingChatView(h, pending.text, starting)
     : [
-        workspaceNotice(h, workspace, thread, selected, pending?.text),
+        environmentStatus(h, state) ??
+          workspaceNotice(h, workspace, thread, selected, pending?.text),
         summary && disabledComposer(h, summary),
       ]
+}
 
 export const chatView = (
   h: H,
@@ -251,12 +263,7 @@ export const chatView = (
   }
 
   if (data.starting) {
-    const branch = startupBranch(data, state.starting)
-
-    return [
-      threadStartup(h, data, state.startupRetries, pending, isLive(workspace, thread)),
-      disabledComposer(h, { ...data, ...(branch !== undefined && { branch }) }),
-    ]
+    return startupView(h, data, state, pending, isLive(workspace, thread))
   }
 
   const side = isSideChat(data)
@@ -283,7 +290,8 @@ export const chatView = (
     next,
   )
 
-  const markRead = canAcknowledge(state, workspace, thread) && !covered
+  const outdated = isDisconnected(state)
+  const markRead = canAcknowledge(state, workspace, thread) && !covered && !outdated
 
   const display = state.preferences.workDisplay
 
@@ -303,6 +311,7 @@ export const chatView = (
       links,
       summary,
       retained,
+      outdated,
       pending,
       retry,
     }),
@@ -357,6 +366,7 @@ const passageAction = (
   state: AppModel,
 ) =>
   thread !== undefined &&
+  !isRemote(state) &&
   connectedWorkspace(workspace) !== undefined &&
   hostsSideChats(thread, state.archives[thread.id]) &&
   PassageAction(h, {
@@ -375,8 +385,13 @@ export const usesGlass = ({ preferences, systemDark }: AppModel) =>
 
 const threadWallpaper = (state: AppModel) => (usesGlass(state) ? null : state.backgroundImage)
 
-const parentSheet = (h: H, { workerPanel, starting, selected }: AppModel) => {
-  const main = h.main.class('sheet').attr('data-sent', openedInput(starting, selected))
+const parentSheet = (h: H, state: AppModel) => {
+  const { workerPanel, starting, selected } = state
+
+  const main = h.main.class('sheet').attrs({
+    'data-sent': openedInput(starting, selected),
+    'data-outdated': outdatedMark(isDisconnected(state)),
+  })
 
   return workerPanel.composer !== 'Parent'
     ? main.on('focusin', parentFocused).on('pointerdown', parentFocused)

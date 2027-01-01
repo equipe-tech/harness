@@ -5,12 +5,14 @@ import type { Html } from 'effect/ui/html'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
 import { arrivalAttributes, FocusArrival } from '../arrival-focus.ts'
+import { outdatedStatus } from '../thread-row-detail.ts'
 import { waitText } from '../thread-summary.ts'
 import { titlePullRequest } from './PullRequestMark.ts'
 
 type TitleBar<M> = {
   readonly title: string | undefined
   readonly arrived?: boolean
+  readonly outdated?: boolean
   readonly summary: ThreadSummary | undefined
   readonly detail: ThreadDetail | undefined
   readonly pullRequest?: { readonly badge: PullRequestBadge; readonly opened: M } | undefined
@@ -31,7 +33,7 @@ const heading = <M>(h: Html.H<M>, { title, summary, detail, arrived = false }: T
 }
 
 export const threadTitleBar = <M>(h: Html.H<M>, bar: TitleBar<M>) => {
-  const { summary, detail, pullRequest } = bar
+  const { summary, detail, pullRequest, outdated } = bar
   const shown = detail ?? summary
 
   return [
@@ -43,7 +45,11 @@ export const threadTitleBar = <M>(h: Html.H<M>, bar: TitleBar<M>) => {
           threadStatus(h, shown.status),
           h.span
             .class('visually-hidden')
-            .children(waitText(shown) ?? threadStatusLabel[shown.status]),
+            .children(
+              outdated
+                ? outdatedStatus(shown)
+                : (waitText(shown) ?? threadStatusLabel[shown.status]),
+            ),
         ),
     h.div.class('title-text').children(heading(h, bar)),
     pullRequest && titlePullRequest(h, pullRequest.badge, pullRequest.opened),

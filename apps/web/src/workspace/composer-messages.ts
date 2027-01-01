@@ -41,7 +41,12 @@ export const composerMessages = {
   DraggedFilesOut: {},
   EnteredDraft: { id: ThreadId, newInputId: InputId, shown: Schema.NullOr(ShownRow) },
   SubmittedDraft: { id: ThreadId, newInputId: InputId },
-  SavedSubmission: { id: ThreadId, inputId: InputId, pending: Schema.Boolean },
+  SavedSubmission: {
+    id: ThreadId,
+    inputId: InputId,
+    pending: Schema.Boolean,
+    navigation: Schema.optionalKey(Schema.Natural),
+  },
   AcceptedDraft: { id: ThreadId, inputId: InputId },
   EchoedDraft: { id: ThreadId, inputId: InputId },
   DelayedDraftEcho: { id: ThreadId, inputId: InputId },

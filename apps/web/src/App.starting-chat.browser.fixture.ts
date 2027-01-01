@@ -3,10 +3,11 @@ import type { CreateThread, ThreadDetail } from '@harness/contracts/workspace-rp
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Layer, Queue, Stream } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
-import { Component } from 'effect/ui'
 import { BrowserHost } from 'effect/ui/html'
 
 import { App } from './App.ts'
+import { fixtureNodes } from './desktop-environments.fixture.ts'
+import { mountDesktop } from './desktop-environments.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import {
   live,
@@ -141,27 +142,25 @@ Effect.gen(function* () {
     ),
   )
 
-  const app = App.pipe(
-    Component.provide(
-      Layer.mergeAll(
-        client,
-        workspaceWatches(
-          workspaceProtocol(live({ threads: [other], preview: false }), (id) =>
-            id === other.id ? live(other) : Stream.fromQueue(details),
-          ),
-          { token: () => undefined, lock: () => undefined },
-        ),
-        RememberThread.toLayer(() => Effect.void),
-        KeyValueStore.layerMemory,
+  const services = Layer.mergeAll(
+    client,
+    workspaceWatches(
+      workspaceProtocol(live({ threads: [other], preview: false }), (id) =>
+        id === other.id ? live(other) : Stream.fromQueue(details),
       ),
+      { token: () => undefined, lock: () => undefined },
     ),
+    RememberThread.toLayer(() => Effect.void),
+    KeyValueStore.layerMemory,
   )
 
-  yield* BrowserHost.mountEffect(
-    app,
-    { selected: null, initialPreferences: defaultPreferences },
-    root,
-  )
+  const desktop = document.body.hasAttribute('data-environments') || location.search === '?desktop'
+
+  const open = desktop
+    ? mountDesktop(root, fixtureNodes(other), new AbortController().signal)
+    : BrowserHost.mountEffect(App, { selected: null, initialPreferences: defaultPreferences }, root)
+
+  yield* open.pipe(Effect.provideContext(yield* Layer.build(services)))
 
   const show = (detail: (request: CreateThread) => ThreadDetail) =>
     Deferred.await(submitted).pipe(

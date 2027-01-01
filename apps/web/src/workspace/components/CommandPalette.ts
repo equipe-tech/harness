@@ -119,6 +119,8 @@ const entryRow = <M>(
         .class('palette-title truncate')
         .children(highlightedTitle(h, title, queryWords(query))),
       thread && threadFacts(h, thread, now, badge),
+      entry.environment !== undefined &&
+        h.span.class('palette-place truncate').children(entry.environment),
       hint !== undefined && h.span.class('palette-hint').children(hint),
       shortcut && h.span.class('keys').children(shortcut.map((cap) => keyCap(h, cap))),
     )
@@ -206,7 +208,11 @@ const paletteList = <M>(
                 .children(group.name),
               ...groupEntries(h, group, plan.items, (entry, offset) => {
                 const index = group.first + offset
-                const badge = entry.thread && badges[entry.thread.id]
+
+                const badge =
+                  entry.environment === undefined && entry.thread
+                    ? badges[entry.thread.id]
+                    : undefined
 
                 return h.lazy(
                   entryRow<M>,

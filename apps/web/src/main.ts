@@ -7,7 +7,7 @@ import { BrowserHost } from 'effect/ui/html'
 import { openAccess } from './Access.ts'
 import { AppMessage } from './app-state.ts'
 import { App } from './App.ts'
-import { desktopDrafts } from './desktop-drafts.ts'
+import { mountDesktop } from './desktop-environments.ts'
 import { pairBrowser } from './Pairing.ts'
 import { BrowserAccessSignal } from './queries/GetRecentThread.ts'
 import { loadBackgroundImage } from './settings/background-image.ts'
@@ -19,6 +19,7 @@ import { RememberThread } from './workspace/remember-thread.ts'
 import { keepRowFocus } from './workspace/row-focus.ts'
 import { loadGroupDrafts, loadNewChatDraft, loadSavedDrafts } from './workspace/saved-drafts.ts'
 import { loadRoomDrafts } from './workspace/saved-room-drafts.ts'
+import { desktopNodes } from './workspace/services/DesktopConnection.ts'
 import { workspaceConnection } from './workspace/services/EnvironmentConnection.ts'
 import { loadShellLayout } from './workspace/shell-layout.ts'
 import { ThreadHistory, threadHistoryChange, threadOfUrl } from './workspace/thread-history.ts'
@@ -82,11 +83,7 @@ if (container) {
 
   Effect.gen(function* () {
     const initialPreferences = yield* loadPreferences
-    const initialDrafts = yield* loadSavedDrafts
-    const initialRoomDrafts = yield* loadRoomDrafts
-    const initialNewChatDraft = yield* loadNewChatDraft
-    const initialGroupDrafts = yield* loadGroupDrafts
-    const initialLayout = yield* loadShellLayout
+    const nodes = desktopNodes()
 
     applyTheme(document.documentElement, initialPreferences)
 
@@ -98,25 +95,22 @@ if (container) {
       Effect.forkScoped,
     )
 
-    const drafts = desktopDrafts()
-
-    const root = yield* BrowserHost.mountEffect(
-      App,
-      {
-        selected,
-        initialFocus: pageInView(),
-        initialPreferences,
-        initialDrafts,
-        initialRoomDrafts,
-        initialNewChatDraft,
-        initialGroupDrafts,
-        initialLayout,
-      },
-      container,
-      { onEmit: drafts.settled },
-    )
-
-    drafts.listen(root, access.signal)
+    const root = nodes
+      ? yield* mountDesktop(container, nodes, access.signal)
+      : yield* BrowserHost.mountEffect(
+          App,
+          {
+            selected,
+            initialFocus: pageInView(),
+            initialPreferences,
+            initialDrafts: yield* loadSavedDrafts,
+            initialRoomDrafts: yield* loadRoomDrafts,
+            initialNewChatDraft: yield* loadNewChatDraft,
+            initialGroupDrafts: yield* loadGroupDrafts,
+            initialLayout: yield* loadShellLayout,
+          },
+          container,
+        )
 
     yield* Effect.andThen(animationFrame, animationFrame)
 

@@ -37,7 +37,7 @@ import { ChipTarget, MessageDraft, withLengthNotice } from './message-draft.ts'
 import { accountSettings, draftQuota, pickerAccounts } from './model-accounts.ts'
 import { chosenModel, ModelSettings, modelSummary, pickedModel } from './model-settings.ts'
 import type { ChosenModel } from './model-settings.ts'
-import { checkoutChoice, currentCheckout } from './new-chat-checkout.ts'
+import { checkoutChoice, currentCheckout, remoteCheckout } from './new-chat-checkout.ts'
 import { NewChatDraft, WorktreeName } from './new-chat-draft.ts'
 import { currentGroup } from './sidebar-groups.ts'
 import { listsSkills, skillDrawer, slashDrawer } from './skill-mentions.ts'
@@ -80,6 +80,7 @@ export const NewChatMessage = UiSchema.TaggedEnum({
   EditedMenuSearch: { menu: Menu, text: Schema.String },
   PickedProject: { value: Schema.NullOr(Schema.String) },
   AddedProject: { project: ProjectChoice },
+  PreparedRepository: { repository: Schema.String },
   FailedAddProject: { reason: Reason },
   ChangedSourceMenu: { open: Schema.Boolean },
   PickedSource: { source: ProjectSource },
@@ -272,7 +273,8 @@ const newChatScope = (model: NewChatModel, loaded: NewChatLoaded, initial: strin
     ? chosenProject(loaded.newChat.value, model, initial)
     : undefined
 
-  const checkout = checkoutChoice(currentCheckout(loaded.checkout, project), model)
+  const available = currentCheckout(loaded.checkout, project)
+  const checkout = remoteCheckout(available) ?? checkoutChoice(available, model)
 
   return project === undefined || checkout === undefined
     ? undefined

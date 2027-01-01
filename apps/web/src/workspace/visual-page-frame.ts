@@ -4,6 +4,7 @@ import { pageAnswerLength } from '../visual-page-messages.ts'
 import type { PageInput, PageOutput, PageTheme } from '../visual-page-messages.ts'
 import { boundedMemo } from './bounded-memo.ts'
 import { nearViewport } from './near-viewport.ts'
+import { EnvironmentProjection } from './services/EnvironmentProjection.ts'
 
 const PageMessage = Schema.TaggedUnion({
   Opened: {},
@@ -67,6 +68,12 @@ export type PageEvent = Extract<PageOutput, { _tag: 'Answered' | 'Failed' | 'Ope
 export const runVisualPage = (frame: HTMLIFrameElement, { html, width }: PageFrame) =>
   Stream.callback<PageEvent>((queue) =>
     Effect.gen(function* () {
+      if ((yield* EnvironmentProjection)?.remote) {
+        yield* Queue.offer(queue, { _tag: 'Failed' })
+
+        return
+      }
+
       const box = frame.parentElement
       const view = frame.ownerDocument.defaultView
 

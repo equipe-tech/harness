@@ -104,6 +104,27 @@ const findRepository = Effect.fnUntraced(function* (repository: GitHubRemote) {
   return login
 })
 
+export const prepareProject = (remoteProject: GitHubRemote, beforeClone: () => void) =>
+  Effect.gen(function* () {
+    const { path, project } = yield* adoptProject(remoteProject)
+
+    if (project) {
+      return project
+    }
+
+    const login = yield* findRepository(remoteProject)
+
+    const request = yield* Schema.decodeUnknownEffect(CloneRepository)({
+      ...remoteProject,
+      login,
+      path,
+    }).pipe(Effect.mapError(invalidProjectInput))
+
+    beforeClone()
+
+    return yield* clone(request)
+  }).pipe(Effect.timeoutOrElse({ duration: '5 minutes', orElse: unavailable }))
+
 const read = Effect.fnUntraced(function* (target: Target, threadId: ThreadId) {
   const client = yield* WorkspaceClient
 
@@ -150,24 +171,8 @@ export const nodeProjects = (directory: string) => {
 
     let dispatched = false
 
-    const select = Effect.gen(function* () {
-      const { path, project } = yield* adoptProject(remoteProject)
-
-      if (project) {
-        return project
-      }
-
-      const login = yield* findRepository(remoteProject)
-
-      const request = yield* Schema.decodeUnknownEffect(CloneRepository)({
-        ...remoteProject,
-        login,
-        path,
-      }).pipe(Effect.mapError(invalidProjectInput))
-
+    const select = prepareProject(remoteProject, () => {
       dispatched = true
-
-      return yield* clone(request)
     })
 
     const project = yield* nodes.projects(environmentId, select).pipe(

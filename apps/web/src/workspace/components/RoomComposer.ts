@@ -10,6 +10,7 @@ import type { RoomPart, RoomView } from '../../app-room-view.ts'
 import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
 import { lengthNotice } from '../attachment-draft.ts'
+import { isDisconnected } from '../environments.ts'
 import { withLengthNotice } from '../message-draft.ts'
 import { blankRoomDraft, roomAccess, roomDraftCheck } from '../room-draft.ts'
 import { roomChangeFailureText } from '../room-failure.ts'
@@ -77,14 +78,20 @@ const composerContainer = (h: H, key: string, replaceTurnOn: boolean | undefined
   return replaceTurnOn ? compose.onMount(ConsumedTurnOn()) : compose
 }
 
+const connectedAccess = ({ state, queries }: RoomView) => {
+  const access = roomAccess(queries)
+
+  return isDisconnected(state) ? { ...access, reconnecting: true, live: undefined } : access
+}
+
 export const roomComposer = (
   h: H,
   view: RoomView,
   replaceTurnOn?: boolean,
   pause?: RoomPart,
 ): RoomPart => {
-  const { key, state, members, queries } = view
-  const { visible, readOnly, reconnecting, live } = roomAccess(queries)
+  const { key, state, members } = view
+  const { visible, readOnly, reconnecting, live } = connectedAccess(view)
 
   if (!visible) {
     return undefined

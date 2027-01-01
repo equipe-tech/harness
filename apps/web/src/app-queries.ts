@@ -130,7 +130,8 @@ export const threadArgs = (id: ThreadId, generation: number, preview = false) =>
 const selectedThread = ({ model, props, queries: { workspace } }: Selection) => {
   const id = selectedId(workspace, model, props.selected)
 
-  return id !== undefined &&
+  return (!model.parked || model.selected !== null) &&
+    id !== undefined &&
     AsyncResult.isSuccess(workspace) &&
     !isComposing(workspace, model.composing, id)
     ? threadArgs(id, model.threadGeneration, workspace.value.preview)
@@ -142,7 +143,11 @@ export const workspaceQueries = {
   ...roomQueries,
   projects: {
     query: GetNewChat,
-    args: ({ queries }: Selection) => (hasNoThreads(queries.workspace) ? {} : undefined),
+    args: ({ queries, model }: Selection) =>
+      (model.environments !== null && connectedWorkspace(queries.workspace)) ||
+      hasNoThreads(queries.workspace)
+        ? {}
+        : undefined,
   },
   savedProjects: {
     query: ListProjects,

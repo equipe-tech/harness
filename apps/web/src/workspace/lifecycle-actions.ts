@@ -7,6 +7,7 @@ import { AsyncResult } from 'effect/reactivity'
 
 import type { AppModel } from '../app-state.ts'
 import { bulkTargets } from './bulk-threads.ts'
+import { isDisconnected } from './environments.ts'
 import type { WatchedWorkspace } from './services/WorkspaceClient.ts'
 import { selectableThread, SidebarSelection } from './sidebar-selection.ts'
 import { isRunning, keepsRunOpen } from './thread-summary.ts'
@@ -153,7 +154,12 @@ export const lifecycleHold = (
   model: AppModel,
   ids: ReadonlyArray<ThreadId>,
 ) => {
-  if (!AsyncResult.isSuccess(workspace) || workspace.waiting || workspace.value.reconnecting) {
+  if (
+    !AsyncResult.isSuccess(workspace) ||
+    workspace.waiting ||
+    workspace.value.reconnecting ||
+    isDisconnected(model)
+  ) {
     return 'Waiting for the connection'
   }
 

@@ -16,12 +16,17 @@ import type { AppModel } from './app-state.ts'
 import type { Queries } from './app-thread-navigation.ts'
 import { updatePill } from './desktop-update-status.ts'
 import type { ProjectSource } from './projects/project-sources.ts'
+import {
+  environmentSections,
+  environmentSidebar,
+} from './workspace/components/EnvironmentSections.ts'
 import { GitHubCliAlert } from './workspace/components/GitHubCliAlert.ts'
 import { lifecycleFooter, lifecycleLine } from './workspace/components/LifecycleLine.ts'
 import { sidebar } from './workspace/components/Sidebar.ts'
 import type { SidebarDrop } from './workspace/components/SidebarDrag.ts'
 import { sidebarGroups } from './workspace/components/SidebarGroups.ts'
 import { UpdatePill } from './workspace/components/UpdatePill.ts'
+import { isDisconnected, isRemote } from './workspace/environments.ts'
 import { lifecycleHold } from './workspace/lifecycle-actions.ts'
 import type { LifecycleAction } from './workspace/lifecycle-actions.ts'
 import type { PartialThread } from './workspace/services/thread-frames.ts'
@@ -30,6 +35,19 @@ import type { GroupAction } from './workspace/sidebar-groups.ts'
 import { sidebarSelected } from './workspace/sidebar-order.ts'
 import type { SidebarShelf, SidebarView } from './workspace/sidebar-views.ts'
 import type { ThreadAction, ThreadSubmenu } from './workspace/thread-organization.ts'
+
+type Message = typeof AppMessage.Type
+
+type RemoteLimits = {
+  readonly pickedProjectSource: false | ((source: ProjectSource) => Message)
+  readonly preparedRepository?: Message
+  readonly openedServerSettings: false | Message
+  readonly startedProjectRename: false | ((project: string, name: string) => Message)
+  readonly openedProjectSettings: false | ((project: string) => Message)
+  readonly deletedThread: false | ((id: ThreadId) => Message)
+  readonly revealsFolders?: false
+  readonly changesRooms?: false
+}
 
 const sidebarActions = (preview: boolean) => ({
   openedRoom: (room: RoomSummary) => AppMessage.OpenedRoom({ ...room, from: 'Group' }),
@@ -99,16 +117,48 @@ const liveActions = {
   movedThread: (id: ThreadId, side: PlacementSide) => AppMessage.MovedThread({ id, side }),
 }
 
-const heldActions = { ...liveActions, groupingDisabled: true }
+const availableActions = (live: Omit<typeof liveActions, keyof RemoteLimits> & RemoteLimits) => {
+  const held = { ...live, groupingDisabled: true }
+  const { droppedThreads: _, ...saving } = held
 
-const { droppedThreads: _, ...savingActions } = heldActions
+  return { live, held, saving }
+}
+
+const localActions = availableActions(liveActions)
+
+const remoteActions = availableActions({
+  ...liveActions,
+  pickedProjectSource: false,
+  preparedRepository: AppMessage.ChangedProjectMenu({ open: true }),
+  openedServerSettings: false,
+  startedProjectRename: false,
+  openedProjectSettings: false,
+  deletedThread: false,
+  revealsFolders: false,
+  changesRooms: false,
+})
+
+const disconnectedActions = {
+  ...previewActions,
+  startedChat: liveActions.startedChat,
+  startedProjectChat: liveActions.startedProjectChat,
+  openedServerSettings: false as const,
+  openedProjectSettings: false as const,
+  changesRooms: false as const,
+}
 
 const groupActions = (workspace: WorkspaceResult, state: AppModel) => {
-  if (state.groupPending) {
-    return savingActions
+  if (isDisconnected(state)) {
+    return disconnectedActions
   }
 
-  return groupingAvailable(workspace, state) ? liveActions : heldActions
+  const actions = isRemote(state) ? remoteActions : localActions
+
+  if (state.groupPending) {
+    return actions.saving
+  }
+
+  return groupingAvailable(workspace, state) ? actions.live : actions.held
 }
 
 type Projects = AsyncResult.AsyncResult<NewChat, WorkspaceError>
@@ -119,12 +169,13 @@ const settingsArea = (workspace: WorkspaceResult, state: AppModel) =>
   AsyncResult.isSuccess(workspace) ? state.settings : null
 
 const updateIndicators = (h: H, state: AppModel) => [
-  GitHubCliAlert(h, {
-    props: {},
-    onEmit: {
-      RequestedSettings: () => AppMessage.PickedSettingsArea({ area: 'Git & GitHub' }),
-    },
-  }),
+  !isRemote(state) &&
+    GitHubCliAlert(h, {
+      props: {},
+      onEmit: {
+        RequestedSettings: () => AppMessage.PickedSettingsArea({ area: 'Git & GitHub' }),
+      },
+    }),
   desktopUpdateIndicator(h, state),
 ]
 
@@ -153,7 +204,7 @@ export const navigation = (
   }
 
   if (!AsyncResult.isSuccess(workspace)) {
-    return h.div.class('sidebar').attr('aria-hidden', 'true')
+    return environmentSidebar(h, state) ?? h.div.class('sidebar').attr('aria-hidden', 'true')
   }
 
   const shown = liveSidebar(workspace.value, thread, state.selected, state.threadChanges)
@@ -165,6 +216,7 @@ export const navigation = (
       ...state,
       roomOrigin: state.rooms.origin?.from === 'Group' ? state.rooms.origin.key : null,
       lifecycleHold: (id) => lifecycleHold(workspace, state, [id]),
+      outdated: isDisconnected(state),
       reconnecting: workspace.value.reconnecting === true,
       previews: AsyncResult.getOrElse(previews, () => []),
       sideStatuses: sideStatuses(workspace.value.threads),
@@ -177,6 +229,11 @@ export const navigation = (
     {
       ...sidebarGroups(h, state, shown),
       notice: lifecycleFooter(h, workspace, state),
+      environments: environmentSections(
+        h,
+        state,
+        isComposing(workspace, state.composing, state.selected),
+      ),
     },
   )
 }

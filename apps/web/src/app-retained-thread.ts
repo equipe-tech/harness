@@ -7,17 +7,24 @@ import { uploadFailureText } from './workspace/attachment-draft.ts'
 import { chipEditor } from './workspace/components/ChipEditor.ts'
 import { composerFrame, composerRow, sendButton } from './workspace/components/Composer.ts'
 import { threadContext } from './workspace/components/ComposerContext.ts'
+import type { environmentBanner } from './workspace/components/EnvironmentNotice.ts'
 import type { MentionScope } from './workspace/mention-catalog.ts'
 import { withLengthNotice } from './workspace/message-draft.ts'
 import { threadModelLabel } from './workspace/model-menu.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 import { composerFocus, threadComposerOwner } from './workspace/worker-panel.ts'
 
+type RetainedSlots = {
+  readonly status: ReturnType<typeof environmentBanner>
+  readonly remote: boolean
+}
+
 export const retainedEditor = (
   h: H,
   thread: ThreadDetail,
   state: AppModel,
   mentionScope: MentionScope | undefined,
+  { status, remote }: RetainedSlots,
 ) => {
   const { id } = thread
   const draft = state.drafts[id] ?? blankDraft
@@ -27,6 +34,7 @@ export const retainedEditor = (
     label: owner === 'Side' ? 'Side chat reply' : 'Reply',
     live: true,
     drawer: undefined,
+    status,
     notice: withLengthNotice(uploadFailureText(draft.uploadErrors), draft.message),
     submit: undefined,
     raised: [
@@ -51,6 +59,6 @@ export const retainedEditor = (
         [sendButton(h, { sending: false, disabled: true })],
       ),
     ],
-    context: threadContext(h, thread, threadModelLabel(h, thread)),
+    context: threadContext(h, thread, threadModelLabel(h, thread), remote),
   })
 }

@@ -1,0 +1,107 @@
+import { test } from 'bun:test'
+
+import { ThreadId } from '@harness/contracts/ids'
+import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { Schema } from 'effect'
+import { Html } from 'effect/ui/html'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Locator } from 'effect/ui/testing'
+
+import { AppMessage } from '../../app-state.ts'
+import { EnvironmentDirectory } from '../environment-directory.ts'
+import { environmentStatus } from './EnvironmentNotice.ts'
+import { environmentSidebar } from './EnvironmentSections.ts'
+
+type Entry = EnvironmentDirectory['entries'][number]
+
+const Sections = Html.component({
+  name: 'EnvironmentSectionsScene',
+  props: Schema.Struct({ environments: EnvironmentDirectory }),
+  model: Schema.Struct({}),
+  message: AppMessage,
+  events: AppMessage,
+}).make({
+  init: () => ({}),
+  update: ($, message) => $.emit(message),
+  view: (h) => {
+    const { environments } = h.props
+
+    return h.div.children(
+      environmentSidebar(h, { environments, sidebarNow: null, panelOpen: false }),
+      h.main.children(environmentStatus(h, { environments })),
+    )
+  },
+})
+
+const id = ThreadId.make('same')
+
+const thread: ThreadSummary = {
+  id,
+  project: '/work/atlas',
+  projectName: 'atlas',
+  title: 'Review',
+  provider: 'Codex',
+  status: 'Running',
+  lastActivityAt: null,
+}
+
+const entry = (name: string, changes: Partial<Entry> = {}): Entry => ({
+  id: name,
+  name,
+  state: 'Online',
+  threads: [thread],
+  projects: [{ name: 'atlas', path: '/work/atlas' }],
+  stale: false,
+  ...changes,
+})
+
+const scene = (active: string, ...entries: ReadonlyArray<Entry>) =>
+  HtmlScene.start(Sections, { environments: { active, entries, preparing: null } })
+
+test('opens a thread and a project on their own node when two nodes share the ID and the path', () => {
+  const one = HtmlLocator.role('region', { name: 'one' })
+  const two = HtmlLocator.role('region', { name: 'two' })
+  const review = HtmlLocator.role('button', { name: /Review/ })
+
+  scene('local', entry('local', { threads: [] }), entry('one'), entry('two'))
+    .click(Locator.inside(two, review))
+    .emitted(AppMessage.ChoseEnvironment({ id: 'two', thread: id }))
+    .click(Locator.inside(one, review))
+    .emitted(AppMessage.ChoseEnvironment({ id: 'one', thread: id }))
+    .click(Locator.inside(two, HtmlLocator.role('button', { name: 'New chat in atlas on two' })))
+    .emitted(AppMessage.ChoseEnvironment({ id: 'two', project: '/work/atlas', newChat: true }))
+})
+
+const renew = Locator.text('bun apps/desktop/scripts/manage-nodes.ts renew node')
+
+const revalidate = (reason: string) =>
+  scene('local', entry('local'), entry('node', { state: 'Revalidate', reason }))
+
+test('suggests a renewal only for a session that ended, never for a host that failed a check', () => {
+  for (const reason of ['Pairing', 'Unauthorized']) {
+    revalidate(reason).expect(renew).toExist()
+  }
+
+  for (const reason of [
+    'EnvironmentMismatch',
+    'HostKey',
+    'Authentication',
+    'Untrusted',
+    'Unsafe',
+    'Corrupt',
+    'Unknown',
+  ]) {
+    revalidate(reason).expect(renew).toBeAbsent()
+  }
+})
+
+test('leads back to Local from a node that has never loaded', () => {
+  const main = HtmlLocator.role('main')
+  const node = entry('node', { state: 'Connecting', threads: [], projects: [] })
+
+  scene('node', entry('local', { name: 'Local' }), node)
+    .expect(Locator.inside(main, HtmlLocator.role('status')))
+    .toHaveText('Connecting…')
+    .click(Locator.inside(main, HtmlLocator.role('button', { name: 'Go to Local' })))
+    .emitted(AppMessage.ChoseEnvironment({ id: 'local' }))
+})

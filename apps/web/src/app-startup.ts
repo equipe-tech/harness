@@ -4,8 +4,13 @@ import type { H } from './app-sheet.ts'
 import { AppMessage, startupRetry } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { checkoutRecovery } from './workspace/components/CheckoutRecovery.ts'
+import { disabledComposer } from './workspace/components/DisabledComposer.ts'
+import { environmentBanner } from './workspace/components/EnvironmentNotice.ts'
 import { threadSetup } from './workspace/components/ThreadSetup.ts'
+import { hostedThread, isDisconnected, isRemote } from './workspace/environments.ts'
+import { remoteStartFailures } from './workspace/new-chat-destination.ts'
 import { failureCopy } from './workspace/new-chat-state.ts'
+import { startupBranch } from './workspace/starting-chat.ts'
 import type { PendingMessage } from './workspace/thread-draft.ts'
 import { startingConversation } from './workspace/workspace-notice.ts'
 
@@ -15,7 +20,14 @@ const startupFailureCopy = {
     'That name conflicts with an existing branch. Start a new chat with a different branch name, or resolve the conflict before retrying this chat.',
 }
 
-const startupFailure = ({ checkout }: CreateThread, reason: keyof typeof startupFailureCopy) => {
+const startupFailure = (
+  { checkout, remoteProject }: CreateThread,
+  reason: keyof typeof startupFailureCopy,
+) => {
+  if (remoteProject !== undefined) {
+    return remoteStartFailures[reason] ?? startupFailureCopy[reason]
+  }
+
   if (checkout._tag === 'NewWorktree' && reason === 'RemoteMissing') {
     return `Could not find ${checkout.base} on a Git remote of this project. Push it, then retry, or start a new chat without Start from remote.`
   }
@@ -42,10 +54,10 @@ const startupFailure = ({ checkout }: CreateThread, reason: keyof typeof startup
 const startupRecovery = (
   h: H,
   id: ThreadDetail['id'],
-  { checkout }: CreateThread,
+  { checkout, remoteProject }: CreateThread,
   reason: keyof typeof startupFailureCopy,
 ) =>
-  checkout._tag === 'NewWorktree' && reason === 'RemoteUnavailable'
+  remoteProject !== undefined || (checkout._tag === 'NewWorktree' && reason === 'RemoteUnavailable')
     ? undefined
     : checkoutRecovery(h, id, reason)
 
@@ -83,12 +95,12 @@ const failedSetup = (
     reason: startupRecovery(h, id, request, reason) ?? copy,
     actions: {
       retry: AppMessage.RetriedStartup({ id, inputId: request.inputId, revision }),
-      remove: AppMessage.RequestedDelete({ id }),
+      remove: request.remoteProject === undefined && AppMessage.RequestedDelete({ id }),
     },
   })
 }
 
-export const threadStartup = (
+const threadStartup = (
   h: H,
   { id, startup, lastActivityAt }: ThreadDetail,
   retries: AppModel['startupRetries'],
@@ -116,4 +128,27 @@ export const threadStartup = (
   }
 
   return conversation(failedSetup(h, id, startup, retry ?? failure, live))
+}
+
+export const startupView = (
+  h: H,
+  thread: ThreadDetail,
+  state: AppModel,
+  pending: typeof PendingMessage.Type | undefined,
+  live: boolean,
+) => {
+  const branch = startupBranch(thread, state.starting)
+
+  return [
+    threadStartup(h, thread, state.startupRetries, pending, live && !isDisconnected(state)),
+    disabledComposer(
+      h,
+      {
+        ...hostedThread(state, thread),
+        ...(branch !== undefined && { branch }),
+        remote: isRemote(state),
+      },
+      environmentBanner(h, state),
+    ),
+  ]
 }

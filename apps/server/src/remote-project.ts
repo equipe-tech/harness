@@ -52,6 +52,15 @@ export const checkRemoteSource = Effect.fnUntraced(function* (
 const repositoryTransport = (url: Redacted.Redacted<string>) =>
   /^(?:(?:https|ssh):\/\/|(?:[^@/:\s]+@)?github\.com:)/u.test(Redacted.value(url))
 
+export const nodeProjectCheckout = (project: string) =>
+  Effect.map(gitHubCheckout(project), (origin) => ({
+    project,
+    current: null,
+    branches: [],
+    worktrees: [],
+    ...(origin && repositoryTransport(origin.url) && { remoteProject: origin.remote }),
+  }))
+
 const boundStart = Effect.fnUntraced(function* (
   catalog: ThreadCatalog['Service'],
   id: ThreadId | undefined,

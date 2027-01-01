@@ -10,21 +10,22 @@ import { StartupSteps } from './StartupSteps.ts'
 
 type Failure<M, R> = {
   readonly reason: View.Content<M, R>
-  readonly actions?: { readonly retry: M; readonly remove: M } | undefined
+  readonly actions?: { readonly retry: M; readonly remove: M | false } | undefined
 }
 
-const failureActions = <M>(h: Html.H<M>, { retry, remove }: { retry: M; remove: M }) =>
+const failureActions = <M>(h: Html.H<M>, { retry, remove }: { retry: M; remove: M | false }) =>
   h.div.class('startup-actions').children(
     h.button
       .class(buttonClass({ variant: 'secondary', size: 'xs' }))
       .attr('type', 'button')
       .on('click', retry)
       .children(icon(h, 'retry'), 'Retry'),
-    h.button
-      .class(buttonClass({ variant: 'ghost', size: 'xs' }))
-      .attr('type', 'button')
-      .on('click', remove)
-      .children(icon(h, 'trash'), 'Delete thread'),
+    remove !== false &&
+      h.button
+        .class(buttonClass({ variant: 'ghost', size: 'xs' }))
+        .attr('type', 'button')
+        .on('click', remove)
+        .children(icon(h, 'trash'), 'Delete thread'),
   )
 
 export const threadSetup = <M, R = never>(

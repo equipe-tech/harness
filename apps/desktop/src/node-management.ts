@@ -1,6 +1,6 @@
 import type { EnvironmentId } from '@harness/contracts/ids'
 import { isNodeSessionToken } from '@harness/contracts/workspace-environment'
-import { Effect, FileSystem, Redacted } from 'effect'
+import { Clock, Effect, FileSystem, Redacted } from 'effect'
 
 import { discoverNode } from './node-discovery.ts'
 import { nodeRegistry, NodeRegistryError } from './node-registry.ts'
@@ -8,7 +8,7 @@ import { redeemPairing, SshError, sshRoute } from './ssh-pairing.ts'
 import type { SshRoute } from './ssh-pairing.ts'
 import { openTunnel } from './ssh-tunnel.ts'
 import { withSshDestination } from './ssh-workspace.ts'
-import type { SshWorkspace } from './ssh-workspace.ts'
+import type { SshWorkspace, TunnelLifetime } from './ssh-workspace.ts'
 
 type Route = typeof SshRoute.Type
 
@@ -96,23 +96,36 @@ export const manageNodes = (directory: string) => {
 
   const connect =
     (scope: 'Workspace' | 'Projects') =>
-    <A, E, R>(id: EnvironmentId, use: Effect.Effect<A, E, R | SshWorkspace>) =>
+    <A, E, R>(
+      id: EnvironmentId,
+      use: Effect.Effect<A, E, R | SshWorkspace>,
+      lifetime?: (revision: string) => TunnelLifetime,
+    ) =>
       Effect.gen(function* () {
         const destination = yield* registry.get(id)
+        const session = Redacted.value(destination.server.session)
+        const remaining = Number(session.split('.', 1)[0]) - (yield* Clock.currentTimeMillis)
 
-        if (
-          scope === 'Projects' &&
-          !isNodeSessionToken(Redacted.value(destination.server.session))
-        ) {
+        if (scope === 'Projects' && (!isNodeSessionToken(session) || remaining <= 0)) {
           return yield* new SshError({ reason: 'Pairing' })
         }
 
-        return yield* withSshDestination(destination, use)
+        const run = withSshDestination(destination, use, lifetime?.(destination.revision))
+
+        return yield* lifetime
+          ? run.pipe(
+              Effect.timeoutOrElse({
+                duration: remaining,
+                orElse: () => Effect.fail(new SshError({ reason: 'Pairing' })),
+              }),
+            )
+          : run
       })
 
   return {
     add,
     update,
+    registrations: registry.registrations,
     list: Effect.map(registry.list, (nodes) => ({ default: 'local', nodes })),
     remove: registry.remove,
     connect: connect('Workspace'),

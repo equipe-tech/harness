@@ -47,6 +47,7 @@ export type PaletteEntry<M> = {
   readonly danger?: boolean
   readonly reveals?: 'Sidebar' | 'Thread'
   readonly thread?: ThreadSummary
+  readonly environment?: string
 }
 
 export type PaletteGroup<M> = {

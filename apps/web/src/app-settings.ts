@@ -51,6 +51,7 @@ import {
 import { RevealSetting } from './settings/reveal-setting.ts'
 import type { SettingsArea } from './settings/settings-area.ts'
 import { accessChanges } from './settings/system-notifications.ts'
+import { isRemote } from './workspace/environments.ts'
 import { leftThread } from './workspace/pull-request-state.ts'
 import { shownRail } from './workspace/sidebar-rail.ts'
 import { hasParent, isArchived } from './workspace/thread-summary.ts'
@@ -187,8 +188,22 @@ export const quotaAlertSubscription = (
   )
 }
 
-export const hiddenSettings = ({ desktopUpdate }: AppModel): ReadonlyArray<SettingsArea> =>
-  desktopUpdate === null ? ['Updates'] : []
+const localSettings: ReadonlyArray<SettingsArea> = [
+  'Terminal',
+  'Providers',
+  'Models',
+  'Threads',
+  'Memory',
+  'Projects',
+  'Worktrees',
+  'Git & GitHub',
+  'Server',
+]
+
+export const hiddenSettings = (model: AppModel): ReadonlyArray<SettingsArea> => [
+  ...(model.desktopUpdate === null ? (['Updates'] as const) : []),
+  ...(isRemote(model) ? localSettings : []),
+]
 
 export const appSettingsMenu = (
   h: H,

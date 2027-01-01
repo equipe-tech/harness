@@ -111,7 +111,7 @@ const connectionLifetime = Effect.fnUntraced(function* (
   return { enter, retire, guard, disconnect: Effect.suspend(() => retire(generation)) }
 })
 
-const refused = (request: HttpClientRequest.HttpClientRequest, cause?: WorkspaceError) =>
+export const refused = (request: HttpClientRequest.HttpClientRequest, cause?: WorkspaceError) =>
   new HttpClientError.HttpClientError({
     reason: new HttpClientError.TransportError({
       request,

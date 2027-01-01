@@ -33,6 +33,16 @@ Use [SSH node management](../ARCHITECTURE.md#ssh-node-management) from a trusted
 4. Stop the monitor with Ctrl-C. After a server restart, use `nodes refresh "$id"` to discover its new socket and prove it with the existing session. To change SSH settings, pass a new verified route as the final argument. Run `nodes status "$id"` again.
 5. If the session expired or the owner rotated the session key, confirm the host and ID again. Use `nodes renew "$id"` or `nodes renew "$id" "$route"`. A different database needs its own registration, never renewal under the old ID.
 
+### Use a registered node in Desktop
+
+1. Open Desktop after registration. Local opens first. In the sidebar, check the node ID prefix against `nodes list`. After verification, the node name appears beside that prefix. Search also lists threads and projects by environment. The same path or thread ID on another machine is a different target.
+2. Open a listed conversation, choose **New chat** on its project, or choose the destination in a new chat. Use **Prepare repository** with `owner/name` to register or clone on that node. If preparation is unconfirmed, check the listed projects and the node folder before trying again.
+3. Confirm the node, project and **From origin/next** before sending. The node fetches that branch and creates a new branch and worktree. The desktop checkout and its uncommitted changes are not used. Check setup progress and then the conversation: a reservation alone does not confirm acceptance or completion.
+4. If the connection drops, keep editing the draft or switch to Local. The last update can be stale; the run may still be active. Reconnect and inspect the conversation before retrying. For an unconfirmed start, keep the same target, message and settings to check the same request. Do not submit a different request as a status check.
+5. For a stale socket, refresh the registration as above. For a legacy or expired session, confirm the host and run `nodes renew "$id"`, then choose **Check again**. For a host key or environment mismatch, stop and verify the machine and database with the owner. Do not accept an unexpected identity. Use **Refresh environments** in the destination menu after registration changes, or reopen Desktop.
+
+To check the integration without a personal profile, run `bun test ./apps/web/src/App.environments.browser.test.ts` and `HARNESS_TEST_SSHD=1 bun test ./apps/desktop/src/desktop-nodes.test.ts`. The browser test controls the preload boundary. The transport test uses disposable servers and keys.
+
 ### Start a remote thread
 
 Use a trusted node with Git, its own GitHub and provider credentials and an accessible `next` branch on `origin`. For a clone, the node needs a ready `gh` login. For a fetch, Git on the node needs noninteractive HTTPS or SSH access to the repository and a single fetch URL. Use a checkout without Git replacement refs. Do not forward credentials or an SSH agent. If a registration predates node sessions, verify the destination and run `nodes renew "$id"` once against an updated server.
