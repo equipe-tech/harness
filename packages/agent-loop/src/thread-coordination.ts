@@ -11,6 +11,7 @@ import { callKey } from './cell-collection.ts'
 import type { AppendGuard } from './database-protocol.ts'
 import { operationalState } from './history-lineage.ts'
 import { waitThreadName } from './operational-state.ts'
+import type { InvitationAccess } from './run-authority.ts'
 import { ToolFailure } from './tool-registry.ts'
 import type { ToolCallIdentity } from './tool-registry.ts'
 
@@ -34,6 +35,7 @@ export class ThreadCoordination extends Context.Service<
   ThreadCoordination,
   {
     readonly allowed: (thread: ThreadId, run: RunId) => Effect.Effect<false | CoordinationAccess>
+    readonly canResumeInvitation?: InvitationAccess
     readonly openTeam?: (
       identity: ToolCallIdentity,
       goal: BoardGoal,

@@ -282,7 +282,14 @@ export const makeRequestTracker = Effect.fnUntraced(function* (
     yield* restore.pipe(
       Effect.catch(
         Effect.fnUntraced(function* ({ cause }) {
-          const outstanding = yield* missingCapacity(sql, source)
+          const outstanding = yield* missingCapacity(sql, source).pipe(
+            Effect.tapError(() =>
+              Effect.logWarning('Could not count outstanding thread requests for this sender.', {
+                source,
+              }),
+            ),
+            Effect.orElseSucceed(() => Number.POSITIVE_INFINITY),
+          )
 
           if (outstanding) {
             recovering.set(source, { project, outstanding })

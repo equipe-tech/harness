@@ -65,6 +65,18 @@ test('restart does not wake a user run for a saved invitation result or claim an
     }),
   ))
 
+test('restart continues a user run for pending private input beside a saved invitation result', () =>
+  run(
+    Effect.gen(function* () {
+      const { id, append, restart } = yield* sender
+      const [queued] = startedInput(InputId.make('private'), savedRun)
+
+      yield* append([...parkedRun({ join: request }), finished, queued])
+
+      expect(yield* restart).toEqual({ continued: [id], attempts: [[1]] })
+    }),
+  ))
+
 test('restart cancels a parked invitation exactly once without continuing its sender', () =>
   run(
     Effect.gen(function* () {

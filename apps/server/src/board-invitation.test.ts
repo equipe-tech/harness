@@ -17,6 +17,7 @@ import {
   names,
   requestServer,
   runsEnded,
+  send,
 } from './thread-requests.fixture.ts'
 import type { Turn } from './thread-requests.fixture.ts'
 
@@ -37,23 +38,27 @@ const decodeReceipt = Schema.decodeUnknownSync(
 
 const snapshot = Schema.decodeUnknownSync(Schema.fromJsonString(BoardSnapshot))
 
-const team = Effect.fnUntraced(function* (room: Effect.Success<typeof deliveryRoom>, full = false) {
+const team = Effect.fnUntraced(function* (
+  room: Effect.Success<typeof deliveryRoom>,
+  scenario: 'single' | 'full' | 'mixed' = 'single',
+) {
   const { source, target, database, directory } = room
+
+  const prior = { single: 0, full: 8, mixed: 7 }[scenario]
 
   const planner = [
     turn('open_team', 'propose', goal),
     turn('open_team', 'open', goal),
-    ...(full
-      ? Array.from({ length: 8 }, (_, i) =>
-          turn('invite_peer', 'prior' + i, { member: target, revision: i + 1 }),
-        )
-      : []),
-    turn('invite_peer', 'invite', { member: target, revision: full ? 9 : 1 }),
+    ...(scenario === 'mixed' ? [send(target, false)] : []),
+    ...Array.from({ length: prior }, (_, i) =>
+      turn('invite_peer', 'prior' + i, { member: target, revision: i + 1 }),
+    ),
+    turn('invite_peer', 'invite', { member: target, revision: prior + 1 }),
     reply('Invitation saved.'),
   ]
 
   const peer = [
-    ...(full ? [() => Stream.never] : []),
+    ...(scenario === 'single' ? [] : [() => Stream.never]),
     turn('board', 'read'),
     turn('plan_board', 'plan', { revision: 2, action: task }),
     turn('post_room', 'share', { text: 'I added a review task.' }),
@@ -179,7 +184,7 @@ test('an exhausted invitation budget reports the limit instead of a permission e
   run(
     Effect.gen(function* () {
       const room = yield* deliveryRoom
-      const { server, source } = yield* team(room, true)
+      const { server, source } = yield* team(room, 'full')
       const events = yield* server.store.read(source)
 
       expect(tagged(events, 'ThreadRequested')).toHaveLength(8)
@@ -191,5 +196,29 @@ test('an exhausted invitation budget reports the limit instead of a permission e
           message: 'The team limit was reached. Do not open another objective to retry.',
         },
       })
+    }),
+  ))
+
+test('an ordinary request leaves room for only seven invitations from the same sender', () =>
+  run(
+    Effect.gen(function* () {
+      const room = yield* deliveryRoom
+      const { server, source, target, sql } = yield* team(room, 'mixed')
+      const events = yield* server.store.read(source)
+      const requests = tagged(events, 'ThreadRequested')
+
+      expect(requests.filter((intent) => !intent.invitation)).toEqual([
+        expect.objectContaining({ toolCallId: 'send', target, notify: false }),
+      ])
+
+      expect(requests.filter((intent) => intent.invitation)).toHaveLength(7)
+      expect(tagged(events, 'ThreadRequestClosed')).toHaveLength(0)
+
+      expect(tagged(events, 'ToolCallFinished').at(-1)).toMatchObject({
+        toolCallId: 'invite',
+        outcome: { _tag: 'Failed' },
+      })
+
+      expect(yield* sql`SELECT revision FROM board_objectives`.values).toEqual([[8]])
     }),
   ))

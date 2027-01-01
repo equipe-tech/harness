@@ -27,6 +27,7 @@ import { SqlClient } from 'effect/sql'
 import type { NoticeDelivery } from './agent-delivery.ts'
 import { boardPlanning, coordinationAccess, planningFailure } from './board-planning.ts'
 import { makeCoordinationOperations } from './coordination-operations.ts'
+import { invitationAccess } from './invitation-run.ts'
 import { outcomeText } from './outcome-delivery.ts'
 import { trackRequest } from './request-delivery.ts'
 import type { DeliveryServices } from './request-delivery.ts'
@@ -293,6 +294,7 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
   const service = ThreadCoordination.of({
     allowed: coordinationAccess(reader, teamPlanning),
     ...(teamPlanning && {
+      canResumeInvitation: invitationAccess(Layer.succeed(SqlClient.SqlClient, reader)),
       openTeam: (identity, goal) =>
         Effect.flatMap(Deferred.await(ready), ({ planning }) =>
           planning ? planning.openTeam(identity, goal) : Effect.fail(unavailable()),

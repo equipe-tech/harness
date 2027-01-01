@@ -4,6 +4,7 @@ import { coordinationCheck } from '@harness/agent-loop/coordination-append'
 import { decidingRunSucceeded } from '@harness/agent-loop/outcome-wakes'
 import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { submittedInput } from '@harness/agent-loop/thread-projections'
+import { followRequest } from '@harness/agent-loop/thread-requests'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { RoomId } from '@harness/contracts/room'
@@ -112,8 +113,10 @@ export const makeBackgroundCompletions = (
       store: ThreadStore['Service'],
       sql: SqlClient.SqlClient,
       id: ThreadId,
+      events: ReadonlyArray<ThreadEvent>,
       receipt: Extract<ThreadEventData, { _tag: 'InputQueued' }>,
       batch: ReadonlyArray<ThreadEventData>,
+      waits: ReadonlyArray<SavedWait>,
     ) {
       const { origin, inputId, background } = receipt
 
@@ -134,7 +137,7 @@ export const makeBackgroundCompletions = (
         },
       }
 
-      if (delivery.teamPlanning) {
+      if (delivery.teamPlanning && followRequest(origin.request, events)._tag === 'Held') {
         if (batch.length > 0) {
           if ((yield* store.appendBatch(id, batch, undefined, guard)).length) {
             return true
@@ -151,8 +154,10 @@ export const makeBackgroundCompletions = (
       if (batch.length > 0) {
         yield* appendBatch(store, id, batch.slice(0, -1))
 
-        yield* savedWaits(sql).release(
+        yield* release(
+          sql,
           id,
+          waits,
           background.map(({ id }) => id),
         )
       } else {
@@ -178,7 +183,8 @@ export const makeBackgroundCompletions = (
         (inputId && submittedInput(events, inputId))
 
       const invited =
-        receipt?._tag === 'InputQueued' && (yield* saveInvitation(store, sql, id, receipt, batch))
+        receipt?._tag === 'InputQueued' &&
+        (yield* saveInvitation(store, sql, id, events, receipt, batch, waits))
 
       if (!invited) {
         yield* appendBatch(store, id, batch).pipe(

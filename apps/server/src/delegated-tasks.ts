@@ -20,8 +20,8 @@ import type { Layer } from 'effect'
 
 import { makeWorkerWithdrawals } from './board-worker-withdrawals.ts'
 import { RunHolds } from './interrupted-runs.ts'
-import { makeCanResume, parkedResumption } from './parked-resumption.ts'
-import type { ParkedResumption } from './parked-resumption.ts'
+import { makeCanResume, makeWorkerAdmission, parkedResumption } from './parked-resumption.ts'
+import type { ParkedResumption, WorkerAdmission } from './parked-resumption.ts'
 import type { TaskWorktrees } from './task-worktrees.ts'
 import { storedThread } from './thread-attempt.ts'
 import { pace } from './thread-changes.ts'
@@ -102,24 +102,14 @@ export const makeDelegatedTasks = <E>(
       ).pipe(Effect.provide(catalog))
     })
 
-    const whilePending = <E2>(
+    const workerAdmission = makeWorkerAdmission(database, teamPlanning, read)
+
+    const start = (
       coordinator: ThreadId,
-      { sequence }: WorkerCall,
-      start: Effect.Effect<unknown, E2>,
+      task: OpenTask,
+      call: WorkerCall,
+      admission: WorkerAdmission,
     ) =>
-      Effect.gen(function* () {
-        const calls = deliverableCalls(yield* read(coordinator))
-
-        if (!calls.some(({ call }) => call.sequence === sequence)) {
-          return 'Skipped' as const
-        }
-
-        yield* start
-
-        return 'Pending' as const
-      })
-
-    const start = (coordinator: ThreadId, task: OpenTask, call: WorkerCall) =>
       Effect.gen(function* () {
         const { worker, inputId, text } = workerInput(call)
 
@@ -144,11 +134,9 @@ export const makeDelegatedTasks = <E>(
           return 'Running'
         }
 
-        const setup = yield* setups.advance(coordinator, task.task, call)
+        const advance = () => setups.advance(coordinator, task.task, call)
 
-        if (setup === 'SettingUp') {
-          return setup
-        }
+        const setup = yield* task.task.isolation ? admission.prepare(advance) : advance()
 
         if (setup === 'Refused') {
           yield* stops.stopStaleWork(worker, events, [], 'Delivery')
@@ -156,12 +144,17 @@ export const makeDelegatedTasks = <E>(
           return 'Replied'
         }
 
+        if (setup !== 'Ready') {
+          return setup
+        }
+
         const request = { id: worker, inputId, text, attachmentIds: [] }
 
-        return yield* whilePending(
-          coordinator,
-          call,
-          submitted ? execution.resume(worker) : execution.submit(request, call.account),
+        return yield* admission.deliver(() =>
+          Effect.as(
+            submitted ? execution.resume(worker) : execution.submit(request, call.account),
+            'Pending' as const,
+          ),
         )
       })
 
@@ -169,6 +162,7 @@ export const makeDelegatedTasks = <E>(
       coordinator: ThreadId,
       task: OpenTask,
       call: WorkerCall,
+      events: ReadonlyArray<ThreadEvent>,
       attempted?: ReadonlySet<number>,
     ) =>
       Effect.gen(function* () {
@@ -182,7 +176,9 @@ export const makeDelegatedTasks = <E>(
             : waiting
         }
 
-        return yield* start(coordinator, task, call)
+        const admission = workerAdmission(coordinator, call, events)
+
+        return yield* admission.prepare(() => start(coordinator, task, call, admission))
       }).pipe(
         Effect.catch((error) =>
           Effect.as(
@@ -227,7 +223,7 @@ export const makeDelegatedTasks = <E>(
 
         const deliveries = yield* Effect.forEach(
           pending,
-          ({ task, call }) => deliver(id, task, call, attempted),
+          ({ task, call }) => deliver(id, task, call, events, attempted),
           { concurrency: concurrentDeliveries },
         )
 

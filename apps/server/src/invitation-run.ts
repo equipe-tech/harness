@@ -1,22 +1,35 @@
-import { runInputs } from '@harness/agent-loop/run-authority'
-import type { RunId } from '@harness/contracts/ids'
-import type { ThreadEvent } from '@harness/contracts/thread-event'
+import { coordinationCheck } from '@harness/agent-loop/coordination-append'
+import type { InvitationAccess } from '@harness/agent-loop/run-authority'
+import { Effect } from 'effect'
+import type { Layer } from 'effect'
+import { SqlClient } from 'effect/sql'
+import type { SqlError } from 'effect/sql/SqlError'
 
-export const invitationRun = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
-  const [first] = runInputs(events, runId)
+export { invitationRun } from '@harness/agent-loop/run-authority'
 
-  if (first?._tag !== 'InputQueued' || !first.origin?.invitation) {
-    return
+export const invitationAccess =
+  (reader: Layer.Layer<SqlClient.SqlClient, SqlError> | undefined): InvitationAccess =>
+  (target, { origin, runId, inputId }) => {
+    if (!reader || !origin.invitation) {
+      return Effect.succeed(false)
+    }
+
+    const { query, params } = coordinationCheck({
+      coordination: {
+        source: origin.thread,
+        target,
+        invitation: {
+          target,
+          objective: origin.invitation,
+          request: origin.request,
+          inputId,
+          runId,
+        },
+      },
+    })
+
+    return Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe(query, params)).pipe(
+      Effect.provide(reader),
+      Effect.match({ onFailure: () => false, onSuccess: (rows) => rows.length > 0 }),
+    )
   }
-
-  const { inputId, origin } = first
-
-  const takeover = events.find(
-    (event) =>
-      (event._tag === 'QuestionAnswered' ||
-        (event._tag === 'InputAccepted' && event.inputId !== inputId)) &&
-      event.runId === runId,
-  )
-
-  return { runId, inputId, origin, takeover: takeover?.sequence }
-}

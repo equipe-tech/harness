@@ -339,6 +339,7 @@ export const threadExecutionLayer = <E>(
         authority,
         background: environment.background,
         watches: environment.watches,
+        wake: (id) => completions.wake(id),
         changes,
       })
 

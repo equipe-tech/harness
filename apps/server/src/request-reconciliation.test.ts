@@ -7,6 +7,7 @@ import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
 import { Context, Deferred, Effect, Layer } from 'effect'
+import { Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
 import { readOnlyDelivery } from './agent-delivery.ts'
@@ -235,6 +236,16 @@ test('startup reads the complete history only of senders with unfinished or unre
     }),
   ))
 
+const busyRead = Effect.fail(new ThreadStoreError({ operation: 'read', cause: 'busy' }))
+
+const busyRecipient = () => ({
+  ...readOnlyDelivery,
+  changes: makeThreadChanges(),
+  agentBusy: () => true,
+  fetchBase: () => Effect.succeedNone,
+  place: () => Effect.die('Unexpected placement'),
+})
+
 test('a pending sender recovery still occupies sender and project capacity', () =>
   run(
     Effect.gen(function* () {
@@ -259,21 +270,84 @@ test('a pending sender recovery still occupies sender and project capacity', () 
 
       const tracker = yield* makeRequestTracker(
         database,
-        {
-          ...store,
-          read: () => Effect.fail(new ThreadStoreError({ operation: 'read', cause: 'busy' })),
-        },
+        { ...store, read: () => busyRead },
         policy,
-        {
-          ...readOnlyDelivery,
-          changes: makeThreadChanges(),
-          fetchBase: () => Effect.succeedNone,
-          place: () => Effect.die('Unexpected placement'),
-        },
+        busyRecipient(),
       )
 
       expect(tracker.capacity(source, project)).toBe(false)
       expect(tracker.capacity(target, project)).toBe(false)
       expect(tracker.capacity(target, project + '/another')).toBe(true)
     }),
+  ))
+
+const recoveringSender = Effect.fnUntraced(function* (count: number) {
+  const { database, source, target, project, policy } = yield* projectPair
+  const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
+  const ready = yield* Deferred.make<void>()
+
+  yield* store.appendBatch(
+    source,
+    Array.from({ length: count }, (_, i) => sentTo(runId, target, 'request:' + i, false)),
+  )
+
+  const tracker = yield* makeRequestTracker(
+    database,
+    {
+      ...store,
+      read: (id) =>
+        Effect.suspend(() =>
+          id === source && !Deferred.isDoneUnsafe(ready) ? busyRead : store.read(id),
+        ),
+    },
+    policy,
+    busyRecipient(),
+  )
+
+  yield* TestClock.adjust('0 millis')
+
+  const recover = Deferred.succeed(ready, undefined).pipe(
+    Effect.andThen(TestClock.adjust('1 second')),
+  )
+
+  return { tracker, source, target, project, recover }
+})
+
+test('a recovered sender counts each open request only once', () =>
+  run(
+    Effect.gen(function* () {
+      const { tracker, source, project, recover } = yield* recoveringSender(4)
+
+      expect(tracker.active.size).toBe(0)
+
+      yield* recover
+
+      expect(tracker.active.size).toBe(4)
+      expect([...tracker.active.values()].filter((entry) => !entry.closed)).toHaveLength(4)
+      expect(tracker.capacity(source, project)).toBe(true)
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+const unavailableCount: Statement.Transformer = (query, sql) =>
+  Effect.succeed(
+    query.compile()[0].includes('AS outstanding') ? sql`SELECT * FROM missing_count` : query,
+  )
+
+test('an unknown request count blocks only its project until sender recovery', () =>
+  run(
+    Effect.gen(function* () {
+      const { tracker, source, target, project, recover } = yield* recoveringSender(8).pipe(
+        Effect.provideService(Statement.CurrentTransformer, unavailableCount),
+      )
+
+      expect(tracker.capacity(source, project)).toBe(false)
+      expect(tracker.capacity(target, project)).toBe(false)
+      expect(tracker.capacity(target, project + '/another')).toBe(true)
+
+      yield* recover
+
+      expect(tracker.active.size).toBe(8)
+      expect(tracker.capacity(source, project)).toBe(false)
+      expect(tracker.capacity(target, project)).toBe(true)
+    }).pipe(Effect.provide(TestClock.layer())),
   ))

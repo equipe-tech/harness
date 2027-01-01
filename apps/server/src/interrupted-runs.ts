@@ -1,4 +1,4 @@
-import { runInputs } from '@harness/agent-loop/run-authority'
+import { pendingPrivateInput, runInputs } from '@harness/agent-loop/run-authority'
 import { taskContinuation } from '@harness/agent-loop/task-delegation'
 import {
   invitationPrefix,
@@ -140,7 +140,7 @@ const waitingForDelivery = (
   delegates: boolean,
 ) =>
   waitingForAgent(events, { readyRun: run.runId }) ||
-  onlyInvitationReplies(events, run.runId, run.input) ||
+  (onlyInvitationReplies(events, run.runId, run.input) && !pendingPrivateInput(events)) ||
   (delegates && taskContinuation(events) === 'Ready')
 
 export const makeInterruptedRuns = Effect.fnUntraced(function* (

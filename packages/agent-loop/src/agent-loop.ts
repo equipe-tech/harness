@@ -17,6 +17,7 @@ import { firstRequest, recoverResponse, requestAfter } from './response-recovery
 import type { RequestStart } from './response-recovery.ts'
 import { responseTools } from './response-tools.ts'
 import { makeAccountChoice } from './run-account.ts'
+import { makeRunAdmission } from './run-authority.ts'
 import { cancelAtGate, claimInput, withdrawInput } from './run-cancellation.ts'
 import type { AgentCancellation, AgentCancellationResult, RunTarget } from './run-cancellation.ts'
 import { recordRunEnd } from './run-end.ts'
@@ -132,6 +133,7 @@ export class AgentLoop extends Context.Service<
       )
 
       const planning = tools.coordination?.openTeam ? tools.coordination.allowed : undefined
+      const admit = makeRunAdmission(tools.coordination?.canResumeInvitation)
 
       const loadInstructions = yield* instructionLoader(
         store,
@@ -280,7 +282,7 @@ export class AgentLoop extends Context.Service<
               const events = yield* readRunStart(threadId)
               const { runId, failure } = projectThreadRun(events)
 
-              if (typeof admission === 'object' && runId !== undefined) {
+              if (runId !== undefined && !(yield* admit(threadId, events, runId, admission))) {
                 return idle
               }
 

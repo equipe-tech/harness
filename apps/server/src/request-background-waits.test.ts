@@ -524,6 +524,7 @@ const cancellation = Effect.fnUntraced(function* (database: string) {
       acknowledge: () => undefined,
     },
     watches: { discard: () => Effect.void },
+    wake: () => undefined,
     changes: makeThreadChanges(),
   })
 
