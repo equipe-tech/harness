@@ -226,6 +226,10 @@ export const connect = Effect.fnUntraced(function* (
 export const startPublishedNode = Effect.fnUntraced(function* (
   database: string,
   sessionKey: Uint8Array,
+  services?: Pick<
+    Parameters<typeof serveWorkspace>[0],
+    'workspace' | 'folders' | 'execution' | 'creation' | 'github' | 'repositories'
+  >,
 ) {
   const fs = yield* FileSystem.FileSystem
   const scope = yield* Scope.fork(yield* Effect.scope)
@@ -249,6 +253,7 @@ export const startPublishedNode = Effect.fnUntraced(function* (
     workspace: localWorkspace(database, yield* makeThreadAuthority),
     folders: previewProjectFolders,
     execution: ThreadExecution.readOnly,
+    ...services,
     status: ServerStatusReader.layer(
       'Foreground',
       Effect.succeed({ pid: 0, startup: 'Disabled' }),

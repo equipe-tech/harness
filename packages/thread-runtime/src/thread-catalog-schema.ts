@@ -47,7 +47,7 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('storage_events', 'worktree_revisions', 'project_directories', 'worktree_placements')) = 4
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'trigger'
           AND name IN ('trim_storage_events', 'reset_worktree_revision', 'reset_branch_revision', 'forget_worktree_revision', 'rename_branch_revision', 'forget_project_directory')) = 6
-        AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'agent_thread_starts')
+        AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('agent_thread_starts', 'remote_thread_starts')) = 2
         AND (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('side_access', 'side_finished_at', 'inherited_from', 'inherited_through')) = 4
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'threads_inherited_from')
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name IN ('threads_origin_input', 'threads_coordinator', 'threads_project_cwd_archived', 'threads_group', 'threads_position')) = 5
@@ -96,6 +96,18 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
               origin_input TEXT NOT NULL UNIQUE,
               allocation TEXT,
               request_digest TEXT
+            ) WITHOUT ROWID
+          `
+
+          yield* sql`
+            CREATE TABLE IF NOT EXISTS remote_thread_starts (
+              id TEXT PRIMARY KEY NOT NULL,
+              origin_input TEXT NOT NULL UNIQUE,
+              request_digest TEXT NOT NULL,
+              owner TEXT NOT NULL,
+              name TEXT NOT NULL,
+              allocation TEXT NOT NULL,
+              head TEXT
             ) WITHOUT ROWID
           `
 

@@ -77,6 +77,23 @@ const unchangedCheckout = (allocation: Allocation) =>
     )
   })
 
+export const intactPlacement = (
+  project: string,
+  real: string,
+  branch: string,
+  head: string,
+  owner: string,
+) =>
+  unchangedCheckout({
+    project,
+    real,
+    path: real,
+    ref: `refs/heads/${branch}`,
+    head,
+    token: placementToken(owner),
+    claim: 'Created',
+  })
+
 const ownsLock = Effect.fnUntraced(function* (real: string, token: string) {
   const fs = yield* FileSystem.FileSystem
   const admin = yield* git(real, ['rev-parse', '--absolute-git-dir'])

@@ -20,6 +20,7 @@ import { Effect, Layer, Stream } from 'effect'
 import { RateLimiter } from 'effect/persistence'
 
 import { backgroundWatch, deleteBackgroundCommand } from './background-watch.ts'
+import { NodeSession } from './browser-session.ts'
 import { GitHubCliUpdates } from './github-cli-updates.ts'
 import { GitHubConnection, listForGitHubLogin } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
@@ -31,6 +32,7 @@ import { ProjectCreation } from './project-creation.ts'
 import { ProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { PullRequests } from './pull-requests.ts'
+import { remoteCheckout } from './remote-project.ts'
 import { roomHandlers, roomWatches } from './room-handlers.ts'
 import { Rooms } from './rooms.ts'
 import { ServerStatusReader } from './server-status.ts'
@@ -139,8 +141,21 @@ export const workspaceHandlers = (
         const restoreThreadProject = (id: ThreadId) =>
           folders.restoreThreadProject(id).pipe(Effect.ensuring(rooms.refresh))
 
-        const createThread = (request: CreateThread) =>
-          creation.create(request).pipe(Effect.tap(restoreThreadProject), Effect.tap(changed))
+        const createThread = Effect.fnUntraced(function* (request: CreateThread) {
+          const node = yield* NodeSession
+
+          if (node !== (request.remoteProject !== undefined)) {
+            return yield* new WorkspaceError({ reason: 'Unauthorized' })
+          }
+
+          if (node && (!request.background || !remoteCheckout(request.checkout))) {
+            return yield* new WorkspaceError({ reason: 'InvalidInput' })
+          }
+
+          return yield* creation
+            .create(request)
+            .pipe(Effect.tap(restoreThreadProject), Effect.tap(changed))
+        })
 
         const published = () => Effect.sync(() => execution.changes.publishWorkspace())
 
@@ -312,8 +327,10 @@ export const workspaceHandlers = (
           InspectProjectTarget: ({ path }) => folders.inspect(path),
           BrowseFolders: ({ path }) => folders.browse(path),
           AddProject: live
-            ? ({ path }) =>
-                folders.add(path).pipe(Effect.tap(published), Effect.ensuring(rooms.refresh))
+            ? ({ path, expectedOrigin }) =>
+                folders
+                  .add(path, expectedOrigin)
+                  .pipe(Effect.tap(published), Effect.ensuring(rooms.refresh))
             : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
           ListProjects: () => folders.list,
           RenameProject: live

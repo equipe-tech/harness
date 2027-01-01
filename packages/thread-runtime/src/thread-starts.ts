@@ -1,3 +1,4 @@
+import { GitHubRemote } from '@harness/contracts/github-links'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { CreateThread, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Clock, Effect, Option, Schema } from 'effect'
@@ -12,6 +13,11 @@ import { onFindError, onUpdateError } from './thread-catalog-error.ts'
 const Start = Schema.Struct({ id: ThreadId, request: Schema.fromJsonString(CreateThread) })
 const sameRequest = Schema.toEquivalence(CreateThread)
 const encodeRequest = Schema.encodeEffect(Start.fields.request)
+
+const requestDigest = (request: CreateThread) =>
+  Effect.map(encodeRequest(request), (encoded) =>
+    new Bun.CryptoHasher('sha256').update(encoded).digest('hex'),
+  )
 
 export const storedThreadStarts = (
   sql: SqlClient.SqlClient,
@@ -35,6 +41,34 @@ export const storedThreadStarts = (
       sql`SELECT id, request FROM thread_starts WHERE failure IS NULL ORDER BY started_at`,
   })
 
+  const remote = SqlSchema.findOneOption({
+    Request: ThreadId,
+    Result: Schema.Struct({
+      ...GitHubRemote.fields,
+      allocation: Schema.String.check(Schema.isUUID(4)),
+      head: Schema.NullOr(Schema.NonEmptyString),
+    }),
+    execute: (id) => sql`
+      SELECT owner, name, allocation, head FROM remote_thread_starts WHERE id = ${id}
+    `,
+  })
+
+  const bindRemote = Effect.fnUntraced(function* (
+    id: ThreadId,
+    request: CreateThread,
+    allocation?: string,
+  ) {
+    if (request.remoteProject) {
+      const { owner, name } = request.remoteProject
+      const digest = yield* requestDigest(request)
+
+      yield* sql`
+        INSERT INTO remote_thread_starts (id, origin_input, request_digest, owner, name, allocation)
+        VALUES (${id}, ${request.inputId}, ${digest}, ${owner}, ${name}, ${allocation ?? crypto.randomUUID()})
+      `
+    }
+  })
+
   const committedAllocations = SqlSchema.findAll({
     Request: Schema.Void,
     Result: Schema.Struct({
@@ -50,75 +84,99 @@ export const storedThreadStarts = (
     `,
   })
 
-  const clientOrigin = ({ inputId: origin, project, group }: CreateThread) =>
-    sql<
+  const clientOrigin = Effect.fnUntraced(function* (request: CreateThread) {
+    const { inputId: origin, project, group } = request
+    const digest = request.remoteProject ? yield* requestDigest(request) : null
+
+    const [row] = yield* sql<
       | { readonly _tag: 'Conflict'; readonly id: ThreadId }
       | { readonly _tag: 'Saved'; readonly id: ThreadId }
     >`
-      WITH agent AS (SELECT id FROM agent_thread_starts WHERE origin_input = ${origin})
-      SELECT 'Conflict' AS _tag, id FROM agent
+      WITH remote AS (SELECT id, request_digest FROM remote_thread_starts WHERE origin_input = ${origin})
+      SELECT 'Conflict' AS _tag, id FROM agent_thread_starts WHERE origin_input = ${origin}
+      UNION ALL SELECT 'Conflict', id FROM remote
+        WHERE request_digest IS NOT ${digest}
+          OR (NOT EXISTS (SELECT 1 FROM threads WHERE id = remote.id)
+            AND NOT EXISTS (SELECT 1 FROM thread_starts WHERE id = remote.id))
       UNION ALL SELECT CASE
         WHEN origin_group IS NOT ${group ?? null}
           OR (origin_group IS NOT NULL AND COALESCE(project, cwd) <> ${project})
+          OR (SELECT request_digest FROM remote WHERE id = threads.id) IS NOT ${digest}
         THEN 'Conflict' ELSE 'Saved' END, id FROM threads
-      WHERE origin_input = ${origin} AND NOT EXISTS (SELECT 1 FROM agent)
-    `.pipe(
-      Effect.map(([row]) => row),
-      Effect.mapError(onFindError),
-    )
+      WHERE origin_input = ${origin}
+    `
+
+    return row
+  }, Effect.mapError(onFindError))
 
   const checkGroup = ({ project, group }: CreateThread, member?: ThreadId) =>
     group === undefined
       ? Effect.void
       : placementGroup(sql, project, group, member).pipe(Effect.asVoid)
 
+  const AgentReservation = Schema.Struct({
+    id: ThreadId,
+    origin: InputId,
+    allocation: Schema.NullOr(Schema.String.check(Schema.isUUID(4))),
+    digest: Schema.NullOr(Schema.NonEmptyString),
+    placed: Schema.BooleanFromBit,
+    remote: Schema.NullOr(Schema.NonEmptyString),
+  })
+
   const agent = SqlSchema.findOneOption({
     Request: Schema.Struct({ id: ThreadId, origin: InputId }),
-    Result: Schema.Struct({
-      id: ThreadId,
-      origin: InputId,
-      allocation: Schema.NullOr(Schema.String.check(Schema.isUUID(4))),
-      digest: Schema.NullOr(Schema.NonEmptyString),
-      placed: Schema.BooleanFromBit,
-    }),
+    Result: AgentReservation,
     execute: ({ id, origin }) => sql`
       SELECT id, origin_input AS origin, allocation, request_digest AS digest,
+        (SELECT request_digest FROM remote_thread_starts WHERE id = ${id}) AS remote,
         EXISTS (SELECT 1 FROM threads WHERE id = ${id} AND origin_input = ${origin} AND coordinator IS NULL) AS placed
       FROM agent_thread_starts
       WHERE id = ${id} OR origin_input = ${origin}
     `,
   })
 
+  const recoverAgent = (
+    previous: typeof AgentReservation.Type,
+    id: ThreadId,
+    request: CreateThread,
+    digest: string,
+  ) => {
+    if (
+      previous.id !== id ||
+      previous.origin !== request.inputId ||
+      previous.remote !== (request.remoteProject ? digest : null)
+    ) {
+      return { _tag: 'Conflict' } as const
+    }
+
+    if (previous.digest === null) {
+      return previous.placed
+        ? ({ _tag: 'Saved', allocation: previous.allocation } as const)
+        : ({ _tag: 'NotFound' } as const)
+    }
+
+    if (previous.digest !== digest || previous.allocation === null) {
+      return { _tag: 'Conflict' } as const
+    }
+
+    return { _tag: 'Recover', allocation: previous.allocation } as const
+  }
+
   const reserveAgent = Effect.fnUntraced(
     function* (id: ThreadId, request: CreateThread) {
       const origin = request.inputId
       const previous = Option.getOrUndefined(yield* agent({ id, origin }))
 
-      const digest = new Bun.CryptoHasher('sha256')
-        .update(yield* encodeRequest(request))
-        .digest('hex')
+      const digest = yield* requestDigest(request)
 
       if (previous) {
-        if (previous.id !== id || previous.origin !== origin) {
-          return { _tag: 'Conflict' } as const
-        }
-
-        if (previous.digest === null) {
-          return previous.placed
-            ? ({ _tag: 'Saved', allocation: previous.allocation } as const)
-            : ({ _tag: 'NotFound' } as const)
-        }
-
-        if (previous.digest !== digest || previous.allocation === null) {
-          return { _tag: 'Conflict' } as const
-        }
-
-        return { _tag: 'Recover', allocation: previous.allocation } as const
+        return recoverAgent(previous, id, request, digest)
       }
 
       const occupied = yield* sql`
         SELECT 1 FROM thread_starts WHERE id = ${id} OR origin_input = ${origin}
         UNION ALL SELECT 1 FROM threads WHERE id = ${id} OR origin_input = ${origin}
+        UNION ALL SELECT 1 FROM remote_thread_starts WHERE id = ${id} OR origin_input = ${origin}
       `
 
       if (occupied.length) {
@@ -135,6 +193,8 @@ export const storedThreadStarts = (
         INSERT INTO agent_thread_starts (id, origin_input, allocation, request_digest)
         VALUES (${id}, ${origin}, ${allocation}, ${digest})
       `
+
+      yield* bindRemote(id, request, allocation)
 
       return { _tag: 'Start', allocation } as const
     },
@@ -192,6 +252,8 @@ export const storedThreadStarts = (
         VALUES (${id}, ${request.inputId}, ${JSON.stringify(request)}, ${at})
       `
 
+      yield* bindRemote(id, request)
+
       return { _tag: 'Start' as const, id }
     },
     sql.withTransaction,
@@ -201,6 +263,15 @@ export const storedThreadStarts = (
   return {
     reserve,
     reserveAgent,
+    remote: (id: ThreadId) => remote(id).pipe(Effect.mapError(onFindError)),
+    pinHead: (id: ThreadId, origin: InputId, head: string) =>
+      sql<{ readonly head: string }>`
+        UPDATE remote_thread_starts SET head = COALESCE(head, ${head})
+        WHERE id = ${id} AND origin_input = ${origin} RETURNING head
+      `.pipe(
+        Effect.flatMap((rows) => Effect.fromOption(Option.fromNullOr(rows[0]?.head))),
+        Effect.mapError(onUpdateError),
+      ),
     access: makeCoordination(filename).access,
     committedAllocations: committedAllocations(undefined).pipe(Effect.mapError(onFindError)),
     openAllocation: (id: ThreadId, origin: InputId) =>

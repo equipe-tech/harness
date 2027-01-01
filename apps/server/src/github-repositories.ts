@@ -25,11 +25,10 @@ import {
 } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
-import { repositoryKey } from './checkout-refs.ts'
+import { gitHubCheckout, repositoryKey } from './checkout-refs.ts'
 import { discardStaging, publishStaging, stageFolder } from './claimed-folders.ts'
-import { git } from './git-checkout.ts'
 import { cloneFailure, cloneStep } from './git-clone-output.ts'
-import { gh, gitHubHost, gitHubRemote, gitHubSession } from './github-cli.ts'
+import { gh, gitHubHost, gitHubSession } from './github-cli.ts'
 import { pagesFrom, pageSize, repositoryPage } from './github-repository-page.ts'
 import type { RepositoryRow } from './github-repository-page.ts'
 import { expandPath, shownPath } from './home-paths.ts'
@@ -54,18 +53,7 @@ const decodeOrganizations = Schema.decodeUnknownOption(
 
 const isSegment = Schema.is(GitHubSegment)
 
-const checkoutOrigin = (path: string) =>
-  Effect.gen(function* () {
-    const root = yield* git(path, ['rev-parse', '--show-toplevel'])
-
-    if (root !== path) {
-      return undefined
-    }
-
-    const remote = gitHubRemote(yield* git(path, ['remote', 'get-url', 'origin']))
-
-    return remote === undefined ? undefined : repositoryKey(remote)
-  }).pipe(Effect.orElseSucceed(() => undefined))
+const checkoutOrigin = (path: string) => Effect.map(gitHubCheckout(path), (origin) => origin?.key)
 
 const pushedAt = (row: RepositoryRow) => {
   const time = row.pushed_at === null ? Number.NaN : Date.parse(row.pushed_at)

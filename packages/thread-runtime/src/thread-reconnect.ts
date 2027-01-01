@@ -39,6 +39,9 @@ export const reconnectCheckout = (sql: SqlClient.SqlClient) => {
             AND identity IS NOT (SELECT identity FROM project_directories WHERE path = ${project ?? path})
         )
         AND NOT EXISTS (
+          SELECT 1 FROM thread_starts JOIN remote_thread_starts USING (id) WHERE id = ${id}
+        )
+        AND NOT EXISTS (
           SELECT 1 FROM thread_starts WHERE id = ${id} AND (
             failure IS NULL OR origin_input IS NOT threads.origin_input
             OR json_extract(request, '$.project') IS NOT ${project ?? path}

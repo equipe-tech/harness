@@ -10,6 +10,7 @@ import type { FileSystem, Scope } from 'effect'
 import type { PlacedThread } from './checkout-registration.ts'
 import { branchExists, git } from './git-checkout.ts'
 import { catalogThread } from './project-folders.ts'
+import { verifyRemotePlacement } from './remote-project.ts'
 import type { ThreadExecution } from './thread-execution.ts'
 import { placementError } from './thread-startup.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -141,6 +142,7 @@ export const recoverThreadCheckout = Effect.fnUntraced(function* (
       }
 
       if (
+        !request.remoteProject &&
         thread.project &&
         (yield* reclaim.recovery.inspect(thread)).failure === 'WorktreeMissing'
       ) {
@@ -151,8 +153,12 @@ export const recoverThreadCheckout = Effect.fnUntraced(function* (
 
       yield* verifyCheckout(reclaim, request, thread)
 
-      if (agent?.allocation && request.checkout._tag === 'NewWorktree') {
-        yield* unlockPlacedWorktree(request.project, thread.cwd, agent.allocation).pipe(
+      const allocation = request.remoteProject
+        ? yield* verifyRemotePlacement(catalog, id, request, thread.cwd, reclaim)
+        : agent?.allocation
+
+      if (allocation && request.checkout._tag === 'NewWorktree') {
+        yield* unlockPlacedWorktree(request.project, thread.cwd, allocation).pipe(
           Effect.mapError(unavailable),
         )
       }

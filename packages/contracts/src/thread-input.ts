@@ -2,6 +2,7 @@ import { Schema } from 'effect'
 
 import { Checkout } from './checkout.ts'
 import { ThreadGroup } from './coordination.ts'
+import { GitHubRemote } from './github-links.ts'
 import { InputId, ThreadId, ToolCallId } from './ids.ts'
 import { attachmentCountLimit, AttachmentId } from './input-attachment.ts'
 import { SubmittedMention } from './mention.ts'
@@ -71,6 +72,7 @@ export const CreateThread = Schema.Struct({
   attachmentIds: SubmitThreadInput.fields.attachmentIds,
   mentions: SubmitThreadInput.fields.mentions,
   project: Schema.NonEmptyString,
+  remoteProject: Schema.optionalKey(GitHubRemote),
   group: Schema.optionalKey(ThreadGroup.fields.id),
   checkout: Checkout,
   model: Schema.NonEmptyString,

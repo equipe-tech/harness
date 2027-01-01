@@ -1,7 +1,8 @@
 import type { GitHubRemote } from '@harness/contracts/github-links'
 import { GitHubSegment } from '@harness/contracts/github-repositories'
-import { Effect, Schema } from 'effect'
+import { Effect, Redacted, Schema } from 'effect'
 
+import { git } from './git-checkout.ts'
 import { readGit, readGitOutput } from './git-read.ts'
 import { gitHubRemote } from './github-cli.ts'
 
@@ -45,6 +46,20 @@ export const gitHubRepository = (url: string) => {
 }
 
 export const repositoryKey = ({ owner, name }: GitHubRemote) => `${owner}/${name}`.toLowerCase()
+
+export const gitHubCheckout = (path: string) =>
+  Effect.gen(function* () {
+    const root = yield* git(path, ['rev-parse', '--show-toplevel'])
+
+    if (root !== path) {
+      return undefined
+    }
+
+    const url = yield* git(path, ['remote', 'get-url', '--all', 'origin'])
+    const remote = gitHubRepository(url)
+
+    return remote === null ? undefined : { key: repositoryKey(remote), url: Redacted.make(url) }
+  }).pipe(Effect.orElseSucceed(() => undefined))
 
 export const hasWorktreeConfig = (cwd: string) =>
   readGit(cwd, ['config', '--type=bool', '--get', 'extensions.worktreeConfig']).pipe(

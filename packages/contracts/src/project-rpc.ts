@@ -1,6 +1,7 @@
 import { Schema } from 'effect'
 import { Rpc } from 'effect/rpc'
 
+import { GitHubRemote } from './github-links.ts'
 import {
   FolderPath,
   NamingChange,
@@ -26,7 +27,7 @@ export const projectRpcs = [
     error: WorkspaceError,
   }),
   Rpc.make('AddProject', {
-    payload: { path: FolderPath },
+    payload: { path: FolderPath, expectedOrigin: Schema.optionalKey(GitHubRemote) },
     success: ProjectChoice,
     error: WorkspaceError,
   }),

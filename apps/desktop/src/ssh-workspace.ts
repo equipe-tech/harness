@@ -9,12 +9,18 @@ import {
   workspaceConnection,
   WorkspaceTransport,
 } from '../../web/src/workspace/services/EnvironmentConnection.ts'
-import type { WorkspaceWatch } from '../../web/src/workspace/services/WorkspaceClient.ts'
+import type {
+  CloneRepositoryStream,
+  ThreadWatch,
+  WorkspaceWatch,
+} from '../../web/src/workspace/services/WorkspaceClient.ts'
 import { WorkspaceClient } from '../../web/src/workspace/services/WorkspaceClient.ts'
 import { SshError, sshDestination } from './ssh-pairing.ts'
 import { openTunnel } from './ssh-tunnel.ts'
 
 type Destination = Effect.Success<ReturnType<typeof sshDestination>>
+
+export type SshWorkspace = WorkspaceClient | WorkspaceWatch | CloneRepositoryStream | ThreadWatch
 
 const privateClient = (url: URL, socket: () => string) => {
   const http = Layer.effect(
@@ -114,7 +120,7 @@ const supervise = (
 
 export const withSshDestination = <A, E, R>(
   destination: Destination,
-  use: Effect.Effect<A, E, R | WorkspaceClient | WorkspaceWatch>,
+  use: Effect.Effect<A, E, R | SshWorkspace>,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
@@ -136,7 +142,7 @@ export const withSshDestination = <A, E, R>(
 export const withSshWorkspace = <A, E, R>(
   config: string,
   credentials: string,
-  use: Effect.Effect<A, E, R | WorkspaceClient | WorkspaceWatch>,
+  use: Effect.Effect<A, E, R | SshWorkspace>,
 ) =>
   Effect.flatMap(sshDestination(config, credentials), (destination) =>
     withSshDestination(destination, use),

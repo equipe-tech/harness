@@ -1,16 +1,14 @@
 import type { EnvironmentId } from '@harness/contracts/ids'
-import { Effect, FileSystem } from 'effect'
+import { isNodeSessionToken } from '@harness/contracts/workspace-environment'
+import { Effect, FileSystem, Redacted } from 'effect'
 
-import type {
-  WorkspaceClient,
-  WorkspaceWatch,
-} from '../../web/src/workspace/services/WorkspaceClient.ts'
 import { discoverNode } from './node-discovery.ts'
 import { nodeRegistry, NodeRegistryError } from './node-registry.ts'
 import { redeemPairing, SshError, sshRoute } from './ssh-pairing.ts'
 import type { SshRoute } from './ssh-pairing.ts'
 import { openTunnel } from './ssh-tunnel.ts'
 import { withSshDestination } from './ssh-workspace.ts'
+import type { SshWorkspace } from './ssh-workspace.ts'
 
 type Route = typeof SshRoute.Type
 
@@ -96,14 +94,28 @@ export const manageNodes = (directory: string) => {
     return server.environment
   })
 
+  const connect =
+    (scope: 'Workspace' | 'Projects') =>
+    <A, E, R>(id: EnvironmentId, use: Effect.Effect<A, E, R | SshWorkspace>) =>
+      Effect.gen(function* () {
+        const destination = yield* registry.get(id)
+
+        if (
+          scope === 'Projects' &&
+          !isNodeSessionToken(Redacted.value(destination.server.session))
+        ) {
+          return yield* new SshError({ reason: 'Pairing' })
+        }
+
+        return yield* withSshDestination(destination, use)
+      })
+
   return {
     add,
     update,
     list: Effect.map(registry.list, (nodes) => ({ default: 'local', nodes })),
     remove: registry.remove,
-    connect: <A, E, R>(
-      id: EnvironmentId,
-      use: Effect.Effect<A, E, R | WorkspaceClient | WorkspaceWatch>,
-    ) => Effect.flatMap(registry.get(id), (destination) => withSshDestination(destination, use)),
+    connect: connect('Workspace'),
+    projects: connect('Projects'),
   }
 }

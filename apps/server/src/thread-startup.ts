@@ -5,6 +5,7 @@ import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Equal, Exit, Schedule } from 'effect'
 import type { Option } from 'effect'
 
+import { checkRemoteSource } from './remote-project.ts'
 import { rejection } from './thread-attempt.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -122,6 +123,8 @@ export const threadStartup = Effect.fnUntraced(function* (
     if (request.checkout._tag === 'Branch' || request.checkout._tag === 'BranchWorktree') {
       return yield* new WorkspaceError({ reason: 'InvalidInput' })
     }
+
+    yield* checkRemoteSource(catalog, agent.source, request)
 
     const reserved = yield* starts.reserveAgent(target, request).pipe(Effect.mapError(unavailable))
 

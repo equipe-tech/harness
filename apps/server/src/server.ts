@@ -30,6 +30,7 @@ import { RpcSerialization, RpcServer } from 'effect/rpc'
 
 import {
   mintSession,
+  NodeSession,
   pairingCodes,
   pairingLink,
   sessionCrypto,
@@ -37,6 +38,7 @@ import {
   verifySession,
   workspaceScope,
 } from './browser-session.ts'
+import type { SessionPurpose } from './browser-session.ts'
 import { environmentHttp } from './environment-http.ts'
 import { currentGitHubCli, GitHubCliUpdates } from './github-cli-updates.ts'
 import { GitHubConnection } from './github-connection.ts'
@@ -129,7 +131,7 @@ const monotonicMillis = Effect.map(Clock.monotonicTimeNanos, (nanos) => Number(n
 
 const encodeEnvironment = Schema.encodeSync(Schema.fromJsonString(WorkspaceEnvironment))
 
-const browserSessions = (bytes: Uint8Array, url: URL, id?: EnvironmentId) =>
+const browserSessions = (bytes: Uint8Array, url: URL, cli: string, id?: EnvironmentId) =>
   Effect.gen(function* () {
     const key = yield* sessionKey(bytes)
     const crypto = yield* Effect.context<Mac.Mac | SecureRandom.SecureRandom>()
@@ -156,36 +158,43 @@ const browserSessions = (bytes: Uint8Array, url: URL, id?: EnvironmentId) =>
     const pair = Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest
       const code = yield* Effect.orElseSucceed(request.text, () => '')
+      const purpose = yield* codes.redeem(code, yield* monotonicMillis)
 
-      return (yield* codes.redeem(code, yield* monotonicMillis))
-        ? HttpServerResponse.text(yield* mintSession(key, yield* Clock.currentTimeMillis, id), {
-            headers: pairingHeaders,
-          })
-        : denied(401)
+      if (!purpose) {
+        return denied(401)
+      }
+
+      const session = yield* mintSession(key, yield* Clock.currentTimeMillis, id, purpose)
+
+      const fields = purpose === 'Node' ? { [environmentHeader]: descriptor } : pairingHeaders
+
+      return HttpServerResponse.text(session, { headers: fields })
     }).pipe(Effect.provideContext(crypto))
 
-    const link = Effect.flatMap(monotonicMillis, codes.mint).pipe(
-      Effect.map((code) => pairingLink(url, code)),
-      Effect.provideContext(crypto),
-    )
+    const link = (purpose: SessionPurpose) =>
+      monotonicMillis.pipe(
+        Effect.flatMap((now) => codes.mint(now, purpose)),
+        Effect.map((code) => pairingLink(url, code)),
+        Effect.provideContext(crypto),
+      )
 
     const issue = Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest
       const expected = request.headers[environmentHeader]
 
-      if (expected !== undefined && expected !== id) {
+      if (request.headers.authorization !== cli || (expected !== undefined && expected !== id)) {
         return denied(403)
       }
 
-      return HttpServerResponse.text(yield* link)
+      return HttpServerResponse.text(yield* link(expected === undefined ? 'Local' : 'Node'))
     })
 
-    return { verify, pair, link, issue, ...http }
+    return { verify, pair, link: link('Local'), issue, ...http }
   }).pipe(Effect.provide(sessionCrypto))
 
 type BrowserSessions = Effect.Success<ReturnType<typeof browserSessions>>
 
-type Authorize = (authorization: string | undefined) => Effect.Effect<boolean>
+type Authorize = (authorization: string | undefined) => Effect.Effect<SessionPurpose | undefined>
 
 const scriptRoute = (client: BrowserAssets['scripts'], name: HttpRouter.PathInput) =>
   HttpRouter.add(
@@ -396,18 +405,20 @@ export const serveWorkspace = (options: ServeOptions) =>
     const sessions =
       expected === undefined || options.sessionKey === undefined
         ? undefined
-        : yield* browserSessions(options.sessionKey, url, options.environmentId)
+        : yield* browserSessions(options.sessionKey, url, expected, options.environmentId)
 
     const authorize: Authorize = (header = '') =>
       expected === undefined || header === expected
-        ? Effect.succeed(true)
+        ? Effect.succeed('Local' as const)
         : sessions !== undefined && header.startsWith('Bearer ')
           ? sessions.verify(header.slice('Bearer '.length))
-          : Effect.succeed(false)
+          : Effect.succeed(undefined)
 
     const authorization = Layer.succeed(WorkspaceAccess, (next, { headers: incoming }) =>
-      Effect.flatMap(authorize(incoming.authorization), (authorized) =>
-        authorized ? next : Effect.fail(new WorkspaceError({ reason: 'Unauthorized' })),
+      Effect.flatMap(authorize(incoming.authorization), (purpose) =>
+        purpose
+          ? Effect.provideService(next, NodeSession, purpose === 'Node')
+          : Effect.fail(new WorkspaceError({ reason: 'Unauthorized' })),
       ),
     )
 

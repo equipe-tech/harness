@@ -7,7 +7,9 @@ import { EnvironmentId } from '@harness/contracts/ids'
 import { workspaceEnvironment } from '@harness/contracts/workspace-environment'
 import { Effect, FileSystem, Option, Redacted } from 'effect'
 import type { Scope } from 'effect'
+import { ChildProcessSpawner } from 'effect/process'
 
+import { manageNodes } from './node-management.ts'
 import { nodeRegistry, NodeRegistryError } from './node-registry.ts'
 
 const run = <A, E>(scenario: Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope>) =>
@@ -40,6 +42,28 @@ const fixture = Effect.gen(function* () {
 
   return { fs, root, directory, file, registry: nodeRegistry(directory) }
 })
+
+test('a saved browser pairing remains readable but requires renewal before project commands', () =>
+  run(
+    Effect.gen(function* () {
+      const { directory, registry } = yield* fixture
+      const saved = destination(first)
+      const nodes = manageNodes(directory)
+
+      yield* registry.add(saved)
+
+      const error = yield* nodes.projects(first, Effect.die('Unexpected command')).pipe(
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() => Effect.die('Unexpected SSH connection')),
+        ),
+        Effect.flip,
+      )
+
+      expect(error.reason).toBe('Pairing')
+      expect((yield* nodes.list).nodes).toEqual([saved.server.environment])
+    }),
+  ))
 
 test('persists independent IDs on one route and lists only their environments', async () => {
   await run(
