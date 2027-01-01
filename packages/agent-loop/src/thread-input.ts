@@ -5,7 +5,6 @@ import type { AttachmentId } from '@harness/contracts/input-attachment'
 import { mentionsFit, sameMentions } from '@harness/contracts/mention'
 import type { Mention, SubmittedMention } from '@harness/contracts/mention'
 import { fitsQuestions, QuestionReply, replyText } from '@harness/contracts/question'
-import type { RoomId } from '@harness/contracts/room'
 import { ThreadOrigin } from '@harness/contracts/thread-event'
 import type { Delivery, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
@@ -14,6 +13,8 @@ import { Context, Data, Effect, Schema } from 'effect'
 import { AttachmentError } from './attachment-store.ts'
 import type { AttachmentStore } from './attachment-store.ts'
 import type { CoordinationGuard } from './coordination-append.ts'
+import { deferredAppend, DeferredInputRefused } from './deferred-input.ts'
+import type { DeferredInput } from './deferred-input.ts'
 import { savedAuthority } from './run-authority.ts'
 import { submittedInput } from './thread-projections.ts'
 import { delegatedWorkers, projectPendingQuestion, projectThreadRun } from './thread-status.ts'
@@ -22,6 +23,8 @@ import { ThreadStoreError } from './thread-store-error.ts'
 import type { ThreadStore } from './thread-store.ts'
 
 export type { CoordinationGuard }
+
+export { checkDeferredInput } from './deferred-input.ts'
 
 class AgentInputDenied extends ThreadStoreError {}
 
@@ -75,10 +78,6 @@ export class InvalidMentions extends Data.TaggedError('InvalidMentions') {}
 
 class ContinuationRejected extends Data.TaggedError('ContinuationRejected') {}
 
-class DeferredInputRefused extends Data.TaggedError('DeferredInputRefused')<{
-  readonly reason: 'QuestionOpen' | 'Stopped' | 'DeliveryChanged'
-}> {}
-
 export type InputRejection =
   | InputIdConflict
   | AnswerRejected
@@ -98,7 +97,7 @@ export type Submission = {
   readonly model?: string | undefined
   readonly origin?: ThreadOrigin | undefined
   readonly mayCoordinate?: boolean | undefined
-  readonly deferred?: { readonly requestedAt: number; readonly room: RoomId } | undefined
+  readonly deferred?: DeferredInput | undefined
 }
 
 type ThreadSubmission = Submission & {
@@ -178,8 +177,10 @@ export const matchInput = (
   submission: Submission,
 ) => {
   const saved = savedSubmission(prior)
+  const conversation = prior._tag === 'InputQueued' ? prior.conversation : undefined
 
   return (
+    conversation === submission.deferred?.conversation &&
     saved.text === submission.text &&
     sameOrigin(saved.origin, submission.origin) &&
     (saved.continuation === true) === (submission.continuation === true) &&
@@ -364,32 +365,23 @@ const repeatSubmission = (
     ? Effect.succeed({ inputId: prior.inputId, interrupt: false })
     : Effect.fail(new InputIdConflict({ inputId: prior.inputId }))
 
-const deferredAppend = Effect.fnUntraced(function* (
-  store: ThreadStore['Service'],
-  threadId: ThreadId,
-  question: PendingQuestion | undefined,
-  { room, requestedAt }: NonNullable<Submission['deferred']>,
-) {
-  if (question !== undefined) {
-    return yield* new DeferredInputRefused({ reason: 'QuestionOpen' })
+const inputDelivery = ({
+  deferred,
+  delivery,
+  origin,
+  answer,
+  continuation,
+  attachmentIds,
+  mentions,
+}: ThreadSubmission) => {
+  if (deferred?.conversation === undefined) {
+    return Effect.succeed(delivery)
   }
 
-  if (yield* store.stoppedSince(threadId, requestedAt)) {
-    return yield* new DeferredInputRefused({ reason: 'Stopped' })
-  }
-
-  return (thread: ThreadId, event: Extract<ThreadEventData, { _tag: 'InputQueued' }>) =>
-    store
-      .appendBatch(thread, [event], undefined, {
-        room: { room, thread, inputId: event.inputId, requestedAt },
-      })
-      .pipe(
-        Effect.filterOrFail(
-          (saved) => saved.length > 0,
-          () => new DeferredInputRefused({ reason: 'DeliveryChanged' }),
-        ),
-      )
-})
+  return origin || answer || continuation || attachmentIds.length || mentions.length
+    ? Effect.fail(new DeferredInputRefused({ reason: 'InvalidInput' }))
+    : Effect.succeed('FollowUp' as const)
+}
 
 export const commitThreadInput = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
@@ -398,7 +390,8 @@ export const commitThreadInput = Effect.fnUntraced(function* (
   imageInput: boolean,
   attachmentStore: AttachmentStore['Service'] | undefined,
 ) {
-  const { text, delivery, mentions, account } = submission
+  const { text, mentions, account } = submission
+  const delivery = yield* inputDelivery(submission)
   const inputId = submission.inputId ?? InputId.make(crypto.randomUUID())
   const events = yield* store.readForRun(threadId, inputId)
   const prior = submittedInput(events, inputId)
@@ -411,11 +404,11 @@ export const commitThreadInput = Effect.fnUntraced(function* (
     return yield* commitAgentInput(store, threadId, inputId, submission.origin, submission)
   }
 
-  const question = projectPendingQuestion(events)
-
   const append = submission.deferred
-    ? yield* deferredAppend(store, threadId, question, submission.deferred)
+    ? yield* deferredAppend(store, threadId, events, submission.deferred)
     : store.append
+
+  const question = projectPendingQuestion(events)
 
   if (submission.continuation === true) {
     return question === undefined

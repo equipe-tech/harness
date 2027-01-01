@@ -1,6 +1,8 @@
 import { Schema } from 'effect'
+import { Rpc } from 'effect/rpc'
 
-import { RoomId } from './ids.ts'
+import { RoomId, ThreadId } from './ids.ts'
+import { WorkspaceError } from './workspace-error.ts'
 
 export const WorktreeOutcome = Schema.TaggedUnion({
   None: {},
@@ -38,3 +40,16 @@ export const ThreadDeletion = Schema.Struct({
 })
 
 export type ThreadDeletion = typeof ThreadDeletion.Type
+
+export const deletionRpcs = [
+  Rpc.make('GetThreadDeletion', {
+    payload: { id: ThreadId },
+    success: ThreadDeletion,
+    error: WorkspaceError,
+  }),
+  Rpc.make('DeleteThread', {
+    payload: { id: ThreadId, confirmed: ThreadDeletion },
+    success: WorktreeOutcome,
+    error: WorkspaceError,
+  }),
+]

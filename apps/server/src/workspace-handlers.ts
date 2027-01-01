@@ -27,6 +27,7 @@ import { GitHubRepositories } from './github-repositories.ts'
 import { olderClient } from './legacy-thread-requests.ts'
 import { MentionSources } from './mention-sources.ts'
 import { NamingStore } from './naming-settings.ts'
+import { Participants } from './participants.ts'
 import { ProjectCreation } from './project-creation.ts'
 import { ProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
@@ -103,6 +104,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const memory = yield* WorkspaceMemory
         const lifecycle = yield* ThreadLifecycleStore
         const threadGroups = yield* ThreadGroupStore
+        const participants = yield* Participants
         const rooms = yield* Rooms
         const workerLimit = yield* WorkerLimitStore
         const maintenance = yield* WorkspaceMaintenance
@@ -150,6 +152,9 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           ...terminalHandlers(execution.terminals),
           ...sideChatHandlers(sideChats, creation.ensureReady),
           ...roomHandlers(rooms),
+          AddParticipant: creation.addParticipant,
+          MessageParticipant: participants.message,
+          ShareParticipantAnswer: participants.share,
           ChangeThreadLifecycle: lifecycle.change,
           GetThreadRules: () => lifecycle.get,
           UpdateThreadRule: ({ change }) =>
@@ -375,6 +380,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const execution = yield* ThreadExecution
         const rooms = yield* Rooms
         const workspace = yield* makeWorkspaceFeed(reader, execution.changes, rooms)
+        const participants = yield* Participants
         const watches = yield* makeThreadWatchReads(reader)
         const bases = makeTimelineBases()
         const creation = yield* ThreadCreation
@@ -396,6 +402,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           ...(reader.background ?? backgroundWatch(execution.background, execution.watches)),
           ...terminalWatches(execution.terminals),
           ...roomWatches(rooms),
+          WatchParticipants: ({ conversation }) => participants.watch(conversation),
           WatchPullRequests: () => pullRequests.legacyBadges,
           WatchPullRequestStatuses: () => pullRequests.badges,
           WatchFollowedPullRequests: () => pullRequests.followed,

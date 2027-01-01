@@ -81,6 +81,22 @@ export const storedThreadBranches = (sql: SqlClient.SqlClient) => {
     record,
     branches: {
       find: (path: string) => find(path).pipe(Effect.mapError(onFindError)),
+      sharesCheckout: (
+        id: ThreadId,
+        { path, project, owner, token }: typeof BranchOwnership.Type,
+      ) =>
+        sql`
+          SELECT 1 FROM threads WHERE id = ${id} AND coordinator IS NULL
+            AND cwd = ${path} AND project = ${project}
+            AND shared_branch_owner = ${owner} AND shared_branch_token = ${token}
+            AND NOT EXISTS (
+              SELECT 1 FROM threads WHERE id = ${owner}
+                AND (coordinator IS NOT NULL OR cwd <> ${path} OR project IS NOT ${project})
+            )
+        `.pipe(
+          Effect.map((rows) => rows.length > 0),
+          Effect.mapError(onFindError),
+        ),
       pullRequestHeads: (path: string) => pullRequestHeads(path).pipe(Effect.mapError(onFindError)),
       rename: (path: string, token: string, branch: string) =>
         rename({ path, token, branch }).pipe(Effect.asVoid, Effect.mapError(onUpdateError)),

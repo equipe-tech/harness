@@ -1,0 +1,284 @@
+import { expect, test } from 'bun:test'
+import { join } from 'node:path'
+
+import { residentDatabaseWorkers } from '@harness/agent-loop/thread-database'
+import { ThreadId } from '@harness/contracts/ids'
+import { makeCoordination } from '@harness/thread-runtime/coordination'
+import { Context, Deferred, Effect, Fiber, FileSystem, Layer, Option, Stream } from 'effect'
+
+import { readCheckout } from './git-checkout.ts'
+import { createThread, reply, run } from './scenario.test-utils.ts'
+import { sideProject, sideServer } from './side-chats.fixture.ts'
+import { ThreadCreation } from './thread-creation.ts'
+import { setCollaboration } from './thread-requests.fixture.ts'
+import { localWorkspace, WorkspaceReader } from './workspace.ts'
+import { placement, restart } from './worktree-placement.fixture.ts'
+
+const id = ThreadId.make('0282768a-00d7-4394-a2b1-e946ab29dcaa')
+
+const reviewer = (conversation: ThreadId) => ({
+  conversation,
+  id,
+  title: 'API reviewer',
+  model: 'stub',
+  thinking: 'low',
+  speed: 'fast',
+})
+
+const replaceProject = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, project: string) {
+  yield* fs.rename(project, project + '-original')
+
+  yield* fs.makeDirectory(project)
+
+  yield* fs.writeFileString(join(project, 'AGENTS.md'), 'Replacement instructions.')
+})
+
+test('refuses a replacement project and uses only the restored instructions on retry', () =>
+  run(
+    Effect.gen(function* () {
+      const fixture = yield* sideProject
+      const { project, fs, threads } = fixture
+      const server = yield* sideServer(fixture, { Start: reply('Ready'), Review: reply('Done') })
+      const conversation = yield* server.create('Start')
+
+      yield* server.settled(conversation)
+
+      yield* fs.writeFileString(join(project, 'AGENTS.md'), 'Original instructions.')
+
+      yield* replaceProject(fs, project)
+
+      const add = server.rpc.AddParticipant(reviewer(conversation))
+      const attempted = yield* add.pipe(Effect.result)
+      const misplaced = yield* threads.find(id)
+
+      yield* fs.rename(project, project + '-replacement')
+
+      yield* fs.rename(project + '-original', project)
+
+      expect(yield* add).toBe(id)
+
+      yield* server.send(id, 'Review')
+
+      yield* server.settled(id)
+
+      const prompt = server.requests.at(-1)?.systemPrompt
+
+      expect(prompt).not.toContain('Replacement instructions.')
+      expect(prompt).toContain('Original instructions.')
+      expect(attempted).toMatchObject({ _tag: 'Failure', failure: { reason: 'WorktreeConflict' } })
+      expect(misplaced).toEqual(Option.none())
+    }),
+  ))
+
+test('discards the prompt if the project is replaced during preparation', () =>
+  run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+
+      const { source, threads, reclaim, creation } = yield* placement({
+        beforeCheckout: (project) => replaceProject(fs, project).pipe(Effect.orDie),
+      })
+
+      yield* reclaim.recovery.ensure({
+        ...Option.getOrThrow(yield* threads.find(source)),
+        id: source,
+      })
+
+      const attempt = yield* creation.addParticipant(reviewer(source)).pipe(Effect.result)
+
+      expect(attempt).toMatchObject({ _tag: 'Failure', failure: { reason: 'WorktreeConflict' } })
+      expect(yield* threads.find(id)).toEqual(Option.none())
+    }),
+  ))
+
+test('creates an idle independent participant using fresh instructions from the same linked checkout', () =>
+  run(
+    Effect.gen(function* () {
+      const { creation, project, provider, request, threads, fs, execution, database, authority } =
+        yield* placement()
+
+      const conversation = yield* creation.create({
+        ...request,
+        account: 'work',
+        checkout: { _tag: 'NewWorktree', base: 'main', name: 'feature' },
+      })
+
+      yield* Stream.runDrain(execution.follow({ id: conversation, after: 0, resume: false }))
+
+      yield* makeCoordination(database).group({
+        project,
+        action: 'create',
+        threads: [conversation],
+        name: 'API',
+      })
+
+      const { cwd } = Option.getOrThrow(yield* threads.find(conversation))
+
+      yield* fs.writeFileString(join(cwd, 'AGENTS.md'), 'Read the service contract.')
+
+      yield* fs.writeFileString(join(project, 'AGENTS.md'), 'This is the main checkout.')
+
+      const workspace = yield* execution.changes.subscribeWorkspace(() => true, [id])
+      const origin = yield* execution.changes.subscribe(conversation)
+
+      expect(yield* creation.addParticipant(reviewer(conversation))).toBe(id)
+
+      yield* workspace.interactive
+
+      yield* origin.interactive
+
+      const services = yield* Layer.build(
+        localWorkspace(database, authority).pipe(Layer.provide(residentDatabaseWorkers(database))),
+      )
+
+      const reader = Context.get(services, WorkspaceReader)
+      const listed = yield* reader.readWorkspace()
+      const detail = yield* reader.GetThread({ id })
+
+      expect(listed.threads.find((row) => row.id === id)).toMatchObject({
+        title: 'API reviewer',
+        project,
+        status: 'Idle',
+      })
+
+      expect(detail).toMatchObject({
+        title: 'API reviewer',
+        project,
+        status: 'Idle',
+        sequence: 0,
+        timeline: [],
+      })
+
+      expect(detail.group).toBeUndefined()
+      expect(detail.startup).toBeUndefined()
+
+      const saved = Option.getOrThrow(yield* threads.read(id))
+
+      expect(saved).toMatchObject({
+        cwd,
+        project,
+        model: 'stub',
+        thinking: 'low',
+        speed: 'fast',
+        account: null,
+        coordinator: null,
+        sideChat: null,
+        inherited: null,
+        readOnly: false,
+      })
+
+      expect(saved.systemPrompt).toContain('Read the service contract.')
+      expect(saved.systemPrompt).not.toContain('This is the main checkout.')
+      expect(yield* readCheckout(cwd)).toEqual({ git: true, branch: 'feature' })
+      expect(yield* readCheckout(project)).toEqual({ git: true, branch: 'main' })
+      expect(provider.requests.map(({ threadId }) => threadId)).toEqual([conversation])
+    }),
+  ))
+
+test('retries the original definition concurrently and after restart without undoing edits', () =>
+  run(
+    Effect.gen(function* () {
+      const scenario = yield* placement()
+      const { creation, source, threads, database, authority, project, provider } = scenario
+      const request = { ...reviewer(source), account: 'work' }
+      const add = creation.addParticipant(request)
+
+      expect(yield* Effect.all([add, add], { concurrency: 2 })).toEqual([id, id])
+
+      expect(Option.getOrThrow(yield* threads.read(id))).toMatchObject({
+        cwd: project,
+        account: 'work',
+      })
+
+      yield* threads.organization.rename(id, 'User title')
+
+      yield* threads.updateSettings(id, {
+        model: 'stub',
+        thinking: 'low',
+        speed: 'standard',
+        account: null,
+      })
+
+      const reopened = yield* restart(scenario)
+
+      expect(yield* reopened.addParticipant(request)).toBe(id)
+
+      const other = yield* createThread(database, project)
+
+      for (const changed of [
+        { conversation: other },
+        { title: 'User title' },
+        { model: 'other' },
+        { thinking: 'high' },
+        { speed: 'standard' },
+        { account: 'other' },
+      ]) {
+        const refusal = yield* reopened.addParticipant({ ...request, ...changed }).pipe(Effect.flip)
+
+        expect(refusal.reason).toBe('InvalidInput')
+      }
+
+      const reader = yield* WorkspaceReader.pipe(
+        Effect.provide(localWorkspace(database, authority)),
+      )
+
+      expect((yield* reader.GetThread({ id })).title).toBe('User title')
+
+      expect(Option.getOrThrow(yield* threads.find(id))).toMatchObject({
+        speed: 'standard',
+        account: null,
+      })
+
+      expect(provider.requests).toEqual([])
+    }),
+  ))
+
+test('rejects invalid choices or a read-only workspace without creating a thread', () =>
+  run(
+    Effect.gen(function* () {
+      const { creation, source, threads } = yield* placement()
+      const request = reviewer(source)
+      const preview = yield* Effect.provide(ThreadCreation, ThreadCreation.readOnly)
+
+      expect((yield* preview.addParticipant(request).pipe(Effect.flip)).reason).toBe('ReadOnly')
+
+      for (const [changed, reason] of [
+        [{ title: '  ' }, 'InvalidInput'],
+        [{ model: 'unknown' }, 'InvalidSettings'],
+        [{ thinking: 'high' }, 'InvalidSettings'],
+        [{ speed: 'instant' }, 'InvalidSettings'],
+        [{ account: 'personal' }, 'InvalidAccount'],
+      ] as const) {
+        const refusal = yield* creation.addParticipant({ ...request, ...changed }).pipe(Effect.flip)
+
+        expect(refusal.reason).toBe(reason)
+      }
+
+      expect(yield* threads.find(id)).toEqual(Option.none())
+    }),
+  ))
+
+test('honors coordination revoked while preparing instructions', () =>
+  run(
+    Effect.gen(function* () {
+      const preparing = yield* Deferred.make<void>()
+      const proceed = yield* Deferred.make<void>()
+
+      const { creation, database, source, threads } = yield* placement({
+        beforeCheckout: () =>
+          Deferred.succeed(preparing, undefined).pipe(Effect.andThen(Deferred.await(proceed))),
+      })
+
+      const add = creation.addParticipant(reviewer(source))
+      const pending = yield* Effect.forkChild(add.pipe(Effect.flip))
+
+      yield* Deferred.await(preparing)
+
+      yield* setCollaboration(database, false)
+
+      yield* Deferred.succeed(proceed, undefined)
+
+      expect((yield* Fiber.join(pending)).reason).toBe('Unauthorized')
+      expect(yield* threads.find(id)).toEqual(Option.none())
+    }),
+  ))

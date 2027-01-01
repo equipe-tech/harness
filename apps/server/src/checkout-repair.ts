@@ -66,7 +66,7 @@ const assessment = (
   return { report: { ...report, revision }, recovery }
 }
 
-const checkoutOwner = Effect.fnUntraced(function* (catalog: Catalog, thread: PlacedThread) {
+const checkoutCoordinator = Effect.fnUntraced(function* (catalog: Catalog, thread: PlacedThread) {
   if (thread.coordinator === null) {
     return thread.id
   }
@@ -111,8 +111,17 @@ const recoverySource = Effect.fnUntraced(function* (
   thread: PlacedThread,
   { ownership, latest }: Records,
 ) {
-  if (ownership && ownership.owner !== (yield* checkoutOwner(catalog, thread))) {
-    return yield* conflict()
+  if (ownership) {
+    const coordinator = yield* checkoutCoordinator(catalog, thread)
+
+    if (
+      ownership.owner !== coordinator &&
+      !(yield* catalog.branches
+        .sharesCheckout(coordinator, ownership)
+        .pipe(Effect.mapError(unavailable)))
+    ) {
+      return yield* conflict()
+    }
   }
 
   const reclaimed = Option.getOrUndefined(

@@ -14,6 +14,7 @@ import {
   takesSteering,
 } from './thread-attempt.ts'
 import type { Attempt } from './thread-attempt.ts'
+import { invalidInput } from './thread-input-delivery.ts'
 import type { makeSteering } from './thread-input-delivery.ts'
 import type { ThreadLookup } from './thread-lookup.ts'
 import { released } from './thread-stop.ts'
@@ -50,6 +51,12 @@ export const clientSubmission =
   ) =>
     Effect.suspend(() => {
       const immediate = request.continuation === true || request.answer !== undefined
+      const directed = deferred?.conversation !== undefined
+
+      if (directed && immediate) {
+        return invalidInput()
+      }
+
       let steered = request.steers === true
 
       const steerRun = Effect.fnUntraced(function* (thread: SavedThread) {
@@ -65,9 +72,9 @@ export const clientSubmission =
       })
 
       const join: JoinRun<RunSettling> = (current, thread) =>
-        !immediate && takesSteering(current, request)
+        !directed && !immediate && takesSteering(current, request)
           ? steerRun(thread)
-          : joinAttempt(current, request)
+          : joinAttempt(current, request, deferred)
 
       return stored(request.id).pipe(
         Effect.flatMap((found) => {
@@ -110,7 +117,7 @@ export const makeSubmission =
           return yield* new WorkspaceError({ reason: 'NotFound' })
         }
 
-        const saved = yield* savedReceipt(database, request)
+        const saved = yield* savedReceipt(database, request, options.deferred)
 
         const current = attempts.get(request.id)
 
@@ -120,7 +127,7 @@ export const makeSubmission =
 
         if (current) {
           const inputId = yield* restore(
-            join ? join(current, thread.value) : joinAttempt(current, request),
+            join ? join(current, thread.value) : joinAttempt(current, request, options.deferred),
           )
 
           return { inputId, started: false }

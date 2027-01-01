@@ -33,6 +33,7 @@ import {
 import { memoryRpcs } from './memory-rpc.ts'
 import { ListSkills, SearchFiles, SkillSummary } from './mention-sources.ts'
 import { MessageFile } from './message-file.ts'
+import { participantRpcs, watchParticipants } from './participants.ts'
 import { CreateProject, GitHubOrganizations, ProjectCreation } from './project-creation.ts'
 import { ProjectChoice } from './project-folders.ts'
 import { projectRpcs } from './project-rpc.ts'
@@ -54,7 +55,7 @@ import { WorkspaceRecovery } from './server-trace.ts'
 import { sideChatRpcs } from './side-chat.ts'
 import { GetThreadAlertPreviews } from './thread-alert-preview.ts'
 import { ArchiveCompletedThread, ArchiveThread, UnarchiveThread } from './thread-archive.ts'
-import { ThreadDeletion, WorktreeOutcome } from './thread-deletion.ts'
+import { deletionRpcs } from './thread-deletion.ts'
 import { RecordedAt, ThreadEvent, ThreadSequence } from './thread-event.ts'
 import { CreateThread, CreateThreadInGroup, SubmitThreadInput } from './thread-input.ts'
 import { lifecycleRpcs } from './thread-lifecycle.ts'
@@ -303,6 +304,7 @@ export const WorkspaceRpc = RpcGroup.make(
   ...memoryRpcs,
   ...workerLimitRpcs,
   ...sideChatRpcs,
+  ...participantRpcs,
   ...roomRpcs,
   placementRpc,
   Rpc.make('EditThreadGroup', {
@@ -445,21 +447,13 @@ export const WorkspaceRpc = RpcGroup.make(
   ArchiveCompletedThread,
   UnarchiveThread,
   ...organizationRpcs,
-  Rpc.make('GetThreadDeletion', {
-    payload: { id: ThreadId },
-    success: ThreadDeletion,
-    error: WorkspaceError,
-  }),
-  Rpc.make('DeleteThread', {
-    payload: { id: ThreadId, confirmed: ThreadDeletion },
-    success: WorktreeOutcome,
-    error: WorkspaceError,
-  }),
+  ...deletionRpcs,
 ).middleware(WorkspaceAccess)
 
 export const WorkspaceLiveRpc = RpcGroup.make(
   ...pullRequestLiveRpcs,
   ...roomLiveRpcs,
+  watchParticipants,
   ...terminalLiveRpcs,
   WatchBackgroundCommands,
   WatchBackgroundLog,

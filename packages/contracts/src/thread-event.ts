@@ -138,6 +138,7 @@ const noticeFields = { notice: NoticeId, source: ThreadId, text: Schema.NonEmpty
 export const ThreadEventData = Schema.Union([
   Schema.TaggedStruct('InputQueued', {
     inputId: InputId,
+    conversation: Schema.optionalKey(ThreadId),
     origin: Schema.optionalKey(ThreadOrigin),
     text: Schema.String,
     delivery: Delivery,

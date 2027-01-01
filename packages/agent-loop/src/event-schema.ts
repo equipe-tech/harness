@@ -28,6 +28,7 @@ import {
   assistantText,
   deliverySettlement,
   lifecycleEvent,
+  participantKey,
   receiptEvent,
   requestedEvent,
 } from './thread-event-filters.ts'
@@ -48,6 +49,7 @@ const accountBinding = (sql: SqlClient.SqlClient) => sql`
 const storeIndexes = [
   'thread_events_account_binding',
   'thread_events_input_receipt',
+  'thread_events_conversation',
   'thread_events_accepted_run',
   'thread_events_requests',
   'thread_events_delivery_settled_case',
@@ -146,6 +148,12 @@ const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
       CREATE INDEX IF NOT EXISTS thread_events_input_receipt
       ON thread_events (thread_id, json_extract(payload, '$.inputId'), sequence)
       WHERE ${receiptEvent(sql)}
+    `
+
+      yield* sql`
+      CREATE INDEX IF NOT EXISTS thread_events_conversation
+      ON thread_events (${participantKey(sql)}, recorded_at DESC, sequence DESC, thread_id DESC)
+      WHERE ${participantKey(sql)} IS NOT NULL
     `
 
       yield* sql`

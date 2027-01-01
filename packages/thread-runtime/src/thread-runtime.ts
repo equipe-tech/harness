@@ -50,6 +50,7 @@ import { storedThreadDeletions } from './thread-deletions.ts'
 import type { ThreadDeletions } from './thread-deletions.ts'
 import { storedThreadOrganization } from './thread-organization.ts'
 import type { ThreadOrganization } from './thread-organization.ts'
+import { storedThreadParticipants } from './thread-participants.ts'
 import { storedThreadPlacement } from './thread-placement.ts'
 import { markSavedThreadRead } from './thread-read-sequence.ts'
 import { workerRow } from './thread-relation.ts'
@@ -115,6 +116,7 @@ export class ThreadCatalog extends Context.Service<
     readonly memory: ReturnType<typeof storedMemory>
     readonly archives: ThreadArchives
     readonly sideChats: SideChats
+    readonly participants: ReturnType<typeof storedThreadParticipants>
     readonly starts: ReturnType<typeof storedThreadStarts>
     readonly storage: ReturnType<typeof storedThreadStorage>
     readonly branches: ThreadBranches
@@ -221,6 +223,7 @@ const makeThreadCatalog = Effect.fnUntraced(function* (filename: string, residen
   const workspaceSettings = storedWorkspaceSettings(sql)
   const savedProjects = storedProjects(sql)
   const { record, branches } = storedThreadBranches(sql)
+  const create = storedThreadPlacement(sql, record)
   const storage = storedThreadStorage(sql)
   const archives = storedThreadArchives(sql)
   const sideChats = storedSideChats(sql)
@@ -232,7 +235,8 @@ const makeThreadCatalog = Effect.fnUntraced(function* (filename: string, residen
       ...storage,
       reconnect: (request, register) => change(storage.reconnect(request, register), request.id),
     },
-    create: storedThreadPlacement(sql, record),
+    create,
+    participants: storedThreadParticipants(sql, create, settings.hasEvents),
     prepareWorker: (id, coordinator, task) => {
       const { cwd, systemPrompt, project, ...columns } = workerColumns(task)
       const { model, thinking, speed, prompt, readOnly } = columns

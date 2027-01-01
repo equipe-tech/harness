@@ -8,6 +8,7 @@ import { classifySqliteError, ConnectionError, SqlError } from 'effect/sql/SqlEr
 import type { CellCommit, CellEnd } from './cell-commit.ts'
 import type { CellValues } from './cell-values.ts'
 import type { CoordinationGuard } from './coordination-append.ts'
+import type { ParticipantGuard } from './participant-delivery.ts'
 import type { RetainedOutput } from './retained-output.ts'
 import type { RoomDeliveryGuard } from './room-deliveries.ts'
 import type { SavedRow } from './saved-thread-history.ts'
@@ -30,6 +31,7 @@ export type AppendReceipt = {
 
 export type AppendGuard =
   | CoordinationGuard
+  | ParticipantGuard
   | { readonly room: RoomGuard | RoomDeliveryGuard }
   | { readonly threadId: ThreadId; readonly roomWatch: number }
   | { readonly threadId: ThreadId; readonly waits: ReadonlyArray<number> }
