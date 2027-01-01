@@ -230,8 +230,8 @@ test('a paused signal restarts under the same invitation and only a real budget 
     }),
   ))
 
-const charged = Effect.fnUntraced(function* (room: Room) {
-  const { target, sql, database } = room
+const pendingWake = Effect.fnUntraced(function* (room: Room) {
+  const { target, sql } = room
 
   yield* sql`INSERT INTO room_budgets(room,preset,deadline) VALUES (${room.room},'autonomous',0)`
 
@@ -243,20 +243,73 @@ const charged = Effect.fnUntraced(function* (room: Room) {
     )
   }).pipe(Effect.scoped)
 
+  expect(yield* sql`SELECT state,kind FROM board_signals`.values).toEqual([['Pending', 'Ready']])
+
   yield* sql`DELETE FROM room_budgets WHERE room=${room.room}`
+
+  return { threadId: target, runId, toolCallId }
+})
+
+const charged = Effect.fnUntraced(function* (room: Room) {
+  const { target, sql, database } = room
+  const identity = yield* pendingWake(room)
 
   yield* Effect.gen(function* () {
     const authority = yield* makeThreadAuthority
     const board = yield* makeTeamBoard(database, authority)
-    const wake = board.resumeBoard({ threadId: target, runId, toolCallId })
+    const wake = board.resumeBoard(identity)
 
     expect(yield* authority.withOwnership(target, (owner) => owner.trackRun(wake))).toBe(true)
   }).pipe(Effect.scoped)
 
   expect(yield* sql`SELECT state,settled FROM board_waits`.values).toEqual([['Consumed', 0]])
 
-  return { runId, toolCallId }
+  return identity
 })
+
+test('a failed Board result write preserves the pending wake and its budget for one retry', () =>
+  run(
+    Effect.gen(function* () {
+      const room = yield* deliveryRoom
+      const { target, store, sql, database } = room
+      const identity = yield* pendingWake(room)
+      const authority = yield* makeThreadAuthority
+      const board = yield* makeTeamBoard(database, authority)
+
+      const resume = authority.withOwnership(target, (owner) =>
+        owner.trackRun(board.resumeBoard(identity)),
+      )
+
+      const debits = sql`SELECT thread_id,counted FROM room_wakes WHERE cause='Board'`.values
+
+      yield* sql`
+        CREATE TEMP TRIGGER reject_board_result BEFORE INSERT ON main.thread_events
+        WHEN json_extract(NEW.payload,'$._tag')='ToolCallFinished' AND EXISTS (
+          SELECT 1 FROM board_waits w JOIN room_wakes r ON r.thread_id=w.thread_id AND r.id=-w.sequence
+          WHERE w.thread_id=NEW.thread_id AND w.run_id=json_extract(NEW.payload,'$.runId')
+            AND w.tool_call_id=json_extract(NEW.payload,'$.toolCallId') AND w.state='Consumed'
+        )
+        BEGIN SELECT RAISE(ABORT, 'Rejected Board result'); END
+      `
+
+      expect(yield* Effect.flip(resume)).toMatchObject({ reason: 'Unavailable' })
+      expect(yield* sql`SELECT state FROM board_waits`.values).toEqual([['Waiting']])
+      expect(yield* sql`SELECT state FROM board_signals`.values).toEqual([['Pending']])
+      expect(yield* debits).toEqual([])
+      expect(tagged(yield* store.read(target), 'ToolCallFinished')).toEqual([])
+
+      yield* sql`DROP TRIGGER reject_board_result`
+
+      expect(yield* resume).toBe(true)
+      expect(yield* sql`SELECT state FROM board_waits`.values).toEqual([['Consumed']])
+      expect(yield* sql`SELECT state FROM board_signals`.values).toEqual([['Consumed']])
+      expect(yield* debits).toEqual([[target, 1]])
+
+      expect(tagged(yield* store.read(target), 'ToolCallFinished')).toMatchObject([
+        { runId: identity.runId, toolCallId: identity.toolCallId, outcome: { _tag: 'Completed' } },
+      ])
+    }),
+  ))
 
 test('crash after charge and before the provider replays the accepted result without another debit', () =>
   run(
@@ -346,12 +399,13 @@ test('an unavailable admission reader is retried without treating a later revoca
 
       expect(yield* access(target, invitation)).toBe(true)
       expect(reads).toBe(3)
+      expect(yield* sql`SELECT state FROM board_waits`.values).toEqual([['Waiting']])
 
       yield* room.allow(false)
 
       expect(yield* access(target, invitation)).toBe(false)
       expect(reads).toBe(4)
-      expect(yield* sql`SELECT state FROM board_waits`.values).toEqual([['Waiting']])
+      expect(yield* sql`SELECT state FROM board_waits`.values).toEqual([['Cancelled']])
     }),
   ))
 

@@ -360,6 +360,7 @@ export const ThreadEventData = Schema.Union([
   Schema.TaggedStruct('RunPaused', {
     runId: RunId,
     ...RunFailure.fields,
+    failedBoardNote: Schema.optionalKey(InputId),
     pendingEnd: Schema.optionalKey(Schema.Literal('CommandSessionClosure')),
   }),
   Schema.TaggedStruct('RunCancelled', { runId: RunId, source: Schema.optionalKey(ThreadId) }),

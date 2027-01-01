@@ -3,6 +3,7 @@ import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { Context, Deferred, Effect, Option, Ref } from 'effect'
 
+import { queuedBoardNote } from './board-continuation.ts'
 import type { CodeModeCells } from './code-mode-cells.ts'
 import { invitationOwnsRun, queuedInvitationReports } from './invitation-reports.ts'
 import { recoverRun } from './run-recovery.ts'
@@ -88,6 +89,11 @@ export const recordRunCancellation = (
   const pending = projectPendingQuestion(events) ?? pendingBoardWait(events)
 
   const waits = [...recovery, ...closeOpenTasks(events, runId), ...cancelThreadWaits(events, runId)]
+  const continuation = queuedBoardNote(events, runId)
+
+  if (continuation) {
+    waits.push({ _tag: 'InputWithdrawn', inputId: continuation.inputId })
+  }
 
   if (pending?.runId === runId) {
     waits.push({

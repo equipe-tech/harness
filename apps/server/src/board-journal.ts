@@ -1,6 +1,7 @@
 import { BoardError, BoardReceipt, BoardTask, boardLimits } from '@harness/contracts/board'
 import type { BoardInvitation, BoardMutation, ObjectiveId } from '@harness/contracts/board'
 import { InputId } from '@harness/contracts/ids'
+import type { RoomId } from '@harness/contracts/ids'
 import { Effect, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
@@ -190,6 +191,22 @@ const settled = Effect.fnUntraced(function* (sql: Sql, actor: BoardExecution) {
   }
 })
 
+const foldWaitRetirements = Effect.fnUntraced(function* (
+  sql: Sql,
+  { objective, revision }: Pick<BoardReceipt, 'objective' | 'revision'>,
+) {
+  const [extra] = yield* sql<{ readonly room: RoomId; readonly suspensions: number }>`
+    SELECT room, revision - ${revision} AS suspensions FROM board_objectives
+    WHERE id = ${objective} AND revision > ${revision}
+  `
+
+  if (extra) {
+    yield* sql`UPDATE board_objectives SET revision = ${revision} WHERE id = ${objective}`
+
+    yield* sql`UPDATE team_boards SET revision = revision - ${extra.suspensions} WHERE room = ${extra.room}`
+  }
+})
+
 export const storeTask = Effect.fnUntraced(function* (
   sql: Sql,
   actor: BoardExecution,
@@ -212,6 +229,10 @@ export const storeTask = Effect.fnUntraced(function* (
     tasks,
     task,
   })
+
+  if (state._tag === 'Completed' || state._tag === 'Cancelled') {
+    yield* foldWaitRetirements(sql, receipt)
+  }
 
   return {
     ...receipt,

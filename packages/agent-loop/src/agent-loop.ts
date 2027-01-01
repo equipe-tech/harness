@@ -149,6 +149,7 @@ export class AgentLoop extends Context.Service<
       )
 
       const imageInput = Option.exists(model, (capability) => capability.imageInput)
+      const inputServices = [imageInput, attachments, planning, tools.coordination] as const
 
       const { streamResponse, settleWaits, withReplies } = makeResponseRunner(
         store,
@@ -282,7 +283,7 @@ export class AgentLoop extends Context.Service<
                 return idle
               }
 
-              const { events, runId, failure, resumed } = admitted
+              const { events, runId, failure, resumed, dispatchWake } = admitted
               const replied = yield* withReplies(threadId, events)
 
               if (runId === undefined) {
@@ -302,7 +303,11 @@ export class AgentLoop extends Context.Service<
               }
 
               const run = resumed ? { ...resumed, done } : yield* makeRun(runId, history, done)
-              const phase = yield* proceed(run, history, decision, firstRequest)
+
+              const phase = yield* proceed(run, history, decision, {
+                ...firstRequest,
+                dispatchWake,
+              })
 
               pausedRuns.delete(threadId)
 
@@ -334,10 +339,12 @@ export class AgentLoop extends Context.Service<
                   cells.closeRun({ threadId, runId: run.id }, 'Interrupted'),
                 ).pipe(Effect.catchTag('ProviderError', (error) => failRun(run, error)))
 
-                if (action === 'Park') {
+                if (settled.pendingDispatch || action === 'Park') {
                   control.phase = idle
 
-                  return idle
+                  const next = yield* settled.pendingDispatch ?? Effect.succeed(undefined)
+
+                  return next ? yield* startRun(next.events, next.takeover) : idle
                 }
 
                 if (Deferred.isDoneUnsafe(run.cancel)) {
@@ -428,7 +435,7 @@ export class AgentLoop extends Context.Service<
         Effect.asVoid(stop(threadId, target))
 
       const commitAt = (control: ThreadControl, threadId: ThreadId, submission: LoopInput) =>
-        commitThreadInput(store, threadId, submission, imageInput, attachments, planning).pipe(
+        commitThreadInput(store, threadId, submission, ...inputServices).pipe(
           Effect.tap(({ interrupt }) => (interrupt ? interruptResponse(control) : Effect.void)),
           Effect.map(({ inputId }) => inputId),
         )

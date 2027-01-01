@@ -131,10 +131,11 @@ type Pending = {
 
 export const pendingBoardSignals = Effect.fnUntraced(function* (
   sql: Sql,
+  scope = sql`1`,
 ): Effect.fn.Return<ReadonlyArray<Pending>, SqlError.SqlError> {
   const rows = yield* sql<Pending & { readonly room: RoomId }>`
     SELECT DISTINCT room, operation, thread_id AS threadId, run_id AS runId, tool_call_id AS toolCallId
-    FROM board_pending_signals ORDER BY sequence, operation
+    FROM board_pending_signals w WHERE ${scope} ORDER BY sequence, operation
   `
 
   const pending: Array<Pending> = []

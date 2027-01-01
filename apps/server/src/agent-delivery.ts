@@ -1,6 +1,14 @@
 import type { AgentLoop } from '@harness/agent-loop/agent-loop'
-import { privateUserInput } from '@harness/agent-loop/run-authority'
-import { exclusiveAgentRun, inputRun } from '@harness/agent-loop/run-cancellation'
+import {
+  boardContinuation,
+  pauseBoardWake,
+  privateUserInput,
+} from '@harness/agent-loop/run-authority'
+import {
+  exclusiveAgentRun,
+  inputRun,
+  recordRunCancellation,
+} from '@harness/agent-loop/run-cancellation'
 import type { AgentRequester } from '@harness/agent-loop/run-cancellation'
 import {
   pendingBoardWait,
@@ -167,14 +175,18 @@ export const waitingForAgent = (
   return matchesWake(events, runId, wake)
 }
 
+const boardWake = (wake: AgentWake) =>
+  typeof wake === 'object' && 'board' in wake ? wake : undefined
+
 const matchesWake = (events: ReadonlyArray<ThreadEvent>, runId: RunId, wake: AgentWake) => {
+  const board = boardWake(wake)
+
+  if (board?.phase === 'Consumed' && pendingInput(events).length) {
+    return boardContinuation(events, runId) !== undefined && matchesSignal(events, runId, wake)
+  }
+
   if (hasQueuedUserInput(events)) {
-    return (
-      typeof wake === 'object' &&
-      'board' in wake &&
-      wake.phase === 'Takeover' &&
-      acceptsTakeover(events, runId, wake)
-    )
+    return board?.phase === 'Takeover' && acceptsTakeover(events, runId, board)
   }
 
   return matchesSignal(events, runId, wake)
@@ -208,11 +220,30 @@ const matchesSignal = (events: ReadonlyArray<ThreadEvent>, runId: RunId, wake: A
   return wake.readyRun === runId && threadWaitReady(events, runId)
 }
 
+export const waitFailure = (
+  runId: RunId,
+  error: WorkspaceError,
+): Extract<ThreadEventData, { _tag: 'RunPaused' }> => {
+  const model = error.reason === 'ModelUnavailable' || error.reason === 'InvalidSettings'
+
+  return {
+    _tag: 'RunPaused',
+    runId,
+    reason: model ? 'ProviderUnavailable' : 'InvalidRequest',
+    message: model
+      ? 'The model for this thread is unavailable. Check the thread settings before continuing.'
+      : 'Could not resume the waiting thread. Check its working directory before continuing (' +
+        error.reason +
+        ').',
+  }
+}
+
 export const pauseFailedWait = (
   database: string,
   id: ThreadId,
   error: WorkspaceError,
   wake: AgentWake,
+  onCancelled: () => void,
 ) =>
   Effect.flatMap(ThreadStore, (store) =>
     Effect.gen(function* () {
@@ -223,23 +254,25 @@ export const pauseFailedWait = (
         return
       }
 
-      const model = error.reason === 'ModelUnavailable' || error.reason === 'InvalidSettings'
+      const board = boardWake(wake)
 
-      const pause: ThreadEventData = {
-        _tag: 'RunPaused',
-        runId,
-        reason: model ? 'ProviderUnavailable' : 'InvalidRequest',
-        message: model
-          ? 'The model for this thread is unavailable. Check the thread settings before continuing.'
-          : 'Could not resume the waiting thread. Check its working directory before continuing (' +
-            error.reason +
-            ').',
+      if (board?.phase === 'Takeover') {
+        return yield* recordRunCancellation(store, id, runId, history).pipe(
+          Effect.tap((saved) => (Option.isSome(saved) ? Effect.sync(onCancelled) : Effect.void)),
+          Effect.asVoid,
+          Effect.uninterruptible,
+        )
       }
 
-      const parked =
-        typeof wake === 'object' && 'board' in wake && wake.phase === undefined
-          ? pendingBoardWait(history)
-          : undefined
+      const pause = waitFailure(runId, error)
+
+      if (board?.phase === 'Consumed') {
+        yield* pauseBoardWake(store, id, history, pause)
+
+        return
+      }
+
+      const parked = board ? pendingBoardWait(history) : undefined
 
       if (parked) {
         yield* store.appendBatch(

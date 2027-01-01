@@ -1,5 +1,32 @@
 import { boardSignalSchema } from './board-signals.ts'
 
+const privateInput = (row: 'NEW' | 'q') => `
+  json_type(${row}.payload,'$.origin') IS NULL AND json_type(${row}.payload,'$.background') IS NULL
+    AND json_type(${row}.payload,'$.continuation') IS NULL
+    AND json_extract(${row}.payload,'$.inputId') NOT GLOB 'room:*'
+    AND json_extract(${row}.payload,'$.inputId') NOT GLOB 'task:*'
+    AND json_extract(${row}.payload,'$.inputId') NOT GLOB 'message:*'`
+
+const retireDisabled = `UPDATE board_waits SET state='Cancelled'
+  WHERE (
+    (state='Waiting' AND settled=0) OR
+    (state='Consumed' AND NOT EXISTS (
+      SELECT 1 FROM thread_events e
+      WHERE e.thread_id=board_waits.thread_id AND e.sequence>board_waits.sequence+1
+        AND json_extract(e.payload,'$.runId')=board_waits.run_id
+        AND json_extract(e.payload,'$._tag') IN (
+          'RunCancelled','RunEnded','QuestionAsked','QuestionAnswered','ResponseEnded'
+        )
+    ))
+  )`
+
+const coordinationDisabled = (event: 'INSERT' | 'UPDATE') => `
+  CREATE TRIGGER IF NOT EXISTS board_coordination_disabled_${event.toLowerCase()} AFTER ${event} ON workspace_settings
+  WHEN NEW.name='coordination' AND NEW.value='false'
+  BEGIN
+    ${retireDisabled};
+  END`
+
 export const boardWaitSchema = [
   `CREATE TABLE IF NOT EXISTS board_waits (
     operation TEXT PRIMARY KEY NOT NULL,
@@ -20,7 +47,35 @@ export const boardWaitSchema = [
   `CREATE UNIQUE INDEX IF NOT EXISTS board_wait_slot ON board_waits(thread_id) WHERE state='Waiting'`,
   `CREATE INDEX IF NOT EXISTS board_wait_followups ON board_waits(thread_id,state) WHERE settled=0`,
   `CREATE INDEX IF NOT EXISTS board_wait_invitation ON board_waits(request) WHERE settled=0`,
+  `CREATE INDEX IF NOT EXISTS board_wait_objective ON board_waits(objective,state) WHERE settled=0`,
+  `CREATE INDEX IF NOT EXISTS board_wait_cancelled ON board_waits(thread_id) WHERE settled=0 AND state='Cancelled'`,
+  `CREATE INDEX IF NOT EXISTS board_invitation_source ON board_invitations(source)`,
+  `CREATE TABLE IF NOT EXISTS board_refunded_rooms (
+    room TEXT PRIMARY KEY NOT NULL REFERENCES team_boards(room)
+  ) STRICT, WITHOUT ROWID`,
+  `CREATE TRIGGER IF NOT EXISTS board_departure_refund AFTER DELETE ON room_wakes
+  WHEN OLD.counted=1 AND OLD.cause='Post' AND EXISTS (SELECT 1 FROM team_boards WHERE room=OLD.room)
+    AND NOT EXISTS (SELECT 1 FROM room_members WHERE thread_id=OLD.thread_id AND room=OLD.room)
+  BEGIN
+    INSERT INTO board_refunded_rooms(room) VALUES (OLD.room) ON CONFLICT DO NOTHING;
+  END`,
   ...boardSignalSchema,
+  `CREATE TRIGGER IF NOT EXISTS board_wait_next_takeover AFTER UPDATE OF takeover,settled ON board_waits
+  WHEN NEW.state='Cancelled' AND NEW.takeover IS NULL AND OLD.settled=0
+    AND (OLD.takeover IS NOT NULL OR NEW.settled=1)
+  BEGIN
+    UPDATE board_waits SET takeover=next.input,settled=0 FROM (
+      SELECT json_extract(q.payload,'$.inputId') AS input FROM thread_events q
+      WHERE q.thread_id=NEW.thread_id AND q.sequence>NEW.sequence
+        AND json_extract(q.payload,'$._tag')='InputQueued' AND ${privateInput('q')}
+        AND NOT EXISTS (
+          SELECT 1 FROM thread_events e WHERE e.thread_id=q.thread_id AND e.sequence>q.sequence
+            AND json_extract(e.payload,'$.inputId')=json_extract(q.payload,'$.inputId')
+            AND json_extract(e.payload,'$._tag') IN ('InputWithdrawn','InputAccepted')
+        )
+      ORDER BY q.sequence LIMIT 1
+    ) AS next WHERE operation=NEW.operation;
+  END`,
   `CREATE TRIGGER IF NOT EXISTS board_wait_closed AFTER INSERT ON thread_events
   WHEN EXISTS (SELECT 1 FROM board_waits WHERE thread_id=NEW.thread_id AND settled=0)
     AND json_valid(NEW.payload)
@@ -71,11 +126,7 @@ export const boardWaitSchema = [
     WHERE thread_id=NEW.thread_id AND
       (state='Waiting' OR (state='Consumed' AND settled=0 AND json_extract(NEW.payload,'$._tag')='InputQueued'))
       AND CASE json_extract(NEW.payload,'$._tag')
-      WHEN 'InputQueued' THEN json_type(NEW.payload,'$.origin') IS NULL
-        AND json_type(NEW.payload,'$.background') IS NULL AND json_type(NEW.payload,'$.continuation') IS NULL
-        AND json_extract(NEW.payload,'$.inputId') NOT GLOB 'room:*'
-        AND json_extract(NEW.payload,'$.inputId') NOT GLOB 'task:*'
-        AND json_extract(NEW.payload,'$.inputId') NOT GLOB 'message:*'
+      WHEN 'InputQueued' THEN ${privateInput('NEW')}
       WHEN 'InputAccepted' THEN 1
       WHEN 'ProviderAccountChanged' THEN 1
       WHEN 'CommandSessionClosed' THEN json_extract(NEW.payload,'$.reason')='Lost'
@@ -108,4 +159,13 @@ export const boardWaitSchema = [
     UPDATE board_objectives SET revision=revision+1 WHERE id=OLD.objective;
     UPDATE team_boards SET revision=revision+1 WHERE room=(SELECT room FROM board_objectives WHERE id=OLD.objective);
   END`,
+  'DROP TRIGGER IF EXISTS board_wait_disabled_insert',
+  'DROP TRIGGER IF EXISTS board_wait_disabled_update',
+  'DROP TRIGGER IF EXISTS board_dispatch_disabled_insert',
+  'DROP TRIGGER IF EXISTS board_dispatch_disabled_update',
+  coordinationDisabled('INSERT'),
+  coordinationDisabled('UPDATE'),
+  `${retireDisabled} AND EXISTS (
+    SELECT 1 FROM workspace_settings WHERE name='coordination' AND value='false'
+  )`,
 ]

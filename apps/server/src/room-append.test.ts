@@ -13,6 +13,7 @@ import { RoomId, RoomPostId } from '@harness/contracts/room'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect } from 'effect'
 
+import { readyPeer } from './board-wake-dispatch.fixture.ts'
 import { deliveryRoom, holdRoomSubmit, timed } from './room-delivery.fixture.ts'
 import { run, tagged } from './scenario.test-utils.ts'
 import { projectPair } from './thread-requests.fixture.ts'
@@ -301,6 +302,26 @@ const reviewInput = Effect.fnUntraced(function* ({
       undefined,
     )
 })
+
+test('a parked Board call and its unread result both defer a pending Room delivery', () =>
+  timed(
+    Effect.gen(function* () {
+      const room = yield* readyPeer
+      const { store, target } = room
+      const parked = yield* store.read(target)
+      const submit = yield* reviewInput(room)
+      const refused = { _tag: 'DeferredInputRefused', reason: 'BoardWait' }
+
+      expect(yield* Effect.flip(submit())).toMatchObject(refused)
+      expect(yield* store.read(target)).toEqual(parked)
+      expect(yield* room.charge).toBe(true)
+
+      const charged = yield* store.read(target)
+
+      expect(yield* Effect.flip(submit())).toMatchObject(refused)
+      expect(yield* store.read(target)).toEqual(charged)
+    }),
+  ))
 
 test('removing a project before the first append refuses the still-pending delivery', () =>
   timed(

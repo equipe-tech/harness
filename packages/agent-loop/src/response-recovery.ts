@@ -12,6 +12,8 @@ import type { PendingInput } from './thread-projections.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
 
 export type RequestStart = {
+  readonly dispatchWake?: Streaming['dispatchWake']
+  readonly retrySequence?: number | undefined
   readonly overflow?: { readonly failure: ProviderError; readonly hadMemory: boolean }
   readonly compactedForOverflow: boolean
   readonly withheldForRejection: boolean
@@ -27,21 +29,37 @@ export const firstRequest: RequestStart = {
   startAt: 0,
 }
 
-type CarriedState = Pick<Streaming, 'compactedForOverflow' | 'withheldForRejection' | 'retries'>
+type CarriedState = Pick<
+  Streaming,
+  'compactedForOverflow' | 'withheldForRejection' | 'retries' | 'dispatchWake' | 'retrySequence'
+>
 
-const carried = ({ compactedForOverflow, withheldForRejection, retries }: CarriedState) => ({
+const carried = ({
+  compactedForOverflow,
+  withheldForRejection,
+  retries,
+  dispatchWake,
+  retrySequence,
+}: CarriedState) => ({
   ...firstRequest,
   compactedForOverflow,
   withheldForRejection,
   retries,
+  dispatchWake,
+  retrySequence,
 })
 
 export const requestAfter = (
-  phase: CarriedState & { readonly request: Pick<ModelRequest, 'firstAcceptedSequence'> },
+  phase: CarriedState & {
+    readonly request: Pick<ModelRequest, 'firstAcceptedSequence'>
+  },
   { ended, superseded }: { readonly ended: Option.Option<unknown>; readonly superseded: boolean },
 ): RequestStart =>
   superseded
-    ? { ...carried(phase), firstAcceptedSequence: phase.request.firstAcceptedSequence }
+    ? {
+        ...carried(phase),
+        firstAcceptedSequence: phase.request.firstAcceptedSequence,
+      }
     : { ...firstRequest, retries: Option.isSome(ended) ? 0 : phase.retries }
 
 const interruptInput = (history: ReadonlyArray<ThreadEvent>) =>
@@ -109,6 +127,7 @@ export const recoverResponse = (
       return yield* openResponse(phase.run, [...history, scheduled], input, {
         ...carried(phase),
         ...start,
+        retrySequence: scheduled.sequence,
       })
     })
 

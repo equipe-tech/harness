@@ -94,13 +94,19 @@ test('accepted invitation recovery cannot replay an unread Board wake', () =>
       })
 
       const origin = { ...queued.origin, invitation: ObjectiveId.make('objective') }
+      let authorizationCalls = 0
 
       yield* append([{ ...queued, origin }, accepted, ...parked, receipt])
 
-      yield* recover()
+      yield* recover(
+        Effect.sync(() => {
+          authorizationCalls += 1
+        }),
+      )
 
       yield* released
 
+      expect(authorizationCalls).toBe(0)
       expect(provider.requests).toHaveLength(0)
     }),
   ))

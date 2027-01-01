@@ -1,10 +1,20 @@
-import type { ThreadId } from '@harness/contracts/ids'
+import type { ObjectiveId } from '@harness/contracts/board'
+import type { RoomId, ThreadId } from '@harness/contracts/ids'
 import { Clock, Duration, Effect, Latch, Stream } from 'effect'
 import type { Scope } from 'effect'
 
 import { makeStartupProgress } from './startup-progress.ts'
 
 type ThreadChange = 'Durable' | 'Text' | 'Read' | 'Interactive' | 'Branch' | 'RunEnded' | 'Released'
+
+export type BoardChange =
+  | { readonly thread: ThreadId; readonly invitations?: boolean }
+  | { readonly issuer: ThreadId }
+  | { readonly room: RoomId }
+  | { readonly objective: ObjectiveId }
+  | 'Retired'
+
+type BoardNotification = BoardChange | { readonly released: ThreadId }
 
 type Change = ThreadChange | 'Resume' | 'Recheck'
 
@@ -148,11 +158,11 @@ export const makeThreadChanges = (
         )
       : makeInbox
 
-  const boardListeners = new Set<(released?: ThreadId) => void>()
+  const boardListeners = new Set<(change: BoardNotification) => void>()
 
-  const recheckBoard = (released?: ThreadId) => {
+  const recheckBoard = (change: BoardNotification) => {
     for (const listener of boardListeners) {
-      listener(released)
+      listener(change)
     }
   }
 
@@ -170,7 +180,7 @@ export const makeThreadChanges = (
     wakeThread(id, change)
 
     if (change === 'Released') {
-      recheckBoard(id)
+      recheckBoard({ released: id })
     }
 
     if (change !== 'Text' && change !== 'Branch') {
@@ -191,7 +201,7 @@ export const makeThreadChanges = (
   return {
     publish,
     recheckBoard,
-    onBoardChange: (listener: (released?: ThreadId) => void) =>
+    onBoardChange: (listener: (change: BoardNotification) => void) =>
       Effect.acquireRelease(
         Effect.sync(() => boardListeners.add(listener)),
         () => Effect.sync(() => boardListeners.delete(listener)),

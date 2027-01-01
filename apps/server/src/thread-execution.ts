@@ -56,6 +56,7 @@ import {
   attemptReads,
   isAnswered,
   makeContinuations,
+  pauseFailedRetry,
   prepareAttempt,
   refusesWait,
   reject,
@@ -184,11 +185,7 @@ export const threadExecutionLayer = <E>(
         observer.observe,
         {
           settled: (id) => completions.recover(id),
-          changed: (id) => {
-            changes.publish(id, 'Durable')
-
-            changes.recheckBoard()
-          },
+          changed: (id) => changes.publish(id, 'Durable'),
           verify: (id) => (recovery ? verifyCheckout(database, recovery, id) : Effect.void),
         },
         home,
@@ -269,10 +266,20 @@ export const threadExecutionLayer = <E>(
           Effect.tapError((error) => {
             const { current } = owner
 
+            if (
+              current._tag === 'Input' &&
+              current.request.continuation &&
+              !Deferred.isDoneUnsafe(current.accepted)
+            ) {
+              return pauseFailedRetry(database, current.request, error)
+            }
+
             return current._tag === 'Continuation' &&
               current.agentWait &&
               refusesWait(current, error)
-              ? pauseFailedWait(database, id, error, current.agentWait)
+              ? pauseFailedWait(database, id, error, current.agentWait, () =>
+                  changes.recheckBoard({ issuer: id }),
+                )
               : Effect.void
           }),
           Effect.scoped,
@@ -339,7 +346,7 @@ export const threadExecutionLayer = <E>(
           ownershipChanged: (id) => {
             ownershipChanged(id)
 
-            changes.recheckBoard()
+            changes.recheckBoard({ thread: id, invitations: true })
           },
         })
 
@@ -363,11 +370,7 @@ export const threadExecutionLayer = <E>(
         stored,
         authority,
         owned: agentBusy,
-        roomReleased: (room) => {
-          environment.watches.rooms.released(room)
-
-          changes.recheckBoard()
-        },
+        roomReleased: (room) => environment.watches.rooms.released(room),
         submit,
         withdraw,
         changes,

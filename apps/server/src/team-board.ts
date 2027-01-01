@@ -54,6 +54,7 @@ import { proposeTeam } from './board-proposal.ts'
 import { installBoardSchema } from './board-schema.ts'
 import { readyBoardTasks } from './board-tasks.ts'
 import { parkBoardWait, resumeBoardWait } from './board-waits.ts'
+import type { BoardChange } from './thread-changes.ts'
 
 type Cancellation = {
   readonly threadId: ThreadId
@@ -194,7 +195,7 @@ const saveMutation = (
 export const makeTeamBoard = Effect.fnUntraced(function* (
   database: string,
   authority: ThreadAuthority,
-  changed: Effect.Effect<void> = Effect.void,
+  changed: (change: BoardChange) => Effect.Effect<void> = () => Effect.void,
 ) {
   const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
   const sql = Context.get(yield* Layer.build(threadDatabaseWriter(database)), SqlClient.SqlClient)
@@ -249,7 +250,7 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
 
         yield* written(actor)
 
-        yield* sql.afterCommit(changed)
+        yield* sql.afterCommit(changed({ thread: actor.threadId }))
       }),
       'Wait',
     )
@@ -263,14 +264,14 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
         if (admitted) {
           yield* written(actor)
 
-          yield* sql.afterCommit(changed)
+          yield* sql.afterCommit(changed({ thread: actor.threadId }))
         } else {
           const [cancelled] = yield* sql`
             SELECT 1 FROM board_waits WHERE operation=${actor.operation} AND settled=0 AND state='Cancelled'
           `
 
           if (cancelled) {
-            yield* sql.afterCommit(changed)
+            yield* sql.afterCommit(changed({ thread: actor.threadId }))
           }
         }
 
@@ -381,7 +382,7 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
 
         const receipt = yield* saveMutation(sql, actor, input, approval)
 
-        yield* sql.afterCommit(changed)
+        yield* sql.afterCommit(changed({ objective: input.objective }))
 
         return receipt
       }),
@@ -405,7 +406,7 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
 
         const receipt = yield* saveMutation(sql, actor, { ...input, objective })
 
-        yield* sql.afterCommit(changed)
+        yield* sql.afterCommit(changed({ objective }))
 
         return receipt
       }),
@@ -426,7 +427,7 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
         const result = yield* recoverSuspendedAttempt(sql, authority, actor, objective, input)
 
         if (result._tag === 'Opened') {
-          yield* sql.afterCommit(changed)
+          yield* sql.afterCommit(changed({ objective }))
         }
 
         return result

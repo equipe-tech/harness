@@ -72,16 +72,78 @@ const tables = [
   ) STRICT, WITHOUT ROWID`,
 ]
 
-const suspendAttempt = `CREATE TRIGGER board_suspend_attempt AFTER INSERT ON thread_events
+const explicitContinue = `
+  json_extract(q.payload,'$._tag')='InputQueued'
+  AND json_extract(q.payload,'$.inputId')=json_extract(NEW.payload,'$.inputId')
+  AND json_type(q.payload,'$.continuation')='true' AND json_extract(q.payload,'$.delivery')='Interrupt'
+  AND json_extract(q.payload,'$.text')='' AND json_extract(q.payload,'$.attachments')='[]'
+  AND json_extract(q.payload,'$.mentions')='[]' AND json_type(q.payload,'$.origin') IS NULL
+  AND json_type(q.payload,'$.account') IS NULL AND json_type(q.payload,'$.background') IS NULL
+  AND json_extract(q.payload,'$.inputId') NOT GLOB 'room:*'
+  AND json_extract(q.payload,'$.inputId') NOT GLOB 'task:*'
+  AND json_extract(q.payload,'$.inputId') NOT GLOB 'message:*'`
+
+const interveningWork = `
+  SELECT 1 FROM thread_events e
+  WHERE e.thread_id=w.thread_id AND e.sequence>w.sequence+1 AND e.sequence NOT IN (q.sequence,result.sequence)
+    AND CASE json_extract(e.payload,'$._tag')
+      WHEN 'InputWithdrawn' THEN json_extract(e.payload,'$.inputId')=json_extract(q.payload,'$.inputId')
+      WHEN 'InputQueued' THEN NOT EXISTS (
+        SELECT 1 FROM thread_events withdrawn
+        WHERE withdrawn.thread_id=e.thread_id AND withdrawn.sequence>e.sequence
+          AND json_extract(withdrawn.payload,'$._tag')='InputWithdrawn'
+          AND json_extract(withdrawn.payload,'$.inputId')=json_extract(e.payload,'$.inputId')
+      )
+      ELSE json_type(e.payload,'$.nested') IS NULL AND json_extract(e.payload,'$._tag') IN (
+        'InputAccepted','ProviderAccountChanged','ItemCompleted','ToolCallStarted','ToolCallFinished',
+        'QuestionAsked','QuestionAnswered','ResponseEnded','ResponseRetryScheduled','RunCancelled','RunEnded','RunPaused'
+      )
+    END`
+
+const continuedAttempt = `
+  SELECT 1 FROM board_waits w
+  JOIN board_runs b USING(thread_id,run_id,objective)
+  JOIN board_signals s ON s.operation=w.operation AND s.state='Consumed'
+    AND s.thread_id=w.thread_id AND s.objective=w.objective
+  JOIN thread_events marker ON marker.thread_id=w.thread_id AND marker.sequence=w.sequence
+  JOIN thread_events result ON result.thread_id=w.thread_id AND result.sequence>w.sequence+1
+  JOIN thread_events q ON q.thread_id=w.thread_id AND q.sequence>result.sequence AND q.sequence<NEW.sequence
+  WHERE w.thread_id=NEW.thread_id AND w.state='Consumed' AND w.settled=0 AND w.takeover IS NULL
+    AND w.run_id=json_extract(NEW.payload,'$.runId') AND w.run_id=json_extract(body,'$.state.run')
+    AND w.thread_id=json_extract(body,'$.state.member')
+    AND w.objective=board_tasks.objective AND w.attempt=json_extract(body,'$.state.attempt')
+    AND b.revoked=0 AND b.input_id=(
+      SELECT json_extract(payload,'$.inputId') FROM thread_events
+      WHERE thread_id=b.thread_id AND sequence<w.sequence AND json_extract(payload,'$.runId')=b.run_id
+        AND CASE WHEN json_valid(payload) THEN json_extract(payload,'$._tag')='InputAccepted' END
+      ORDER BY sequence LIMIT 1
+    )
+    AND EXISTS (
+      SELECT 1 FROM thread_events
+      WHERE thread_id=b.thread_id AND sequence<w.sequence AND json_extract(payload,'$.inputId')=b.input_id
+        AND CASE WHEN json_valid(payload) THEN json_extract(payload,'$._tag') IN ('InputQueued','QuestionAnswered') END
+        AND json_extract(payload,'$._tag')='InputQueued' AND json_extract(payload,'$.origin.request') IS w.request
+    )
+    AND json_extract(marker.payload,'$._tag')='ToolCallStarted' AND json_type(marker.payload,'$.nested') IS NULL
+    AND json_extract(marker.payload,'$.runId')=w.run_id AND json_extract(marker.payload,'$.toolCallId')=w.tool_call_id
+    AND json_extract(marker.payload,'$.boardWait.until')=w.until AND json_extract(marker.payload,'$.boardWait.task') IS w.task
+    AND json_extract(result.payload,'$._tag')='ToolCallFinished' AND json_type(result.payload,'$.nested') IS NULL
+    AND json_extract(result.payload,'$.runId')=w.run_id AND json_extract(result.payload,'$.toolCallId')=w.tool_call_id
+    AND json_extract(result.payload,'$.outcome._tag')='Completed'
+    AND CASE WHEN json_valid(json_extract(result.payload,'$.outcome.content')) THEN
+      json_extract(json_extract(result.payload,'$.outcome.content'),'$.until','$.task','$.revision')
+        = json_array(w.until,s.task,s.revision) END
+    AND ${explicitContinue} AND NOT EXISTS (${interveningWork})`
+
+const suspendAttempt = `CREATE TRIGGER board_suspend_attempt BEFORE INSERT ON thread_events
 WHEN EXISTS (SELECT 1 FROM board_tasks WHERE owner = NEW.thread_id
         AND json_extract(body, '$.state._tag') = 'Claimed'
-        AND CASE WHEN json_valid(NEW.payload) THEN
-          json_extract(NEW.payload, '$._tag') = 'InputAccepted'
-          OR (json_extract(NEW.payload, '$._tag') = 'CommandSessionClosed'
-            AND json_extract(NEW.payload, '$.reason') = 'Lost')
-          OR (json_extract(body, '$.state.run') = json_extract(NEW.payload, '$.runId')
-            AND json_extract(NEW.payload, '$._tag') IN ('RunPaused', 'RunEnded', 'RunCancelled'))
-        END)
+        AND CASE WHEN json_valid(NEW.payload) THEN CASE json_extract(NEW.payload, '$._tag')
+          WHEN 'InputAccepted' THEN NOT EXISTS (${continuedAttempt})
+          WHEN 'CommandSessionClosed' THEN json_extract(NEW.payload, '$.reason') = 'Lost'
+          ELSE json_extract(body, '$.state.run') = json_extract(NEW.payload, '$.runId')
+            AND json_extract(NEW.payload, '$._tag') IN ('RunPaused', 'RunEnded', 'RunCancelled')
+        END END)
 BEGIN
   UPDATE team_boards SET revision = revision + 1
     WHERE room = (SELECT o.room FROM board_objectives o JOIN board_tasks t ON t.objective = o.id

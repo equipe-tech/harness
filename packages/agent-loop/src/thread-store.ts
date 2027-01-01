@@ -45,7 +45,11 @@ import type { ToolFailure } from './tool-registry.ts'
 import { roomGuardBindings, roomGuardSql, unreadRoomPosts } from './unread-room-posts.ts'
 import type { UnreadRoomPosts } from './unread-room-posts.ts'
 
-export { workspaceWaitIndex, workspaceWaitSequences } from './workspace-thread-waits.ts'
+export {
+  boardWaitIndex,
+  workspaceWaitIndex,
+  workspaceWaitSequences,
+} from './workspace-thread-waits.ts'
 
 export { activateLifecycle, installLifecycleEvents } from './thread-lifecycle-events.ts'
 

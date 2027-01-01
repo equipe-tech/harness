@@ -34,7 +34,11 @@ import {
 import { installLifecycleEvents } from './thread-lifecycle-events.ts'
 import { installWorkspaceState, workspaceStateReady } from './thread-workspace-state.ts'
 import { installWorkspaceJournal, workspaceJournalCoverage } from './workspace-change-journal.ts'
-import { workspaceWaitIndex } from './workspace-thread-waits.ts'
+import {
+  boardWaitIndex,
+  installBoardWaitIndex,
+  workspaceWaitIndex,
+} from './workspace-thread-waits.ts'
 
 const isOutputColumn = ({ name }: { readonly name: string }) => name === 'output_zstd'
 
@@ -52,6 +56,7 @@ const storeIndexes = [
   'thread_events_requests',
   'thread_events_delivery_settled_case',
   'thread_events_assistant_text',
+  boardWaitIndex,
   workerProgressIndex,
   lifecycleIndex,
 ]
@@ -188,6 +193,8 @@ const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
       yield* installOpenTaskRuns(sql)
 
       yield* installWorkspaceState(sql)
+
+      yield* installBoardWaitIndex(sql)
 
       yield* installBackgroundWaits(sql)
 

@@ -1,25 +1,28 @@
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
+import { failedBoardNote, pauseBoardWake } from '@harness/agent-loop/run-authority'
 import { inputRun, withdrawSavedInput } from '@harness/agent-loop/run-cancellation'
 import { ThreadReadPolicy } from '@harness/agent-loop/thread-database'
 import { matchInput, sameAnswer, sameAttachmentIds } from '@harness/agent-loop/thread-input'
 import type { Submission } from '@harness/agent-loop/thread-input'
 import { pendingInput, submittedInput } from '@harness/agent-loop/thread-projections'
-import { projectPendingQuestion } from '@harness/agent-loop/thread-status'
+import { projectPendingQuestion, projectThreadRun } from '@harness/agent-loop/thread-status'
 import { readInputReceiptEvents, ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { sameMentions } from '@harness/contracts/mention'
 import type { Mention } from '@harness/contracts/mention'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
+import { CheckoutFailure } from '@harness/contracts/workspace-repair'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import { isWorker, readStoredThread, ThreadLockError } from '@harness/thread-runtime/thread-runtime'
 import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
-import { Deferred, Effect, Option } from 'effect'
+import { Deferred, Effect, Option, Schema } from 'effect'
 import type { Cause, FileSystem, Semaphore } from 'effect'
 
 import {
   deliverAgent,
   prepareAgentDelivery,
+  waitFailure,
   waitingForAgent,
   wakesOnSavedOutcome,
 } from './agent-delivery.ts'
@@ -108,6 +111,22 @@ export const refusesWait = (attempt: Attempt, error: unknown): error is Workspac
   !Deferred.isDoneUnsafe(attempt.started) &&
   error instanceof WorkspaceError &&
   !['Busy', 'Unavailable', 'NotFound', 'Archived'].includes(error.reason)
+
+export const pauseFailedRetry = (database: string, request: SubmitThreadInput, error: unknown) =>
+  error instanceof WorkspaceError &&
+  (error.reason === 'InvalidSettings' || Schema.is(CheckoutFailure)(error.reason))
+    ? Effect.gen(function* () {
+        const store = yield* ThreadStore
+        const history = yield* store.read(request.id)
+        const { runId } = projectThreadRun(history)
+
+        if (runId) {
+          const pause = waitFailure(runId, error)
+
+          yield* pauseBoardWake(store, request.id, history, pause, request.inputId)
+        }
+      }).pipe(Effect.provide(ThreadStore.sqlite(database)))
+    : Effect.void
 
 export const isAnswered = (attempt: Attempt) =>
   attempt._tag === 'Input' ? Deferred.isDone(attempt.accepted) : Deferred.isDone(attempt.started)
@@ -282,7 +301,7 @@ export const prepareAttempt = Effect.fnUntraced(function* (
 
 type Receipt = {
   readonly inputId: InputId
-  readonly resume: 'Queued' | 'Answer' | undefined
+  readonly resume: 'Queued' | 'Answer' | 'Withdrawn' | undefined
 }
 
 export const needsAttempt = (saved: Receipt, thread: SavedThread, current: Attempt | undefined) =>
@@ -323,10 +342,21 @@ export const savedReceipt = (database: string, request: SubmitThreadInput) =>
 
     const last = events.at(-1)
 
-    if (
-      !matchInput(request.id, prior, submission) ||
-      (prior._tag === 'InputQueued' && last?._tag === 'InputWithdrawn')
-    ) {
+    if (!matchInput(request.id, prior, submission)) {
+      return yield* new WorkspaceError({ reason: 'InvalidInput' })
+    }
+
+    if (prior._tag === 'InputQueued' && last?._tag === 'InputWithdrawn') {
+      if (
+        prior.continuation &&
+        failedBoardNote(
+          yield* savedEvents(database, request.id).pipe(Effect.mapError(unavailable)),
+          prior.inputId,
+        )
+      ) {
+        return Option.some<Receipt>({ inputId: prior.inputId, resume: 'Withdrawn' })
+      }
+
       return yield* new WorkspaceError({ reason: 'InvalidInput' })
     }
 
@@ -355,7 +385,7 @@ export const submitReply = (
   Effect.gen(function* () {
     const saved = yield* submissions.withPermit(replyReceipt(database, stored, request))
 
-    if (saved && saved.resume === undefined) {
+    if (saved && (saved.resume === undefined || saved.resume === 'Withdrawn')) {
       return { inputId: saved.inputId, started: false }
     }
 

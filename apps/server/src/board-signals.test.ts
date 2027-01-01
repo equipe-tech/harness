@@ -324,6 +324,70 @@ test('targeted Help ignores speech and obsolete resolutions and preserves a sepa
       }),
   ))
 
+test.each(['Ready', 'Help'] as const)(
+  'completion and retirement of a %s listener with a separate claim share one revision',
+  (until) =>
+    withSignals((team) =>
+      Effect.gen(function* () {
+        const { sql, board, objective, plan, review, create, claim, register, mutate } = team
+        const task = yield* create()
+        const other = yield* create(3)
+        const held = yield* claim(4, other, review)
+        const attempt = yield* claim(5, task)
+
+        yield* register(7, { until, task }, review, held)
+
+        if (until === 'Help') {
+          yield* sql`
+            WITH RECURSIVE previous(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM previous WHERE id<20)
+            INSERT INTO room_wakes(thread_id,id,room,author,sequence,woken_at)
+              SELECT ${team.target},id,${team.room},${team.source},id,0 FROM previous
+          `
+        }
+
+        const complete = mutate(6, {
+          _tag: 'Complete',
+          task,
+          attempt,
+          result: 'Done',
+          evidence: 'Log',
+        })
+
+        const receipt = yield* complete
+
+        expect(receipt).toEqual({ objective, revision: 7, task })
+        expect(yield* sql`SELECT state FROM board_waits`.values).toEqual([['Cancelled']])
+
+        expect(yield* board.read(plan('read'), objective)).toMatchObject({
+          revision: 7,
+          tasks: [
+            { state: { _tag: 'Completed' } },
+            { state: { _tag: 'Suspended', attempt: held } },
+          ],
+        })
+
+        expect(yield* board.audience(plan('audience'))).toMatchObject({ revision: 7 })
+
+        expect(
+          yield* sql`SELECT revision FROM board_signal_causes WHERE task=${task} AND kind='Complete' AND active=1`
+            .values,
+        ).toEqual([[7]])
+
+        expect(yield* complete).toEqual(receipt)
+
+        yield* create(receipt.revision)
+
+        yield* sql`DELETE FROM board_signal_causes`
+
+        yield* team.reopen()
+
+        const wait = yield* register(8, { until: 'Help', task }, plan)
+
+        expect(yield* team.admit(wait.operation)).toEqual({ until: 'Help', task, revision: 7 })
+      }),
+    ),
+)
+
 const rejectReceipt: Statement.Transformer = (statement, sql) =>
   Effect.succeed(
     statement.compile()[0].includes('INSERT INTO board_operations')

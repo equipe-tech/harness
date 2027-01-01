@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 
+import { recordRunCancellation } from '@harness/agent-loop/run-cancellation'
 import { BoardReceipt, BoardSnapshot } from '@harness/contracts/board'
 import { InputId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
@@ -146,7 +147,26 @@ const closedWithoutWake = Effect.fnUntraced(function* (
   expect(peerTurns()).toEqual(before)
 })
 
-test.each(['queued', 'cancelled'])(
+const savedWait = (room: Room) =>
+  Effect.gen(function* () {
+    const server = yield* waitingForHelp(room)
+
+    yield* runsEnded(server, room.source, 1)
+
+    return server.wait
+  }).pipe(Effect.scoped)
+
+const dm = (inputId: InputId, text: string) =>
+  ({
+    _tag: 'InputQueued',
+    inputId,
+    delivery: 'Interrupt',
+    text,
+    attachments: [],
+    mentions: [],
+  }) as const
+
+test.each(['queued', 'cancelled', 'withdrawn before cancellation', 'withdrawn after cancellation'])(
   'a private DM at the %s boundary retires the invitation and runs once without Board authority',
   (stage) =>
     run(
@@ -154,42 +174,36 @@ test.each(['queued', 'cancelled'])(
         const room = yield* deliveryRoom
         const { source, target, database, directory, store } = room
 
-        const wait = yield* Effect.gen(function* () {
-          const server = yield* waitingForHelp(room)
-
-          yield* runsEnded(server, source, 1)
-
-          return server.wait
-        }).pipe(Effect.scoped)
-
+        const wait = yield* savedWait(room)
+        const earlier = InputId.make('earlier')
         const inputId = InputId.make('private')
+        const withdraw = store.append(target, { _tag: 'InputWithdrawn', inputId: earlier })
 
-        yield* store.append(target, {
-          _tag: 'InputQueued',
-          inputId,
-          delivery: 'Interrupt',
-          text: 'Switch to the private audit.',
-          attachments: [],
-          mentions: [],
-        })
+        if (stage.startsWith('withdrawn')) {
+          yield* store.append(target, dm(earlier, 'Withdraw me.'))
+        }
+
+        yield* store.append(target, dm(inputId, 'Switch to the private audit.'))
 
         yield* retired(room)
 
         expect(tagged(yield* store.read(target), 'RunCancelled')).toEqual([])
 
-        if (stage === 'cancelled') {
-          yield* store.appendBatch(target, [
-            {
-              _tag: 'ToolCallFinished',
-              toolCallId: wait.toolCallId,
-              runId: wait.runId,
-              outcome: { _tag: 'Cancelled' },
-            },
-            { _tag: 'RunCancelled', runId: wait.runId },
-          ])
+        if (stage === 'withdrawn before cancellation') {
+          yield* withdraw
         }
 
-        expect(yield* room.sql`SELECT settled FROM board_waits`.values).toEqual([[0]])
+        if (stage !== 'queued') {
+          yield* recordRunCancellation(store, target, wait.runId, yield* store.read(target))
+        }
+
+        if (stage === 'withdrawn after cancellation') {
+          yield* withdraw
+        }
+
+        expect(yield* room.sql`SELECT settled,takeover FROM board_waits`.values).toEqual([
+          [0, inputId],
+        ])
 
         const server = yield* planningServer({ database, directory, id: target }, [
           reply('Private audit.'),
@@ -262,6 +276,24 @@ test.each(['busy', 'idle'])(
       }),
     ),
 )
+
+test('a coordination disable suspends an unsignalled claim even if re-enabled before dispatch', () =>
+  run(
+    Effect.gen(function* () {
+      const room = yield* deliveryRoom
+      const server = yield* waitingForHelp(room)
+
+      yield* runsEnded(server, room.source, 1)
+
+      yield* room.allow(false)
+
+      yield* room.allow(true)
+
+      yield* server.rooms.refresh
+
+      yield* closedWithoutWake(room, server)
+    }),
+  ))
 
 test('a member leaving the group retires the parked peer run even without a pending signal', () =>
   run(
@@ -437,27 +469,12 @@ test('withdrawing an unaccepted private DM does not excuse cleanup of its parked
   run(
     Effect.gen(function* () {
       const room = yield* deliveryRoom
-      const { source, target, database, directory, store, sql } = room
-
-      const wait = yield* Effect.gen(function* () {
-        const server = yield* waitingForHelp(room)
-
-        yield* runsEnded(server, source, 1)
-
-        return server.wait
-      }).pipe(Effect.scoped)
-
+      const { target, database, directory, store, sql } = room
+      const wait = yield* savedWait(room)
       const inputId = InputId.make('withdrawn')
 
       yield* store.appendBatch(target, [
-        {
-          _tag: 'InputQueued',
-          inputId,
-          delivery: 'Interrupt',
-          text: 'Withdraw me.',
-          attachments: [],
-          mentions: [],
-        },
+        dm(inputId, 'Withdraw me.'),
         { _tag: 'InputWithdrawn', inputId },
       ])
 
