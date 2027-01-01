@@ -23,9 +23,13 @@ import { capture, loopbackPort, sshNode, sshServer } from './ssh-server.fixture.
 
 const real = process.env.HARNESS_TEST_SSHD === '1'
 
-export const register = Effect.fnUntraced(function* (name: string, directory: string) {
+export const register = Effect.fnUntraced(function* (
+  name: string,
+  directory: string,
+  beforeReply?: Effect.Effect<void>,
+) {
   const fs = yield* FileSystem.FileSystem
-  const node = yield* sshNode(name)
+  const node = yield* sshNode(name, beforeReply)
   const home = dirname(node.credentials)
   const config = join(home, 'config')
 

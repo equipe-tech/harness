@@ -17,6 +17,7 @@ import {
   hasGroupChoices,
   NewChatDraft,
   newChatTarget,
+  submittedStart,
 } from './new-chat-draft.ts'
 import { EnvironmentProjection } from './services/EnvironmentProjection.ts'
 import { SideStart } from './side-start.ts'
@@ -121,7 +122,7 @@ const restoreChat = (saved: typeof SavedNewChatDraft.Type): NewChatDraft => ({
   ...saved,
   ...(saved.submitted?.remoteProject && {
     restored: true,
-    settings: Struct.pick(saved.submitted, ['model', 'thinking', 'speed']),
+    ...submittedStart(saved.submitted),
   }),
 })
 

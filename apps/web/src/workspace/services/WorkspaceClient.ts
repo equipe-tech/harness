@@ -106,7 +106,6 @@ const observeWorkspace = (open: OpenWatch) => {
     held = held === undefined ? undefined : { ...held, cursor: undefined }
   }
 
-  let resuming = false
   let connectedAt: bigint | undefined
   let disconnectedAt: bigint | undefined
   let timedOut = false
@@ -142,10 +141,9 @@ const observeWorkspace = (open: OpenWatch) => {
       [sideChatsHeader]: '1',
     })
 
-    const cursor = held?.cursor
-
-    resuming = cursor?.checkpoint !== undefined && globalThis.crypto?.subtle !== undefined
-
+    let attemptBase = held
+    const cursor = attemptBase?.cursor
+    let resuming = cursor?.checkpoint !== undefined && globalThis.crypto?.subtle !== undefined
     const resume = resuming ? JSON.stringify(cursor) : outage ? 'reset' : undefined
 
     return client
@@ -165,6 +163,15 @@ const observeWorkspace = (open: OpenWatch) => {
 
           return disconnected(timedOut ? 'PingTimeout' : disconnectCause(error.reason._tag))
         }),
+        Stream.mapEffect((frame) =>
+          Effect.map(confirmWorkspaceFrame(attemptBase, frame, resuming), (state) => {
+            attemptBase = state
+
+            resuming = false
+
+            return { frame, state }
+          }),
+        ),
       )
   }).pipe(
     Stream.provideService(
@@ -185,13 +192,9 @@ const observeWorkspace = (open: OpenWatch) => {
         disconnectedAt = now
       }),
     }),
-    Stream.mapEffect((frame) =>
+    Stream.mapEffect(({ frame, state }) =>
       Effect.gen(function* () {
         traffic.receivedRows += frame.threads.length
-
-        const state = yield* confirmWorkspaceFrame(held, frame, resuming)
-
-        resuming = false
 
         if (!state) {
           forgetCursor()

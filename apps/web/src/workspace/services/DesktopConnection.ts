@@ -13,13 +13,14 @@ import {
   workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
 import { workspaceResumeHeader } from '@harness/contracts/workspace-sync'
-import { Deferred, Effect, Layer, Option, Queue, Schema, Stream } from 'effect'
+import { Deferred, Effect, Exit, Layer, Option, Queue, Schema, Scope, Stream } from 'effect'
 import { HttpClient, HttpClientResponse } from 'effect/http'
 import type { HttpClientRequest } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 import type { RpcMessage } from 'effect/rpc'
 
 import { refused, WorkspaceTransport } from './EnvironmentConnection.ts'
+import { ReportRecovery } from './workspace-recovery.ts'
 import { workspaceWatches } from './WorkspaceClient.ts'
 
 type Listener = (state: DesktopNodeState) => void
@@ -372,31 +373,65 @@ const relay = (bridge: DesktopNodeBridge) => {
       ),
     )
 
-  const retired = (id: EnvironmentId) =>
-    Effect.callback<never, WorkspaceError>((resume) => {
-      let generation = generations.get(id)
+  const watchGeneration = (id: EnvironmentId) => {
+    let generation = generations.get(id)
+    const current = () => generation === generations.get(id)
 
+    const retired = Effect.callback<never, WorkspaceError>((resume) => {
       const unsubscribe = subscribe((state) => {
-        if (state.id === id) {
-          generation ??= generations.get(id)
+        if (state.id !== id) {
+          return
+        }
 
-          if (generation !== generations.get(id)) {
-            unsubscribe()
+        generation ??= generations.get(id)
 
-            resume(Effect.fail(unavailableNode()))
-          }
+        if (!current()) {
+          unsubscribe()
+
+          resume(Effect.fail(unavailableNode()))
         }
       })
 
       return Effect.sync(unsubscribe)
     })
 
+    return { current, retired }
+  }
+
+  const guard =
+    (id: EnvironmentId, owner: Scope.Scope, closed: Deferred.Deferred<never>) =>
+    <A, E>(stream: Stream.Stream<A, E>) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          if (Deferred.isDoneUnsafe(closed)) {
+            return yield* Effect.interrupt
+          }
+
+          const lease = yield* Effect.acquireRelease(Scope.fork(owner), Scope.close)
+          const { current, retired } = watchGeneration(id)
+          const watched = stream.pipe(Stream.interruptWhen(retired))
+          const pull = yield* Scope.provide(Stream.toPull(watched), lease)
+
+          return Stream.fromPull(Effect.succeed(pull)).pipe(
+            Stream.tap(() => {
+              if (Deferred.isDoneUnsafe(closed)) {
+                return Effect.interrupt
+              }
+
+              return current() ? Effect.void : Effect.fail(unavailableNode())
+            }),
+          )
+        }),
+      )
+
   const connection = (id: EnvironmentId) =>
     Layer.unwrap(
       Effect.gen(function* () {
+        const owner = yield* Scope.make()
         const closed = yield* Deferred.make<never>()
+        const disconnect = Effect.andThen(Deferred.interrupt(closed), Scope.close(owner, Exit.void))
 
-        yield* Effect.addFinalizer(() => Deferred.interrupt(closed))
+        yield* Effect.addFinalizer(() => disconnect)
 
         const confirm = Effect.suspend(() =>
           generations.has(id) && !Deferred.isDoneUnsafe(closed)
@@ -417,19 +452,13 @@ const relay = (bridge: DesktopNodeBridge) => {
         )
 
         return Layer.mergeAll(
-          Layer.succeed(WorkspaceTransport, {
-            confirm,
-            disconnect: Effect.asVoid(Deferred.interrupt(closed)),
-          }),
+          Layer.succeed(WorkspaceTransport, { confirm, disconnect }),
           Layer.succeed(HttpClient.HttpClient, http),
+          Layer.succeed(ReportRecovery, ReportRecovery.defaultValue()),
           workspaceWatches(protocol(id), {
             token: () => undefined,
             lock: () => undefined,
-            guard: (stream) =>
-              stream.pipe(
-                Stream.interruptWhen(retired(id)),
-                Stream.interruptWhen(Deferred.await(closed)),
-              ),
+            guard: guard(id, owner, closed),
           }),
         )
       }),

@@ -7,7 +7,7 @@ import { missingGroup } from './app-group-draft-recovery.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { CreateThread } from './workspace/components/NewChat.ts'
-import { groupDraftKey } from './workspace/new-chat-draft.ts'
+import { groupDraftKey, submittedStart } from './workspace/new-chat-draft.ts'
 import { discardGroupDraft, saveNewChatDraft } from './workspace/saved-drafts.ts'
 import { GlideComposer } from './workspace/send-glide.ts'
 import { submittedMessage } from './workspace/thread-draft.ts'
@@ -106,7 +106,7 @@ const submittedGroupChat = AppDef.update(
     }
 
     const revision = entry.revision + 1
-    const draft = { ...entry.draft, submitted: request }
+    const draft = { ...entry.draft, ...submittedStart(request) }
     const pending = submittedMessage(request, draft.images)
 
     return $.evolve({
@@ -135,7 +135,10 @@ const submittedGroupChat = AppDef.update(
 const retainedStart = (
   draft: AppModel['newChatDraft'],
   starting: AppModel['starting'] | undefined,
-) => (starting?.request.remoteProject && draft ? { ...draft, submitted: starting.request } : null)
+) =>
+  starting?.request.remoteProject && draft
+    ? { ...draft, ...submittedStart(starting.request) }
+    : null
 
 const submittedChat = AppDef.update('SubmittedChat', ($, event) => {
   const { inputId, request, start, starting } = event

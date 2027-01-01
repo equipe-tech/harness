@@ -12,7 +12,7 @@ export const disconnectCause = (tag: string) => (isCause(tag) ? tag : 'Other')
 
 const boundedMs = (ms: number) => Math.min(workspaceDurationLimitMs, Math.round(ms))
 
-const ReportRecovery = Context.Reference<(report: WorkspaceRecovery) => Effect.Effect<void>>(
+export const ReportRecovery = Context.Reference<(report: WorkspaceRecovery) => Effect.Effect<void>>(
   'web/ReportRecovery',
   { defaultValue: () => () => Effect.void },
 )

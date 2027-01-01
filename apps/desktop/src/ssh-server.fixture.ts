@@ -10,7 +10,10 @@ import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import { node } from '../../server/src/environment-node.fixture.ts'
 import { pairSshWorkspace } from './ssh-pairing.ts'
 
-export const sshNode = Effect.fnUntraced(function* (name: string) {
+export const sshNode = Effect.fnUntraced(function* (
+  name: string,
+  beforeReply?: Effect.Effect<void>,
+) {
   const fs = yield* FileSystem.FileSystem
   const directory = yield* fs.makeTempDirectoryScoped({ directory: '/tmp', prefix: 'node-' })
 
@@ -20,7 +23,14 @@ export const sshNode = Effect.fnUntraced(function* (name: string) {
   )
 
   const token = Redacted.make(crypto.randomUUID())
-  const server = yield* node(name, crypto.getRandomValues(new Uint8Array(32)), { socket, token })
+
+  const server = yield* node(
+    name,
+    crypto.getRandomValues(new Uint8Array(32)),
+    { socket, token },
+    beforeReply,
+  )
+
   const credentials = join(directory, 'pairing')
 
   const provider = ConfigProvider.layer(

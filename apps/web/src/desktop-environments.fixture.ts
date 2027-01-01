@@ -13,6 +13,8 @@ const first = EnvironmentId.make('bcf179fe-3e16-428f-9194-fe42f314e454')
 const second = EnvironmentId.make('3a8c540b-626c-4d7d-a6e0-fd2927b86185')
 const legacy = EnvironmentId.make('4d10e426-6254-4d10-aff5-eeead036cad1')
 const audit = ThreadId.make('studio-audit')
+const reserved = ThreadId.make('reserved')
+const release = { id: 'release', name: 'Release' }
 const billing = { path: '/work/billing', name: 'Billing' }
 const preparedProject = { path: '/work/checkout-tools', name: 'checkout-tools' }
 
@@ -29,6 +31,7 @@ const reply = (request: Command, value: unknown): DesktopNodeEvent => ({
 })
 
 const settings = { model: 'gpt-6.2-sol', thinking: 'medium', speed: 'standard' }
+const later = 'gpt-6.2-terra'
 
 const host = (id: EnvironmentId) => (id === first ? 'Studio' : 'Build')
 
@@ -36,20 +39,20 @@ const choices = (
   id: EnvironmentId,
   { project, projectName }: ThreadDetail,
   additional: ReadonlyArray<ProjectChoice>,
+  model: string,
 ) => ({
   ...settings,
+  model,
   host: host(id),
   projects: [{ path: project, name: projectName }, ...additional],
-  models: [
-    {
-      id: settings.model,
-      name: settings.model,
-      provider: 'Codex',
-      thinkingLevels: ['medium'],
-      speeds: ['standard'],
-      contextWindow: 272_000,
-    },
-  ],
+  models: [settings.model, later].map((name) => ({
+    id: name,
+    name,
+    provider: 'Codex',
+    thinkingLevels: ['medium'],
+    speeds: ['standard'],
+    contextWindow: 272_000,
+  })),
   accounts: [],
   quotas: {},
 })
@@ -78,12 +81,13 @@ const commands = (
   request: Command,
   thread: ThreadDetail,
   projects: ReadonlyArray<ProjectChoice>,
+  model: string,
 ) => {
   const { id, rpc } = request
 
   switch (rpc.tag) {
     case 'GetNewChat':
-      return choices(id, thread, projects)
+      return choices(id, thread, projects, model)
     case 'GetProjectCheckout':
       return checkout(rpc.payload, thread, projects)
     case 'GetThreadRules':
@@ -97,15 +101,16 @@ const commands = (
       return []
     case 'SubmitThreadInput':
       return inputId(rpc.payload)
-    case 'CreateThread':
-      return ThreadId.make('reserved')
     default:
       return undefined
   }
 }
 
+const starts = new Set(['CreateThread', 'CreateThreadInGroup', 'GetRemoteThreadStart'])
+
 const remote = (other: ThreadDetail, id: EnvironmentId): ThreadDetail => ({
   ...other,
+  ...(document.body.hasAttribute('data-grouped') && { group: release }),
   host: host(id),
   status: id === first ? 'Running' : 'Idle',
   title: id === first ? 'Review checkout' : 'Index invoices',
@@ -128,6 +133,11 @@ export const fixtureNodes = (other: ThreadDetail) => {
   const sent: Array<Command> = []
   let held: DesktopNodeEvent | undefined
   let prepared = false
+  let model = settings.model
+
+  document.addEventListener('default', () => {
+    model = later
+  })
 
   const signal = (request: Connect, state: 'Online' | 'Offline' | 'Revalidate') =>
     deliver({
@@ -163,21 +173,41 @@ export const fixtureNodes = (other: ThreadDetail) => {
     }
   })
 
+  const record = (request: Command) => {
+    sent.push(request)
+
+    document.body.dataset.sent = JSON.stringify(sent)
+  }
+
   const command = (request: Command) => {
+    const { tag } = request.rpc
+
+    if (starts.has(tag)) {
+      const answer = reply(request, reserved)
+
+      record(request)
+
+      if (tag === 'GetRemoteThreadStart') {
+        deliver(answer)
+      } else {
+        held = answer
+      }
+
+      return
+    }
+
     const studio = preparation && request.id === first
     const extra = studio ? [billing, ...(prepared ? [preparedProject] : [])] : []
-    const answer = reply(request, commands(request, other, extra))
+    const answer = reply(request, commands(request, other, extra, model))
 
-    if (request.rpc.tag === 'SubmitThreadInput' || request.rpc.tag === 'CreateThread') {
-      sent.push(request)
-
-      document.body.dataset.sent = JSON.stringify(sent)
+    if (tag === 'SubmitThreadInput') {
+      record(request)
 
       held = answer
     } else {
       deliver(answer)
 
-      if (studio && prepared && request.rpc.tag === 'GetNewChat') {
+      if (studio && prepared && tag === 'GetNewChat') {
         document.body.dataset.preparationRefreshed = 'true'
       }
     }
@@ -208,7 +238,12 @@ export const fixtureNodes = (other: ThreadDetail) => {
         ? request.rpc.payload.id
         : undefined
 
-      frame({ _tag: 'Detail', thread: studio && id === audit ? secondThread : thread })
+      const started = id === reserved && { id: reserved, title: 'Started once' }
+
+      frame({
+        _tag: 'Detail',
+        thread: studio && id === audit ? secondThread : { ...thread, ...started },
+      })
     }
   }
 

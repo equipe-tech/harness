@@ -5,7 +5,7 @@ import type {
 } from '@harness/contracts/desktop-nodes'
 import type { EnvironmentId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Deferred, Effect, FiberMap, Stream } from 'effect'
+import { Deferred, Effect, FiberMap, FiberSet, RcMap, Semaphore, Stream } from 'effect'
 
 import { WorkspaceTransport } from '../../web/src/workspace/services/EnvironmentConnection.ts'
 import { manageNodes } from './node-management.ts'
@@ -46,6 +46,7 @@ const openRoute = Effect.fnUntraced(function* (id: EnvironmentId, generation: st
   const context = yield* Effect.context<SshWorkspace>()
   const transport = yield* WorkspaceTransport
   const calls = yield* FiberMap.make<string>()
+  const cancellations = yield* FiberSet.make()
   const credits = new Map<string, Deferred.Deferred<void>>()
   const interrupted = yield* Deferred.make<never, WorkspaceError>()
 
@@ -101,7 +102,7 @@ const openRoute = Effect.fnUntraced(function* (id: EnvironmentId, generation: st
     }
 
     if (request._tag === 'Cancel') {
-      return FiberMap.remove(calls, key)
+      return Effect.asVoid(FiberSet.run(cancellations, FiberMap.remove(calls, key)))
     }
 
     if (request._tag === 'Ack') {
@@ -136,9 +137,20 @@ const openRoute = Effect.fnUntraced(function* (id: EnvironmentId, generation: st
 const desktopSession = Effect.fnUntraced(function* (directory: string, send: Emit) {
   const nodes = manageNodes(directory)
   const sessions = yield* FiberMap.make<EnvironmentId>()
+  const controls = yield* FiberSet.make()
+  const listings = yield* FiberSet.make()
+  const turns = yield* RcMap.make({ lookup: (_id: EnvironmentId) => Semaphore.make(1) })
   const online = new Map<EnvironmentId, Route>()
   const active = new Map<EnvironmentId, Registration>()
   let latest = 0
+
+  const change = <A, R>(id: EnvironmentId, operation: Effect.Effect<A, never, R>) =>
+    RcMap.get(turns, id).pipe(
+      Effect.flatMap((turn) => turn.withPermit(operation)),
+      Effect.scoped,
+      FiberSet.run(controls),
+      Effect.asVoid,
+    )
 
   const connect = (id: EnvironmentId, attempt: number) => {
     const entry: Registration = { attempt }
@@ -183,6 +195,31 @@ const desktopSession = Effect.fnUntraced(function* (directory: string, send: Emi
     )
   }
 
+  const disconnect = (id: EnvironmentId, attempt: number, reason?: string) =>
+    change(
+      id,
+      Effect.gen(function* () {
+        if (active.get(id)?.attempt !== attempt) {
+          return
+        }
+
+        online.delete(id)
+
+        yield* FiberMap.remove(sessions, id)
+
+        if (reason) {
+          yield* send({
+            _tag: 'State',
+            id,
+            attempt,
+            generation: crypto.randomUUID(),
+            state: 'Offline',
+            reason,
+          })
+        }
+      }),
+    )
+
   const list = (key: string) =>
     Effect.gen(function* () {
       const records = yield* nodes.registrations
@@ -195,20 +232,17 @@ const desktopSession = Effect.fnUntraced(function* (directory: string, send: Emi
         const current = revisions.get(id)
 
         if (!current || (revision && revision !== current)) {
-          yield* FiberMap.remove(sessions, id)
-
-          yield* send({
-            _tag: 'State',
-            id,
-            attempt,
-            generation: crypto.randomUUID(),
-            state: 'Offline',
-            reason: current ? 'Unavailable' : 'NotFound',
-          })
+          yield* disconnect(id, attempt, current ? 'Unavailable' : 'NotFound')
         }
       }
 
-      yield* send({ _tag: 'Listed', key, ids: Array.from(revisions.keys()) })
+      yield* FiberSet.run(
+        listings,
+        Effect.andThen(
+          FiberSet.awaitEmpty(controls),
+          send({ _tag: 'Listed', key, ids: Array.from(revisions.keys()) }),
+        ),
+      )
     }).pipe(Effect.catch(() => send({ _tag: 'ListFailed', key })))
 
   const dispatch = (request: DesktopNodeRequest) => {
@@ -222,14 +256,18 @@ const desktopSession = Effect.fnUntraced(function* (directory: string, send: Emi
 
         latest = request.attempt
 
-        return FiberMap.remove(sessions, request.id).pipe(
-          Effect.andThen(FiberMap.run(sessions, request.id, connect(request.id, request.attempt))),
+        const { id, attempt } = request
+
+        return change(
+          id,
+          Effect.andThen(
+            FiberMap.remove(sessions, id),
+            FiberMap.run(sessions, id, connect(id, attempt)),
+          ),
         )
       }
       case 'Disconnect':
-        return active.get(request.id)?.attempt === request.attempt
-          ? FiberMap.remove(sessions, request.id)
-          : Effect.void
+        return disconnect(request.id, request.attempt)
       default:
         return online.get(request.id)?.(request) ?? send(failure(request, 'Unavailable'))
     }
@@ -237,7 +275,9 @@ const desktopSession = Effect.fnUntraced(function* (directory: string, send: Emi
 
   return {
     dispatch,
-    close: FiberMap.clear(sessions).pipe(
+    close: FiberSet.clear(listings).pipe(
+      Effect.andThen(FiberSet.clear(controls)),
+      Effect.andThen(FiberMap.clear(sessions)),
       Effect.tap(() =>
         Effect.sync(() => {
           latest = 0
