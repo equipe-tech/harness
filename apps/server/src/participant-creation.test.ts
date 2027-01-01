@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
@@ -14,11 +15,17 @@ import { setCollaboration } from './thread-requests.fixture.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 import { placement, restart } from './worktree-placement.fixture.ts'
 
-const id = ThreadId.make('0282768a-00d7-4394-a2b1-e946ab29dcaa')
+const key = ThreadId.make('0282768a-00d7-4394-a2b1-e946ab29dcaa')
+
+const threadIds = (database: string) => {
+  using db = new Database(database, { readonly: true })
+
+  return db.query('SELECT id FROM threads').all()
+}
 
 const reviewer = (conversation: ThreadId) => ({
   conversation,
-  id,
+  id: key,
   title: 'API reviewer',
   model: 'stub',
   thinking: 'low',
@@ -37,7 +44,7 @@ test('refuses a replacement project and uses only the restored instructions on r
   run(
     Effect.gen(function* () {
       const fixture = yield* sideProject
-      const { project, fs, threads } = fixture
+      const { project, fs, database } = fixture
       const server = yield* sideServer(fixture, { Start: reply('Ready'), Review: reply('Done') })
       const conversation = yield* server.create('Start')
 
@@ -49,13 +56,15 @@ test('refuses a replacement project and uses only the restored instructions on r
 
       const add = server.rpc.AddParticipant(reviewer(conversation))
       const attempted = yield* add.pipe(Effect.result)
-      const misplaced = yield* threads.find(id)
+      const beforeRetry = threadIds(database)
 
       yield* fs.rename(project, project + '-replacement')
 
       yield* fs.rename(project + '-original', project)
 
-      expect(yield* add).toBe(id)
+      const id = yield* add
+
+      expect(id).not.toBe(key)
 
       yield* server.send(id, 'Review')
 
@@ -66,7 +75,7 @@ test('refuses a replacement project and uses only the restored instructions on r
       expect(prompt).not.toContain('Replacement instructions.')
       expect(prompt).toContain('Original instructions.')
       expect(attempted).toMatchObject({ _tag: 'Failure', failure: { reason: 'WorktreeConflict' } })
-      expect(misplaced).toEqual(Option.none())
+      expect(beforeRetry).toEqual([{ id: conversation }])
     }),
   ))
 
@@ -75,7 +84,7 @@ test('discards the prompt if the project is replaced during preparation', () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
 
-      const { source, threads, reclaim, creation } = yield* placement({
+      const { source, threads, reclaim, creation, database } = yield* placement({
         beforeCheckout: (project) => replaceProject(fs, project).pipe(Effect.orDie),
       })
 
@@ -87,7 +96,7 @@ test('discards the prompt if the project is replaced during preparation', () =>
       const attempt = yield* creation.addParticipant(reviewer(source)).pipe(Effect.result)
 
       expect(attempt).toMatchObject({ _tag: 'Failure', failure: { reason: 'WorktreeConflict' } })
-      expect(yield* threads.find(id)).toEqual(Option.none())
+      expect(threadIds(database)).toEqual([{ id: source }])
     }),
   ))
 
@@ -118,14 +127,23 @@ test('creates an idle independent participant using fresh instructions from the 
 
       yield* fs.writeFileString(join(project, 'AGENTS.md'), 'This is the main checkout.')
 
-      const workspace = yield* execution.changes.subscribeWorkspace(() => true, [id])
+      const published = new Set<ThreadId>()
+
+      yield* execution.changes.subscribeRelated((changed, change) => {
+        if (change === 'Interactive') {
+          published.add(changed)
+        }
+
+        return true
+      })
+
       const origin = yield* execution.changes.subscribe(conversation)
-
-      expect(yield* creation.addParticipant(reviewer(conversation))).toBe(id)
-
-      yield* workspace.interactive
+      const id = yield* creation.addParticipant(reviewer(conversation))
 
       yield* origin.interactive
+
+      expect(published.has(id)).toBe(true)
+      expect(published.has(key)).toBe(false)
 
       const services = yield* Layer.build(
         localWorkspace(database, authority).pipe(Layer.provide(residentDatabaseWorkers(database))),
@@ -183,7 +201,10 @@ test('retries the original definition concurrently and after restart without und
       const request = { ...reviewer(source), account: 'work' }
       const add = creation.addParticipant(request)
 
-      expect(yield* Effect.all([add, add], { concurrency: 2 })).toEqual([id, id])
+      const [id, concurrent] = yield* Effect.all([add, add], { concurrency: 2 })
+
+      expect(concurrent).toBe(id)
+      expect(id).not.toBe(request.id)
 
       expect(Option.getOrThrow(yield* threads.read(id))).toMatchObject({
         cwd: project,
@@ -233,10 +254,45 @@ test('retries the original definition concurrently and after restart without und
     }),
   ))
 
+test('confirms a saved addition after collaboration, archive or project changes without allowing new writes', () =>
+  run(
+    Effect.gen(function* () {
+      const { creation, source, database, threads, project } = yield* placement()
+      const request = reviewer(source)
+      const add = creation.addParticipant(request)
+      const saved = yield* add
+
+      const fresh = creation.addParticipant({
+        ...request,
+        id: ThreadId.make('0321bace-ceb8-41c6-abb2-56b29505ec02'),
+      })
+
+      yield* setCollaboration(database, false)
+
+      expect(yield* add).toBe(saved)
+      expect((yield* Effect.flip(fresh)).reason).toBe('Unauthorized')
+
+      yield* setCollaboration(database, true)
+
+      yield* threads.archives.archive(source, 1)
+
+      expect(yield* add).toBe(saved)
+      expect((yield* Effect.flip(fresh)).reason).toBe('Archived')
+
+      yield* threads.archives.unarchive(source)
+
+      yield* threads.removeProject(project, 2)
+
+      expect(yield* add).toBe(saved)
+      expect((yield* Effect.flip(fresh)).reason).toBe('Unauthorized')
+      expect(yield* threads.hasProject(project)).toBe(false)
+    }),
+  ))
+
 test('rejects invalid choices or a read-only workspace without creating a thread', () =>
   run(
     Effect.gen(function* () {
-      const { creation, source, threads } = yield* placement()
+      const { creation, source, database } = yield* placement()
       const request = reviewer(source)
       const preview = yield* Effect.provide(ThreadCreation, ThreadCreation.readOnly)
 
@@ -254,7 +310,7 @@ test('rejects invalid choices or a read-only workspace without creating a thread
         expect(refusal.reason).toBe(reason)
       }
 
-      expect(yield* threads.find(id)).toEqual(Option.none())
+      expect(threadIds(database)).toEqual([{ id: source }])
     }),
   ))
 
@@ -264,7 +320,7 @@ test('honors coordination revoked while preparing instructions', () =>
       const preparing = yield* Deferred.make<void>()
       const proceed = yield* Deferred.make<void>()
 
-      const { creation, database, source, threads } = yield* placement({
+      const { creation, database, source } = yield* placement({
         beforeCheckout: () =>
           Deferred.succeed(preparing, undefined).pipe(Effect.andThen(Deferred.await(proceed))),
       })
@@ -279,6 +335,6 @@ test('honors coordination revoked while preparing instructions', () =>
       yield* Deferred.succeed(proceed, undefined)
 
       expect((yield* Fiber.join(pending)).reason).toBe('Unauthorized')
-      expect(yield* threads.find(id)).toEqual(Option.none())
+      expect(threadIds(database)).toEqual([{ id: source }])
     }),
   ))

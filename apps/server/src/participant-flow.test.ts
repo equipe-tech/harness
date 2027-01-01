@@ -12,22 +12,14 @@ import { workspaceStream } from './workspace-rpc.fixture.ts'
 
 const conversation = ThreadId.make('member-1')
 const neighbor = ThreadId.make('member-2')
-const participant = ThreadId.make('db1226f2-7b19-41fa-9812-a96b83fe600f')
 
 const addition = {
   conversation,
-  id: participant,
+  id: ThreadId.make('db1226f2-7b19-41fa-9812-a96b83fe600f'),
   title: 'API reviewer',
   model: 'claude-opus-5-6',
   thinking: 'medium',
   speed: 'standard',
-}
-
-const message = {
-  conversation,
-  participant,
-  inputId: InputId.make('review'),
-  text: 'script\nsay The API returns 409.',
 }
 
 const privateQuestion =
@@ -55,11 +47,6 @@ const scenario = Effect.gen(function* () {
       .SubmitThreadInput({ id, inputId: InputId.make(key), text })
       .pipe(Effect.andThen(settled(id)))
 
-  const reject = (key: string, change: Partial<MessageParticipant>) =>
-    client
-      .MessageParticipant({ ...message, inputId: InputId.make(key), ...change })
-      .pipe(Effect.flip)
-
   const source = yield* sendPrivate(conversation, 'source', 'script\nsay Private source note.')
   const { group, project } = source
 
@@ -73,7 +60,7 @@ const scenario = Effect.gen(function* () {
   const updates = yield* Stream.toQueue(watch(conversation), { capacity: 16 })
   const before = yield* Queue.take(rows)
   const initial = yield* Queue.take(updates)
-  const created = yield* client.AddParticipant(addition)
+  const participant = yield* client.AddParticipant(addition)
 
   const listed = yield* Stream.fromQueue(rows).pipe(
     Stream.filter(({ threads }) => threads.some(({ id }) => id === participant)),
@@ -87,6 +74,18 @@ const scenario = Effect.gen(function* () {
 
   const idle = yield* client.GetThread({ id: participant })
   const reverse = yield* first(watch(participant))
+
+  const message = {
+    conversation,
+    participant,
+    inputId: InputId.make('review'),
+    text: 'script\nsay The API returns 409.',
+  }
+
+  const reject = (key: string, change: Partial<MessageParticipant>) =>
+    client
+      .MessageParticipant({ ...message, inputId: InputId.make(key), ...change })
+      .pipe(Effect.flip)
 
   const refused = yield* Effect.all({
     missing: reject('missing', { participant: ThreadId.make('missing') }),
@@ -115,9 +114,9 @@ const scenario = Effect.gen(function* () {
     source,
     log,
     before,
-    creation: { initial, created, listed, linked, idle, reverse },
+    creation: { initial, participant, listed, linked, idle, reverse },
     refused,
-    delivery: { receipt, repeated, completed, directed },
+    delivery: { message, receipt, repeated, completed, directed },
     privateRun: { waiting, interruption, unchanged, during, answered },
     replay,
     after: yield* first(workspace),
@@ -158,10 +157,10 @@ describe.skipIf(process.platform !== 'darwin')('participants on the sandboxed QA
   }, 90_000)
 
   test('adds one idle coordinator to the live workspace with its own empty context', () => {
-    const { created, listed, initial, linked, idle, reverse } = observed.creation
+    const { participant, listed, initial, linked, idle, reverse } = observed.creation
 
     expect(initial).toEqual({ conversation, participants: [], messages: [], collaboration: true })
-    expect(created).toBe(participant)
+    expect(participant).not.toBe(addition.id)
     expect(linked).toEqual({ ...initial, participants: [participant] })
 
     expect(reverse).toEqual({
@@ -189,6 +188,7 @@ describe.skipIf(process.platform !== 'darwin')('participants on the sandboxed QA
 
   test('preserves the original group, room log, thread IDs and private histories on replay', () => {
     const { before, after, log, saved, source, original, replay, reviewer } = observed
+    const { participant } = observed.creation
 
     expect(replay).toBe(participant)
 
@@ -233,7 +233,7 @@ describe.skipIf(process.platform !== 'darwin')('participants on the sandboxed QA
   })
 
   test('delivers user input once and streams only the final answer of that run', () => {
-    const { receipt, repeated, directed, completed } = observed.delivery
+    const { message, receipt, repeated, directed, completed } = observed.delivery
 
     expect(receipt).toBe(message.inputId)
     expect(repeated).toBe(message.inputId)
@@ -247,7 +247,7 @@ describe.skipIf(process.platform !== 'darwin')('participants on the sandboxed QA
       ...observed.creation.linked,
       messages: [
         {
-          participant,
+          participant: message.participant,
           inputId: message.inputId,
           text: message.text,
           at: expect.any(Number),

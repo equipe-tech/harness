@@ -16,6 +16,7 @@ import {
   workerProgress,
   workerProgressIndex,
 } from './open-task-runs.ts'
+import { installParticipantReceipts, participantReceiptsReady } from './participant-receipts.ts'
 import { installProjectionRevisions, projectionRevisionsReady } from './projection-revisions.ts'
 import { installRequestWaits, requestWaitsReady } from './request-waits.ts'
 import { installRetainedOutputs, retainedOutputsReady } from './retained-output.ts'
@@ -80,6 +81,7 @@ const missesIndex = (reader: SqlClient.SqlClient, names: ReadonlyArray<string>) 
   )
 
 const storageChecks = [
+  participantReceiptsReady,
   workspaceStateReady,
   backgroundWaitsReady,
   requestWaitsReady,
@@ -194,6 +196,8 @@ const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
       yield* installLifecycleEvents(sql)
 
       yield* installOpenTaskRuns(sql)
+
+      yield* installParticipantReceipts(sql)
 
       yield* installWorkspaceState(sql)
 

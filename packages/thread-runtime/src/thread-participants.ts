@@ -2,11 +2,13 @@ import {
   coordinationAccessSql,
   coordinationBindings,
 } from '@harness/agent-loop/coordination-append'
+import type { ThreadId } from '@harness/contracts/ids'
 import { AddParticipant } from '@harness/contracts/participants'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
+import type { BranchOwnership } from './thread-branches.ts'
 import { onFindError, ThreadCatalogError } from './thread-catalog-error.ts'
 import type { storedThreadPlacement } from './thread-placement.ts'
 import type { storedThreadSettings } from './thread-settings.ts'
@@ -24,6 +26,21 @@ export const migrateThreadParticipants = Effect.fnUntraced(function* (sql: SqlCl
     participant TEXT PRIMARY KEY NOT NULL
   ) WITHOUT ROWID`
 
+  const [creations] = yield* sql`
+    SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'participant_creations'
+  `
+
+  if (!creations) {
+    yield* sql`CREATE TABLE participant_creations (
+      creation_key TEXT PRIMARY KEY NOT NULL,
+      participant TEXT NOT NULL UNIQUE
+    ) WITHOUT ROWID`
+
+    yield* sql`INSERT INTO participant_creations (creation_key, participant)
+      SELECT participant, participant FROM thread_participants
+      UNION SELECT participant, participant FROM retired_participants`
+  }
+
   yield* sql`CREATE TRIGGER IF NOT EXISTS forget_thread_participants AFTER DELETE ON threads
     BEGIN
       INSERT INTO retired_participants (participant) SELECT participant FROM thread_participants
@@ -34,6 +51,11 @@ export const migrateThreadParticipants = Effect.fnUntraced(function* (sql: SqlCl
 
 type Checkout = { readonly project: string; readonly cwd: string }
 
+type Placement = Checkout & {
+  readonly systemPrompt: string
+  readonly allocation?: BranchOwnership | undefined
+}
+
 const valid = Schema.is(AddParticipant)
 
 const definition = ({ title, model, thinking, speed, account }: AddParticipant) =>
@@ -43,12 +65,12 @@ const definition = ({ title, model, thinking, speed, account }: AddParticipant) 
 
 const participantCheckout = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
-  { conversation: source, id }: AddParticipant,
+  { conversation: source, id: key }: AddParticipant,
 ) {
   const [thread] = yield* sql<Checkout & { readonly refusal: WorkspaceError['reason'] | null }>`
     SELECT COALESCE(project, cwd) AS project, cwd,
       CASE
-        WHEN EXISTS (SELECT 1 FROM retired_participants WHERE participant = ${id}) THEN 'NotFound'
+        WHEN EXISTS (SELECT 1 FROM retired_participants WHERE participant = ${key}) THEN 'NotFound'
         WHEN coordinator IS NOT NULL OR side_access IS NOT NULL THEN 'WorkerThread'
         WHEN archived_at IS NOT NULL THEN 'Archived'
         WHEN read_only IS NOT 0 THEN 'ReadOnly'
@@ -73,6 +95,71 @@ const participantCheckout = Effect.fnUntraced(function* (
   return { project: thread.project, cwd: thread.cwd }
 })
 
+const savedParticipant = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  request: AddParticipant,
+) {
+  const [saved] = yield* sql<{
+    readonly id: ThreadId
+    readonly conversation: string | null
+    readonly digest: string | null
+    readonly available: number
+  }>`
+    SELECT c.participant AS id, link.conversation, link.request_digest AS digest,
+      (EXISTS (SELECT 1 FROM threads WHERE id = link.conversation)
+        AND EXISTS (SELECT 1 FROM threads WHERE id = c.participant)
+        AND NOT EXISTS (SELECT 1 FROM retired_participants WHERE participant = c.participant)) AS available
+    FROM participant_creations c
+    LEFT JOIN thread_participants link ON link.participant = c.participant
+    WHERE c.creation_key = ${request.id}
+  `
+
+  if (!saved) {
+    return undefined
+  }
+
+  if (!saved.available) {
+    return yield* new WorkspaceError({ reason: 'NotFound' })
+  }
+
+  if (saved.conversation !== request.conversation || saved.digest !== definition(request)) {
+    return yield* new WorkspaceError({ reason: 'InvalidInput' })
+  }
+
+  return saved.id
+})
+
+const shareCheckout = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  id: ThreadId,
+  conversation: ThreadId,
+  placed: Placement,
+) {
+  const { cwd, project, allocation } = placed
+
+  if ('allocation' in placed && allocation === undefined) {
+    return
+  }
+
+  const verified = allocation
+    ? sql`b.owner = ${allocation.owner} AND b.token = ${allocation.token}
+        AND b.path = ${allocation.path} AND b.project = ${allocation.project}
+        AND b.branch = ${allocation.branch} AND b.head = ${allocation.head}`
+    : sql`b.owner = source.id OR
+        (b.owner, b.token) = (source.shared_branch_owner, source.shared_branch_token)`
+
+  const shared = yield* sql`
+    UPDATE threads SET shared_branch_owner = b.owner, shared_branch_token = b.token
+    FROM automatic_branches b JOIN threads source ON source.id = ${conversation}
+    WHERE threads.id = ${id} AND b.path = ${cwd} AND b.project = ${project} AND (${verified})
+    RETURNING id
+  `
+
+  if (allocation && !shared.length) {
+    return yield* new WorkspaceError({ reason: 'WorktreeConflict' })
+  }
+})
+
 export const storedThreadParticipants = (
   sql: SqlClient.SqlClient,
   create: ReturnType<typeof storedThreadPlacement>,
@@ -83,28 +170,24 @@ export const storedThreadParticipants = (
       return yield* new WorkspaceError({ reason: 'InvalidInput' })
     }
 
-    const { id, conversation } = request
-    const checkout = yield* participantCheckout(sql, request)
-
-    const [saved] = yield* sql<{ readonly conversation: string; readonly digest: string }>`
-      SELECT conversation, request_digest AS digest FROM thread_participants WHERE participant = ${id}
-    `
+    const saved = yield* savedParticipant(sql, request)
 
     if (saved) {
-      return saved.conversation === conversation && saved.digest === definition(request)
-        ? ({ _tag: 'Saved' } as const)
-        : yield* new WorkspaceError({ reason: 'InvalidInput' })
+      return { _tag: 'Saved', id: saved } as const
     }
 
+    const { id: key } = request
+    const checkout = yield* participantCheckout(sql, request)
+
     const history = (yield* hasEvents)
-      ? sql`EXISTS (SELECT 1 FROM thread_events WHERE thread_id = ${id})`
+      ? sql`EXISTS (SELECT 1 FROM thread_events WHERE thread_id = ${key})`
       : sql`0`
 
     const occupied = yield* sql`
-      SELECT 1 WHERE EXISTS (SELECT 1 FROM threads WHERE id = ${id} OR inherited_from = ${id})
-        OR EXISTS (SELECT 1 FROM thread_starts WHERE id = ${id})
-        OR EXISTS (SELECT 1 FROM agent_thread_starts WHERE id = ${id})
-        OR EXISTS (SELECT 1 FROM automatic_branches WHERE owner = ${id})
+      SELECT 1 WHERE EXISTS (SELECT 1 FROM threads WHERE id = ${key} OR inherited_from = ${key})
+        OR EXISTS (SELECT 1 FROM thread_starts WHERE id = ${key})
+        OR EXISTS (SELECT 1 FROM agent_thread_starts WHERE id = ${key})
+        OR EXISTS (SELECT 1 FROM automatic_branches WHERE owner = ${key})
         OR ${history}
     `
 
@@ -116,22 +199,21 @@ export const storedThreadParticipants = (
   })
 
   const place = Effect.fnUntraced(
-    function* (request: AddParticipant, placed: Checkout & { readonly systemPrompt: string }) {
+    function* (request: AddParticipant, placed: Placement) {
       const current = yield* check(request)
 
       if (current._tag === 'Saved') {
-        return false
+        return { id: current.id, created: false }
       }
 
       if (current.project !== placed.project || current.cwd !== placed.cwd) {
         return yield* new WorkspaceError({ reason: 'InvalidSettings' })
       }
 
-      const { id, conversation, title, model, thinking, speed, account } = request
+      const { conversation, title, model, thinking, speed, account } = request
       const { cwd, project, systemPrompt } = placed
 
-      yield* create({
-        startId: id,
+      const id = yield* create({
         cwd,
         project: project === cwd ? undefined : project,
         systemPrompt,
@@ -143,21 +225,16 @@ export const storedThreadParticipants = (
       })
 
       if (project !== cwd) {
-        yield* sql`
-          UPDATE threads SET (shared_branch_owner, shared_branch_token) = (
-            SELECT b.owner, b.token FROM automatic_branches b
-            JOIN threads source ON source.id = ${conversation}
-            WHERE b.path = ${cwd} AND b.project = ${project}
-              AND (b.owner = source.id OR
-                (b.owner, b.token) = (source.shared_branch_owner, source.shared_branch_token))
-          ) WHERE id = ${id}
-        `
+        yield* shareCheckout(sql, id, conversation, placed)
       }
+
+      yield* sql`INSERT INTO participant_creations (creation_key, participant)
+        VALUES (${request.id}, ${id})`
 
       yield* sql`INSERT INTO thread_participants (conversation, participant, request_digest)
         VALUES (${conversation}, ${id}, ${definition(request)})`
 
-      return true
+      return { id, created: true }
     },
     sql.withTransaction,
     Effect.mapError((cause) => new ThreadCatalogError({ operation: 'create', cause })),

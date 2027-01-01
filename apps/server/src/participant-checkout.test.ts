@@ -1,16 +1,18 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
-import { ThreadId } from '@harness/contracts/ids'
-import { Effect, Option } from 'effect'
+import { InputId, ThreadId } from '@harness/contracts/ids'
+import { Effect, Option, Stream } from 'effect'
 
+import { scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { ownedCheckout } from './checkout-recovery.fixture.ts'
 import { git } from './git-checkout.ts'
 import { renameAutomaticBranch } from './rename-branch.ts'
-import { run } from './scenario.test-utils.ts'
+import { reply, run, serve } from './scenario.test-utils.ts'
+import { placement as worktreePlacement, restart } from './worktree-placement.fixture.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
 
-const reviewer = ThreadId.make('0282768a-00d7-4394-a2b1-e946ab29dcaa')
+const key = ThreadId.make('0282768a-00d7-4394-a2b1-e946ab29dcaa')
 const settings = { model: 'stub', thinking: 'low', speed: 'standard' }
 
 const participantCheckout = Effect.gen(function* () {
@@ -32,15 +34,126 @@ const participantCheckout = Effect.gen(function* () {
 
   yield* recovery.ensure(yield* load(id))
 
-  yield* add(id, reviewer)
+  const { id: reviewer } = yield* add(id, key)
 
-  return { ...scenario, placement, add, load, remove: git(project, ['worktree', 'remove', cwd]) }
+  return {
+    ...scenario,
+    reviewer,
+    placement,
+    add,
+    load,
+    remove: git(project, ['worktree', 'remove', cwd]),
+  }
 })
+
+test('a participant added from an adopted worktree recovers its verified allocation without taking ownership', () =>
+  run(
+    Effect.gen(function* () {
+      const { creation, execution, request, threads, project, reclaim, fs, root } =
+        yield* worktreePlacement({
+          provider: scriptedProvider([reply('Created.'), reply('Adopted.')]),
+        })
+
+      yield* fs.remove(root)
+
+      yield* fs.makeDirectory(root)
+
+      const owner = yield* creation.create({
+        ...request,
+        checkout: { _tag: 'NewWorktree', base: 'main' },
+      })
+
+      yield* Stream.runDrain(execution.follow({ id: owner, after: 0, resume: false }))
+
+      const { cwd } = Option.getOrThrow(yield* threads.find(owner))
+      const allocation = Option.getOrThrow(yield* threads.branches.find(cwd))
+
+      const conversation = yield* creation.create({
+        ...request,
+        inputId: InputId.make('adopt'),
+        checkout: { _tag: 'Worktree', path: cwd },
+      })
+
+      yield* Stream.runDrain(execution.follow({ id: conversation, after: 0, resume: false }))
+
+      const id = yield* creation.addParticipant({
+        ...settings,
+        conversation,
+        id: key,
+        title: 'Reviewer',
+      })
+
+      const saved = { ...Option.getOrThrow(yield* threads.find(id)), id }
+
+      yield* git(project, ['worktree', 'remove', cwd])
+
+      expect((yield* reclaim.recovery.inspect(saved)).failure).toBe('WorktreeMissing')
+
+      yield* reclaim.recovery.ensure(saved)
+
+      expect(yield* git(cwd, ['branch', '--show-current'])).toBe(allocation.branch)
+      expect(yield* threads.branches.sharesCheckout(id, allocation)).toBe(true)
+      expect(yield* threads.branches.sharesCheckout(conversation, allocation)).toBe(false)
+      expect(Option.getOrThrow(yield* threads.branches.find(cwd)).owner).toBe(owner)
+
+      yield* git(cwd, ['switch', '-c', 'personal'])
+
+      const switched = yield* creation.addParticipant({
+        ...settings,
+        conversation,
+        id: ThreadId.make('0321bace-ceb8-41c6-abb2-56b29505ec02'),
+        title: 'Other reviewer',
+      })
+
+      expect(yield* threads.branches.sharesCheckout(switched, allocation)).toBe(false)
+    }),
+  ))
+
+test.each(['owner', 'shared participant'] as const)(
+  'a participant added by the %s after a branch switch cannot restore the old branch',
+  (source) =>
+    run(
+      Effect.gen(function* () {
+        const scenario = yield* participantCheckout
+        const { database, project, cwd, threads, recovery, load, remove, fs } = scenario
+        const origins = { owner: scenario.id, 'shared participant': scenario.reviewer }
+        const provider = scriptedProvider([])
+        const execution = yield* serve(database, provider, scenario.directory)
+        const reclaim = yield* WorktreeReclaim.pipe(Effect.provide(scenario.reclaim))
+        const creation = yield* restart({ ...scenario, provider, execution, reclaim })
+        const allocation = Option.getOrThrow(yield* threads.branches.find(cwd))
+
+        yield* git(cwd, ['switch', '-c', 'personal'])
+
+        const id = yield* creation.addParticipant({
+          ...settings,
+          conversation: origins[source],
+          id: ThreadId.make('0321bace-ceb8-41c6-abb2-56b29505ec02'),
+          title: 'Reviewer',
+        })
+
+        expect(yield* git(cwd, ['branch', '--show-current'])).toBe('personal')
+
+        yield* remove
+
+        const result = yield* recovery.ensure(yield* load(id)).pipe(Effect.result)
+
+        expect(yield* git(project, ['worktree', 'list', '--porcelain'])).not.toContain(
+          'branch refs/heads/fix/answer',
+        )
+
+        expect(result).toMatchObject({ _tag: 'Failure', failure: { reason: 'WorktreeConflict' } })
+        expect(yield* fs.exists(cwd)).toBe(false)
+        expect(yield* threads.branches.sharesCheckout(id, allocation)).toBe(false)
+      }),
+    ),
+)
 
 test('a participant recovers the original branch without owning it after the origin is deleted', () =>
   run(
     Effect.gen(function* () {
-      const { threads, cwd, id, recovery, load, remove, reclaim, head } = yield* participantCheckout
+      const { threads, cwd, id, reviewer, recovery, load, remove, reclaim, head } =
+        yield* participantCheckout
 
       yield* remove
 
@@ -76,7 +189,7 @@ test('a participant recovers the original branch without owning it after the ori
 test('a new participant cannot reuse the deleted branch owner’s ID', () =>
   run(
     Effect.gen(function* () {
-      const { threads, id, add } = yield* participantCheckout
+      const { threads, id, reviewer, add } = yield* participantCheckout
 
       yield* threads.deletions.remove(id, yield* threads.deletions.snapshot(id), null)
 
@@ -92,16 +205,32 @@ test('a new participant cannot reuse the deleted branch owner’s ID', () =>
 test('recovery follows the original allocation, not an unrelated thread or link at the same path', () =>
   run(
     Effect.gen(function* () {
-      const { threads, placement, add, load, remove, recovery, fs, cwd, database, id, project } =
-        yield* participantCheckout
+      const {
+        threads,
+        reviewer,
+        placement,
+        add,
+        load,
+        remove,
+        recovery,
+        fs,
+        cwd,
+        database,
+        id,
+        project,
+      } = yield* participantCheckout
 
-      const nested = ThreadId.make('0321bace-ceb8-41c6-abb2-56b29505ec02')
       const other = yield* threads.create({ ...settings, ...placement })
-      const unrelated = ThreadId.make('75cb4173-1793-432f-b65e-ee2649cf2d80')
 
-      yield* add(reviewer, nested)
+      const { id: nested } = yield* add(
+        reviewer,
+        ThreadId.make('0321bace-ceb8-41c6-abb2-56b29505ec02'),
+      )
 
-      yield* add(other, unrelated)
+      const { id: unrelated } = yield* add(
+        other,
+        ThreadId.make('75cb4173-1793-432f-b65e-ee2649cf2d80'),
+      )
 
       yield* remove
 

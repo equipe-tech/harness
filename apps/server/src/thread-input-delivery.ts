@@ -9,7 +9,7 @@ import type { Mention } from '@harness/contracts/mention'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
-import { Effect, Option } from 'effect'
+import { Cause, Effect, Option } from 'effect'
 import type { FileSystem } from 'effect'
 
 import { resolveSkillMentions } from './skills.ts'
@@ -56,6 +56,34 @@ export const checkQueuedInput = (
       yield* rejectInput(checkDeferredInput(store, id, events, deferred, inputId))
     }
   }).pipe(Effect.provide(ThreadStore.sqlite(database)))
+
+export const runQueuedInput = (
+  loop: AgentLoop['Service'],
+  { id, inputId }: SubmitThreadInput,
+  deferred: Submission['deferred'],
+) => {
+  const run = loop.run(id, 'NonAgent')
+
+  if (deferred?.conversation === undefined) {
+    return run
+  }
+
+  return run.pipe(
+    Effect.onErrorIf(
+      (cause) => !Cause.hasInterruptsOnly(cause),
+      () =>
+        loop.withdrawInput(id, inputId).pipe(
+          Effect.retry({ times: 1 }),
+          Effect.catch(({ operation }) =>
+            Effect.logWarning('Could not withdraw the directed input after launch failed.', {
+              id,
+              operation,
+            }),
+          ),
+        ),
+    ),
+  )
+}
 
 export const inputMentions = (
   fs: FileSystem.FileSystem,

@@ -3,9 +3,12 @@ import { expect, test } from 'bun:test'
 
 import { residentDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { InputId, ThreadId } from '@harness/contracts/ids'
+import { threadReference } from '@harness/contracts/mention'
+import { ThreadReferences } from '@harness/tools/work-tools'
 import { Context, Effect, Layer, Option } from 'effect'
 
-import { fixture, queued } from './thread-lifecycle.fixture.ts'
+import { accepted, ended, fixture, queued, runId } from './thread-lifecycle.fixture.ts'
+import { threadReferences } from './thread-references.ts'
 import { ThreadCatalog, threadCatalogLayer } from './thread-runtime.ts'
 import { runScenario, startProject } from './thread-starts.fixture.ts'
 
@@ -25,19 +28,31 @@ const participant = (conversation: ThreadId, id = first) => ({
 const placement = { cwd: '/project', project: '/project', systemPrompt: 'Current instructions.' }
 const conflict = { cause: { _tag: 'WorkspaceError', reason: 'InvalidInput' } }
 
-test('upgrades an existing catalog and rolls back placement when saving the link fails', () =>
+const beforeParticipants = (db: Database) =>
+  db.exec(`
+    DROP TRIGGER forget_thread_participants;
+    DROP TABLE thread_participants;
+    DROP TABLE retired_participants;
+    DROP TABLE participant_creations;
+    ALTER TABLE threads DROP COLUMN shared_branch_owner;
+    ALTER TABLE threads DROP COLUMN shared_branch_token;
+  `)
+
+test('upgrades a pre-participant worktree and rolls back placement when saving the link fails', () =>
   runScenario(
     Effect.gen(function* () {
       const { filename, thread, catalog } = yield* startProject
-      const conversation = yield* catalog.create(thread)
+
+      const conversation = yield* catalog.create({
+        ...thread,
+        cwd: '/worktree',
+        automaticBranch: { branch: 'review', head: 'saved-head', token: 'allocation' },
+      })
+
       const request = participant(conversation)
       using db = new Database(filename)
 
-      db.exec(`
-        DROP TRIGGER forget_thread_participants;
-        DROP TABLE thread_participants;
-        DROP TABLE retired_participants;
-      `)
+      beforeParticipants(db)
 
       const services = yield* Layer.build(
         threadCatalogLayer(filename, 'Resident').pipe(
@@ -52,25 +67,129 @@ test('upgrades an existing catalog and rolls back placement when saving the link
         BEGIN SELECT RAISE(ABORT, 'Link unavailable'); END;
       `)
 
-      const place = upgraded.participants.place(request, placement)
+      const place = upgraded.participants.place(request, { ...placement, cwd: '/worktree' })
 
       expect(yield* Effect.flip(place)).toMatchObject({
         _tag: 'ThreadCatalogError',
         operation: 'create',
       })
 
-      expect(yield* catalog.find(first)).toEqual(Option.none())
+      expect(db.query('SELECT id FROM threads').all()).toEqual([{ id: conversation }])
+      expect(db.query('SELECT creation_key FROM participant_creations').all()).toEqual([])
 
       db.exec('DROP TRIGGER reject_link')
 
-      expect(yield* place).toBe(true)
-      expect(yield* place).toBe(false)
+      const { id, created } = yield* place
+
+      expect(created).toBe(true)
+      expect(yield* place).toEqual({ id, created: false })
+
+      const allocation = Option.getOrThrow(yield* upgraded.branches.find('/worktree'))
+
+      expect(yield* upgraded.branches.sharesCheckout(id, allocation)).toBe(true)
 
       expect(db.query('SELECT conversation, participant FROM thread_participants').all()).toEqual([
-        { conversation, participant: first },
+        { conversation, participant: id },
       ])
 
       expect(db.query('SELECT target FROM coordination_starts').all()).toEqual([])
+    }),
+  ))
+
+test('preserves live and retired creation keys when upgrading existing participant links', () =>
+  runScenario(
+    Effect.gen(function* () {
+      const { catalog, filename, id } = yield* fixture
+      const { id: live } = yield* catalog.participants.place(participant(id), placement)
+      const { id: retired } = yield* catalog.participants.place(participant(id, second), placement)
+
+      yield* catalog.deletions.remove(retired, [{ id: retired, sequence: 0 }], null)
+
+      using db = new Database(filename)
+
+      db.exec('DROP TABLE participant_creations')
+
+      const upgraded = Context.get(yield* Layer.build(threadCatalogLayer(filename)), ThreadCatalog)
+      const { place } = upgraded.participants
+
+      expect(yield* place(participant(id, live), placement)).toEqual({ id: live, created: false })
+
+      expect(yield* Effect.flip(place(participant(id, retired), placement))).toMatchObject({
+        cause: { reason: 'NotFound' },
+      })
+    }),
+  ))
+
+test('keeps a pre-upgrade reference to a deleted thread from reading a new participant', () =>
+  runScenario(
+    Effect.gen(function* () {
+      const { catalog, id, filename, peer, store } = yield* fixture
+      const deleted = yield* peer()
+      const caller = yield* peer()
+      const references = yield* ThreadReferences.pipe(Effect.provide(threadReferences(filename)))
+      const access = references.access(caller, runId)
+      const read = store.readLog(deleted, {}, access)
+      using db = new Database(filename)
+
+      beforeParticipants(db)
+
+      yield* store.appendBatch(deleted, [queued, accepted, ended])
+
+      yield* store.appendBatch(caller, [{ ...queued, text: threadReference(deleted) }, accepted])
+
+      expect(yield* read).toMatchObject([{ text: 'Next' }, { _tag: 'InputAccepted' }])
+
+      yield* catalog.deletions.remove(deleted, yield* catalog.deletions.snapshot(deleted), null)
+
+      const upgraded = Context.get(yield* Layer.build(threadCatalogLayer(filename)), ThreadCatalog)
+      const request = participant(id, deleted)
+
+      const { id: reviewer } = yield* upgraded.participants.place(request, placement)
+
+      yield* store.appendBatch(reviewer, [{ ...queued, text: 'Private review' }, accepted, ended])
+
+      expect(yield* read.pipe(Effect.result)).toMatchObject({
+        _tag: 'Failure',
+        failure: { _tag: 'ToolFailure' },
+      })
+
+      expect(yield* store.readLog(reviewer, {}, access).pipe(Effect.result)).toMatchObject({
+        _tag: 'Failure',
+        failure: { _tag: 'ToolFailure' },
+      })
+
+      expect(reviewer).not.toBe(deleted)
+      expect(yield* upgraded.find(deleted)).toEqual(Option.none())
+    }),
+  ))
+
+test('rejects a replacement managed allocation between verification and placement', () =>
+  runScenario(
+    Effect.gen(function* () {
+      const { catalog, thread, filename } = yield* startProject
+      const cwd = '/worktree'
+
+      const owner = yield* catalog.create({
+        ...thread,
+        cwd,
+        automaticBranch: { branch: 'review', head: 'saved-head', token: 'allocation' },
+      })
+
+      const conversation = yield* catalog.create({ ...thread, cwd, origin: undefined })
+      const allocation = Option.getOrThrow(yield* catalog.branches.find(cwd))
+      const verified = { ...placement, cwd, allocation }
+      using db = new Database(filename)
+
+      db.run("UPDATE automatic_branches SET token = 'replacement' WHERE owner = ?", [owner])
+
+      const place = catalog.participants.place(participant(conversation), verified)
+
+      expect(yield* place.pipe(Effect.result)).toMatchObject({
+        _tag: 'Failure',
+        failure: { cause: { reason: 'WorktreeConflict' } },
+      })
+
+      expect(db.query('SELECT participant FROM thread_participants').all()).toEqual([])
     }),
   ))
 
@@ -107,14 +226,14 @@ test('rechecks the checkout, project and writable coordinator before saving a pa
       yield* catalog.removeProject('/project', 1)
 
       expect(yield* Effect.flip(place)).toMatchObject({ cause: { reason: 'Unauthorized' } })
-      expect(yield* catalog.find(first)).toEqual(Option.none())
+      expect(db.query('SELECT id FROM threads').all()).toEqual([{ id }])
     }),
   ))
 
 test('refuses an unfinished conversation, existing threads, reserved IDs and orphan history', () =>
   runScenario(
     Effect.gen(function* () {
-      const { catalog, id, store } = yield* fixture
+      const { catalog, id, store, filename } = yield* fixture
 
       const input = {
         project: '/project',
@@ -152,7 +271,36 @@ test('refuses an unfinished conversation, existing threads, reserved IDs and orp
       const fromStart = catalog.participants.place(participant(pending.id, third), placement)
 
       expect(yield* Effect.flip(fromStart)).toMatchObject({ cause: { reason: 'Busy' } })
-      expect(yield* catalog.find(third)).toEqual(Option.none())
+
+      using db = new Database(filename, { readonly: true })
+
+      expect(db.query('SELECT participant FROM thread_participants').all()).toEqual([])
+    }),
+  ))
+
+test('never confirms or recreates a consumed addition missing its endpoint or link', () =>
+  runScenario(
+    Effect.gen(function* () {
+      const { catalog, filename, id } = yield* fixture
+      const { participants } = catalog
+      const request = participant(id)
+      const place = participants.place(request, placement)
+      const missing = { cause: { reason: 'NotFound' } }
+      using db = new Database(filename)
+
+      yield* place
+
+      db.exec(`
+        DROP TRIGGER forget_thread_participants;
+        DELETE FROM threads WHERE id IN (SELECT participant FROM thread_participants);
+      `)
+
+      expect(yield* Effect.flip(participants.prepare(request))).toMatchObject(missing)
+
+      db.exec('DELETE FROM thread_participants')
+
+      expect(yield* Effect.flip(place)).toMatchObject(missing)
+      expect(db.query('SELECT id FROM threads').all()).toEqual([{ id }])
     }),
   ))
 
@@ -162,30 +310,32 @@ test('retains archived links but reports NotFound after restart when either endp
       const { catalog, filename, id } = yield* fixture
       const { participants, archives, deletions } = catalog
       const incoming = participant(id)
-      const outgoing = participant(first, second)
+      const { id: reviewer } = yield* participants.place(incoming, placement)
+      const outgoing = participant(reviewer, second)
+      const { id: nested } = yield* participants.place(outgoing, placement)
+      const { id: peer } = yield* participants.place(participant(id, third), placement)
 
-      yield* participants.place(incoming, placement)
+      yield* archives.archive(reviewer, 10)
 
-      yield* participants.place(outgoing, placement)
-
-      yield* participants.place(participant(id, third), placement)
-
-      yield* archives.archive(first, 10)
+      expect(yield* participants.place(outgoing, placement)).toEqual({ id: nested, created: false })
 
       using db = new Database(filename, { readonly: true })
 
       const links = db.query(
-        'SELECT conversation, participant FROM thread_participants ORDER BY participant',
+        'SELECT conversation, participant FROM thread_participants JOIN participant_creations USING (participant) ORDER BY creation_key',
       )
 
       expect(links.all()).toEqual([
-        { conversation: id, participant: first },
-        { conversation: first, participant: second },
-        { conversation: id, participant: third },
+        { conversation: id, participant: reviewer },
+        { conversation: reviewer, participant: nested },
+        { conversation: id, participant: peer },
       ])
 
-      expect(yield* deletions.remove(first, [{ id: first, sequence: 0 }], null)).toEqual([first])
-      expect(links.all()).toEqual([{ conversation: id, participant: third }])
+      expect(yield* deletions.remove(reviewer, [{ id: reviewer, sequence: 0 }], null)).toEqual([
+        reviewer,
+      ])
+
+      expect(links.all()).toEqual([{ conversation: id, participant: peer }])
 
       const reopened = Context.get(yield* Layer.build(threadCatalogLayer(filename)), ThreadCatalog)
       const { prepare, place } = reopened.participants
@@ -196,15 +346,15 @@ test('retains archived links but reports NotFound after restart when either endp
         expect(yield* Effect.flip(place(request, placement))).toMatchObject(retired)
       }
 
-      expect(yield* Effect.flip(prepare(participant(second, third)))).toMatchObject(conflict)
-      expect(yield* reopened.find(first)).toEqual(Option.none())
-      expect(links.all()).toEqual([{ conversation: id, participant: third }])
+      expect(yield* Effect.flip(prepare(participant(nested, third)))).toMatchObject(conflict)
+      expect(yield* reopened.find(reviewer)).toEqual(Option.none())
+      expect(links.all()).toEqual([{ conversation: id, participant: peer }])
 
       yield* deletions.remove(id, [{ id, sequence: 0 }], null)
 
       expect(links.all()).toEqual([])
 
-      for (const survivor of [second, third]) {
+      for (const survivor of [nested, peer]) {
         expect(yield* catalog.find(survivor)).toMatchObject({
           _tag: 'Some',
           value: { coordinator: null, archivedAt: null },

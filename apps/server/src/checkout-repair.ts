@@ -316,7 +316,24 @@ export const makeCheckoutRepair = (
       return assessment(thread, 'WorktreeConflict', { alternate })
     }
 
-    return assessment(thread, null, { branch: current.branch, head: current.head })
+    return {
+      ...assessment(thread, null, { branch: current.branch, head: current.head }),
+      ownership: history.ownership,
+    }
+  })
+
+  const participantAllocation = Effect.fn('CheckoutRepair.participantAllocation')(function* (
+    thread: PlacedThread,
+  ) {
+    const state = yield* examine(thread)
+
+    if (state.report.failure) {
+      return yield* new WorkspaceError({ reason: state.report.failure })
+    }
+
+    return 'ownership' in state && state.ownership?.branch === state.report.branch
+      ? state.ownership
+      : undefined
   })
 
   const ensure = Effect.fn('CheckoutRepair.ensure')(function* (thread: PlacedThread) {
@@ -370,5 +387,5 @@ export const makeCheckoutRepair = (
     yield* recreate(fs, state, request.action._tag)
   })
 
-  return { ensure, inspect, repair }
+  return { ensure, inspect, participantAllocation, repair }
 }

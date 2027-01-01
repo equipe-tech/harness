@@ -8,7 +8,7 @@ import {
   resolveStoredModelSettings,
   resolveThreadAccount,
 } from '@harness/thread-runtime/thread-settings'
-import { Effect } from 'effect'
+import { Effect, Equal } from 'effect'
 import type { Layer } from 'effect'
 
 import { catalogThread } from './project-folders.ts'
@@ -65,24 +65,24 @@ export const participantCreation = (
     request: AddParticipant,
     checkout: Parameters<typeof participants.place>[1],
   ) {
-    const created = yield* participants
+    const { id, created } = yield* participants
       .place(request, checkout)
       .pipe(Effect.mapError(placementError))
 
     if (created) {
-      execution.changes.publish(request.id, 'Interactive')
+      execution.changes.publish(id, 'Interactive')
 
       execution.changes.publish(request.conversation, 'Interactive')
     }
 
-    return request.id
+    return id
   }, Effect.uninterruptible)
 
   return Effect.fnUntraced(function* (request: AddParticipant) {
     const target = yield* participants.prepare(request).pipe(Effect.mapError(placementError))
 
     if (target._tag === 'Saved') {
-      return request.id
+      return target.id
     }
 
     const { project, cwd } = target
@@ -97,21 +97,19 @@ export const participantCreation = (
           return yield* invalidSettings()
         }
 
-        const verify = reclaim.recovery
-          .inspect({ ...thread, id: request.conversation })
-          .pipe(
-            Effect.flatMap(({ failure }) =>
-              failure === null ? Effect.void : Effect.fail(new WorkspaceError({ reason: failure })),
-            ),
-          )
+        const verify = reclaim.recovery.participantAllocation({
+          ...thread,
+          id: request.conversation,
+        })
 
-        yield* verify
-
+        const allocation = yield* verify
         const systemPrompt = yield* preparePrompt(request, project, cwd)
 
-        yield* verify
+        if (!Equal.equals(allocation, yield* verify)) {
+          return yield* new WorkspaceError({ reason: 'WorktreeConflict' })
+        }
 
-        return yield* commit(request, { project, cwd, systemPrompt })
+        return yield* commit(request, { project, cwd, systemPrompt, allocation })
       }).pipe(Effect.scoped),
     )
   })

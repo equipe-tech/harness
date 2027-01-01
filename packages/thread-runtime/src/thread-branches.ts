@@ -20,6 +20,8 @@ const BranchOwnership = Schema.Struct({
   ...AutomaticBranch.fields,
 })
 
+export type BranchOwnership = typeof BranchOwnership.Type
+
 export const migrateThreadBranches = (sql: SqlClient.SqlClient) => sql`
   CREATE TABLE IF NOT EXISTS automatic_branches (
     path TEXT PRIMARY KEY NOT NULL,
@@ -81,10 +83,7 @@ export const storedThreadBranches = (sql: SqlClient.SqlClient) => {
     record,
     branches: {
       find: (path: string) => find(path).pipe(Effect.mapError(onFindError)),
-      sharesCheckout: (
-        id: ThreadId,
-        { path, project, owner, token }: typeof BranchOwnership.Type,
-      ) =>
+      sharesCheckout: (id: ThreadId, { path, project, owner, token }: BranchOwnership) =>
         sql`
           SELECT 1 FROM threads WHERE id = ${id} AND coordinator IS NULL
             AND cwd = ${path} AND project = ${project}
