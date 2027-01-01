@@ -3,6 +3,8 @@ import { join } from 'node:path'
 
 import { Config, Schema } from 'effect'
 
+import { WorkspaceEnvironment } from './workspace-environment.ts'
+
 export const harnessDatabase = Config.String('HARNESS_DATABASE').pipe(
   Config.withDefault(join(homedir(), '.harness', 'threads.sqlite')),
 )
@@ -11,6 +13,7 @@ export const ServerState = Schema.Struct({
   pid: Schema.Int,
   url: Schema.NonEmptyString,
   socket: Schema.NonEmptyString,
+  environment: Schema.optionalKey(WorkspaceEnvironment),
   threadSession: Schema.optionalKey(Schema.Boolean),
   desktopBuild: Schema.optionalKey(Schema.NonEmptyString),
 })

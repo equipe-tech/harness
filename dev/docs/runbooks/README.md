@@ -15,6 +15,7 @@ Record execution scope, timing, evidence, and results in the approved issue or p
 | Area | Runbook | Task |
 | --- | --- | --- |
 | Desktop | [Publish a stable desktop release](publish-desktop.md) | Rehearse, sign, verify and distribute the desktop app |
+| Desktop | [Manage an SSH node](manage-an-ssh-node.md) | Inspect, provision, pair, monitor or forget a Linux node |
 | Desktop | [Watch a workspace over SSH](watch-an-ssh-workspace.md) | Check an existing node over its private socket |
 | Thread catalog | [Downgrade below thread completion and snooze](downgrade-before-thread-lifecycle.md) | Disable completion rules and wake snoozes that an older build cannot honor |
 | Thread database | [Roll back before thread requests](roll-back-before-thread-requests.md) | Back up before the first thread request or notice, drain requests, and restore an older build |

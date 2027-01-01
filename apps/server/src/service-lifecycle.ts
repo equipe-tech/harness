@@ -1,12 +1,20 @@
-import { delimiter, dirname, isAbsolute, join } from 'node:path'
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 
+import { harnessDatabase } from '@harness/contracts/server-state'
 import { Config, Effect, Fiber, FileSystem, Option } from 'effect'
 
 import { localDatabase, readServerState, ServerNotRunning } from './local-connection.ts'
 import { desktopBuild, serverPort } from './local-server.ts'
 import { serviceChange } from './service-change.ts'
-import { registration, serviceChanged, ServiceError, serviceProgram } from './service-manager.ts'
+import {
+  provisionManager,
+  registration,
+  serviceChanged,
+  ServiceError,
+  serviceProgram,
+} from './service-manager.ts'
 import type { userService } from './service-manager.ts'
+import { provisionService } from './service-provision.ts'
 import { prepareRegistration } from './service-registration.ts'
 import { stillStarting, waitForServer } from './service-startup.ts'
 import { stopConfirmedService } from './service-stop.ts'
@@ -21,13 +29,11 @@ const installedProgram = (entry: string) => {
   return serviceProgram(process.execPath, entry, Bun.isStandaloneExecutable ? compiled : 'Source')
 }
 
-const installFile = Effect.fnUntraced(function* (
+const serviceLaunch = Effect.fnUntraced(function* (
   manager: Manager,
   database: string,
   entry: string,
 ) {
-  const fs = yield* FileSystem.FileSystem
-  const directory = dirname(manager.file)
   const path = yield* Config.String('PATH')
   const port = yield* serverPort
 
@@ -43,6 +49,17 @@ const installFile = Effect.fnUntraced(function* (
     return yield* new ServiceError({ message: 'Invalid path for the Harness service.' })
   }
 
+  return launch
+})
+
+const installFile = Effect.fnUntraced(function* (
+  manager: Manager,
+  database: string,
+  entry: string,
+) {
+  const fs = yield* FileSystem.FileSystem
+  const directory = dirname(manager.file)
+  const launch = yield* serviceLaunch(manager, database, entry)
   const temporary = yield* fs.makeTempDirectoryScoped({ directory })
   const draft = join(temporary, 'service')
 
@@ -358,3 +375,26 @@ export const localService = (action: ServiceOperation, target?: DesktopTarget) =
 
     return yield* manageService(action, database, yield* registration(database), target)
   })
+
+export const provisionLocalService = Effect.gen(function* () {
+  if (process.platform !== 'linux' || !Bun.isStandaloneExecutable || desktopBuild) {
+    return yield* new ServiceError({
+      message: 'Service provisioning requires the native Linux CLI.',
+    })
+  }
+
+  const database = yield* harnessDatabase
+  const manager = yield* registration(database)
+  const config = yield* Config.String('XDG_CONFIG_HOME').pipe(Config.withDefault(''))
+  const paths = [database, manager.home, ...(config ? [config] : [])]
+
+  if (paths.some((path) => path !== resolve(path) || /\p{Cc}/u.test(path))) {
+    return yield* new ServiceError({ message: 'Unsafe Harness provisioning path.' })
+  }
+
+  const fs = yield* FileSystem.FileSystem
+  const launch = yield* serviceLaunch(manager, database, Bun.main)
+  const binary = yield* fs.stat('/proc/self/exe')
+
+  yield* provisionService(provisionManager(manager), launch, binary)
+})

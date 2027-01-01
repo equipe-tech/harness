@@ -1,0 +1,82 @@
+# Manage an SSH node
+
+Use [SSH node management](../ARCHITECTURE.md#ssh-node-management) from a trusted checkout to register a Linux node you own. These commands do not switch the Desktop window. Local remains the default.
+
+## Before you start
+
+- Obtain permission for full workspace access. The monitor only reads, but a paired session can also write. Installing a persistent user service needs separate authorization.
+- Use the project's Bun version and installed dependencies. Run the commands from the repository root. Keep the route, manifest, keys and registry outside the checkout.
+- Follow the [SSH prerequisites](watch-an-ssh-workspace.md#before-you-start) and create only the [route file from step 3](watch-an-ssh-workspace.md#steps). Verify the host key independently. Do not transfer a pairing file. Use an account with a trusted POSIX login shell, a trusted PATH and no startup messages on standard output. Preparation needs noninteractive command sessions as well as Unix socket forwarding.
+- The remote account owns the default database at `~/.harness/threads.sqlite`. A running installation needs a compatible CLI at `~/.harness/node/harness` or on the noninteractive PATH and a server that publishes its environment. Custom database paths are not selected by these commands.
+
+## Steps
+
+1. Inspect the registry and the remote server. Substitute your absolute route path.
+
+   ```sh
+   nodes() { bun apps/desktop/scripts/manage-nodes.ts "$@"; }
+   route=/private/path/route.json
+   nodes list
+   nodes probe "$route"
+   ```
+
+2. If the probe reports a compatible environment, skip installation. Only for `NotInstalled`, follow [Install a new service](#install-a-new-service) with the owner's authorization. Verify the reported ID with the owner before pairing.
+3. Supply that environment ID, not the host name. Save the verified route and session, check status and follow the live workspace.
+
+   ```sh
+   nodes add "$id" "$route"
+   nodes list
+   nodes status "$id"
+   nodes connect "$id"
+   ```
+
+4. Stop the monitor with Ctrl-C. After a server restart, use `nodes refresh "$id"` to discover its new socket and prove it with the existing session. To change SSH settings, pass a new verified route as the final argument. Run `nodes status "$id"` again.
+5. If the session expired or the owner rotated the session key, confirm the host and ID again. Use `nodes renew "$id"` or `nodes renew "$id" "$route"`. A different database needs its own registration, never renewal under the old ID.
+
+### Install a new service
+
+Use only on a fresh Linux account installation with GNU coreutils, a running systemd user manager, `systemctl` and `busctl`. The service starts now and at login, independently of Desktop. Availability after logout depends on the host's existing user manager policy. The installer neither changes that policy nor uses sudo.
+
+Use a trusted build for the target architecture. For development, run `bun run build:native` in a trusted matching Linux checkout. Supply the resulting `apps/cli/dist/native/harness` and `runtime/rg` to the client in the same layout. Keep the files in directories you own, without symlinks or group or other write access. The client does not download a release or establish the build's provenance.
+
+Place a private `manifest.json` (mode `0600`) beside `harness`. Set `version` to the exact value from the trusted build's `harness --version` without the `harness v` prefix, `arch` to `aarch64` or `x86_64`, and `harness` and `rg` to their 64-character lowercase SHA-256 digests. Obtain these values from the trusted build, not from an unverified download. For example, on that build host, from the native output directory:
+
+```sh
+./harness --version
+uname -m
+sha256sum harness runtime/rg
+```
+
+After checking the manifest and confirming permission to start a service, run on the client:
+
+```sh
+nodes install "$route" /private/path/native/manifest.json --start-service
+nodes probe "$route"
+```
+
+An existing compatible server returns `installed: false` without an upload or restart. A new installation returns `installed: true` only after the server answers. The installer never upgrades an existing CLI or takes over an existing database. Do not run the internal provisioning or pairing commands directly.
+
+## Verify
+
+Compare the ID, protocol and capabilities from the probe with the listed descriptor. Check the launch mode, startup state and active runs in status, then wait for the connected thread count. A new service should report `Service` and `Enabled`. A saved descriptor is not a live status check. No command falls back to the local server.
+
+For a disposable loopback test as a non-root user with OpenSSH installed, run `HARNESS_TEST_SSHD=1 bun test ./apps/desktop/src/node-management.test.ts`. It uses a forced command and temporary keys, not a real service manager.
+
+## Back out
+
+Stop each monitor with Ctrl-C. Run `nodes remove "$id"` and then `nodes list`. This removes the local registration only. It does not close other clients, revoke a session, stop the node, interrupt runs or remove remote data. The private session in `~/.harness/nodes/nodes.sqlite` is not separately encrypted. Protect that directory and its backups. For exposure, see [session revocation](watch-an-ssh-workspace.md#back-out).
+
+Removing the service is a different operation. Only with explicit permission and after checking for active work, have the owner run `~/.harness/node/harness service status` and then `~/.harness/node/harness service uninstall` on the node for the default database. This stops the service but retains the database and binaries.
+
+## If it fails
+
+| Symptom | Cause | Action |
+| --- | --- | --- |
+| `HostKey`, `Authentication`, `Untrusted`, `Unsafe` or `Configuration` | SSH trust, login or file ownership failed | Verify the host key with the owner and inspect permissions. Do not bypass checks. |
+| `ServerOutdated` | Unsupported platform, command or contract | Check the server and CLI versions. No automatic upgrade occurs. |
+| `Unavailable`, `Connection` or `Timeout` | The service, route, socket or manager may be unavailable | Inspect the existing installation first. Probe and refresh after a confirmed restart. |
+| `EnvironmentMismatch`, `Unauthorized` or `Pairing` | The expected authority or session could not be proved | Stop. Confirm the host, database ID and session history before considering renewal. |
+| `Artifact` or `InstallFailed` | Verification failed or the service could not be prepared | Check the trusted manifest, architecture, manager and disk space. |
+| `InstallUnconfirmed`, cancellation or lost reply | The service may have started | Inspect the node's files, user service and private publication. Probe again. Do not replay installation or delete anything on the basis of a lost reply. |
+| `Duplicate`, `NotFound` or `Conflict` | The registration already exists, is absent or changed during verification | List again and confirm the intended ID. |
+| `Storage`, `Corrupt` or `InvalidDestination` | The registry or destination could not be read or saved safely | Check storage and permissions. Preserve the private files for recovery. |

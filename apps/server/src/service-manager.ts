@@ -1,8 +1,9 @@
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 
 import type { ServerStatus } from '@harness/contracts/server-status'
 import { Config, Data, Effect, Equivalence, FileSystem, Schema, Stream } from 'effect'
+import type { Duration } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
 export class ServiceError extends Data.TaggedError('ServiceError')<{ readonly message: string }> {}
@@ -10,7 +11,7 @@ export class ServiceError extends Data.TaggedError('ServiceError')<{ readonly me
 export const serviceChanged = () =>
   new ServiceError({ message: 'The service changed. Reopen Harness and try again.' })
 
-type Launch = {
+export type Launch = {
   readonly home: string
   readonly executable: string
   readonly entry: string | undefined
@@ -144,12 +145,17 @@ RestartSec=5s
 WantedBy=default.target
 `
 
-const invoke = (command: string, args: ReadonlyArray<string>, absent?: number) =>
+const invoke = (
+  command: string,
+  args: ReadonlyArray<string>,
+  absent?: number,
+  forceKillAfter?: Duration.Input,
+) =>
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
 
     const child = yield* spawner.spawn(
-      ChildProcess.make(command, [...args], { stdin: 'ignore', stderr: 'ignore' }),
+      ChildProcess.make(command, [...args], { stdin: 'ignore', stderr: 'ignore', forceKillAfter }),
     )
 
     const output = yield* Stream.mkString(child.stdout.pipe(Stream.decodeText()))
@@ -178,10 +184,14 @@ const invoke = (command: string, args: ReadonlyArray<string>, absent?: number) =
 
 const systemctlPath = Bun.which('systemctl', { PATH: '/usr/bin:/bin' })
 
-const systemctl = (...args: ReadonlyArray<string>) =>
-  systemctlPath === null
-    ? Effect.fail(new ServiceError({ message: 'systemctl was not found in /usr/bin or /bin.' }))
-    : invoke(systemctlPath, ['--user', ...args])
+const userSystemctl =
+  (forceKillAfter?: Duration.Input) =>
+  (...args: ReadonlyArray<string>) =>
+    systemctlPath === null
+      ? Effect.fail(new ServiceError({ message: 'systemctl was not found in /usr/bin or /bin.' }))
+      : invoke(systemctlPath, ['--user', ...args], undefined, forceKillAfter)
+
+const systemctl = userSystemctl()
 
 const removeFile = (file: string) => Effect.flatMap(FileSystem.FileSystem, (fs) => fs.remove(file))
 
@@ -246,16 +256,21 @@ export const userService = (
     home,
     render: systemdUnit,
     program: execStart,
-    matchesProgram: (program: Program) =>
-      invoke('/usr/bin/busctl', [
-        '--user',
-        '--json=short',
-        'get-property',
-        'org.freedesktop.systemd1',
-        `/org/freedesktop/systemd1/unit/harness_2d${id}_2eservice`,
-        'org.freedesktop.systemd1.Service',
-        'ExecStart',
-      ]).pipe(Effect.flatMap((output) => matchesLoadedProgram('linux', output, program))),
+    matchesProgram: (program: Program, forceKillAfter?: Duration.Input) =>
+      invoke(
+        '/usr/bin/busctl',
+        [
+          '--user',
+          '--json=short',
+          'get-property',
+          'org.freedesktop.systemd1',
+          `/org/freedesktop/systemd1/unit/harness_2d${id}_2eservice`,
+          'org.freedesktop.systemd1.Service',
+          'ExecStart',
+        ],
+        undefined,
+        forceKillAfter,
+      ).pipe(Effect.flatMap((output) => matchesLoadedProgram('linux', output, program))),
     ready: Effect.asVoid(systemctl('show', '--property=Version', '--value')),
     enable: Effect.asVoid(systemctl('enable', name)),
     enabled: systemctl('show', '--property=UnitFileState', '--value', name).pipe(
@@ -279,6 +294,26 @@ export const userService = (
 
       yield* reload
     }),
+  }
+}
+
+const provisionSystemctl = userSystemctl('1 second')
+
+export const provisionManager = (manager: ReturnType<typeof userService>) => {
+  const name = basename(manager.file)
+
+  return {
+    file: manager.file,
+    render: manager.render,
+    show: provisionSystemctl(
+      'show',
+      '--all',
+      '--property=LoadState,ActiveState,MainPID,FragmentPath,UnitFileState,DropInPaths,Job,NeedDaemonReload,InvocationID',
+      name,
+    ),
+    reload: Effect.asVoid(provisionSystemctl('daemon-reload')),
+    start: Effect.asVoid(provisionSystemctl('--job-mode=fail', 'start', name)),
+    matchesProgram: (program: Program) => manager.matchesProgram(program, '1 second'),
   }
 }
 

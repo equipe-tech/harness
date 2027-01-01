@@ -1,6 +1,7 @@
 import { beforeAll, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
+import { environmentHeader } from '@harness/contracts/workspace-environment'
 import { workspaceScopeHeader } from '@harness/contracts/workspace-rpc'
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Effect, FileSystem, Redacted } from 'effect'
@@ -12,9 +13,11 @@ import { serveWorkspace } from './server.ts'
 import { localWorkspace } from './workspace.ts'
 
 const pair = Effect.fnUntraced(function* (database: string, sessionKey: Uint8Array, bound = true) {
+  const token = Redacted.make(crypto.randomUUID())
+
   const { url, pairingLink } = yield* serveWorkspace({
     port: 0,
-    token: Redacted.make(crypto.randomUUID()),
+    token,
     sessionKey,
     ...(bound && { environmentId: yield* loadEnvironmentId(database) }),
     workspace: localWorkspace(database, yield* makeThreadAuthority),
@@ -43,7 +46,20 @@ const pair = Effect.fnUntraced(function* (database: string, sessionKey: Uint8Arr
     }
   })
 
-  return { paired: yield* redeem, reused: yield* redeem }
+  const wrong = yield* Effect.promise(async () => {
+    const response = await fetch(new URL('/pairing', url), {
+      method: 'POST',
+      headers: {
+        origin: url.origin,
+        authorization: `Bearer ${Redacted.value(token)}`,
+        [environmentHeader]: crypto.randomUUID(),
+      },
+    })
+
+    return { status: response.status, body: await response.text() }
+  })
+
+  return { paired: yield* redeem, reused: yield* redeem, wrong }
 }, Effect.scoped)
 
 const scenario = Effect.gen(function* () {
@@ -79,4 +95,9 @@ test('only a successful bound pairing proves the previous draft scope for this k
   expect(first.paired.legacy).toBe(legacy.paired.scope)
   expect(first.paired.scope).not.toBe(legacy.paired.scope)
   expect(first.reused).toEqual({ status: 401, scope: null, legacy: null })
+})
+
+test('refuses to issue a pairing code for another environment even to the local CLI', () => {
+  expect(result.first.wrong).toEqual({ status: 403, body: '' })
+  expect(result.legacy.wrong).toEqual({ status: 403, body: '' })
 })

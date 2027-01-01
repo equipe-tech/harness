@@ -9,7 +9,8 @@ import {
   WorkspaceClient,
   WorkspaceWatch,
 } from '../../web/src/workspace/services/WorkspaceClient.ts'
-import { sshNode, sshServer } from '../src/ssh-server.fixture.ts'
+import { manageNodes } from '../src/node-management.ts'
+import { sshNode, sshServerAt } from '../src/ssh-server.fixture.ts'
 import { withSshWorkspace } from '../src/ssh-workspace.ts'
 
 const sample = (start: number) =>
@@ -41,23 +42,50 @@ const sample = (start: number) =>
   })
 
 const benchmark = Effect.gen(function* () {
-  const { credentials } = yield* sshNode('SSH benchmark')
-  const { route } = yield* sshServer
+  const { credentials, database, server } = yield* sshNode('SSH benchmark')
+  const { route } = yield* sshServerAt(database)
   const config = join(dirname(credentials), 'route')
 
   yield* (yield* FileSystem.FileSystem).writeFileString(config, JSON.stringify(route), {
     mode: 0o600,
   })
 
-  const rounds = yield* Effect.forEach(Array.from({ length: 10 }), () =>
-    Effect.suspend(() => withSshWorkspace(config, credentials, sample(performance.now()))),
+  const registry = manageNodes(join(dirname(credentials), 'registry'))
+  const entered = performance.now()
+
+  yield* registry.add(server.environmentId, config)
+
+  const enrollmentMs = performance.now() - entered
+  const pairs = []
+
+  const file = Effect.suspend(() =>
+    withSshWorkspace(config, credentials, sample(performance.now())),
   )
+
+  const saved = Effect.suspend(() =>
+    registry.connect(server.environmentId, sample(performance.now())),
+  )
+
+  for (let index = 0; index < 10; index++) {
+    const pair =
+      index % 2 === 0
+        ? { file: yield* file, saved: yield* saved }
+        : { saved: yield* saved, file: yield* file }
+
+    pairs.push(pair)
+  }
+
+  const summary = (rounds: ReadonlyArray<Effect.Success<typeof saved>>) => ({
+    setupMs: sampleSummary(rounds.map((round) => round.setup)),
+    firstWorkspaceMs: sampleSummary(rounds.map((round) => round.subscription)),
+    warmGetThreadMs: sampleSummary(rounds.flatMap((round) => round.reads)),
+  })
 
   yield* Console.log(
     JSON.stringify({
-      setupMs: sampleSummary(rounds.map((round) => round.setup)),
-      firstWorkspaceMs: sampleSummary(rounds.map((round) => round.subscription)),
-      warmGetThreadMs: sampleSummary(rounds.flatMap((round) => round.reads)),
+      enrollmentMs,
+      file: summary(pairs.map((pair) => pair.file)),
+      registered: summary(pairs.map((pair) => pair.saved)),
     }),
   )
 })

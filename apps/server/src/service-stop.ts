@@ -24,7 +24,7 @@ export const awaitServiceStop = (socket: string) =>
 
 export const stopConfirmedService = Effect.fnUntraced(function* (
   database: string,
-  manager: ReturnType<typeof userService>,
+  manager: Pick<ReturnType<typeof userService>, 'inspect'>,
   socket: string,
   pid: number,
 ) {

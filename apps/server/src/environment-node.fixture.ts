@@ -1,9 +1,18 @@
 import { join } from 'node:path'
 
 import { ThreadId } from '@harness/contracts/ids'
-import { environmentHeader, WorkspaceEnvironment } from '@harness/contracts/workspace-environment'
+import { accessTokenFile, serverStateFile } from '@harness/contracts/server-state'
+import {
+  environmentHeader,
+  WorkspaceEnvironment,
+  workspaceEnvironment,
+} from '@harness/contracts/workspace-environment'
 import { WorkspaceError, workspaceScopeHeader } from '@harness/contracts/workspace-rpc'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import {
+  makeThreadAuthority,
+  ThreadCatalog,
+  threadCatalogLayer,
+} from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Exit, FileSystem, Layer, Redacted, Schema, Scope, Stream } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http'
 import type { HttpClientRequest } from 'effect/http'
@@ -26,6 +35,7 @@ import { loadEnvironmentId } from './environment-identity.ts'
 import { currentGitHubCli, GitHubCliUpdates } from './github-cli-updates.ts'
 import { previewProjectFolders } from './preview-project-folders.ts'
 import { serve } from './scenario.test-utils.ts'
+import { ServerStatusReader } from './server-status.ts'
 import { serveWorkspace } from './server.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { localWorkspace } from './workspace.ts'
@@ -211,4 +221,46 @@ export const connect = Effect.fnUntraced(function* (
     sockets,
     frames,
   }
+})
+
+export const startPublishedNode = Effect.fnUntraced(function* (
+  database: string,
+  sessionKey: Uint8Array,
+) {
+  const fs = yield* FileSystem.FileSystem
+  const scope = yield* Scope.fork(yield* Effect.scope)
+  const close = Scope.close(scope, Exit.void)
+
+  const directory = yield* fs
+    .makeTempDirectoryScoped({ directory: '/tmp', prefix: 'listener-' })
+    .pipe(Scope.provide(scope))
+
+  const socket = join(directory, 'server.sock')
+  const token = Redacted.make(crypto.randomUUID())
+  const environmentId = yield* loadEnvironmentId(database)
+  const environment = workspaceEnvironment(environmentId)
+
+  const { url } = yield* serveWorkspace({
+    port: 0,
+    socket,
+    token,
+    environmentId,
+    sessionKey,
+    workspace: localWorkspace(database, yield* makeThreadAuthority),
+    folders: previewProjectFolders,
+    execution: ThreadExecution.readOnly,
+    status: ServerStatusReader.layer(
+      'Foreground',
+      Effect.succeed({ pid: 0, startup: 'Disabled' }),
+      () => undefined,
+    ),
+  }).pipe(Scope.provide(scope))
+
+  const state = { socket, pid: process.pid, url: url.origin, environment }
+
+  yield* fs.writeFileString(serverStateFile(database), JSON.stringify(state), { mode: 0o600 })
+
+  yield* fs.writeFileString(accessTokenFile(database), Redacted.value(token), { mode: 0o600 })
+
+  return { close, id: environmentId, state }
 })

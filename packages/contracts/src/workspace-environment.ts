@@ -21,6 +21,12 @@ export const WorkspaceEnvironment = Schema.Struct({
   }),
 })
 
+export const workspaceEnvironment = (id: EnvironmentId): typeof WorkspaceEnvironment.Type => ({
+  id,
+  protocol: 1,
+  capabilities: { commands: true, uploads: true, live: true },
+})
+
 export const EnvironmentChallenge = Schema.fromJsonString(
   Schema.Struct({
     nonce: Schema.String.check(Schema.isUUID(4)),

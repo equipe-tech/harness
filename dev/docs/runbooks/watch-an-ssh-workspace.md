@@ -2,6 +2,8 @@
 
 Use the [private transport](../ARCHITECTURE.md#private-ssh-transport) to check a running Linux node from a trusted local checkout. The monitor reads status and follows the thread count. It does not start the node, execute commands there or open a window.
 
+For assisted pairing and socket changes without a file transfer, use [Manage an SSH node](manage-an-ssh-node.md).
+
 ## Before you start
 
 - Obtain permission to pair with the node. A session grants full workspace access even though the monitor only reads. Use trusted checkouts with dependencies installed and the repository's Bun version. Run commands from the repository root.
@@ -40,7 +42,7 @@ Use the [private transport](../ARCHITECTURE.md#private-ssh-transport) to check a
 
 Check the active run count and the first connected thread count. A reconnecting watch retains the last verified list and can resubscribe without redialing SSH. After a dropped connection the supervisor allows four redials per invocation. The SSH deadline is 12 seconds per attempt, followed by a separate 10-second proof deadline. No operation falls back to the local server.
 
-For a disposable check instead, run `HARNESS_TEST_SSHD=1 bun test ./apps/desktop/src/ssh-workspace.test.ts` as a non-root user with `/usr/sbin/sshd` and `/usr/bin/ssh-keygen`. The fixture listens only on loopback, generates temporary keys and allows no shell sessions. Without that flag the suite substitutes only the forwarding process for the live scenarios. Run `bun apps/desktop/scripts/benchmark-ssh-workspace.ts` in isolation to measure ten fresh tunnels through HTTP verification, the subsequent first workspace frame and ten sequential HTTP reads on each open tunnel. The node and SSH server are already running before the first sample.
+For a disposable check instead, run `HARNESS_TEST_SSHD=1 bun test ./apps/desktop/src/ssh-workspace.test.ts` as a non-root user with `/usr/sbin/sshd` and `/usr/bin/ssh-keygen`. The fixture listens only on loopback, generates temporary keys and allows no shell sessions. Without that flag the suite substitutes only the forwarding process for the live scenarios. Run `bun apps/desktop/scripts/benchmark-ssh-workspace.ts` in isolation to measure assisted enrollment, then ten alternating pairs of file and registry connections. Each sample measures a fresh tunnel through HTTP verification, the subsequent first workspace frame and ten sequential HTTP reads on that tunnel. The benchmark allows only a fixed discovery command in addition to forwarding. The node and SSH server are already running before the first sample.
 
 ## Back out
 
