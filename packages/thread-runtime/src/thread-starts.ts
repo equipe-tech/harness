@@ -4,7 +4,8 @@ import { Clock, Effect, Option, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 import { SqlSchema } from 'effect/sql'
 
-import { findAgentStart, savedPlacement } from './agent-starts.ts'
+import { admitPeer, findAgentStart, savedPlacement } from './agent-starts.ts'
+import type { PeerAdmission } from './agent-starts.ts'
 import { requireUnprotectedGroup } from './board-admission.ts'
 import { makeCoordination } from './coordination.ts'
 import { placementGroup } from './group-members.ts'
@@ -14,6 +15,11 @@ import { onFindError, onUpdateError } from './thread-catalog-error.ts'
 const Start = Schema.Struct({ id: ThreadId, request: Schema.fromJsonString(CreateThread) })
 const sameRequest = Schema.toEquivalence(CreateThread)
 const encodeRequest = Schema.encodeEffect(Start.fields.request)
+
+const requestDigest = (request: CreateThread) =>
+  Effect.map(encodeRequest(request), (encoded) =>
+    new Bun.CryptoHasher('sha256').update(encoded).digest('hex'),
+  )
 
 export const storedThreadStarts = (
   sql: SqlClient.SqlClient,
@@ -76,19 +82,35 @@ export const storedThreadStarts = (
 
   const agent = findAgentStart(sql)
 
-  const checkAgentGroup = (request: CreateThread, source: ThreadId) =>
-    request.group === undefined
+  const checkAgentGroup = Effect.fnUntraced(function* (
+    request: CreateThread,
+    source: ThreadId,
+    admission?: PeerAdmission,
+  ) {
+    if (admission) {
+      const { grant } = yield* admitPeer(
+        sql,
+        request.project,
+        request.group,
+        source,
+        admission,
+        'Check',
+      )
+
+      return grant
+    }
+
+    yield* request.group === undefined
       ? requireUnprotectedGroup(sql, { thread: source })
       : checkGroup(request)
+  })
 
   const reserveAgent = Effect.fnUntraced(
-    function* (id: ThreadId, request: CreateThread, source: ThreadId) {
+    function* (id: ThreadId, request: CreateThread, source: ThreadId, admission?: PeerAdmission) {
       const origin = request.inputId
       const previous = Option.getOrUndefined(yield* agent({ id, origin }))
 
-      const digest = new Bun.CryptoHasher('sha256')
-        .update(yield* encodeRequest(request))
-        .digest('hex')
+      const digest = yield* requestDigest(request)
 
       if (previous) {
         if (previous.id !== id || previous.origin !== origin) {
@@ -121,7 +143,7 @@ export const storedThreadStarts = (
         return { _tag: 'NotFound' } as const
       }
 
-      yield* checkAgentGroup(request, source)
+      yield* checkAgentGroup(request, source, admission)
 
       const allocation = crypto.randomUUID()
 
@@ -197,17 +219,23 @@ export const storedThreadStarts = (
     reserveAgent,
     access: makeCoordination(filename).access,
     committedAllocations: committedAllocations(undefined).pipe(Effect.mapError(onFindError)),
-    openAllocation: (id: ThreadId, origin: InputId) =>
-      agent({ id, origin }).pipe(
-        Effect.map(
-          Option.flatMap((start) =>
-            start.id === id && start.origin === origin && start.digest !== null
-              ? Option.fromNullOr(start.allocation)
-              : Option.none(),
-          ),
-        ),
-        Effect.mapError(onFindError),
-      ),
+    openAllocation: Effect.fnUntraced(function* (
+      id: ThreadId,
+      origin: InputId,
+      request?: CreateThread,
+    ) {
+      const start = Option.getOrUndefined(yield* agent({ id, origin }))
+
+      if (!start || start.id !== id || start.origin !== origin || start.digest === null) {
+        return Option.none<string>()
+      }
+
+      if (request && start.digest !== (yield* requestDigest(request))) {
+        return Option.none<string>()
+      }
+
+      return Option.fromNullOr(start.allocation)
+    }, Effect.mapError(onFindError)),
     finishAllocation: (id: ThreadId, allocation: string) =>
       sql`UPDATE agent_thread_starts SET allocation = NULL
           WHERE id = ${id} AND allocation = ${allocation} AND request_digest IS NULL`.pipe(
@@ -215,8 +243,11 @@ export const storedThreadStarts = (
         Effect.mapError(onUpdateError),
       ),
     clientOrigin,
-    checkAgentGroup: (request: CreateThread, source: ThreadId) =>
-      checkAgentGroup(request, source).pipe(Effect.mapError(onFindError)),
+    checkAgentGroup: (request: CreateThread, source: ThreadId, admission?: PeerAdmission) => {
+      const check = checkAgentGroup(request, source, admission)
+
+      return (admission ? sql.withTransaction(check) : check).pipe(Effect.mapError(onFindError))
+    },
     checkGroup: (request: CreateThread, member?: ThreadId) =>
       checkGroup(request, member).pipe(Effect.mapError(onFindError)),
     sameRequest,

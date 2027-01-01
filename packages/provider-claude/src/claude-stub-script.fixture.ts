@@ -63,7 +63,7 @@ const scriptPrompt = (frame: StubFrame) => {
     .findLast(isPrompt)
 }
 
-const command = (line: string, notes: ReadonlyArray<string>) => {
+const command = (line: string, notes: ReadonlyArray<string>, results: ReadonlyArray<string>) => {
   const separator = line.indexOf(' ')
   const name = line.slice(0, separator)
   const argument = line.slice(separator + 1)
@@ -72,23 +72,22 @@ const command = (line: string, notes: ReadonlyArray<string>) => {
     return { text: [argument, ...notes].join('\n') }
   }
 
-  const input = getOrUndefined(args(argument))
+  const resolved = argument.replaceAll(
+    /"\$result\[(\d+)\]\.(task|attempt)"/gu,
+    (token, index: string, field: string) => {
+      const value = getOrUndefined(args(results[Number(index)]))?.[field]
+
+      return typeof value === 'string' ? JSON.stringify(value) : token
+    },
+  )
+
+  const input = getOrUndefined(args(resolved))
 
   if (!input || separator < 1) {
     return { text: ['Invalid script line: ' + line, ...notes].join('\n') }
   }
 
   return { name, input }
-}
-
-const finalReply = (user: ReadonlyArray<Json>, notes: ReadonlyArray<string>) => {
-  const results = user.flatMap((block) => {
-    const tool = getOrUndefined(parseToolResult(block))
-
-    return tool ? [toolResultText(tool.content)] : []
-  })
-
-  return { text: [...results, ...notes].join('\n') || '[]' }
 }
 
 const readScript = (history: ReadonlyArray<StubFrame>) => {
@@ -129,5 +128,11 @@ export const scriptStep = (history: ReadonlyArray<StubFrame>) => {
   const notes = texts(user).filter(isNote)
   const line = lines[calls.length]
 
-  return line ? command(line, notes) : finalReply(user, notes)
+  const results = user.flatMap((block) => {
+    const tool = getOrUndefined(parseToolResult(block))
+
+    return tool ? [toolResultText(tool.content)] : []
+  })
+
+  return line ? command(line, notes, results) : { text: [...results, ...notes].join('\n') || '[]' }
 }

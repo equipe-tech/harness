@@ -1,4 +1,10 @@
-import type { BoardGoal, BoardProposal, BoardReceipt } from '@harness/contracts/board'
+import type {
+  BoardGoal,
+  BoardProposal,
+  BoardReceipt,
+  BoardRecover,
+  BoardStart,
+} from '@harness/contracts/board'
 import type { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { Question } from '@harness/contracts/question'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
@@ -22,14 +28,33 @@ type WaitReply = {
 
 export type CoordinationAccess = 'Requests' | 'Room' | 'Board'
 
-type TeamOpening =
-  | { readonly _tag: 'Confirm'; readonly question: Question; readonly proposal: BoardProposal }
-  | { readonly _tag: 'Opened'; readonly receipt: BoardReceipt }
+type TeamConfirmation = {
+  readonly _tag: 'Confirm'
+  readonly question: Question
+  readonly proposal: BoardProposal
+}
+
+type TeamOpening = TeamConfirmation | { readonly _tag: 'Opened'; readonly receipt: BoardReceipt }
+
+type PeerStart = TeamConfirmation | { readonly _tag: 'Saved'; readonly content: string }
+
+export type TeamReply = TeamOpening | PeerStart
 
 export const openTeamName = 'open_team'
+export const startPeersName = 'start_peers'
 export const boardName = 'board'
 export const planBoardName = 'plan_board'
+export const workBoardName = 'work_board'
 export const invitePeerName = 'invite_peer'
+
+export const isTeamProposal = (name: string) => name === openTeamName || name === startPeersName
+
+export const boardCalls: ReadonlySet<string> = new Set([
+  boardName,
+  planBoardName,
+  workBoardName,
+  invitePeerName,
+])
 
 export class ThreadCoordination extends Context.Service<
   ThreadCoordination,
@@ -40,6 +65,14 @@ export class ThreadCoordination extends Context.Service<
       identity: ToolCallIdentity,
       goal: BoardGoal,
     ) => Effect.Effect<TeamOpening, ToolFailure>
+    readonly recoverAttempt?: (
+      identity: ToolCallIdentity,
+      command: BoardRecover,
+    ) => Effect.Effect<TeamOpening, ToolFailure>
+    readonly startPeers?: (
+      identity: ToolCallIdentity,
+      command: BoardStart,
+    ) => Effect.Effect<PeerStart, ToolFailure>
     readonly wait?: (
       source: ThreadId,
       request: string,
@@ -55,16 +88,15 @@ export class ThreadCoordination extends Context.Service<
 const authorizedCoordination = Effect.fnUntraced(function* (
   service: ThreadCoordination['Service'] | undefined,
   identity: ToolCallIdentity,
-  name?: string,
+  name: string,
 ) {
   const access = service && (yield* service.allowed(identity.threadId, identity.runId))
-  const board = name === boardName || name === planBoardName || name === invitePeerName
 
   if (
     !service ||
     !access ||
-    name === openTeamName ||
-    (board && (access !== 'Board' || identity.nested))
+    isTeamProposal(name) ||
+    (boardCalls.has(name) && (access !== 'Board' || identity.nested))
   ) {
     return yield* new ToolFailure({ message: 'Thread coordination is unavailable for this run.' })
   }
@@ -94,7 +126,7 @@ export const threadWaitReplies = Effect.fnUntraced(function* (
   identity: ToolCallIdentity,
   request: string,
 ) {
-  const authorized = yield* authorizedCoordination(service, identity)
+  const authorized = yield* authorizedCoordination(service, identity, waitThreadName)
 
   if (authorized.wait) {
     return yield* authorized.wait(identity.threadId, request)

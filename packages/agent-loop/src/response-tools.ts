@@ -7,12 +7,12 @@ import { codeModeCatalog, codeModeTools, loopCatalog } from './code-mode-tools.t
 import type { LoopCatalog } from './code-mode-tools.ts'
 import type { ModelCapability, ModelSettings } from './model-provider.ts'
 import { coordinationScope, planningOrigin } from './run-authority.ts'
-import type { CoordinationScope } from './run-authority.ts'
+import type { CoordinationScope, PlanningOrigin } from './run-authority.ts'
 import type { Run } from './run-response.ts'
 import { sideChatRefusal } from './side-chat-role.ts'
 import { pendingInterrupt } from './thread-control.ts'
 import type { ThreadControl } from './thread-control.ts'
-import { openTeamName, ThreadCoordination } from './thread-coordination.ts'
+import { isTeamProposal, ThreadCoordination, startPeersName } from './thread-coordination.ts'
 import type { CoordinationAccess } from './thread-coordination.ts'
 import type { ThreadStore } from './thread-store.ts'
 import type { ToolOutputSpill } from './tool-output.ts'
@@ -84,6 +84,11 @@ export const responseTools = Effect.fnUntraced(function* (
     Notices: extend(coordination, 'Notices'),
   }
 
+  const permittedTools = (current: typeof standard, origin: PlanningOrigin) =>
+    origin.peerDecision?.action === 'Declined'
+      ? { ...current, tools: current.tools.filter(({ name }) => name !== startPeersName) }
+      : current
+
   const select = Effect.fnUntraced(function* (
     threadId: ThreadId,
     runId: RunId,
@@ -105,25 +110,29 @@ export const responseTools = Effect.fnUntraced(function* (
 
     const catalog = scoped[scope]
 
-    if (
-      (!coordination.openTeam && access !== 'Board') ||
-      planningOrigin(owner.events, owner.threadId, owner.runId)
-    ) {
+    if (!coordination.openTeam && access !== 'Board') {
       return catalog[access]
+    }
+
+    const origin = planningOrigin(owner.events, owner.threadId, owner.runId)
+
+    if (origin) {
+      return permittedTools(catalog[access], origin)
     }
 
     const ordinary = access === 'Requests' ? catalog.Requests : catalog.Room
 
     return {
       ...ordinary,
-      tools: ordinary.tools.filter(({ name }) => name !== openTeamName),
-      refuseOpening: scope === 'Full',
+      tools: ordinary.tools.filter(({ name }) => !isTeamProposal(name)),
+      refuseProposal: scope === 'Full',
     }
   })
 
   return {
     select,
     coordination,
+    planning: coordination?.openTeam || coordination?.startPeers ? coordination.allowed : undefined,
     fileOperations: work.fileOperations,
     hasRecall: base.hasRecall,
     directories,

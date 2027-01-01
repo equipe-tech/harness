@@ -37,7 +37,7 @@ export const fetchCheckoutBranch = Effect.fnUntraced(
   function* (
     project: string,
     branch: string,
-    { remote, url }: Omit<Source, 'identity'>,
+    { remote, url, repository }: Omit<Source, 'identity'> & { readonly repository?: string },
     publish: PublishFetch = (update) => update,
   ) {
     const alias = `harness-fetch-${crypto.randomUUID()}:`
@@ -63,6 +63,7 @@ export const fetchCheckoutBranch = Effect.fnUntraced(
               'core.hooksPath=/dev/null',
               '-c',
               'fetch.prune=false',
+              ...(repository ? ['-c', 'http.followRedirects=false'] : []),
               'fetch',
               '--no-prune',
               '--no-tags',

@@ -4,6 +4,8 @@ import { Effect, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
+import { admitPeer } from './agent-starts.ts'
+import type { PeerAdmission } from './agent-starts.ts'
 import { recordStart } from './coordination.ts'
 import { placementGroup } from './group-members.ts'
 import type { AutomaticBranch, storedThreadBranches } from './thread-branches.ts'
@@ -28,6 +30,7 @@ type Placement = Omit<typeof StoredThread.Type, 'account'> & {
         readonly source: ThreadId
         readonly title: string | undefined
         readonly allocation: string
+        readonly admission?: PeerAdmission | undefined
       }
     | undefined
 }
@@ -116,10 +119,14 @@ export const storedThreadPlacement = (
         ? save(null)
         : sql.withTransaction(
             Effect.gen(function* () {
-              const current =
-                group === undefined
+              const folder = project ?? thread.cwd
+
+              const current = agent?.admission
+                ? (yield* admitPeer(sql, folder, group, agent.source, agent.admission, 'Insert'))
+                    .current
+                : group === undefined
                   ? null
-                  : yield* placementGroup(sql, project ?? thread.cwd, group)
+                  : yield* placementGroup(sql, folder, group)
 
               yield* save(current)
 
@@ -133,7 +140,7 @@ export const storedThreadPlacement = (
                 yield* record({
                   ...automaticBranch,
                   path: thread.cwd,
-                  project: project ?? thread.cwd,
+                  project: folder,
                   owner: id,
                 })
               }

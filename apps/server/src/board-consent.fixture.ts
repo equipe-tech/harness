@@ -32,7 +32,10 @@ export const proposal: Turn = () =>
 export const repeat: Turn = () =>
   Stream.make(toolCall('open_team', 'confirm', goal), responseEnded('ToolUse'))
 
-export const pendingQuestion = ({ database, source: id }: Group, server: Server) =>
+export const pendingQuestion = (
+  { database, source: id }: Pick<Group, 'database' | 'source'>,
+  server: Server,
+) =>
   Effect.gen(function* () {
     const reader = yield* WorkspaceReader
     const detail = yield* reader.GetThread({ id })

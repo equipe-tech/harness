@@ -2,7 +2,7 @@ import {
   coordinationAccessSql,
   coordinationBindings,
 } from '@harness/agent-loop/coordination-append'
-import { boardName, planBoardName } from '@harness/agent-loop/thread-coordination'
+import { boardName, planBoardName, workBoardName } from '@harness/agent-loop/thread-coordination'
 import type {
   CoordinationAccess,
   ThreadCoordination,
@@ -129,8 +129,14 @@ export const boardPlanning = (
           Effect.mapError(planningFailure),
         )
 
+  const recoverAttempt: NonNullable<Coordination['recoverAttempt']> = (identity, command) =>
+    board.recoverAttempt(identity, command).pipe(Effect.mapError(planningFailure))
+
   const execute: Coordination['execute'] = Effect.fnUntraced(function* (identity, name, args) {
-    if (identity.nested || (name !== planBoardName && name !== boardName)) {
+    if (
+      identity.nested ||
+      (name !== planBoardName && name !== boardName && name !== workBoardName)
+    ) {
       return yield* new ToolFailure({ message: messages.InvalidInput })
     }
 
@@ -142,11 +148,11 @@ export const boardPlanning = (
         : undefined
 
     const result = yield* board
-      .planning(identity, name === planBoardName ? args : undefined)
+      .planning(identity, name === boardName ? undefined : args, name === workBoardName)
       .pipe(Effect.mapError(planningFailure))
 
     return 'tasks' in result ? yield* boardPage(result, input?.cursor) : JSON.stringify(result)
   })
 
-  return { openTeam, execute }
+  return { openTeam, recoverAttempt, execute }
 }

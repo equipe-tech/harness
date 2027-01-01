@@ -246,27 +246,37 @@ const busyRecipient = () => ({
   place: () => Effect.die('Unexpected placement'),
 })
 
+const projectRequests = Effect.fnUntraced(function* (fourth: number) {
+  const { database, source, target, project, policy } = yield* projectPair
+  const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
+
+  for (const [index, length] of [8, 8, 8, fourth].entries()) {
+    const sender = index === 0 ? source : yield* createThread(database, project)
+
+    yield* store.appendBatch(
+      sender,
+      Array.from({ length }, (_, i) => sentTo(runId, target, 'request:' + index + ':' + i, false)),
+    )
+  }
+
+  return { database, source, target, project, policy, store }
+})
+
+test('one remaining project slot admits one request but not a batch of two', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, target: fifth, project, policy, store } = yield* projectRequests(7)
+      const tracker = yield* makeRequestTracker(database, store, policy, busyRecipient())
+
+      expect(tracker.capacity(fifth, project, 1)).toBe(true)
+      expect(tracker.capacity(fifth, project, 2)).toBe(false)
+    }),
+  ))
+
 test('a pending sender recovery still occupies sender and project capacity', () =>
   run(
     Effect.gen(function* () {
-      const { database, source, target, project, policy } = yield* projectPair
-      const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
-
-      yield* store.appendBatch(
-        source,
-        Array.from({ length: 8 }, (_, i) => sentTo(runId, target, 'request:' + i, false)),
-      )
-
-      for (let index = 0; index < 3; index++) {
-        const sender = yield* createThread(database, project)
-
-        yield* store.appendBatch(
-          sender,
-          Array.from({ length: 8 }, (_, i) =>
-            sentTo(runId, target, 'other:' + index + ':' + i, false),
-          ),
-        )
-      }
+      const { database, source, target, project, policy, store } = yield* projectRequests(8)
 
       const tracker = yield* makeRequestTracker(
         database,

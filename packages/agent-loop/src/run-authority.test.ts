@@ -4,6 +4,7 @@ import { ObjectiveId } from '@harness/contracts/board'
 import { InputId, RoomId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 
+import { expansion, peerQuestion as startQuestion } from './peer-proposal.fixture.ts'
 import { coordinationScope, planningOrigin, unattendedRequests } from './run-authority.ts'
 import { sequenced } from './thread-events.test-utils.ts'
 
@@ -198,4 +199,107 @@ test('a queued private message stops a paused origin before a second input is ac
   expect(plan(pause, ...input('private').slice(0, 1))).toBeUndefined()
 
   expect(plan({ ...pause, pendingEnd: 'CommandSessionClosure' })).toBeUndefined()
+})
+
+const peerQuestion = {
+  ...question,
+  toolCallId: ToolCallId.make('start'),
+  team: { ...question.team, expansion },
+  questions: [startQuestion],
+} as const
+
+const start = {
+  ...approval,
+  toolCallId: peerQuestion.toolCallId,
+  inputId: InputId.make('start-reply'),
+  text: 'Start a reviewer?\nChosen: "Start these peers"',
+  reply: { _tag: 'Answered', answers: [{ choices: ['Start these peers'] }] },
+} as const
+
+test('only the exact structured peer reply approves an expansion, never a group choice or free text', () => {
+  expect(plan(peerQuestion, start)?.approval?.expansion).toMatchObject({
+    objective: 'imports',
+    placements: [{ target: 'reviewer' }],
+  })
+
+  expect(plan({ ...question, team: peerQuestion.team }, approval)).toBeUndefined()
+  expect(plan({ ...peerQuestion, team: question.team }, start)).toBeUndefined()
+  expect(plan(peerQuestion, { ...start, text: 'Start these peers' })).toBeUndefined()
+
+  const own = {
+    ...start,
+    text: 'Start a reviewer?\nOwn answer: "Start these peers"',
+    reply: { _tag: 'Answered', answers: [{ choices: [], text: 'Start these peers' }] },
+  } as const
+
+  const corrected = plan(peerQuestion, own)
+
+  expect(corrected?.approval).toBeUndefined()
+  expect(corrected?.peerDecision?.action).toBe('Revise')
+  expect(plan(peerQuestion, own, ...input('private').slice(0, 1))).toBeUndefined()
+
+  expect(
+    plan(peerQuestion, own, peerQuestion, { ...start, teamQuestionSequence: 5 }),
+  ).toBeUndefined()
+})
+
+test('a confirmed formation can precede a peer proposal, but a refused formation or stale approval still stops planning', () => {
+  const second = { ...start, teamQuestionSequence: 5 }
+
+  expect(plan(question, approval, peerQuestion, second)?.approval?.expansion).toMatchObject({
+    objective: 'imports',
+  })
+
+  const declined = {
+    ...approval,
+    text: 'Share with the group?\nChosen: "Keep it unchanged"',
+    reply: { _tag: 'Answered', answers: [{ choices: ['Keep it unchanged'] }] },
+  } as const
+
+  expect(plan(question, declined, peerQuestion, second)).toBeUndefined()
+  expect(plan(question, approval, peerQuestion, start)).toBeUndefined()
+
+  expect(
+    plan(question, approval, peerQuestion, { ...second, reply: { _tag: 'Dismissed' } }),
+  ).toBeUndefined()
+
+  const unrelated = { ...peerQuestion, team: { ...peerQuestion.team, goal: 'Publish' } }
+
+  expect(plan(question, approval, unrelated, second)).toBeUndefined()
+})
+
+test('correction preserves the approved group but an explicit refusal cannot be reversed in the same run', () => {
+  const first = {
+    ...start,
+    teamQuestionSequence: 5,
+    text: 'Start a reviewer?\nOwn answer: "Change the instructions"',
+    reply: { _tag: 'Answered', answers: [{ choices: [], text: 'Change the instructions' }] },
+  } as const
+
+  const next = {
+    ...peerQuestion,
+    team: { ...peerQuestion.team, audience: { ...peerQuestion.team.audience, sequence: 2 } },
+  }
+
+  const second = { ...start, teamQuestionSequence: 7, inputId: InputId.make('new-answer') }
+
+  expect(plan(question, approval, peerQuestion, first)?.approval).toEqual(question.team)
+
+  const revised = plan(question, approval, peerQuestion, first, next, second)
+
+  expect(revised?.formation).toEqual(question.team)
+  expect(revised?.approval).toEqual(next.team)
+
+  const refused = {
+    ...first,
+    text: 'Start a reviewer?\nChosen: "Do not start them"',
+    reply: { _tag: 'Answered', answers: [{ choices: ['Do not start them'] }] },
+  } as const
+
+  expect(plan(question, approval, peerQuestion, refused)?.peerDecision?.action).toBe('Declined')
+  expect(plan(question, approval, peerQuestion, refused, next, second)).toBeUndefined()
+
+  expect(
+    plan(question, approval, peerQuestion, first, next, { ...second, teamQuestionSequence: 5 }),
+  ).toBeUndefined()
 })

@@ -169,6 +169,7 @@ const capacity = (
   recovering: ReadonlyMap<ThreadId, Recovery>,
   source: ThreadId,
   project: string,
+  count: number,
 ) => {
   let sender = recovering.get(source)?.outstanding ?? 0
   let total = 0
@@ -193,7 +194,7 @@ const capacity = (
     }
   }
 
-  return sender < 8 && total < 32
+  return sender + count <= 8 && total + count <= 32
 }
 
 export const makeRequestTracker = Effect.fnUntraced(function* (
@@ -322,7 +323,8 @@ export const makeRequestTracker = Effect.fnUntraced(function* (
     active,
     register,
     cancel,
-    capacity: (source: ThreadId, project: string) => capacity(active, recovering, source, project),
+    capacity: (source: ThreadId, project: string, count = 1) =>
+      capacity(active, recovering, source, project, count),
   }
 })
 

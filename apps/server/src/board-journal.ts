@@ -98,7 +98,7 @@ export const checkBoardBudget = Effect.fnUntraced(function* (sql: Sql, actor: Bo
   }
 })
 
-const advanceBoard = Effect.fnUntraced(function* (
+export const advanceBoard = Effect.fnUntraced(function* (
   sql: Sql,
   { objective, revision }: Pick<BoardMutation, 'objective' | 'revision'>,
 ) {
@@ -138,6 +138,17 @@ export const reserveMember = Effect.fnUntraced(function* (
   const receipt = yield* advanceBoard(sql, input)
   const inputId = InputId.make('invitation:' + actor.operation)
 
+  yield* reserveInvitation(sql, inputId, input, origin)
+
+  return { ...receipt, inputId }
+})
+
+export const reserveInvitation = Effect.fnUntraced(function* (
+  sql: Sql,
+  inputId: InputId,
+  input: Pick<BoardInvitation, 'member' | 'objective'>,
+  origin: BoardExecution['threadId'],
+) {
   const [reserved] = yield* sql`
     INSERT INTO board_invitations(input_id, objective, thread_id, source, retired)
     SELECT ${inputId}, ${input.objective}, ${input.member}, ${origin}, 0
@@ -149,8 +160,6 @@ export const reserveMember = Effect.fnUntraced(function* (
   if (!reserved) {
     return yield* new BoardError({ reason: 'Limit' })
   }
-
-  return { ...receipt, inputId }
 })
 
 const decodeTasks = Schema.decodeUnknownEffect(
@@ -173,14 +182,14 @@ const settled = Effect.fnUntraced(function* (sql: Sql, actor: BoardExecution) {
     LIMIT 1
   `
 
+  yield* checkWorkerWithdrawals(sql, actor)
+
   if (actor.outstanding || pending) {
     return yield* new BoardError({ reason: 'Busy' })
   }
-
-  yield* checkWorkerWithdrawals(sql, actor)
 })
 
-const storeTask = (sql: Sql, objective: ObjectiveId, position: number, task: BoardTask) => {
+export const storeTask = (sql: Sql, objective: ObjectiveId, position: number, task: BoardTask) => {
   const { state } = task
   const owner = state._tag === 'Claimed' || state._tag === 'Suspended' ? state.member : null
 

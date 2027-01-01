@@ -20,6 +20,7 @@ import { MarkdownTable } from './MarkdownTable.ts'
 import { MathFormula } from './MathFormula.ts'
 import { MermaidBlock } from './MermaidBlock.ts'
 import { MessageFileLink } from './MessageFileLink.ts'
+import { proposalText } from './ProposalText.ts'
 import { threadChip } from './ThreadLink.ts'
 import type { PickThread } from './ThreadLink.ts'
 
@@ -32,7 +33,14 @@ const alignments: Record<Markdown.Alignment, string | undefined> = {
 
 type Views<M> = Markdown.Views<M, HttpClient.HttpClient>
 
-export type Origin = 'Thread' | 'HiddenPreview' | 'Worker' | 'Agent' | 'UnlistedAgent' | 'GitHub'
+export type Origin =
+  | 'Thread'
+  | 'HiddenPreview'
+  | 'Worker'
+  | 'Agent'
+  | 'UnlistedAgent'
+  | 'GitHub'
+  | 'Proposal'
 
 const origins: Record<
   Origin,
@@ -49,6 +57,7 @@ const origins: Record<
   Agent: { files: 'Preview', threads: true, pages: false, bareReferences: false },
   UnlistedAgent: { files: 'Text', threads: true, pages: false, bareReferences: false },
   GitHub: { files: 'Text', threads: false, pages: false, bareReferences: true },
+  Proposal: { files: 'Text', threads: false, pages: false, bareReferences: false },
 }
 
 const isWebUrl = (url: string) => /^https?:$/u.test(URL.parse(url)?.protocol ?? '')
@@ -205,6 +214,10 @@ const views = <M>(
     const key = `code-${scope}-${occurrence}`
     const name = Option.getOrNull(language)
     const code = parsed.restore(value)
+
+    if (origin === 'Proposal') {
+      return proposalText(h, key, code)
+    }
 
     return !streaming && name?.toLowerCase() === 'mermaid'
       ? MermaidBlock(h, { key, props: { code, block } })

@@ -1,6 +1,7 @@
 import { Schema } from 'effect'
 
 import { InputId, RoomId, RunId, ThreadId } from './ids.ts'
+import { CreateThread } from './thread-input.ts'
 import { ThreadTitle } from './thread-organization.ts'
 
 export const boardLimits = { starts: 8, tasks: 128, mutations: 32 }
@@ -41,15 +42,61 @@ export const BoardGoal = Schema.Struct({ goal: summary, criteria: summary })
 
 export type BoardGoal = typeof BoardGoal.Type
 
+const peerSpec = Schema.Struct({
+  title: ThreadTitle,
+  task: summary,
+  checkout: Schema.Literals(['current', 'new']),
+  base: Schema.optionalKey(Schema.NonEmptyString),
+  branch: Schema.optionalKey(Schema.NonEmptyString),
+  model: Schema.optionalKey(Schema.NonEmptyString),
+  thinking: Schema.optionalKey(Schema.NonEmptyString),
+  speed: Schema.optionalKey(Schema.NonEmptyString),
+})
+
+export const BoardStart = Schema.Struct({
+  revision: Schema.Natural,
+  peers: Schema.NonEmptyArray(peerSpec).check(Schema.isMaxLength(boardLimits.starts)),
+})
+
+export type BoardStart = typeof BoardStart.Type
+
+export const BoardExpansion = Schema.Struct({
+  objective: ObjectiveId,
+  command: BoardStart,
+  placements: Schema.NonEmptyArray(
+    Schema.Struct({
+      target: ThreadId,
+      title: ThreadTitle,
+      create: CreateThread,
+      repository: Schema.optionalKey(Schema.NonEmptyString),
+    }),
+  ).check(Schema.isMaxLength(boardLimits.starts)),
+})
+
+export type BoardExpansion = typeof BoardExpansion.Type
+
+const attempt = { attempt: AttemptId, member: ThreadId, run: RunId }
+
+const BoardRecovery = Schema.Struct({
+  objective: ObjectiveId,
+  revision: Schema.Natural,
+  task: BoardTaskId,
+  ...attempt,
+  title: ThreadTitle,
+  expected: summary,
+})
+
+export type BoardRecovery = typeof BoardRecovery.Type
+
 export const BoardProposal = Schema.Struct({
   inputId: InputId,
   audience: BoardAudience,
+  expansion: Schema.optionalKey(BoardExpansion),
+  recovery: Schema.optionalKey(BoardRecovery),
   ...BoardGoal.fields,
 })
 
 export type BoardProposal = typeof BoardProposal.Type
-
-const attempt = { attempt: AttemptId, member: ThreadId, run: RunId }
 
 export const BoardTask = Schema.Struct({
   id: BoardTaskId,
@@ -93,6 +140,29 @@ export const BoardPlan = Schema.Struct({
 })
 
 export type BoardPlan = typeof BoardPlan.Type
+
+export const BoardMemberWork = Schema.Struct({
+  revision: Schema.Natural,
+  action: Schema.Union([
+    BoardAction.cases.Claim,
+    BoardAction.cases.Block,
+    BoardAction.cases.Release,
+    BoardAction.cases.Resolve,
+    BoardAction.cases.Complete,
+  ]),
+})
+
+export const BoardRecover = Schema.Struct({
+  revision: Schema.Natural,
+  action: Schema.TaggedStruct('Recover', claim),
+})
+
+export type BoardRecover = typeof BoardRecover.Type
+
+export const BoardWork = Schema.Struct({
+  revision: Schema.Natural,
+  action: Schema.Union([BoardMemberWork.fields.action, BoardRecover.fields.action]),
+})
 
 export const BoardMutation = Schema.Struct({
   objective: ObjectiveId,

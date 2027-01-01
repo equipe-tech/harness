@@ -9,6 +9,7 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { CreateThread } from '@harness/contracts/workspace-rpc'
 import { makeProjectPrompt, personalInstructions } from '@harness/thread-runtime/project-prompt'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
+import type { PeerAdmission } from '@harness/thread-runtime/thread-runtime'
 import {
   resolveModelSettings,
   resolveStoredModelSettings,
@@ -16,11 +17,10 @@ import {
 } from '@harness/thread-runtime/thread-settings'
 import { Context, Effect, Exit, Fiber, FileSystem, Layer, Option } from 'effect'
 
-import { agentBaseFetch } from './agent-base.ts'
+import { agentBaseFetch, needsBase, releaseAgentAllocation } from './agent-base.ts'
 import { agentCatalog } from './agent-catalog.ts'
 import { agentStartCheck, refusedStart } from './agent-start.ts'
 import { branchPolicy } from './branch-policy.ts'
-import type { PublishFetch } from './checkout-fetch.ts'
 import { fetchBranchAhead, placeOnBranch } from './existing-branch.ts'
 import {
   cleanCheckout,
@@ -29,6 +29,7 @@ import {
   readCheckout,
   switchBranch,
 } from './git-checkout.ts'
+import { isRemoteWorktree, verifyPeerRepository } from './peer-repository.ts'
 import { listedProject } from './project-folders.ts'
 import { baseExists, fetchBase, startCommit } from './remote-base.ts'
 import { skillCatalog } from './skill-catalog.ts'
@@ -38,7 +39,7 @@ import { automaticBranchName } from './thread-naming.ts'
 import type { NameSuggestion } from './thread-naming.ts'
 import { recoverThreadCheckout, releasePlacementLocks } from './thread-recovery.ts'
 import { placementError, threadStartup } from './thread-startup.ts'
-import type { AgentBase } from './thread-startup.ts'
+import type { AgentBase, AgentStart } from './thread-startup.ts'
 import { allocateWorktree, unlockPlacedWorktree } from './worktree-allocation.ts'
 import { WorktreeReclaim, worktreeRoot } from './worktree-reclaim.ts'
 
@@ -50,17 +51,15 @@ export class ThreadCreation extends Context.Service<
       request: CreateThread,
       source?: ThreadId,
     ) => Effect.Effect<CreateThread, ToolFailure>
-    readonly fetchAgentBase: (
-      target: ThreadId,
-      request: CreateThread,
-      publish?: PublishFetch,
-    ) => AgentBase
+    readonly fetchAgentBase: ReturnType<typeof agentBaseFetch>
+    readonly releaseAgent: ReturnType<typeof releaseAgentAllocation>
     readonly placeAgent: (
       target: ThreadId,
       request: CreateThread,
       title: string | undefined,
       source: ThreadId,
       base?: AgentBase,
+      admission?: PeerAdmission,
     ) => Effect.Effect<void, WorkspaceError>
     readonly ensureReady: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
   }
@@ -69,6 +68,7 @@ export class ThreadCreation extends Context.Service<
     create: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     checkAgent: () => Effect.fail(refusedStart('This workspace is read-only.')),
     fetchAgentBase: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    releaseAgent: () => Effect.void,
     placeAgent: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     ensureReady: () => Effect.void,
   })
@@ -128,10 +128,10 @@ export const threadCreationLayer = <E>(
 
       const nameBranch = suggest && automaticBranchName(catalog, reclaim, execution, fs, suggest)
 
-      const checkGroup = (request: CreateThread, source?: ThreadId) =>
+      const checkGroup = (request: CreateThread, source?: ThreadId, admission?: PeerAdmission) =>
         (source === undefined
           ? catalog.starts.checkGroup(request)
-          : catalog.starts.checkAgentGroup(request, source)
+          : catalog.starts.checkAgentGroup(request, source, admission)
         ).pipe(Effect.mapError(placementError))
 
       const checkout = (
@@ -231,18 +231,13 @@ export const threadCreationLayer = <E>(
         request: CreateThread,
         startId?: ThreadId,
         recovering = false,
-        agent?: {
-          readonly source: ThreadId
-          readonly title: string | undefined
-          readonly allocation: string
-          readonly base: AgentBase | undefined
-        },
+        agent?: AgentStart & { readonly allocation: string },
       ) =>
         Effect.gen(function* () {
           yield* listedProject(catalog, request.project)
 
           if (startId === undefined || recovering || agent) {
-            yield* checkGroup(request, agent?.source)
+            yield* checkGroup(request, agent?.source, agent?.admission)
           }
 
           const { models, ...chosen } = yield* Effect.gen(function* () {
@@ -293,10 +288,14 @@ export const threadCreationLayer = <E>(
               yield* enter(startId, 'Fetch')
             }
 
+            if (agent?.admission && !agent.base && isRemoteWorktree(choice)) {
+              return yield* new WorkspaceError({ reason: 'Unauthorized' })
+            }
+
             return yield* agent?.base ?? fetchBase(project, choice)
           }).pipe(Effect.exit)
 
-          if (!agent || !recovering) {
+          if (needsBase(agent, recovering, request)) {
             yield* baseCommit
           }
 
@@ -319,7 +318,9 @@ export const threadCreationLayer = <E>(
               Option.flatten(Exit.getSuccess(baseCommit)),
             )
 
-            yield* checkGroup(request, agent?.source)
+            const grant = yield* checkGroup(request, agent?.source, agent?.admission)
+
+            yield* verifyPeerRepository(request, grant)
 
             const { cwd, automaticBranch } = yield* checkout(
               request,
@@ -471,17 +472,15 @@ export const threadCreationLayer = <E>(
         catalog,
         execution.changes,
         submitFirst,
-        (request, { source, target, title }, reserved, base) =>
+        (request, agent, reserved) =>
           reserved._tag === 'Saved'
-            ? recoverThreadCheckout(target, request, catalog, execution, reclaim, {
-                source,
+            ? recoverThreadCheckout(agent.target, request, catalog, execution, reclaim, {
+                source: agent.source,
                 allocation: reserved.allocation,
               }).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.scoped)
-            : make(request, target, reserved._tag === 'Recover', {
-                source,
-                title,
+            : make(request, agent.target, reserved._tag === 'Recover', {
+                ...agent,
                 allocation: reserved.allocation,
-                base,
               }).pipe(Effect.scoped, Effect.asVoid),
       )
 
@@ -493,6 +492,7 @@ export const threadCreationLayer = <E>(
             Effect.andThen(agentStartCheck(providers)(request)),
           ),
         fetchAgentBase: agentBaseFetch(catalog),
+        releaseAgent: releaseAgentAllocation(catalog, reclaim, worktrees, fs),
       }
     }),
   )

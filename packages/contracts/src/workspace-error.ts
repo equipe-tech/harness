@@ -23,6 +23,7 @@ export class WorkspaceError extends Schema.TaggedError<WorkspaceError>()('Worksp
     'OpenRun',
     'InheritorOpenRun',
     'DeletionChanged',
+    'TeamProposalChanged',
     'ServerOutdated',
   ]),
 }) {}

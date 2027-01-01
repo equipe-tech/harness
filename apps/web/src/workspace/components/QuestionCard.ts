@@ -24,14 +24,14 @@ import {
   draftAnswer,
   editedDraft,
   pickedDraft,
-  proposedText,
+  unansweredDraft,
 } from '../question-draft.ts'
 import type { QuestionDraft } from '../question-draft.ts'
 import { WorkspaceClient } from '../services/WorkspaceClient.ts'
 import { DockedPreview } from '../worker-panel.ts'
 import { checkoutRecovery } from './CheckoutRecovery.ts'
+import { questionContext } from './QuestionContext.ts'
 import { previewAt, questionOptions, splitsPreviews } from './QuestionOptions.ts'
-import { visualPreview } from './VisualPreview.ts'
 
 const QuestionPrompt = Html.ref('QuestionPrompt', 'p')
 
@@ -69,7 +69,7 @@ const QuestionCardDef = Html.component({
     arrived: Schema.optionalKey(Schema.Boolean),
     inline: Schema.optionalKey(Schema.Boolean),
     docked: Schema.optionalKey(DockedPreview),
-    dismissOnly: Schema.optionalKey(Schema.Boolean),
+    team: Schema.optionalKey(Schema.Literals(['Confirm', 'DismissOnly'])),
   }),
   model: Schema.Struct({
     ...AnswerDraft.fields,
@@ -87,6 +87,8 @@ const answeredAt = (drafts: ReadonlyArray<QuestionDraft>, index: number) =>
 type Props = typeof QuestionCardDef.props.Type
 
 type Model = typeof QuestionCardDef.model.Type
+
+const dismissOnly = ({ team }: Props) => team === 'DismissOnly'
 
 const dockedOption = ({ docked }: Props, active: number) =>
   docked?.question === active ? docked.option : undefined
@@ -140,11 +142,11 @@ const tooLong = ({ questions }: Props, model: Model) =>
   replyText(questions, answeredReply(model)).length > threadInputLength
 
 const noticeOf = (props: Props, model: Model) => {
-  if (model.failure !== null && (!props.dismissOnly || model.dismissed)) {
+  if (model.failure !== null && (!dismissOnly(props) || model.dismissed)) {
     return answerFailureText(model.failure, model.dismissed)
   }
 
-  return !props.dismissOnly && tooLong(props, model)
+  return !dismissOnly(props) && tooLong(props, model)
     ? 'Shorten your answers to send them.'
     : undefined
 }
@@ -167,10 +169,7 @@ const kept = <A>(step: {
 export const QuestionCardNoDeps = QuestionCardDef.make({
   init: ($) =>
     $.set({
-      active: 0,
-      drafts: $.props.questions.map(() => blankDraft),
-      inputId: null,
-      dismissed: false,
+      ...unansweredDraft($.props.questions),
       ...$.props.saved,
       pointed: null,
       sending: false,
@@ -188,7 +187,7 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
     PressedDigit: ($, { digit }) => {
       const option = $.props.questions[$.model.active]?.options[digit - 1]
 
-      return option === undefined || $.model.sending || $.props.dismissOnly
+      return option === undefined || $.model.sending || dismissOnly($.props)
         ? $.model
         : kept($.evolve(redrafted($.props, $.model, pickedDraft, option.label)))
     },
@@ -218,7 +217,7 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
 
       const reply = replyOf($.props, $.model)
 
-      if (reply === undefined || !$.props.live || $.model.sending || $.props.dismissOnly) {
+      if (reply === undefined || !$.props.live || $.model.sending || dismissOnly($.props)) {
         return $.model
       }
 
@@ -243,12 +242,19 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
         ),
       ).emit(QuestionCardEvents.Submitted({ inputId }))
     },
-    SettledAnswer: ($, { inputId, failure }) =>
-      inputId !== $.model.inputId
-        ? $.model
-        : $.evolve(failure === null ? {} : { sending: false, failure }).emit(
-            QuestionCardEvents.Settled({ accepted: failure === null }),
-          ),
+    SettledAnswer: ($, { inputId, failure }) => {
+      if (inputId !== $.model.inputId) {
+        return $.model
+      }
+
+      const settled = QuestionCardEvents.Settled({ accepted: failure === null })
+
+      return failure === 'TeamProposalChanged'
+        ? kept($.evolve({ ...unansweredDraft($.props.questions), sending: false, failure })).emit(
+            settled,
+          )
+        : $.evolve(failure === null ? {} : { sending: false, failure }).emit(settled)
+    },
   },
   view: (h, model) => {
     const { questions } = h.props
@@ -330,18 +336,6 @@ const optionMessages = {
   answerKeydown,
 }
 
-const questionContext = (h: H, { id }: Props, question: Question, answerable: boolean) =>
-  question.preview !== undefined &&
-  visualPreview(
-    h,
-    id,
-    `question-${question.question}`,
-    question.preview,
-    answerable
-      ? (text) => QuestionCardMessage.EditedText({ text: proposedText(question, text) })
-      : undefined,
-  ).class('question-context')
-
 const questionChoices = (
   h: H,
   props: Props,
@@ -352,8 +346,8 @@ const questionChoices = (
   const docked = dockedOption(props, model.active)
 
   return [
-    questionContext(h, props, question, false),
-    !props.dismissOnly &&
+    questionContext(h, question, { id: props.id, team: props.team !== undefined }),
+    !dismissOnly(props) &&
       questionOptions(h, optionMessages, {
         thread: props.id,
         index: model.active,
@@ -422,7 +416,7 @@ const questionActions = (h: H, props: Props, model: Model) => {
       .disabled(!props.live || model.sending)
       .on('click', () => QuestionCardMessage.PressedDismiss({ newInputId: freshInputId() }))
       .children(dismissing ? 'Dismissing…' : 'Dismiss'),
-    !props.dismissOnly && primaryAction(h, props, model),
+    !dismissOnly(props) && primaryAction(h, props, model),
   )
 }
 
@@ -480,7 +474,11 @@ const answerField = (
     .key(question.question)
     .class('question-field')
     .children(
-      questionContext(h, props, question, !sending),
+      questionContext(h, question, {
+        id: props.id,
+        team: props.team !== undefined,
+        answered: sending ? undefined : optionMessages.edited,
+      }),
       question.field === 'LongText'
         ? h.textarea
             .attrs({ ...attributes, rows: '5' })

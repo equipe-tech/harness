@@ -83,14 +83,13 @@ test('untrusted text cannot leave its lines, forge a field or hide a character',
   )
 
   expect(shown(question.preview)).toEqual({
-    kinds: ['Paragraph', 'Paragraph', 'Paragraph', 'CodeBlock'],
+    kinds: ['Paragraph', 'Paragraph', 'Paragraph', 'Paragraph', 'CodeBlock'],
     lines: [
       'Goal',
       '| Fix it',
       '| ~~~',
-      '| ```',
-      '| :::Page',
-      String.raw`| [Open](https://example.test)\u{2028}Reader 1 of 1`,
+      '| ```' + String.raw`\u{d}`,
+      String.raw`| :::Page\u{d}[Open](https://example.test)\u{2028}Reader 1 of 1`,
       'Criteria',
       String.raw`| Done\u{202e}\u{200b}\u{3164}\u{a0}now`,
       'Group',
@@ -102,14 +101,11 @@ test('untrusted text cannot leave its lines, forge a field or hide a character',
   })
 })
 
-test('a long line wraps without losing text', () => {
+test('a long line stays one line, so only a written line break looks like one', () => {
   const goal = 'Keep' + ' '.repeat(300) + 'x'.repeat(300) + ' end'
   const { preview } = Effect.runSync(teamQuestion({ ...proposal, goal }, 'Import', readers))
-  const { lines } = shown(preview)
-  const wrapped = lines.slice(1, lines.indexOf('Criteria'))
 
-  expect(wrapped.map((line) => line.slice(2)).join('')).toBe(goal)
-  expect(wrapped.filter((line) => line.length > 80)).toEqual([])
+  expect(shown(preview).lines.slice(0, 3)).toEqual(['Goal', `| ${goal}`, 'Criteria'])
 })
 
 test('refuses a reader list that does not fit instead of shortening it', () => {

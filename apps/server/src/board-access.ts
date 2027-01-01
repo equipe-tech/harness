@@ -44,7 +44,10 @@ export const guardBoardRun = Effect.fnUntraced(function* (sql: Sql, actor: Board
   }
 })
 
-export const boardAudience = Effect.fnUntraced(function* (sql: Sql, actor: BoardExecution) {
+export const boardAudience = Effect.fnUntraced(function* (
+  sql: Sql,
+  actor: Pick<BoardExecution, 'kind' | 'threadId'>,
+) {
   if (actor.kind !== 'User') {
     return yield* refused()
   }

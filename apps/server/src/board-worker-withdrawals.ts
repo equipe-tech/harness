@@ -143,7 +143,7 @@ export const makeWorkerWithdrawals = (
   read: Read,
 ) =>
   Effect.fnUntraced(function* (thread: ThreadId, events: ReadonlyArray<ThreadEvent>) {
-    const { runId } = projectThreadRun(events)
+    const { lastRunId: runId } = projectThreadRun(events)
 
     if (!runId) {
       return
