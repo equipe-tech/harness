@@ -17,7 +17,7 @@ export const participantMessages = {
   CancelledParticipant: conversation,
   SubmittedParticipant: conversation,
   SavedParticipantForm: { ...conversation, id: ThreadId, saved: Schema.Boolean },
-  AddedParticipant: { ...conversation, id: ThreadId },
+  AddedParticipant: { ...conversation, id: ThreadId, participant: ThreadId },
   RefusedParticipant: { ...conversation, id: ThreadId, reason, next: ThreadId },
   PickedRecipient: { ...conversation, participant: ThreadId },
   EditedParticipantText: { ...conversation, text: Schema.String },

@@ -29,7 +29,7 @@ export const participantEntry = (workspace: WorkspaceResult, model: AppModel) =>
     return undefined
   }
 
-  const shown = shownParticipants(workerPanel) !== null
+  const shown = shownParticipants(workerPanel) === conversation
   const origin = listedThread(workspace, scope.view.origin ?? null)
 
   return {
@@ -73,7 +73,7 @@ export const participantsView = (
   const count = scope?.participants.length ?? 0
   const offered = hostsParticipants(workspace, model, conversation)
 
-  if (!offered || (count === 0 && shownParticipants(model.workerPanel) === null)) {
+  if (!offered || (count === 0 && shownParticipants(model.workerPanel) !== conversation)) {
     return undefined
   }
 

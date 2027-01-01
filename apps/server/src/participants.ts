@@ -20,13 +20,14 @@ const watch = (
   sql: SqlClient.SqlClient,
   { changes, agentBusy }: ThreadExecution['Service'],
   conversation: ThreadId,
+  rosterOnly: boolean,
 ) =>
   Stream.suspend(() => {
     let previous: ParticipantView | undefined
     let archiveRevision = changes.archiveRevision()
 
     const subscription = changes.subscribeRelated((id, change) => {
-      if (change === 'Read') {
+      if (change === 'Read' || (rosterOnly && change !== 'Interactive')) {
         return false
       }
 
@@ -60,7 +61,7 @@ const watch = (
 
         reads.mark()
 
-        previous = yield* participantView(sql, conversation, agentBusy)
+        previous = yield* participantView(sql, conversation, agentBusy, rosterOnly)
 
         return previous
       })
@@ -107,7 +108,7 @@ const makeParticipants = Effect.gen(function* () {
   return {
     message,
     share: (request: ShareParticipantAnswer) => shareParticipantAnswer(sql, execution, request),
-    watch: (id: ThreadId) => watch(sql, execution, id),
+    watch: (id: ThreadId, rosterOnly = false) => watch(sql, execution, id, rosterOnly),
   }
 })
 
@@ -116,7 +117,10 @@ export class Participants extends Context.Service<
   {
     readonly message: (request: MessageParticipant) => Effect.Effect<InputId, WorkspaceError>
     readonly share: (request: ShareParticipantAnswer) => Effect.Effect<void, WorkspaceError>
-    readonly watch: (id: ThreadId) => Stream.Stream<ParticipantView, WorkspaceError>
+    readonly watch: (
+      id: ThreadId,
+      rosterOnly?: boolean,
+    ) => Stream.Stream<ParticipantView, WorkspaceError>
   }
 >()('@harness/server/Participants') {
   static readonly layer = (database: string) =>

@@ -467,7 +467,8 @@ test('an interrupted last archive removes the room from the workspace and a repl
         Layer.succeed(ThreadArchive, {
           archive: (id) =>
             catalog.archives.archive(id, 2).pipe(Effect.orDie, Effect.andThen(Effect.interrupt)),
-          unarchive: reopen,
+          unarchive: (id) =>
+            reopen(id).pipe(Effect.map(() => execution.changes.publishArchive(id))),
           reopen,
         }),
       )

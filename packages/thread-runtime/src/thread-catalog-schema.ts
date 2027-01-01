@@ -45,7 +45,7 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('coordination_settings', 'coordination_recipients', 'coordination_starts')) = 3
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='forget_thread_coordination')
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type='index' AND name='coordination_senders')
-        AND (SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name IN ('thread_participants', 'retired_participants')) = 2
+        AND (SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name IN ('thread_participants', 'retired_participants', 'participant_creations')) = 3
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type='index' AND name='participants_by_conversation')
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='forget_thread_participants')
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('storage_events', 'worktree_revisions', 'project_directories', 'worktree_placements')) = 4

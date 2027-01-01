@@ -84,7 +84,7 @@ export const participantRpcs = [
 ]
 
 export const watchParticipants = Rpc.make('WatchParticipants', {
-  payload: conversation,
+  payload: { ...conversation, rosterOnly: Schema.optionalKey(Schema.Literal(true)) },
   success: ParticipantView,
   error: WorkspaceError,
   stream: true,

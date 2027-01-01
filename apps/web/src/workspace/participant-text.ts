@@ -3,7 +3,8 @@ import { threadInputLength } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
 
 import { accountGuidance, checkoutFailureText } from './checkout-failure.ts'
-import type { RecipientBlock, TextProblem } from './participants.ts'
+import { unsavedMessage } from './message-draft.ts'
+import type { AttemptFailure, RecipientBlock, TextProblem } from './participants.ts'
 
 type Reason = WorkspaceError['reason']
 
@@ -29,11 +30,15 @@ const adding: Partial<Record<Reason, string>> = {
   InvalidSettings: 'This model or folder is not available. Choose another model and try again.',
 }
 
-export const addingFailureText = (reason: Reason) =>
-  adding[reason] ?? checkoutFailureText(reason) ?? 'Could not add the participant. Try again.'
+export const addingFailureText = (reason: AttemptFailure) =>
+  reason === 'Unsaved'
+    ? 'Participant not added. Free up browser storage or allow site data, then try again.'
+    : (adding[reason] ?? checkoutFailureText(reason) ?? 'Could not add the participant. Try again.')
 
-export const messageFailureText = (reason: Reason, title: string) => {
+export const messageFailureText = (reason: AttemptFailure, title: string) => {
   switch (reason) {
+    case 'Unsaved':
+      return unsavedMessage
     case 'Unavailable':
       return 'Could not confirm that the message was sent. Try again to check.'
     case 'Busy':

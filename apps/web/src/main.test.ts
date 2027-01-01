@@ -376,6 +376,49 @@ test('pairing isolates the same room in two workspaces and locking clears only t
   expect(result).toEqual([null, 'Private', null, 'Other'])
 })
 
+test('pairing isolates the participant draft of one conversation and locking clears only the current copy', async () => {
+  const result = await sessionTab(`
+    const { openTab } = tab.contentWindow
+    await openTab('first', 'workspace-a').saveParticipant('Private')
+    const other = openTab('second', 'workspace-b')
+    const before = await other.loadParticipants()
+    await other.saveParticipant('Other')
+    const current = openTab('renewed', 'workspace-a')
+    const restored = await current.loadParticipants()
+    current.lock()
+    await locked
+    const reopen = (await import('/access.js')).openTab
+    return [before, restored, await reopen('third', 'workspace-a').loadParticipants(),
+      await reopen('fourth', 'workspace-b').loadParticipants()]
+  `)
+
+  expect(result).toEqual([[], ['Private'], [], ['Other']])
+})
+
+test('a participant save queued behind a deletion in another tab cannot restore the draft', async () => {
+  const result = await sessionTab(`
+    const { openTab } = await import('/access.js')
+    const other = openTab()
+    await other.saveParticipant('Private')
+    const lock = 'harness/participant-drafts/'
+    const waiting = async ({ locks }) =>
+      (await locks.query()).pending.filter(({ name }) => name === lock).length
+    const queued = await navigator.locks.request(lock, async () => {
+      const deleting = access.deleteParticipant()
+      const first = await waiting(tab.contentWindow.navigator)
+      const saving = other.saveParticipant('Late')
+      return { counts: [first, await waiting(navigator)], deleting, saving }
+    })
+    await Promise.all([queued.deleting, queued.saving])
+    const kept = await openTab().loadParticipants()
+    await other.saveParticipant('')
+    await other.saveParticipant('Later')
+    return [queued.counts, kept, await openTab().loadParticipants()]
+  `)
+
+  expect(result).toEqual([[1, 2], [], []])
+})
+
 test.each([
   ['fresh', 'Could not reach Harness.'],
   ['used', 'This link expired or was already used. Run harness open in a terminal for a new link.'],

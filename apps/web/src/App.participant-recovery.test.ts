@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 
+import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Component } from 'effect/ui'
@@ -20,19 +21,21 @@ import {
   participantScene,
   participantStory,
   participantView,
+  received,
   reviewer,
   reviewerId,
   testerId,
 } from './participants.fixture.ts'
 import { participantPanel } from './workspace/components/ParticipantPanel.ts'
 import { idleArchiveChange } from './workspace/components/ThreadArchive.ts'
-import { CreateParticipant } from './workspace/participant-commands.ts'
+import { CreateParticipant, DirectParticipant } from './workspace/participant-commands.ts'
 import { participantDraft, participantsOf } from './workspace/participants.ts'
 import { SaveDraft } from './workspace/saved-drafts.ts'
 import { SaveParticipantDraft } from './workspace/saved-participant-drafts.ts'
 import { openedParticipants } from './workspace/worker-panel.ts'
 
 const conversation = hostId
+const createdId = ThreadId.make('thread-from-the-server')
 
 const adding = () =>
   participantStory(participantView(), {}, [reviewer])
@@ -59,21 +62,18 @@ test('a recipient chosen while a participant is being added stays chosen when th
       .send(AppMessage.PickedRecipient({ conversation, participant: reviewerId }))
       .resolve(HtmlCommand.Focus, { found: true })
 
-  expect(targetOf(chosen().resolve(CreateParticipant, testerId))).toBe(reviewerId)
+  expect(targetOf(chosen().resolve(CreateParticipant, createdId))).toBe(reviewerId)
 
-  const live = chosen().send(
-    AppMessage.ReceivedParticipants({
-      conversation,
-      view: participantView({ participants: [reviewerId, testerId] }),
-    }),
-  )
+  const live = chosen()
+    .send(received(participantView({ participants: [reviewerId, createdId] })))
+    .resolve(CreateParticipant, createdId)
 
   expect(targetOf(live)).toBe(reviewerId)
 
   const cleared = adding()
     .send(AppMessage.EditedParticipantText({ conversation, text: 'R' }))
     .send(AppMessage.EditedParticipantText({ conversation, text: '' }))
-    .resolve(CreateParticipant, testerId)
+    .resolve(CreateParticipant, createdId)
 
   expect(targetOf(cleared)).toBe(reviewerId)
 })
@@ -101,7 +101,10 @@ test('focusing the message field while a participant is being added keeps the sh
           model,
         ),
         h.button
-          .on('click', AppMessage.AddedParticipant({ conversation, id: testerId }))
+          .on(
+            'click',
+            AppMessage.AddedParticipant({ conversation, id: testerId, participant: createdId }),
+          )
           .children('Finish adding'),
       )
     },
@@ -177,6 +180,7 @@ test('deleting a conversation erases its participant draft from memory and stora
     target: null,
     form: null,
     outgoing: null,
+    deleted: true,
   })
 })
 
@@ -230,4 +234,135 @@ test('a refusal with collaboration on never says that collaboration is off', () 
   participantScene(participantView({ collaboration: false }), { outgoing })
     .expect(log)
     .toHaveText(/"Let agents work with other threads" is off/u)
+})
+
+const unsavedMessage = () =>
+  participantStory(participantView(), { text: 'Check the diff' })
+    .send(AppMessage.SubmittedParticipantMessage({ conversation, inputId: firstInput }))
+    .expectExact(SaveParticipantDraft)
+    .fail(SaveParticipantDraft, 'Unsaved')
+    .expectNone()
+
+test('a message that the browser cannot keep stays local until a retry saves the same one', () => {
+  const story = unsavedMessage()
+
+  expect(story.model.participants.drafts[hostId]?.outgoing).toEqual({
+    participant: reviewerId,
+    inputId: firstInput,
+    text: 'Check the diff',
+    status: 'Failed',
+    reason: 'Unsaved',
+    unconfirmed: false,
+  })
+
+  story
+    .send(AppMessage.EditedParticipantText({ conversation, text: 'Next' }))
+    .send(AppMessage.RetriedParticipantMessage({ conversation, inputId: firstInput }))
+    .expectExact(SaveParticipantDraft)
+    .fail(SaveParticipantDraft, 'Unsaved')
+    .expectNone()
+    .send(AppMessage.RetriedParticipantMessage({ conversation, inputId: firstInput }))
+    .resolve(SaveParticipantDraft, Component.noop)
+    .expectExact(DirectParticipant)
+
+  expect(story.pending[0]?.command.args).toEqual({
+    conversation: 'host',
+    participant: reviewerId,
+    inputId: 'input-1',
+    text: 'Check the diff',
+  })
+
+  expect(story.model.participants.drafts[hostId]?.text).toBe('Next')
+})
+
+test('a message that was never sent says so and can return to the field', () => {
+  const story = unsavedMessage()
+
+  participantScene(participantView(), story.model.participants.drafts[hostId])
+    .expect(HtmlLocator.role('alert'))
+    .toHaveText('Message not sent. Free up browser storage or allow site data, then try again.')
+    .expect(button('Try again'))
+    .toBeEnabled()
+    .expect(button('Edit'))
+    .toBeEnabled()
+
+  story
+    .send(AppMessage.ReopenedParticipantMessage({ conversation, inputId: firstInput }))
+    .resolve(HtmlCommand.Focus, { found: true })
+
+  expect(story.model.participants.drafts[hostId]).toMatchObject({
+    text: 'Check the diff',
+    target: reviewerId,
+    outgoing: null,
+  })
+})
+
+test('a participant is not created until the browser keeps the key that a retry needs', () => {
+  const story = participantStory(participantView(), {}, [reviewer])
+    .send(AppMessage.OpenedParticipantForm({ conversation, id: testerId }))
+    .send(AppMessage.SubmittedParticipant({ conversation }))
+    .fail(SaveParticipantDraft, 'Unsaved')
+    .expectNone()
+
+  participantScene(participantView(), story.model.participants.drafts[hostId], [reviewer])
+    .expect(HtmlLocator.role('alert'))
+    .toHaveText(
+      'Participant not added. Free up browser storage or allow site data, then try again.',
+    )
+    .expect(button('Try again'))
+    .toBeEnabled()
+
+  story
+    .send(AppMessage.SubmittedParticipant({ conversation }))
+    .resolve(SaveParticipantDraft, Component.noop)
+    .fail(CreateParticipant, new WorkspaceError({ reason: 'Unavailable' }))
+    .resolve(SaveParticipantDraft, Component.noop)
+    .send(AppMessage.SubmittedParticipant({ conversation }))
+    .fail(SaveParticipantDraft, 'Unsaved')
+    .expectNone()
+    .send(AppMessage.EditedParticipantTitle({ conversation, title: 'Another' }))
+    .send(AppMessage.SubmittedParticipant({ conversation }))
+    .resolve(SaveParticipantDraft, Component.noop)
+    .expectExact(CreateParticipant)
+
+  expect(story.pending[0]?.command.args).toMatchObject({ id: testerId, title: 'Participant 1' })
+})
+
+test('a listed thread never settles an addition through the key of its request', () => {
+  const pending = adding().send(
+    received(participantView({ participants: [reviewerId, testerId, createdId] })),
+  )
+
+  expect(pending.model.participants.drafts[hostId]).toMatchObject({
+    form: { id: testerId, status: 'Sending' },
+    target: null,
+  })
+
+  const settled = pending
+    .resolve(CreateParticipant, createdId)
+    .resolve(SaveParticipantDraft, Component.noop)
+
+  expect(settled.model.participants.drafts[hostId]).toMatchObject({
+    form: null,
+    target: createdId,
+    added: [],
+  })
+})
+
+test('a retry that confirms an addition keeps the recipient chosen in the meantime', () => {
+  const story = adding()
+    .fail(CreateParticipant, new WorkspaceError({ reason: 'Unavailable' }))
+    .resolve(SaveParticipantDraft, Component.noop)
+    .send(AppMessage.PickedRecipient({ conversation, participant: reviewerId }))
+    .resolve(HtmlCommand.Focus, { found: true })
+    .send(AppMessage.SubmittedParticipant({ conversation }))
+    .resolve(SaveParticipantDraft, Component.noop)
+    .resolve(CreateParticipant, createdId)
+    .resolve(SaveParticipantDraft, Component.noop)
+
+  expect(story.model.participants.drafts[hostId]).toMatchObject({
+    form: null,
+    target: reviewerId,
+    added: [{ id: createdId }],
+  })
 })

@@ -73,7 +73,7 @@ const shareLabels: Record<AnswerShare['status'] | 'Ready', (title: string) => st
   Failed: () => 'Try again',
 }
 
-const shareHint = ({ live, view }: ParticipantScope) => {
+export const collaborationHint = ({ live, view }: Pick<ParticipantScope, 'live' | 'view'>) => {
   if (!live) {
     return 'Waiting for the connection'
   }
@@ -97,7 +97,7 @@ const shareAnswer = (h: H, scope: ParticipantScope, message: ParticipantMessage)
   const { participant, inputId } = message
   const { status, reason } = shareState(scope, message)
   const shared = status === 'Shared'
-  const hint = shared ? undefined : shareHint(scope)
+  const hint = shared ? undefined : collaborationHint(scope)
   const label = shareLabels[status](title)
   const inert = shared || status === 'Sharing' || hint !== undefined
 
@@ -213,6 +213,10 @@ export const participantLog = (h: H, scope: ParticipantScope): RoomPart => {
     .class('participant-log')
     .attrs({ role: 'region', 'aria-label': 'Messages with participants', tabindex: '0' })
     .children(
+      view.rosterOnly &&
+        h.div
+          .class('room-loading')
+          .attrs({ role: 'progressbar', 'aria-label': 'Loading messages' }),
       PromptFolds(h, {
         key: scope.conversation,
         view: () =>

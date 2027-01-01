@@ -353,11 +353,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
             archive
               .archive(id, { completedRevision })
               .pipe(Effect.map(archiveReceipt(id)), Effect.ensuring(rooms.refresh)),
-          UnarchiveThread: ({ id }) =>
-            archive.unarchive(id).pipe(
-              Effect.map(() => execution.changes.publishArchive(id)),
-              Effect.ensuring(rooms.refresh),
-            ),
+          UnarchiveThread: ({ id }) => archive.unarchive(id).pipe(Effect.ensuring(rooms.refresh)),
           RenameThread: ({ id, title }) =>
             creation
               .ensureReady(id)
@@ -402,7 +398,8 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           ...(reader.background ?? backgroundWatch(execution.background, execution.watches)),
           ...terminalWatches(execution.terminals),
           ...roomWatches(rooms),
-          WatchParticipants: ({ conversation }) => participants.watch(conversation),
+          WatchParticipants: ({ conversation, rosterOnly }) =>
+            participants.watch(conversation, rosterOnly),
           WatchPullRequests: () => pullRequests.legacyBadges,
           WatchPullRequestStatuses: () => pullRequests.badges,
           WatchFollowedPullRequests: () => pullRequests.followed,

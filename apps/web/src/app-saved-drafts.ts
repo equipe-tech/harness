@@ -1,5 +1,9 @@
 import type { InputId, ThreadId } from '@harness/contracts/ids'
-import type { SubmitThreadInput, ThreadDetail } from '@harness/contracts/workspace-rpc'
+import type {
+  SubmitThreadInput,
+  ThreadDetail,
+  WorktreeOutcome,
+} from '@harness/contracts/workspace-rpc'
 import { Array as Arr, Effect, Hash, Record, Stream, Struct } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Subscription } from 'effect/ui'
@@ -382,6 +386,22 @@ const rejectedDraft = AppDef.update(
   },
 )
 
+export const forgottenThread = (id: ThreadId, worktree: WorktreeOutcome) =>
+  AppDef.update(($) =>
+    $.evolve({
+      ...clearedThreadChanges($, id),
+      deletions: (prompts) => deletedThread(prompts, id, worktree),
+      selected: (selected) => (selected === id ? null : selected),
+      workerPanel: (panel) => leftParent(panel, id),
+      drafts: ({ [id]: _draft, ...drafts }) => drafts,
+      savingEditors: (count) => count + 1,
+      pullRequests: (panel) => ({ ...panel, deliveries: Record.remove(panel.deliveries, id) }),
+      unsavedDrafts: (unsaved) => withoutUnsaved(unsaved, id),
+      archives: ({ [id]: _archive, ...archives }) => archives,
+      archiveNotice: (notice) => withoutNoticed(notice, id),
+    }).run(saveEditor(id, blankDraft)),
+  )
+
 export const savedDraftUpdates = {
   EditedDraft: AppDef.update('EditedDraft', ($, { id }) =>
     $.combine(editedDraft, changedDraft($.model, id)),
@@ -468,20 +488,7 @@ export const savedDraftUpdates = {
       : $.model
   }),
   DeletedThread: AppDef.update('DeletedThread', ($, { id, worktree }) =>
-    $.combine(erasedParticipantDraft(id), ($) =>
-      $.evolve({
-        ...clearedThreadChanges($, id),
-        deletions: (prompts) => deletedThread(prompts, id, worktree),
-        selected: (selected) => (selected === id ? null : selected),
-        workerPanel: (panel) => leftParent(panel, id),
-        drafts: ({ [id]: _draft, ...drafts }) => drafts,
-        savingEditors: (count) => count + 1,
-        pullRequests: (panel) => ({ ...panel, deliveries: Record.remove(panel.deliveries, id) }),
-        unsavedDrafts: (unsaved) => withoutUnsaved(unsaved, id),
-        archives: ({ [id]: _archive, ...archives }) => archives,
-        archiveNotice: (notice) => withoutNoticed(notice, id),
-      }).run(saveEditor(id, blankDraft)),
-    ),
+    $.combine(erasedParticipantDraft(id), forgottenThread(id, worktree)),
   ),
   ...newChatDraftUpdates,
   ElapsedDraftSaveDelay: saveDirtyDrafts,

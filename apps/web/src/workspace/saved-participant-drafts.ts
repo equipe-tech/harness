@@ -20,6 +20,8 @@ const storedDrafts = (store: KeyValueStore.KeyValueStore) =>
     Schema.Struct({ ...draftFields, savedAt: Schema.Int }),
   )
 
+const deletionMark = 'deleted'
+
 const retainedDrafts = (drafts: ReturnType<typeof storedDrafts>, keys: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const loaded = yield* Effect.forEach(keys, (key) =>
@@ -43,9 +45,11 @@ const retainedDrafts = (drafts: ReturnType<typeof storedDrafts>, keys: ReadonlyA
 
 export const loadParticipantDrafts = Effect.gen(function* () {
   const drafts = storedDrafts(yield* KeyValueStore.KeyValueStore)
-  const keys = yield* Effect.orElseSucceed(drafts.keys, (): ReadonlyArray<string> => [])
 
-  return yield* retainedDrafts(drafts, keys)
+  return yield* Effect.flatMap(drafts.keys, (keys) => retainedDrafts(drafts, keys)).pipe(
+    withStorageLock(participantDraftPrefix),
+    Effect.orElseSucceed((): ReadonlyArray<SavedParticipantDraft> => []),
+  )
 })
 
 const interrupted = <Attempt extends { readonly status: string }>(attempt: Attempt) =>
@@ -73,7 +77,10 @@ const unsaved = (): 'Unsaved' => 'Unsaved'
 export class SaveParticipantDraft extends Command.Service<SaveParticipantDraft>()(
   'workspace/SaveParticipantDraft',
   {
-    args: SavedParticipantDraft.fields,
+    args: {
+      ...SavedParticipantDraft.fields,
+      deleted: Schema.optionalKey(Schema.Literal(true)),
+    },
     error: Schema.Literal('Unsaved'),
     mode: 'queue',
     group: ['conversation'],
@@ -82,9 +89,18 @@ export class SaveParticipantDraft extends Command.Service<SaveParticipantDraft>(
   static readonly layer = this.toLayer(
     Effect.map(KeyValueStore.KeyValueStore, (store) => {
       const drafts = storedDrafts(store)
+      const records = KeyValueStore.prefix(store, participantDraftPrefix)
 
-      return ({ conversation, ...draft }) =>
+      return ({ conversation, deleted, ...draft }) =>
         Effect.gen(function* () {
+          if (deleted) {
+            return yield* records.set(conversation, deletionMark)
+          }
+
+          if ((yield* records.get(conversation)) === deletionMark) {
+            return
+          }
+
           if (draft.text.trim() === '' && !draft.target && !draft.form && !draft.outgoing) {
             return yield* drafts.remove(conversation)
           }

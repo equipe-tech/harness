@@ -9,11 +9,11 @@ import { KeyValueStore } from 'effect/persistence'
 import { TestClock } from 'effect/testing'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
-import { Locator } from 'effect/ui/testing'
-import type { TestHost } from 'effect/ui/testing'
+import { Locator, TestHost } from 'effect/ui/testing'
 
 import { run as runPlay } from './app-play.test-utils.ts'
 import { threadDetail } from './app-scene.test-utils.ts'
+import { AppMessage } from './app-state.ts'
 import { App } from './App.ts'
 import { button } from './button-locator.fixture.ts'
 import {
@@ -24,6 +24,7 @@ import {
   participantView,
   reviewer,
   reviewerId,
+  tester,
 } from './participants.fixture.ts'
 import {
   live,
@@ -58,13 +59,15 @@ const views = new Map([
   [reviewerId, participantView({ conversation: reviewerId, participants: [], origin: hostId })],
 ])
 
-const server = (threads: ReadonlyArray<ThreadSummary>) =>
+const server = (threads: ReadonlyArray<ThreadSummary>, slow = false) =>
   Effect.gen(function* () {
     const store = yield* KeyValueStore.KeyValueStore
     const listed = yield* SubscriptionRef.make(threads)
     const restored = yield* Deferred.make<void>()
+    const loaded = yield* Deferred.make<void>()
     const shared: Array<ShareParticipantAnswer> = []
     const watched: Array<ThreadId> = []
+    const follows: Array<'Roster' | 'Messages'> = []
 
     const http = workspaceHttp(requests).pipe(
       Layer.provide(
@@ -97,10 +100,16 @@ const server = (threads: ReadonlyArray<ThreadSummary>) =>
       { token: () => undefined, lock: () => undefined },
     )
 
-    const participants = Layer.succeed(ParticipantWatch, (conversation) => {
+    const participants = Layer.succeed(ParticipantWatch, (conversation, { rosterOnly } = {}) => {
       watched.push(conversation)
 
-      return live(views.get(conversation) ?? participantView({ conversation, participants: [] }))
+      follows.push(rosterOnly ? 'Roster' : 'Messages')
+
+      const view = views.get(conversation) ?? participantView({ conversation, participants: [] })
+
+      return rosterOnly
+        ? live({ ...view, messages: [], rosterOnly: true as const })
+        : Stream.fromEffect(Deferred.await(loaded)).pipe(Stream.flatMap(() => live(view)))
     })
 
     const app = App.pipe(
@@ -115,7 +124,11 @@ const server = (threads: ReadonlyArray<ThreadSummary>) =>
       ),
     )
 
-    return { app, listed, restored, shared, watched }
+    if (!slow) {
+      yield* Deferred.succeed(loaded, undefined)
+    }
+
+    return { app, follows, listed, loaded, restored, shared, watched }
   })
 
 const run = <A, E>(
@@ -125,6 +138,76 @@ const run = <A, E>(
 const opener = button('Participants, 1')
 const field = HtmlLocator.label('Message Reviewer')
 const typed = Locator.and(HtmlLocator.role('textbox'), field)
+const heading = HtmlLocator.role('heading', { name: 'Participants' })
+const close = button('Close the environment panel')
+
+test('messages load only while the dock shows them, and the roster never leaves', () =>
+  run(
+    Effect.gen(function* () {
+      const { app, follows, loaded } = yield* server([host, reviewer], true)
+      const play = yield* HtmlPlay.make(app, { selected: hostId })
+      const answer = button('Share with Ship exports')
+
+      yield* play.expect(opener).toExist()
+
+      expect(follows).toEqual(['Roster'])
+
+      yield* play.click(opener)
+
+      expect(follows).toEqual(['Roster', 'Messages'])
+
+      yield* play.expect(heading).toBeFocused()
+
+      yield* play.expect(HtmlLocator.role('progressbar', { name: 'Loading messages' })).toExist()
+
+      yield* Deferred.succeed(loaded, undefined)
+
+      yield* play.expect(answer).toExist()
+
+      yield* play.expect(heading).toBeFocused()
+
+      play.root.send(AppMessage.OpenedSettings())
+
+      yield* TestHost.settle
+
+      play.root.send(AppMessage.ClosedSettings())
+
+      yield* play.expect(answer).toExist()
+
+      yield* play.click(close)
+
+      yield* play.expect(opener).toBeFocused()
+
+      expect(follows).toEqual(['Roster', 'Messages', 'Roster', 'Messages', 'Roster'])
+    }),
+  ))
+
+test('a dock whose conversation was deleted elsewhere never becomes the dock of the next one', () =>
+  run(
+    Effect.gen(function* () {
+      const { app, listed } = yield* server([host, tester])
+      const play = yield* HtmlPlay.make(app, { selected: hostId })
+      const add = button('Add participant')
+
+      yield* play.click(opener)
+
+      yield* SubscriptionRef.set(listed, [tester])
+
+      yield* play.expect(heading).toBeAbsent()
+
+      yield* play.expect(close).toBeAbsent()
+
+      yield* play.expect(add).toHaveAttribute('aria-expanded', 'false')
+
+      yield* play.click(add)
+
+      yield* play.expect(HtmlLocator.label('Participant name')).toExist()
+
+      yield* play.click(close)
+
+      yield* play.expect(add).toBeFocused()
+    }),
+  ))
 
 test('a draft survives a reload and a visit to the participant', () =>
   run(

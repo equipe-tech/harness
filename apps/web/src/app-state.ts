@@ -233,6 +233,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   ...pullRequestPageMessages,
   ClosedWorkerTab: {},
   ClosedWorkerPanel: {},
+  MissedParticipantOpener: { id: ThreadId },
+  LeftParticipantDock: { id: ThreadId },
   ToggledWorkerPanelSize: {},
   StartedPanelResize: { x: Schema.Number, pointer: Schema.Number },
   MovedPanelResize: { x: Schema.Number, pointer: Schema.Number },

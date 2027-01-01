@@ -25,7 +25,7 @@ export class ThreadArchive extends Context.Service<
       id: ThreadId,
       condition?: ArchiveCondition,
     ) => Effect.Effect<Fiber.Fiber<WorktreeOutcome>, WorkspaceError>
-    readonly unarchive: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
+    readonly unarchive: (id: ThreadId) => Effect.Effect<number, WorkspaceError>
     readonly reopen: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
   }
 >()('@harness/server/ThreadArchive') {
@@ -241,17 +241,17 @@ export const threadArchiveLayer = (
         Effect.gen(function* () {
           const thread = yield* coordinator(id)
 
-          if (thread.archivedAt === null) {
-            return
+          if (thread.archivedAt !== null) {
+            yield* worktrees
+              .restore({ ...thread, id }, catalog.archives.unarchive(id))
+              .pipe(
+                Effect.mapError((error) =>
+                  error.cause instanceof WorkspaceError ? error.cause : unavailable(),
+                ),
+              )
           }
 
-          yield* worktrees
-            .restore({ ...thread, id }, catalog.archives.unarchive(id))
-            .pipe(
-              Effect.mapError((error) =>
-                error.cause instanceof WorkspaceError ? error.cause : unavailable(),
-              ),
-            )
+          return execution.changes.publishArchive(id)
         })
 
       const reopen = (id: ThreadId) =>
@@ -261,7 +261,7 @@ export const threadArchiveLayer = (
             Option.isSome(found) &&
             found.value.coordinator === null &&
             found.value.archivedAt !== null
-              ? unarchive(id)
+              ? Effect.asVoid(unarchive(id))
               : Effect.void,
           ),
         )

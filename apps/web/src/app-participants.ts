@@ -1,105 +1,53 @@
 import { ThreadId } from '@harness/contracts/ids'
-import type { InputId } from '@harness/contracts/ids'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Array as Arr } from 'effect'
 import { Command, Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
 
 import { AppDef } from './app-definition.ts'
 import type { AppUpdate } from './app-definition.ts'
-import {
-  saveDirtyParticipants,
-  saveParticipants,
-  savingParticipantDraft,
-  withParticipantDraft,
-} from './app-participant-drafts.ts'
-import { participantScope } from './app-participant-watch.ts'
-import { finishDraftFlush } from './app-saved-drafts.ts'
+import { saveDirtyParticipants, withParticipantDraft } from './app-participant-drafts.ts'
+import { draftOf, edited, saved, scopeOf, settledSave } from './app-participant-edits.ts'
+import { participantSendUpdates } from './app-participant-sends.ts'
 import { openThread } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import { ParticipantField, ParticipantsHeading } from './workspace/components/ParticipantPanel.ts'
-import {
-  CreateParticipant,
-  DirectParticipant,
-  ShareAnswer,
-} from './workspace/participant-commands.ts'
+import { CreateParticipant, ShareAnswer } from './workspace/participant-commands.ts'
 import {
   caughtUpDraft,
   chosenTarget,
-  failedAttempt,
   formLocked,
   formTitle,
   joinedTarget,
   newParticipantForm,
-  participantDraft,
-  recipientBlock,
   recipientOf,
   refusedForm,
-  reopenedText,
   shareKey,
-  textProblem,
 } from './workspace/participants.ts'
-import type { AnswerShare, ParticipantDraft, ParticipantForm } from './workspace/participants.ts'
+import type { AnswerShare, ParticipantForm } from './workspace/participants.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { openedParticipants } from './workspace/worker-panel.ts'
 
-const scopeOf = ({ model, queries }: AppUpdate, conversation: ThreadId) =>
-  participantScope(model, queries.workspace, conversation)
-
-const draftOf = ({ model }: AppUpdate, conversation: ThreadId) =>
-  participantDraft(model.participants, conversation)
-
-const edited = ($: AppUpdate, conversation: ThreadId, draft: ParticipantDraft) =>
-  $.evolve({
-    participants: (panel) => ({
-      ...withParticipantDraft(panel, conversation, draft),
-      unsaved: Arr.union(panel.unsaved, [conversation]),
-    }),
-  })
-
-const saved = (
-  $: AppUpdate,
-  conversation: ThreadId,
-  draft: ParticipantDraft,
-  settled?: (saved: boolean) => typeof AppMessage.Type,
-) =>
-  $.evolve({
-    participants: (panel) =>
-      savingParticipantDraft(withParticipantDraft(panel, conversation, draft), conversation),
-  }).run(saveParticipants(conversation, draft, settled))
-
-const settledSave = (conversation: ThreadId, success: boolean) =>
-  AppDef.update(($) =>
-    $.combine(
-      ($) =>
-        $.evolve({
-          participants: (panel) => ({
-            ...panel,
-            saving: panel.saving - 1,
-            failedSaves: success
-              ? Arr.difference(panel.failedSaves, [conversation])
-              : Arr.union(panel.failedSaves, [conversation]),
-          }),
-        }),
-      finishDraftFlush,
-    ),
-  )
-
-const openForm = ($: AppUpdate, conversation: ThreadId, id: ThreadId) => {
+const openableForm = ($: AppUpdate, conversation: ThreadId, id: ThreadId) => {
   const scope = scopeOf($, conversation)
   const detail = openThread($.queries.thread, conversation)
 
   return scope?.live && scope.view.collaboration && detail && scope.draft.form === null
-    ? edited($, conversation, {
-        ...scope.draft,
-        form: newParticipantForm(id, scope.participants, detail),
-      })
-    : $.model
+    ? newParticipantForm(id, scope.participants, detail)
+    : undefined
+}
+
+const openForm = ($: AppUpdate, conversation: ThreadId, id: ThreadId) => {
+  const form = openableForm($, conversation, id)
+
+  return form ? edited($, conversation, { ...draftOf($, conversation), form }) : $.model
 }
 
 const opened = AppDef.update('OpenedParticipants', ($, { conversation, id }) => {
-  const scope = scopeOf($, conversation)
-  const empty = scope?.participants.length === 0
+  const empty = scopeOf($, conversation)?.participants.length === 0
+
+  const focusesForm =
+    empty && (draftOf($, conversation).form ?? openableForm($, conversation, id)) !== undefined
+
   const pinned = $.model.selected === conversation
 
   return $.combine(
@@ -111,7 +59,7 @@ const opened = AppDef.update('OpenedParticipants', ($, { conversation, id }) => 
         ...(pinned
           ? []
           : [RememberThread.make({ id: conversation, replace: true }).pipe(Command.asNoop)]),
-        ...(empty ? [] : [HtmlCommand.focus(ParticipantsHeading, () => Component.noop)]),
+        ...(focusesForm ? [] : [HtmlCommand.focus(ParticipantsHeading, () => Component.noop)]),
       ),
     ($) => (empty ? openForm($, conversation, id) : $.model),
   )
@@ -150,7 +98,15 @@ const submittedForm = AppDef.update('SubmittedParticipant', ($, { conversation }
   return saved(
     $,
     conversation,
-    { ...scope.draft, form: { ...form, status: 'Saving', reason: null, keepsTarget: false } },
+    {
+      ...scope.draft,
+      form: {
+        ...form,
+        status: 'Saving',
+        reason: null,
+        keepsTarget: form.unconfirmed && form.keepsTarget,
+      },
+    },
     (saved) => AppMessage.SavedParticipantForm({ conversation, id: form.id, saved }),
   )
 })
@@ -169,7 +125,7 @@ const createParticipant = (conversation: ThreadId, form: ParticipantForm, title:
     ...(account && { account }),
   }).pipe(
     Command.match({
-      onSuccess: () => AppMessage.AddedParticipant({ conversation, id }),
+      onSuccess: (participant) => AppMessage.AddedParticipant({ conversation, id, participant }),
       onFailure: ({ reason }) =>
         AppMessage.RefusedParticipant({
           conversation,
@@ -181,23 +137,29 @@ const createParticipant = (conversation: ThreadId, form: ParticipantForm, title:
   )
 }
 
-const sentForm = AppDef.update('SavedParticipantForm', ($, { conversation, id }) => {
+const recordedForm = AppDef.update('SavedParticipantForm', ($, { conversation, id, saved }) => {
   const draft = draftOf($, conversation)
   const { form } = draft
   const title = form && formTitle(form)
 
-  return form?.id === id && form.status === 'Saving' && title
-    ? $.evolve({
-        participants: (panel) =>
-          withParticipantDraft(panel, conversation, {
-            ...draft,
-            form: { ...form, status: 'Sending' },
-          }),
-      }).run(createParticipant(conversation, form, title))
-    : $.model
+  if (form?.id !== id || form.status !== 'Saving' || !title) {
+    return $.model
+  }
+
+  const next = $.evolve({
+    participants: (panel) =>
+      withParticipantDraft(panel, conversation, {
+        ...draft,
+        form: saved
+          ? { ...form, status: 'Sending' }
+          : { ...form, status: 'Failed', reason: 'Unsaved' },
+      }),
+  })
+
+  return saved ? next.run(createParticipant(conversation, form, title)) : next
 })
 
-const added = AppDef.update('AddedParticipant', ($, { conversation, id }) => {
+const added = AppDef.update('AddedParticipant', ($, { conversation, id, participant }) => {
   const draft = draftOf($, conversation)
   const { form } = draft
 
@@ -205,116 +167,15 @@ const added = AppDef.update('AddedParticipant', ($, { conversation, id }) => {
     return $.model
   }
 
-  const listed = scopeOf($, conversation)?.view.participants.includes(id)
+  const listed = scopeOf($, conversation)?.view.participants.includes(participant)
 
   return saved($, conversation, {
     ...draft,
     form: null,
-    target: joinedTarget(draft, id),
-    added: listed ? draft.added : [...draft.added, { id, title: formTitle(form) ?? form.title }],
-  })
-})
-
-const outgoingDraft = ($: AppUpdate, conversation: ThreadId, inputId: InputId) => {
-  const draft = draftOf($, conversation)
-
-  return draft.outgoing?.inputId === inputId ? { ...draft, outgoing: draft.outgoing } : undefined
-}
-
-type Outgoing = NonNullable<ReturnType<typeof outgoingDraft>>
-
-const send = ($: AppUpdate, conversation: ThreadId, draft: Outgoing) => {
-  const { participant, inputId, text } = draft.outgoing
-
-  return $.evolve({
-    participants: (panel) =>
-      withParticipantDraft(panel, conversation, {
-        ...draft,
-        outgoing: { ...draft.outgoing, status: 'Sending', reason: null },
-      }),
-  }).run(
-    DirectParticipant.make({ conversation, participant, inputId, text }).pipe(
-      Command.match({
-        onSuccess: () => AppMessage.AcceptedParticipantMessage({ conversation, inputId }),
-        onFailure: ({ reason }: WorkspaceError) =>
-          AppMessage.RefusedParticipantMessage({ conversation, inputId, reason }),
-      }),
-    ),
-  )
-}
-
-const submittedMessage = AppDef.update(
-  'SubmittedParticipantMessage',
-  ($, { conversation, inputId }) => {
-    const scope = scopeOf($, conversation)
-    const recipient = scope && recipientOf(scope.participants, scope.draft)
-
-    if (
-      !scope?.live ||
-      !scope.view.collaboration ||
-      !recipient ||
-      scope.draft.outgoing ||
-      textProblem(scope.draft.text) ||
-      recipientBlock(recipient, scope.view, scope.draft)
-    ) {
-      return $.model
-    }
-
-    return saved(
-      $,
-      conversation,
-      {
-        ...scope.draft,
-        text: '',
-        target: recipient.id,
-        outgoing: {
-          participant: recipient.id,
-          inputId,
-          text: scope.draft.text,
-          status: 'Saving',
-          reason: null,
-          unconfirmed: false,
-        },
-      },
-      (saved) => AppMessage.SavedParticipantMessage({ conversation, inputId, saved }),
-    )
-  },
-)
-
-const reopened = AppDef.update('ReopenedParticipantMessage', ($, { conversation, inputId }) => {
-  const draft = outgoingDraft($, conversation, inputId)
-
-  if (draft?.outgoing.status !== 'Failed' || draft.outgoing.unconfirmed) {
-    return $.model
-  }
-
-  const { outgoing, text, target } = draft
-
-  return text.trim() === '' || target === outgoing.participant
-    ? saved($, conversation, {
-        ...draft,
-        text: reopenedText(outgoing.text, text),
-        target: outgoing.participant,
-        outgoing: null,
-      }).run(HtmlCommand.focus(ParticipantField, () => Component.noop))
-    : $.model
-})
-
-const accepted = AppDef.update('AcceptedParticipantMessage', ($, { conversation, inputId }) => {
-  const draft = outgoingDraft($, conversation, inputId)
-
-  if (!draft) {
-    return $.model
-  }
-
-  const { participant, text } = draft.outgoing
-  const messages = scopeOf($, conversation)?.view.messages
-  const echoed = messages?.some((message) => message.inputId === inputId)
-
-  return saved($, conversation, {
-    ...draft,
-    outgoing: null,
-    accepted: echoed ? draft.accepted : [...draft.accepted, { participant, inputId, text }],
+    target: joinedTarget(draft, participant),
+    added: listed
+      ? draft.added
+      : [...draft.added, { id: participant, title: formTitle(form) ?? form.title }],
   })
 })
 
@@ -391,7 +252,7 @@ export const participantUpdates = {
   }),
   SubmittedParticipant: submittedForm,
   SavedParticipantForm: AppDef.update('SavedParticipantForm', ($, { conversation, saved }) =>
-    $.combine(sentForm, settledSave(conversation, saved)),
+    $.combine(recordedForm, settledSave(conversation, saved)),
   ),
   AddedParticipant: added,
   RefusedParticipant: AppDef.update('RefusedParticipant', ($, { conversation, id, ...refusal }) => {
@@ -422,56 +283,23 @@ export const participantUpdates = {
       text,
     })
   }),
-  SubmittedParticipantMessage: submittedMessage,
-  SavedParticipantMessage: AppDef.update(
-    'SavedParticipantMessage',
-    ($, { conversation, inputId, saved }) =>
-      $.combine(
-        ($) => {
-          const draft = outgoingDraft($, conversation, inputId)
-
-          return draft?.outgoing.status === 'Saving' ? send($, conversation, draft) : $.model
-        },
-        settledSave(conversation, saved),
-      ),
-  ),
-  RetriedParticipantMessage: AppDef.update(
-    'RetriedParticipantMessage',
-    ($, { conversation, inputId }) => {
-      const draft = outgoingDraft($, conversation, inputId)
-
-      return draft?.outgoing.status === 'Failed' && scopeOf($, conversation)?.live
-        ? send($, conversation, draft)
-        : $.model
-    },
-  ),
-  ReopenedParticipantMessage: reopened,
-  AcceptedParticipantMessage: accepted,
-  RefusedParticipantMessage: AppDef.update(
-    'RefusedParticipantMessage',
-    ($, { conversation, inputId, reason }) => {
-      const draft = outgoingDraft($, conversation, inputId)
-
-      return draft
-        ? saved($, conversation, {
-            ...draft,
-            outgoing: { ...draft.outgoing, ...failedAttempt(reason) },
-          })
-        : $.model
-    },
-  ),
+  ...participantSendUpdates,
   StartedParticipantWatch: AppDef.update('StartedParticipantWatch', ($) =>
-    $.evolve({ participants: (panel) => ({ ...panel, watched: null }) }),
+    $.evolve({ participants: (panel) => ({ ...panel, watched: null, echoes: [] }) }),
   ),
   ReceivedParticipants: AppDef.update('ReceivedParticipants', ($, { conversation, view }) =>
     $.combine(
       ($) =>
         $.evolve({
-          participants: (panel) => ({ ...panel, watched: { conversation, view } }),
+          participants: (panel) => ({
+            ...panel,
+            watched: { conversation, view },
+            echoes: view?.reconnecting ? [] : panel.echoes,
+          }),
         }),
       ($) => {
         const draft = draftOf($, conversation)
-        const next = view && caughtUpDraft(draft, view)
+        const next = view && caughtUpDraft(draft, view, $.model.participants.echoes)
 
         return next && next !== draft ? saved($, conversation, next) : $.model
       },

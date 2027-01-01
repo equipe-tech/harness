@@ -9,9 +9,18 @@ import { WatchedParticipants } from './services/ParticipantWatch.ts'
 import { PickedSettings } from './side-chat-messages.ts'
 import { isRunning, keepsRunOpen } from './thread-summary.ts'
 
+const exchangeWindow = 50
+
+export const AttemptFailure = Schema.Union([
+  WorkspaceError.fields.reason,
+  Schema.Literal('Unsaved'),
+])
+
+export type AttemptFailure = typeof AttemptFailure.Type
+
 const attempt = {
   status: Schema.Literals(['Saving', 'Sending', 'Failed']),
-  reason: Schema.NullOr(WorkspaceError.fields.reason),
+  reason: Schema.NullOr(AttemptFailure),
   unconfirmed: Schema.Boolean,
 }
 
@@ -76,6 +85,7 @@ const ParticipantSnapshot = Schema.Struct({
 export const ParticipantPanel = Schema.Struct({
   watched: Schema.NullOr(ParticipantSnapshot),
   drafts: Schema.Record(Schema.String, ParticipantDraft),
+  echoes: Schema.Array(InputId),
   shares: Schema.Record(Schema.String, AnswerShare),
   unsaved: Schema.Array(ThreadId),
   saving: Schema.Natural,
@@ -87,6 +97,7 @@ export type ParticipantPanel = typeof ParticipantPanel.Type
 export const initialParticipants = (drafts: ParticipantPanel['drafts']): ParticipantPanel => ({
   watched: null,
   drafts,
+  echoes: [],
   shares: {},
   unsaved: [],
   saving: 0,
@@ -241,7 +252,7 @@ export const newParticipantForm = (
   keepsTarget: false,
 })
 
-export const failedAttempt = (reason: WorkspaceError['reason']) => ({
+export const failedAttempt = (reason: AttemptFailure) => ({
   status: 'Failed' as const,
   reason,
   unconfirmed: reason === 'Unavailable',
@@ -259,31 +270,42 @@ export const refusedForm = (
 export const reopenedText = (outgoing: string, text: string) =>
   text.trim() === '' ? outgoing : `${outgoing}\n\n${text}`
 
-export const joinedTarget = ({ text, target, form }: ParticipantDraft, id: ThreadId) =>
-  text.trim() === '' && !form?.keepsTarget ? id : (target ?? id)
+export const joinedTarget = ({ text, target, form }: ParticipantDraft, participant: ThreadId) =>
+  text.trim() === '' && !form?.keepsTarget ? participant : (target ?? participant)
+
+const settledReceipts = (
+  { accepted, added }: ParticipantDraft,
+  { participants, messages, reconnecting }: WatchedParticipants,
+  echoes: ParticipantPanel['echoes'],
+) => {
+  const saved = new Set(messages.map(({ inputId }) => inputId))
+  const linked = new Set([...participants, ...added.map(({ id }) => id)])
+  const full = messages.length >= exchangeWindow
+
+  return accepted.filter(
+    ({ participant, inputId }) =>
+      saved.has(inputId) ||
+      (!reconnecting && (!linked.has(participant) || (full && !echoes.includes(inputId)))),
+  )
+}
 
 export const caughtUpDraft = (
   draft: ParticipantDraft,
-  { participants, messages }: WatchedParticipants,
+  view: WatchedParticipants,
+  echoes: ParticipantPanel['echoes'],
 ): ParticipantDraft => {
-  const { form, outgoing } = draft
-  const listed = new Set<string>(participants)
-  const saved = new Set<string>(messages.map(({ inputId }) => inputId))
-  const joined = form !== null && listed.has(form.id)
-  const echoed = outgoing !== null && saved.has(outgoing.inputId)
+  const { outgoing } = draft
+  const listed = new Set(view.participants)
+  const echoed = view.messages.some(({ inputId }) => inputId === outgoing?.inputId)
   const added = draft.added.filter(({ id }) => !listed.has(id))
-  const accepted = draft.accepted.filter(({ inputId }) => !saved.has(inputId))
+  const settled = new Set(settledReceipts(draft, view, echoes))
 
-  return joined ||
-    echoed ||
-    added.length < draft.added.length ||
-    accepted.length < draft.accepted.length
+  return echoed || settled.size > 0 || added.length < draft.added.length
     ? {
         ...draft,
-        ...(joined && { form: null, target: joinedTarget(draft, form.id) }),
         ...(echoed && { outgoing: null }),
         added,
-        accepted,
+        accepted: draft.accepted.filter((receipt) => !settled.has(receipt)),
       }
     : draft
 }

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { InputId } from '@harness/contracts/ids'
+import { InputId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
@@ -27,6 +27,7 @@ import {
   tester,
   testerId,
 } from './participants.fixture.ts'
+import { ParticipantsHeading } from './workspace/components/ParticipantPanel.ts'
 import {
   CreateParticipant,
   DirectParticipant,
@@ -145,7 +146,9 @@ test('a participant that is occupied, asks or has a reference in its text receiv
     .expectNone()
 })
 
-test('adding creates one idle participant, retries under its id and selects it', () => {
+test('adding retries one creation under its key and selects the participant that the server names', () => {
+  const created = ThreadId.make('thread-from-the-server')
+
   const story = participantStory(participantView({ participants: [] }))
     .send(AppMessage.OpenedParticipantForm({ conversation, id: reviewerId }))
     .send(AppMessage.EditedParticipantTitle({ conversation, title: '  Reviewer ' }))
@@ -173,13 +176,39 @@ test('adding creates one idle participant, retries under its id and selects it',
 
   expect(story.pending.map(({ command }) => command.args)).toEqual([request])
 
-  story.resolve(CreateParticipant, reviewerId).resolve(SaveParticipantDraft, Component.noop)
+  story.resolve(CreateParticipant, created).resolve(SaveParticipantDraft, Component.noop)
 
   expect(draftOf(story)).toMatchObject({
     form: null,
-    target: reviewerId,
-    added: [{ id: reviewerId, title: 'Reviewer' }],
+    target: created,
+    added: [{ id: created, title: 'Reviewer' }],
   })
+
+  story.send(edit('Check the diff')).send(submit()).resolve(SaveParticipantDraft, Component.noop)
+
+  expect(story.pending.map(({ command }) => command.args)).toEqual([
+    { conversation: 'host', participant: created, inputId: 'input-1', text: 'Check the diff' },
+  ])
+})
+
+const opened = (collaboration: boolean) =>
+  participantStory(participantView({ participants: [], collaboration }))
+    .send(AppMessage.OpenedParticipants({ conversation, id: reviewerId }))
+    .resolve(RememberThread, undefined)
+
+test('opening an empty conversation focuses the heading unless the form takes the focus', () => {
+  const form = opened(true).expectNone()
+
+  expect(draftOf(form)?.form?.id).toBe(reviewerId)
+
+  const heading = opened(false).expectExact(HtmlCommand.Focus)
+
+  expect(heading.pending[0]?.command.args).toMatchObject({ ref: ParticipantsHeading })
+  expect(draftOf(heading)?.form).toBeNull()
+
+  participantScene(participantView({ participants: [], collaboration: false }))
+    .expect(HtmlLocator.role('heading', { name: 'Participants' }))
+    .toHaveAttribute('tabindex', '-1')
 })
 
 test('adding from the thread that opened by default never moves the user to the new one', () => {

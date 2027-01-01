@@ -13,6 +13,12 @@ import {
   insertedField as field,
   peerNamesSql,
 } from './request-waits.ts'
+import {
+  lifecycleEvent,
+  participantKey,
+  receiptEvent,
+  savedReceipt,
+} from './thread-event-filters.ts'
 
 const table = 'background_waits'
 
@@ -27,25 +33,81 @@ const tableSql = `CREATE TABLE ${table} (
   PRIMARY KEY (thread_id, id)
 ) STRICT, WITHOUT ROWID`
 
+const continuations = 'background_wait_continuations'
+
+const continuationsSql = `CREATE TABLE ${continuations} (
+  thread_id TEXT NOT NULL,
+  id INTEGER NOT NULL,
+  run_id TEXT NOT NULL,
+  admitted INTEGER,
+  queued INTEGER,
+  PRIMARY KEY (thread_id, id, run_id)
+) STRICT, WITHOUT ROWID`
+
+const pendingSql = `CREATE INDEX ${continuations}_pending ON ${continuations} (thread_id)
+  WHERE admitted IS NULL`
+
+const releaseSql = `CREATE TRIGGER ${continuations}_release AFTER DELETE ON ${table}
+  BEGIN
+    DELETE FROM ${continuations}
+    WHERE thread_id = OLD.thread_id AND id = OLD.id AND run_id = OLD.run_id AND admitted IS NULL;
+  END`
+
+const forgetSql = `CREATE TRIGGER ${continuations}_forget AFTER DELETE ON thread_events
+  WHEN CASE WHEN json_valid(OLD.payload) THEN json_type(OLD.payload, '$.waits') = 'array' END
+  BEGIN
+    DELETE FROM ${continuations}
+    WHERE thread_id = OLD.thread_id AND run_id = json_extract(OLD.payload, '$.runId')
+      AND id IN (SELECT json_extract(value, '$.id') FROM json_each(OLD.payload, '$.waits'));
+  END`
+
 const when = (tag: string) => `${field('_tag')} = '${tag}'`
 
 const resume = `${field('background.completion')} = 'resume'`
 
 const hasWait = `EXISTS (SELECT 1 FROM ${table} WHERE thread_id = NEW.thread_id)`
 
+const pending = `${continuations} INDEXED BY ${continuations}_pending`
+
+const hasHeld = `EXISTS (SELECT 1 FROM ${pending} WHERE thread_id = NEW.thread_id AND admitted IS NULL)`
+
+const recordAdmission = `INSERT INTO ${continuations} (thread_id, id, run_id, admitted, queued)
+    SELECT thread_id, id, run_id, NEW.sequence, CASE WHEN receipt.reports IS NOT NULL THEN receipt.sequence END
+    FROM ${pending} LEFT JOIN (
+      SELECT sequence, json_type(payload, '$.origin') AS origin,
+        json_extract(payload, '$.background') AS reports
+      FROM thread_events INDEXED BY thread_events_input_receipt
+      WHERE ${when('InputAccepted')} AND thread_id = NEW.thread_id AND ${savedReceipt}
+        AND json_extract(payload, '$.inputId') = ${field('inputId')}
+        AND json_extract(payload, '$._tag') = 'InputQueued' AND sequence < NEW.sequence
+      ORDER BY sequence LIMIT 1
+    ) receipt ON 1
+    WHERE ${field('_tag')} IN ('InputAccepted', 'QuestionAnswered')
+      AND thread_id = NEW.thread_id AND admitted IS NULL
+      AND ((receipt.origin IS NULL AND receipt.reports IS NULL)
+        OR id IN (SELECT json_extract(value, '$.id') FROM json_each(receipt.reports)))
+    ON CONFLICT DO UPDATE SET admitted = excluded.admitted, queued = excluded.queued;`
+
 const triggerSql = `CREATE TRIGGER ${table}_track AFTER INSERT ON thread_events
   WHEN CASE WHEN json_valid(NEW.payload) THEN
     CASE ${field('_tag')}
       WHEN 'CommandSessionOpened' THEN ${resume}
       WHEN 'InputQueued' THEN json_type(NEW.payload, '$.background') IS NOT NULL
-      WHEN 'InputAccepted' THEN ${hasWait}
+      WHEN 'InputAccepted' THEN ${hasWait} OR ${hasHeld}
+      WHEN 'QuestionAnswered' THEN ${hasHeld}
       WHEN 'InputWithdrawn' THEN ${hasWait}
-      WHEN 'RunEnded' THEN ${hasWait}
+      WHEN 'RunEnded' THEN ${hasWait} OR json_type(NEW.payload, '$.waits') = 'array'
       WHEN 'RunCancelled' THEN ${hasWait}
       WHEN 'CommandSessionClosed' THEN ${hasWait}
     END
   END
   BEGIN
+    INSERT OR IGNORE INTO ${continuations} (thread_id, id, run_id)
+      SELECT NEW.thread_id, json_extract(value, '$.id'), ${field('runId')}
+      FROM json_each(NEW.payload, '$.waits')
+      WHERE ${when('RunEnded')} AND json_type(NEW.payload, '$.failure') IS NULL
+        AND json_extract(value, '$.runId') = ${field('runId')};
+    ${recordAdmission}
     INSERT OR IGNORE INTO ${table} (thread_id, id, run_id, name)
       SELECT NEW.thread_id, ${field('sessionId')}, ${field('runId')}, ${field('background.name')}
       WHERE ${when('CommandSessionOpened')} AND ${resume};
@@ -66,33 +128,138 @@ const triggerSql = `CREATE TRIGGER ${table}_track AFTER INSERT ON thread_events
     END;
   END`
 
+const definitions = [
+  { kind: 'TABLE', name: table, definition: tableSql },
+  { kind: 'TABLE', name: continuations, definition: continuationsSql },
+  { kind: 'INDEX', name: `${continuations}_pending`, definition: pendingSql },
+  { kind: 'TRIGGER', name: `${continuations}_release`, definition: releaseSql },
+  { kind: 'TRIGGER', name: `${continuations}_forget`, definition: forgetSql },
+  { kind: 'TRIGGER', name: `${table}_track`, definition: triggerSql },
+]
+
 const savedDefinitions = (sql: SqlClient.SqlClient) =>
   Effect.map(
     sql<{ readonly definition: string }>`
-      SELECT sql AS definition FROM sqlite_schema WHERE tbl_name IN (${table}, 'thread_events')
-        AND name IN (${table}, ${`${table}_track`})
+      SELECT sql AS definition FROM sqlite_schema WHERE name IN ${sql.in(definitions.map(({ name }) => name))}
     `,
     (rows) => new Set(rows.map(({ definition }) => definition)),
   )
 
 export const backgroundWaitsReady = (sql: SqlClient.SqlClient) =>
   Effect.map(savedDefinitions(sql), (saved) =>
-    [tableSql, triggerSql].every((definition) => saved.has(definition)),
+    definitions.every(({ definition }) => saved.has(definition)),
   )
+
+const savedHolds = (sql: SqlClient.SqlClient) => sql`
+  directed AS MATERIALIZED (
+    SELECT thread_id, MIN(sequence) AS first FROM thread_events INDEXED BY thread_events_conversation
+    WHERE ${participantKey(sql)} IS NOT NULL AND json_extract(payload, '$._tag') = 'InputQueued'
+    GROUP BY thread_id
+  ), held AS MATERIALIZED (
+    SELECT e.thread_id, json_extract(w.value, '$.id') AS id, json_extract(w.value, '$.runId') AS run_id,
+      MIN(e.sequence) FILTER (WHERE json_extract(w.value, '$.runId') = json_extract(e.payload, '$.runId')) AS started,
+      MAX(e.sequence) AS confirmed
+    FROM directed d CROSS JOIN thread_events e INDEXED BY thread_events_lifecycle
+    CROSS JOIN json_each(e.payload, '$.waits') w
+    WHERE e.thread_id = d.thread_id AND e.sequence > d.first AND ${lifecycleEvent(sql, sql`e.payload`)}
+      AND CASE WHEN json_valid(e.payload) THEN json_extract(e.payload, '$._tag') = 'RunEnded'
+        AND json_type(e.payload, '$.failure') IS NULL END
+    GROUP BY 1, 2, 3 HAVING started IS NOT NULL
+  )
+`
+
+const savedAdmissions = (sql: SqlClient.SqlClient) => sql`
+  changes AS MATERIALIZED (
+    SELECT e.thread_id, e.sequence,
+      CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') END AS tag,
+      CASE WHEN json_valid(payload) THEN json_extract(payload, '$.inputId') END AS input_id,
+      CASE WHEN json_valid(payload) THEN json_extract(payload, '$.sessionId') END AS session_id
+    FROM (SELECT thread_id, MIN(started) AS first FROM held GROUP BY thread_id) h
+    CROSS JOIN thread_events e
+    WHERE e.thread_id = h.thread_id AND e.sequence > h.first AND CASE WHEN json_valid(payload) THEN
+      json_extract(payload, '$._tag') IN ('InputAccepted', 'InputWithdrawn', 'QuestionAnswered') OR
+      (json_extract(payload, '$._tag') = 'CommandSessionClosed'
+        AND (json_extract(payload, '$.reason') = 'Lost' OR json_extract(payload, '$.background.status') = 'stopped'))
+    ELSE 1 END
+  ), admissions AS MATERIALIZED (
+    SELECT a.thread_id, a.sequence, tag IS 'InputWithdrawn' AS withdrawn,
+      CASE WHEN tag = 'InputAccepted' AND COUNT(q.sequence) = 1 THEN q.sequence END AS queued,
+      CASE WHEN COUNT(q.sequence) = 1 THEN json_extract(q.payload, '$.background') END AS reports,
+      CASE WHEN COUNT(q.sequence) = 1 THEN json_type(q.payload, '$.origin') END AS origin
+    FROM changes a LEFT JOIN thread_events q INDEXED BY thread_events_input_receipt
+      ON q.thread_id = a.thread_id AND q.sequence < a.sequence AND ${receiptEvent(sql, sql`q.payload`)}
+      AND tag IN ('InputAccepted', 'InputWithdrawn')
+      AND json_extract(q.payload, '$.inputId') = a.input_id
+      AND json_extract(q.payload, '$._tag') = 'InputQueued'
+    WHERE tag IS NOT 'CommandSessionClosed'
+    GROUP BY a.thread_id, a.sequence
+  )
+`
+
+const recoverContinuations = (sql: SqlClient.SqlClient) => sql`
+  INSERT OR IGNORE INTO background_wait_continuations (thread_id, id, run_id, admitted, queued)
+  WITH ${savedHolds(sql)}, ${savedAdmissions(sql)}, boundaries AS (
+    SELECT thread_id, id, run_id, started AS sequence, confirmed, NULL AS queued, NULL AS private
+    FROM held
+    UNION ALL
+    SELECT thread_id, session_id, NULL, sequence, NULL, NULL, NULL
+    FROM changes WHERE tag = 'CommandSessionClosed'
+    UNION ALL
+    SELECT thread_id, NULL, NULL, sequence, NULL, NULL, sequence FROM admissions
+    WHERE NOT withdrawn AND reports IS NULL AND origin IS NULL
+    UNION ALL
+    SELECT thread_id, json_extract(value, '$.id'), NULL, sequence, NULL, queued, NULL
+    FROM admissions CROSS JOIN json_each(reports)
+  ), interruptions AS (
+    SELECT *, MIN(private) OVER (PARTITION BY thread_id ORDER BY sequence DESC) AS interruption
+    FROM boundaries
+  ), following AS (
+    SELECT *, LEAD(sequence) OVER later AS next, LEAD(queued) OVER later AS receipt,
+      LEAD(run_id) OVER later AS replacement
+    FROM interruptions WHERE id IS NOT NULL
+    WINDOW later AS (PARTITION BY thread_id, id ORDER BY sequence)
+  ), proven AS (
+    SELECT f.*, w.id IS NOT NULL AS live,
+      CASE WHEN receipt > sequence THEN next END AS resumed,
+      CASE WHEN next IS NOT NULL AND replacement IS NULL THEN
+        CASE WHEN interruption < next THEN interruption END
+        WHEN interruption <= confirmed OR w.id IS NOT NULL THEN interruption
+      END AS takeover
+    FROM following f LEFT JOIN background_waits w
+      ON w.thread_id = f.thread_id AND w.id = f.id AND w.run_id = f.run_id AND w.ready = 1
+    WHERE f.run_id IS NOT NULL
+  )
+  SELECT thread_id, id, run_id, COALESCE(takeover, resumed),
+    CASE WHEN takeover IS NULL AND resumed IS NOT NULL THEN receipt END
+  FROM proven WHERE live OR resumed IS NOT NULL OR takeover IS NOT NULL
+`
 
 export const installBackgroundWaits = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   const saved = yield* savedDefinitions(sql)
 
   if (!saved.has(tableSql)) {
-    yield* sql.unsafe(`DROP TABLE IF EXISTS ${table}`)
-
-    yield* sql.unsafe(tableSql)
+    saved.delete(releaseSql)
   }
 
-  if (!saved.has(triggerSql)) {
-    yield* sql.unsafe(`DROP TRIGGER IF EXISTS ${table}_track`)
+  if (!saved.has(continuationsSql)) {
+    saved.delete(pendingSql)
+  }
 
-    yield* sql.unsafe(triggerSql)
+  for (const { kind, name, definition } of definitions) {
+    if (!saved.has(definition)) {
+      yield* sql.unsafe(`DROP ${kind} IF EXISTS ${name}`)
+
+      yield* sql.unsafe(definition)
+    }
+  }
+
+  if (!saved.has(continuationsSql) || !saved.has(triggerSql) || !saved.has(releaseSql)) {
+    yield* sql`
+      DELETE FROM background_wait_continuations INDEXED BY background_wait_continuations_pending
+      WHERE admitted IS NULL
+    `
+
+    yield* recoverContinuations(sql)
   }
 })
 

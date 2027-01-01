@@ -26,7 +26,7 @@ import { formLocked, formTitle, recipientBlock, recipientOf, textProblem } from 
 import type { Participant, ParticipantForm, RecipientBlock } from '../participants.ts'
 import { activityAge, waitText } from '../thread-summary.ts'
 import { composerFrame } from './Composer.ts'
-import { participantLog } from './ParticipantLog.ts'
+import { collaborationHint, participantLog } from './ParticipantLog.ts'
 import { ThreadModelMenu } from './ThreadModelMenu.ts'
 
 export const ParticipantsHeading = Html.ref('ParticipantsHeading', 'h2')
@@ -105,13 +105,15 @@ const submitLabel = (form: ParticipantForm) => {
 
 const participantForm = (
   h: H,
-  { conversation, live, view }: ParticipantScope,
+  scope: ParticipantScope,
   form: ParticipantForm,
   { modelMenu, preferences }: AppModel,
 ): RoomPart => {
+  const { conversation, view } = scope
   const { id, title, settings, status, reason } = form
   const locked = formLocked(form)
   const sending = status === 'Saving' || status === 'Sending'
+  const hint = collaborationHint(scope)
   const { model, thinking, speed, account, provider } = settings
 
   return h.form
@@ -168,9 +170,9 @@ const participantForm = (
             .attrs({
               type: 'submit',
               'aria-disabled': sending ? 'true' : undefined,
-              ...describedHint(live ? undefined : offlineHint),
+              ...describedHint(hint),
             })
-            .disabled(!live || formTitle(form) === undefined)
+            .disabled(hint !== undefined || formTitle(form) === undefined)
             .onMount(returnsFocus)
             .children(submitLabel(form)),
         ),
@@ -191,7 +193,8 @@ const roster = (
   recipient: Participant | undefined,
   state: AppModel,
 ): RoomPart => {
-  const { conversation, participants, draft, live, view } = scope
+  const { conversation, participants, draft } = scope
+  const hint = collaborationHint(scope)
 
   return h.section
     .class('participant-roster')
@@ -208,9 +211,9 @@ const roster = (
             .class(buttonClass({ variant: 'ghost', size: 'xs' }))
             .attrs({
               type: 'button',
-              ...describedHint(live ? undefined : offlineHint),
+              ...describedHint(hint),
             })
-            .disabled(!live || !view.collaboration)
+            .disabled(hint !== undefined)
             .on('click', () =>
               AppMessage.OpenedParticipantForm({ conversation, id: freshThread() }),
             )
@@ -274,10 +277,14 @@ const sendHint = (
   recipient: Participant | undefined,
   block: RecipientBlock | undefined,
 ) => {
-  const { live, draft } = scope
+  const { live, draft, view } = scope
 
   if (!live) {
     return offlineHint
+  }
+
+  if (view.rosterOnly) {
+    return 'Loading messages'
   }
 
   if (draft.outgoing) {

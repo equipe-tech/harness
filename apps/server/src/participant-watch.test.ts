@@ -1,25 +1,34 @@
 import { expect, test } from 'bun:test'
 
+import { BunServices } from '@effect/platform-bun'
 import { InputId, ThreadId } from '@harness/contracts/ids'
+import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer, Queue, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { access, workspaceClient } from './attachments.fixture.ts'
 import { Participants } from './participants.ts'
-import { run, threadProject } from './scenario.test-utils.ts'
+import { localProjectFolders } from './project-folders.ts'
+import { reply, run, threadProject } from './scenario.test-utils.ts'
+import { serveWorkspace } from './server.ts'
+import { threadArchiveLayer } from './thread-archive.ts'
+import { ThreadCreation } from './thread-creation.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { requestServer, setCollaboration } from './thread-requests.fixture.ts'
+import { localWorkspace } from './workspace.ts'
+import { worktreeReclaimLayer } from './worktree-reclaim.ts'
 
-const participant = ThreadId.make('55bae772-6877-42fc-aa61-9398cd960b10')
+const key = ThreadId.make('55bae772-6877-42fc-aa61-9398cd960b10')
 const inputId = InputId.make('review')
 
 const fixture = Effect.gen(function* () {
   const { database, directory, id: conversation } = yield* threadProject
 
-  const { creation, execution, store, catalog } = yield* requestServer(
+  const { creation, execution, store, catalog, authority } = yield* requestServer(
     database,
     directory,
-    scriptedProvider([]),
+    scriptedProvider([reply('Private answer.')]),
   )
 
   const services = yield* Layer.build(
@@ -28,21 +37,39 @@ const fixture = Effect.gen(function* () {
 
   const { watch } = Context.get(services, Participants)
 
-  const listen = Effect.gen(function* () {
-    const updates = yield* Stream.toQueue(watch(conversation), { capacity: 8 })
+  const listen = Effect.fnUntraced(function* (id = conversation) {
+    const updates = yield* Stream.toQueue(watch(id), { capacity: 8 })
     const initial = yield* Queue.take(updates)
     const drain = TestClock.adjust(0).pipe(Effect.andThen(Queue.clear(updates)))
 
     return { initial, drain }
   })
 
-  const add = creation.addParticipant({
-    conversation,
-    id: participant,
-    title: 'Reviewer',
-    model: 'stub',
-    thinking: 'low',
-    speed: 'standard',
+  const add = (source = conversation, id = key) =>
+    creation.addParticipant({
+      conversation: source,
+      id,
+      title: 'Reviewer',
+      model: 'stub',
+      thinking: 'low',
+      speed: 'standard',
+    })
+
+  const client = Effect.gen(function* () {
+    const base = Layer.merge(Layer.succeed(ThreadCatalog, catalog), BunServices.layer)
+    const reclaim = worktreeReclaimLayer().pipe(Layer.provide(base))
+
+    const { url } = yield* serveWorkspace({
+      port: 0,
+      token: access,
+      workspace: localWorkspace(database, authority),
+      folders: localProjectFolders([], undefined, directory).pipe(Layer.provide(base)),
+      execution: Layer.succeed(ThreadExecution, execution),
+      creation: Layer.succeed(ThreadCreation, creation),
+      archive: threadArchiveLayer(authority).pipe(Layer.provide([base, reclaim])),
+    })
+
+    return yield* workspaceClient(url)
   })
 
   return {
@@ -50,7 +77,7 @@ const fixture = Effect.gen(function* () {
     conversation,
     changes: execution.changes,
     store,
-    archives: catalog.archives,
+    client,
     listen,
     add,
   }
@@ -61,9 +88,9 @@ test('a participant command interrupts a paced refresh but an unrelated thread c
     Effect.gen(function* () {
       const { conversation, changes, store, listen, add } = yield* fixture
 
-      yield* add
+      const participant = yield* add()
 
-      const { initial, drain } = yield* listen
+      const { initial, drain } = yield* listen()
 
       expect(initial.participants).toEqual([participant])
 
@@ -104,24 +131,21 @@ test('a participant command interrupts a paced refresh but an unrelated thread c
 test('the participant watch reflects link, archive, restore and collaboration changes immediately', () =>
   run(
     Effect.gen(function* () {
-      const { database, changes, archives, listen, add } = yield* fixture
-      const { initial, drain } = yield* listen
+      const { database, changes, client, listen, add } = yield* fixture
+      const rpc = yield* client
+      const { initial, drain } = yield* listen()
 
       expect(initial.participants).toEqual([])
 
-      yield* add
+      const participant = yield* add()
 
       expect(yield* drain).toMatchObject([{ participants: [participant] }])
 
-      yield* archives.archive(participant, 5)
-
-      changes.publishArchive(participant)
+      yield* rpc.ArchiveThread({ id: participant })
 
       expect(yield* drain).toMatchObject([{ participants: [] }])
 
-      yield* archives.unarchive(participant)
-
-      changes.publishArchive(participant)
+      yield* rpc.UnarchiveThread({ id: participant })
 
       expect(yield* drain).toMatchObject([{ participants: [participant] }])
 
@@ -130,5 +154,28 @@ test('the participant watch reflects link, archive, restore and collaboration ch
       changes.publishWorkspace()
 
       expect(yield* drain).toMatchObject([{ collaboration: false }])
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test('a private reply restores the reopened thread in its origin and participant watches immediately', () =>
+  run(
+    Effect.gen(function* () {
+      const { client, listen, add } = yield* fixture
+      const rpc = yield* client
+      const participant = yield* add()
+      const child = yield* add(participant, ThreadId.make('f9ab285f-36d1-47c8-a4b4-6e53a8e25019'))
+
+      yield* rpc.ArchiveThread({ id: participant })
+
+      const origin = yield* listen()
+      const reverse = yield* listen(child)
+
+      expect(origin.initial.participants).toEqual([])
+      expect(reverse.initial.origin).toBeUndefined()
+
+      yield* rpc.SubmitThreadInput({ id: participant, inputId, text: 'Continue privately.' })
+
+      expect(yield* origin.drain).toMatchObject([{ participants: [participant], messages: [] }])
+      expect(yield* reverse.drain).toMatchObject([{ origin: participant, messages: [] }])
     }).pipe(Effect.provide(TestClock.layer())),
   ))

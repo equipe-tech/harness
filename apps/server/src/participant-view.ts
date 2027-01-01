@@ -232,6 +232,7 @@ export const participantView = (
   sql: SqlClient.SqlClient,
   conversation: ThreadId,
   isRunning?: (id: ThreadId) => boolean,
+  rosterOnly = false,
 ): Effect.Effect<ParticipantView, WorkspaceError> =>
   Effect.gen(function* () {
     const { history, origin, participants, collaboration } = yield* participantLinks(
@@ -245,7 +246,7 @@ export const participantView = (
       participants,
       collaboration,
       messages:
-        history && participants.length
+        !rosterOnly && history && participants.length
           ? yield* messages(sql, conversation, participants, isRunning)
           : [],
     }

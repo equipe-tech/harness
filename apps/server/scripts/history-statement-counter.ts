@@ -12,12 +12,14 @@ export const makeHistoryStatementCounter = () => {
   }
 
   const countAdmission = (query: string) => {
+    const journalProbe = query.includes('AS confirmed FROM workspace_change_cursor')
+
     if (query.includes('SELECT * FROM threads WHERE id = ?')) {
       admission.catalog++
-    } else if (query.includes('AS confirmed') && query.includes('thread_history_revisions')) {
+    } else if (journalProbe && query.includes('thread_history_revisions')) {
       admission.receipt_resident_probes++
     } else if (query.includes('thread_events_input_receipt')) {
-      if (query.includes('AS confirmed')) {
+      if (journalProbe) {
         admission.receipt_absence_probes++
       } else if (query.includes('WITH receipt AS (')) {
         admission.receipt++

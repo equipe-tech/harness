@@ -28,6 +28,7 @@ import {
   SavedDraft,
   SaveNewChatDraft,
 } from './workspace/saved-drafts.ts'
+import { SaveParticipantDraft } from './workspace/saved-participant-drafts.ts'
 import { SaveRoomDraft } from './workspace/saved-room-drafts.ts'
 
 const id = ThreadId.make('thread-saved')
@@ -467,7 +468,10 @@ test('clears a deleted thread without dispatching its pending submission', () =>
 
   expect(savedArgs(story)).toEqual([{ thread: id, message: emptyMessage }])
 
-  story.resolve(SaveDraft, Component.noop).expectNone()
+  story
+    .resolve(SaveDraft, Component.noop)
+    .resolve(SaveParticipantDraft, Component.noop)
+    .expectNone()
 
   expect(story.model.unsavedDrafts).toEqual([])
 })

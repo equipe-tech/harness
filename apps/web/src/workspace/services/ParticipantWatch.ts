@@ -9,14 +9,23 @@ import type { OpenWatch } from './WorkspaceClient.ts'
 
 export const WatchedParticipants = Schema.Struct({
   ...watchParticipants.successSchema.success.fields,
+  rosterOnly: Schema.optionalKey(Schema.Literal(true)),
   reconnecting: Schema.optionalKey(Schema.Literal(true)),
 })
 
 export type WatchedParticipants = typeof WatchedParticipants.Type
 
+type WatchOptions = {
+  readonly rosterOnly?: boolean
+  readonly held?: WatchedParticipants | null
+}
+
 export class ParticipantWatch extends Context.Service<
   ParticipantWatch,
-  (conversation: ThreadId) => Stream.Stream<WatchedParticipants, WorkspaceError>
+  (
+    conversation: ThreadId,
+    options?: WatchOptions,
+  ) => Stream.Stream<WatchedParticipants, WorkspaceError>
 >()('web/ParticipantWatch') {}
 
 export const participantWatch = (
@@ -24,12 +33,14 @@ export const participantWatch = (
   watchRetry: Schedule.Schedule<unknown, WorkspaceError>,
   unknownRequest: (defect: unknown) => boolean,
 ) =>
-  Layer.succeed(ParticipantWatch, (conversation) =>
+  Layer.succeed(ParticipantWatch, (conversation, options = {}) =>
     Stream.suspend(() => {
-      let held: WatchedParticipants | undefined
+      const roster = options.rosterOnly === true && { rosterOnly: true as const }
+      const request = { conversation, ...roster }
+      let held = options.held ?? undefined
 
       return open((client, headers) =>
-        client.WatchParticipants({ conversation }, { headers, streamBufferSize: 0 }),
+        client.WatchParticipants(request, { headers, streamBufferSize: 0 }),
       ).pipe(
         Stream.catchDefect((defect) =>
           Stream.fail(
@@ -39,9 +50,9 @@ export const participantWatch = (
           ),
         ),
         Stream.map((view): WatchedParticipants => {
-          held = view
+          held = { ...view, ...roster }
 
-          return view
+          return held
         }),
         Stream.concat(Stream.fail(unavailable())),
         Stream.catch((error) => {

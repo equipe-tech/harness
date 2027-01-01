@@ -4,7 +4,6 @@ import {
   deliverySettlement,
   lifecycleEvent,
   readHistoryRows,
-  receiptEvent,
 } from '@harness/agent-loop/thread-store'
 import type { SavedRow } from '@harness/agent-loop/thread-store'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
@@ -115,82 +114,35 @@ const readBatch = Effect.fnUntraced(function* (
   return histories
 })
 
-const waitSurvivedAdmission = (
-  sql: SqlClient.SqlClient,
-  participant: ThreadId,
-  after: number,
-  waits: HeldRequest['waits'],
-) => sql`EXISTS (
-  WITH original AS MATERIALIZED (
-    SELECT json_extract(value, '$.id') AS id, json_extract(value, '$.runId') AS owner
-    FROM thread_events CROSS JOIN json_each(payload, '$.waits')
-    WHERE thread_id = ${participant} AND sequence = ${after}
-      AND json_extract(value, '$.id') IN ${sql.in(waits)}
-  ), boundary AS MATERIALIZED (
-    SELECT sequence, payload FROM thread_events INDEXED BY thread_events_lifecycle
-    WHERE thread_id = ${participant} AND sequence > interruption.admitted AND ${lifecycleEvent(sql)}
-      AND json_extract(payload, '$._tag') = 'RunEnded' AND json_type(payload, '$.failure') IS NULL
-    ORDER BY sequence LIMIT 1
-  )
-  SELECT 1 FROM boundary CROSS JOIN json_each(payload, '$.waits')
-    WHERE (json_extract(value, '$.id'), json_extract(value, '$.runId')) IN (SELECT id, owner FROM original)
-  UNION ALL
-  SELECT 1 FROM thread_events
-    WHERE thread_id = ${participant} AND sequence > interruption.admitted
-      AND sequence < COALESCE((SELECT sequence FROM boundary), ${Number.MAX_SAFE_INTEGER})
-      AND json_extract(payload, '$._tag') = 'CommandSessionClosed'
-      AND (json_extract(payload, '$.reason') = 'Lost' OR json_extract(payload, '$.background.status') = 'stopped')
-      AND (json_extract(payload, '$.sessionId'), json_extract(payload, '$.runId')) IN (SELECT id, owner FROM original)
-)`
-
 const waitStep = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   participant: ThreadId,
   after: number,
   { waits }: HeldRequest,
 ) {
-  const ids = sql.in(waits)
-
-  const active = yield* sql`
-    SELECT 1 FROM background_waits WHERE thread_id = ${participant} AND id IN ${ids} LIMIT 1
-  `
-
-  const rows = yield* sql<SavedRow>`
-    WITH later AS NOT MATERIALIZED (
-      SELECT a.sequence AS admitted, q.sequence AS queued,
-        json_extract(q.payload, '$.background') AS reports, json_type(q.payload, '$.origin') AS origin
-      FROM thread_events a INDEXED BY thread_events_lifecycle
-      LEFT JOIN thread_events q INDEXED BY thread_events_input_receipt
-        ON q.thread_id = a.thread_id AND q.sequence < a.sequence AND ${receiptEvent(sql, sql`q.payload`)}
-        AND json_extract(a.payload, '$._tag') = 'InputAccepted'
-        AND json_extract(q.payload, '$.inputId') = json_extract(a.payload, '$.inputId')
-        AND json_extract(q.payload, '$._tag') = 'InputQueued'
-      WHERE a.thread_id = ${participant} AND a.sequence > ${after} AND ${lifecycleEvent(sql, sql`a.payload`)}
-        AND json_extract(a.payload, '$._tag') IN ('InputAccepted', 'QuestionAnswered')
-    ), resumed AS MATERIALIZED (
-      SELECT admitted, queued FROM later
-      WHERE EXISTS (
-        SELECT 1 FROM json_each(reports) WHERE json_extract(value, '$.id') IN ${ids}
-      )
-      ORDER BY admitted LIMIT 1
-    ), interruption AS MATERIALIZED (
-      SELECT admitted FROM later WHERE origin IS NULL AND reports IS NULL
-        AND admitted < COALESCE((SELECT admitted FROM resumed), ${Number.MAX_SAFE_INTEGER})
-      ORDER BY admitted LIMIT 1
+  const rows = yield* sql<SavedRow | { readonly sequence: null }>`
+    WITH held AS MATERIALIZED (
+      SELECT json_extract(value, '$.id') AS id, json_extract(value, '$.runId') AS owner
+      FROM thread_events CROSS JOIN json_each(payload, '$.waits')
+      WHERE thread_id = ${participant} AND sequence = ${after}
+        AND json_extract(value, '$.id') IN ${sql.in(waits)}
     ), next AS MATERIALIZED (
-      SELECT admitted, queued FROM resumed
+      SELECT admitted, queued FROM held CROSS JOIN background_wait_continuations c
+      WHERE c.thread_id = ${participant} AND c.id = held.id AND c.run_id = held.owner
+        AND admitted > ${after}
       UNION ALL
-      SELECT admitted, NULL FROM interruption WHERE ${active.length} OR EXISTS (SELECT 1 FROM resumed)
-        OR ${waitSurvivedAdmission(sql, participant, after, waits)}
-      ORDER BY admitted LIMIT 1
+      SELECT NULL, NULL FROM held CROSS JOIN background_waits w
+      WHERE w.thread_id = ${participant} AND w.id = held.id AND w.run_id = held.owner
+      ORDER BY admitted NULLS LAST LIMIT 1
     )
     SELECT sequence, payload, recorded_at AS recordedAt, NULL AS output_zstd
-    FROM thread_events WHERE thread_id = ${participant}
-      AND sequence IN (SELECT admitted FROM next UNION ALL SELECT queued FROM next)
+    FROM next LEFT JOIN thread_events ON thread_id = ${participant} AND sequence IN (queued, admitted)
     ORDER BY sequence
   `
 
-  return { live: active.length > 0, next: (yield* readHistoryRows(rows, 0)).events }
+  const events = rows.filter((row) => row.sequence !== null)
+
+  return { live: rows.length > 0, next: (yield* readHistoryRows(events, 0)).events }
 })
 
 const observe = Effect.fnUntraced(function* (

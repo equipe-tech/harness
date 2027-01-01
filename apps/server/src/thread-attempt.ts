@@ -28,6 +28,7 @@ import {
   checkQueuedInput,
   inputMentions,
   invalidInput,
+  runQueuedInput,
   submitInput,
 } from './thread-input-delivery.ts'
 import type { ThreadLookup } from './thread-lookup.ts'
@@ -389,7 +390,7 @@ const resumeQueuedInput = Effect.fnUntraced(function* (
 ) {
   yield* checkQueuedInput(database, request, deferred)
 
-  yield* loop.run(request.id, 'NonAgent')
+  yield* runQueuedInput(loop, request, deferred)
 
   if (!Deferred.isDoneUnsafe(accepted)) {
     return yield* new WorkspaceError({ reason: 'Busy' })
@@ -477,6 +478,6 @@ export const runAttempt =
       yield* Deferred.succeed(accepted, id)
 
       if (!held) {
-        yield* loop.run(request.id, 'NonAgent')
+        yield* runQueuedInput(loop, request, current.deferred)
       }
     })

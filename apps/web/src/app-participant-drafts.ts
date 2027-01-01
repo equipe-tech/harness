@@ -4,7 +4,7 @@ import { Command, Subscription } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
 import { AppMessage } from './app-state.ts'
-import { blankParticipantDraft, participantDraft } from './workspace/participants.ts'
+import { participantDraft } from './workspace/participants.ts'
 import type { ParticipantDraft, ParticipantPanel } from './workspace/participants.ts'
 import { draftSaveDelay } from './workspace/saved-drafts.ts'
 import { SaveParticipantDraft } from './workspace/saved-participant-drafts.ts'
@@ -24,31 +24,42 @@ export const savingParticipantDraft = (
   unsaved: Arr.difference(panel.unsaved, [conversation]),
 })
 
-export const saveParticipants = (
-  conversation: ThreadId,
-  { text, target, form, outgoing }: ParticipantDraft,
-  settled: (saved: boolean) => typeof AppMessage.Type = (saved) =>
-    AppMessage.SettledParticipantSave({ conversation, saved }),
+type SettledSave = (saved: boolean) => typeof AppMessage.Type
+
+const settledSave =
+  (conversation: ThreadId): SettledSave =>
+  (saved) =>
+    AppMessage.SettledParticipantSave({ conversation, saved })
+
+const storeParticipants = (
+  record: Parameters<typeof SaveParticipantDraft.make>[0],
+  settled: SettledSave,
 ) =>
-  SaveParticipantDraft.make({ conversation, text, target, form, outgoing }).pipe(
+  SaveParticipantDraft.make(record).pipe(
     Command.match({ onSuccess: () => settled(true), onFailure: () => settled(false) }),
   )
 
-export const erasedParticipantDraft = (conversation: ThreadId) =>
-  AppDef.update(($) => {
-    const { drafts, watched } = $.model.participants
-    const erased = { watched: watched?.conversation === conversation ? null : watched }
+export const saveParticipants = (
+  conversation: ThreadId,
+  { text, target, form, outgoing }: ParticipantDraft,
+  settled = settledSave(conversation),
+) => storeParticipants({ conversation, text, target, form, outgoing }, settled)
 
-    return drafts[conversation] === undefined
-      ? $.evolve({ participants: (panel) => ({ ...panel, ...erased }) })
-      : $.evolve({
-          participants: (panel) => ({
-            ...savingParticipantDraft(panel, conversation),
-            ...erased,
-            drafts: Record.remove(panel.drafts, conversation),
-          }),
-        }).run(saveParticipants(conversation, blankParticipantDraft))
-  })
+export const erasedParticipantDraft = (conversation: ThreadId) =>
+  AppDef.update(($) =>
+    $.evolve({
+      participants: (panel) => ({
+        ...savingParticipantDraft(panel, conversation),
+        watched: panel.watched?.conversation === conversation ? null : panel.watched,
+        drafts: Record.remove(panel.drafts, conversation),
+      }),
+    }).run(
+      storeParticipants(
+        { conversation, text: '', target: null, form: null, outgoing: null, deleted: true },
+        settledSave(conversation),
+      ),
+    ),
+  )
 
 export const participantSaveSubscription = ({ drafts, unsaved }: ParticipantPanel) =>
   unsaved.length > 0 &&

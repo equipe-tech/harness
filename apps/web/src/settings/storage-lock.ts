@@ -2,13 +2,13 @@ import { Effect } from 'effect'
 
 export const withStorageLock =
   (key: string) =>
-  <E>(write: Effect.Effect<void, E>): Effect.Effect<void, E | 'Unsaved'> =>
+  <A, E>(operation: Effect.Effect<A, E>): Effect.Effect<A, E | 'Unsaved'> =>
     typeof navigator === 'undefined' || !navigator.locks
-      ? write
+      ? operation
       : Effect.tryPromise({
           try: (signal) =>
             navigator.locks.request(key, { signal }, () =>
-              Effect.runPromiseExit(write, { signal }),
+              Effect.runPromiseExit(operation, { signal }),
             ),
           catch: () => 'Unsaved' as const,
         }).pipe(Effect.flatten)
