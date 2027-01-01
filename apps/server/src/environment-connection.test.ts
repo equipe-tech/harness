@@ -1,189 +1,16 @@
 import { beforeAll, expect, test } from 'bun:test'
-import { join } from 'node:path'
 
-import { InputId, ThreadId } from '@harness/contracts/ids'
-import {
-  environmentHeader,
-  environmentPath,
-  WorkspaceEnvironment,
-} from '@harness/contracts/workspace-environment'
-import { workspaceRpcPath, workspaceScopeHeader } from '@harness/contracts/workspace-rpc'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import {
-  Context,
-  Deferred,
-  Effect,
-  Exit,
-  Fiber,
-  FileSystem,
-  Layer,
-  Option,
-  Redacted,
-  Schema,
-  Scope,
-  Stream,
-} from 'effect'
-import { FetchHttpClient, HttpClient } from 'effect/http'
-import { Socket } from 'effect/socket'
+import { InputId } from '@harness/contracts/ids'
+import { environmentPath } from '@harness/contracts/workspace-environment'
+import { workspaceRpcPath } from '@harness/contracts/workspace-rpc'
+import { Effect, Fiber, Option, Stream } from 'effect'
 
-import {
-  assistantText,
-  responseEnded,
-  scriptedProvider,
-  stubModel,
-} from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { workspaceConnection } from '../../web/src/workspace/services/EnvironmentConnection.ts'
-import {
-  ThreadWatch,
-  WorkspaceClient,
-  WorkspaceWatch,
-} from '../../web/src/workspace/services/WorkspaceClient.ts'
+import { workspaceFailure } from '../../web/src/workspace/services/WorkspaceClient.ts'
 import { upload } from './attachments.fixture.ts'
-import { loadEnvironmentId } from './environment-identity.ts'
-import { previewProjectFolders } from './preview-project-folders.ts'
-import { run, serve } from './scenario.test-utils.ts'
-import { serveWorkspace } from './server.ts'
-import { ThreadExecution } from './thread-execution.ts'
-import { localWorkspace } from './workspace.ts'
+import { connect, id, node } from './environment-node.fixture.ts'
+import { run } from './scenario.test-utils.ts'
 
-const id = ThreadId.make('same-thread')
 const inputId = InputId.make('same-input')
-const decode = Schema.decodeUnknownSync(Schema.fromJsonString(WorkspaceEnvironment))
-
-const node = Effect.fnUntraced(function* (name: string, key: Uint8Array) {
-  const fs = yield* FileSystem.FileSystem
-  const cwd = yield* fs.makeTempDirectoryScoped()
-  const database = join(cwd, 'threads.sqlite')
-  const environmentId = yield* loadEnvironmentId(database)
-  const threads = Context.get(yield* Layer.build(threadCatalogLayer(database)), ThreadCatalog)
-
-  yield* threads.create({
-    startId: id,
-    cwd,
-    systemPrompt: 'Fixture',
-    model: 'stub',
-    thinking: 'low',
-    speed: 'standard',
-  })
-
-  const provider = scriptedProvider(
-    [() => Stream.make(assistantText(name), responseEnded())],
-    [{ ...stubModel, imageInput: true, imageRequestByteLimit: 1024 }],
-  )
-
-  const execution = yield* serve(database, provider)
-
-  const { url, pairingLink } = yield* serveWorkspace({
-    environmentId,
-    port: 0,
-    token: Redacted.make(crypto.randomUUID()),
-    sessionKey: key,
-    workspace: localWorkspace(database, execution.authority),
-    folders: previewProjectFolders,
-    execution: Layer.succeed(ThreadExecution, execution),
-  })
-
-  if (!pairingLink) {
-    return yield* Effect.die('No pairing link')
-  }
-
-  const code = new URLSearchParams(new URL(yield* pairingLink).hash.slice(1)).get('token')
-
-  const response = yield* Effect.promise(() =>
-    fetch(new URL('/session', url), {
-      method: 'POST',
-      headers: { origin: url.origin },
-      body: code,
-    }),
-  )
-
-  const descriptor = decode(response.headers.get(environmentHeader))
-  const token = Redacted.make(yield* Effect.promise(() => response.text()))
-
-  return {
-    environmentId,
-    scope: response.headers.get(workspaceScopeHeader),
-    target: { _tag: 'Paired' as const, expected: descriptor.id, origin: url.origin, token },
-    provider,
-  }
-})
-
-type Endpoint = Effect.Success<ReturnType<typeof node>>['target']
-
-const connect = Effect.fnUntraced(function* (
-  target: Endpoint,
-  intercept: (path: string) => Effect.Effect<void> = () => Effect.void,
-  socketOrigin = target.origin,
-) {
-  const scope = yield* Scope.fork(yield* Effect.scope)
-  const requests: Array<{ path: string; credential: boolean; body: string }> = []
-  const sockets: Array<WebSocket> = []
-  const frames: Array<string> = []
-  let locked = false
-
-  const socket = Layer.succeed(Socket.WebSocketConstructor, (address) => {
-    const url = new URL(address)
-
-    url.host = new URL(socketOrigin).host
-
-    const ws = new WebSocket(url, { headers: { origin: socketOrigin } })
-    const send = ws.send.bind(ws)
-
-    ws.send = (message) => {
-      frames.push(String(message))
-
-      return send(message)
-    }
-
-    sockets.push(ws)
-
-    return ws
-  })
-
-  const http = Layer.effect(
-    HttpClient.HttpClient,
-    Effect.map(
-      HttpClient.HttpClient,
-      HttpClient.transform((send, request) =>
-        Effect.gen(function* () {
-          const path = new URL(request.url).pathname
-
-          requests.push({
-            path,
-            credential: request.headers.authorization !== undefined,
-            body: request.body._tag,
-          })
-
-          const response = yield* send
-
-          yield* intercept(path)
-
-          return response
-        }),
-      ),
-    ),
-  ).pipe(Layer.provide(FetchHttpClient.layer))
-
-  const transport = workspaceConnection(target, () => {
-    locked = true
-  }).pipe(Layer.provide([http, socket]))
-
-  const context = yield* Layer.buildWithScope(
-    WorkspaceClient.layer.pipe(Layer.provideMerge(transport)),
-    scope,
-  )
-
-  return {
-    rpc: Context.get(context, WorkspaceClient),
-    watch: Context.get(context, ThreadWatch),
-    workspace: Context.get(context, WorkspaceWatch),
-    close: Scope.close(scope, Exit.void),
-    locked: () => locked,
-    requests,
-    sockets,
-    frames,
-  }
-})
 
 type Connection = Effect.Success<ReturnType<typeof connect>>
 
@@ -232,30 +59,58 @@ const scenario = Effect.gen(function* () {
   yield* split.rpc.GetThread({ id })
 
   const refused = yield* split.watch(id).pipe(Stream.runHead, Effect.flip)
-  const started = yield* Deferred.make<void>()
-  const release = yield* Deferred.make<void>()
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
 
-  const old = yield* connect(first.target, (path) =>
-    path === workspaceRpcPath
-      ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release)))
-      : Effect.void,
-  )
+  const old = yield* connect(first.target, (path, reply) => {
+    if (path !== workspaceRpcPath) {
+      return reply
+    }
+
+    return new Response(
+      new ReadableStream(
+        {
+          async pull(controller) {
+            started.resolve()
+
+            await release.promise
+
+            controller.enqueue(new Uint8Array(await reply.arrayBuffer()))
+
+            controller.close()
+          },
+        },
+        { highWaterMark: 0 },
+      ),
+      { headers: reply.headers },
+    )
+  })
 
   const pull = yield* old.workspace.pipe(Stream.rechunk(1), Stream.toPull)
   const [initial] = yield* pull
-  const pending = yield* old.rpc.GetThread({ id }).pipe(Effect.forkChild)
+  const sibling = yield* old.watch(id).pipe(Stream.toPull)
 
-  yield* Deferred.await(started)
+  yield* sibling
+
+  const pending = yield* old.rpc
+    .GetThread({ id })
+    .pipe(Effect.mapError(workspaceFailure), Effect.flip, Effect.forkChild)
+
+  yield* Effect.promise(() => started.promise)
+
+  const operation = yield* old.update.pipe(Stream.runHead, Effect.flip)
+  const beforeDisconnect = old.sockets[0]?.readyState
 
   old.sockets[0]?.close()
 
   const [stale] = yield* pull
+  const late = yield* Fiber.join(pending)
+
+  release.resolve()
+
+  const siblingState = old.sockets[1]?.readyState
   const other = yield* b.rpc.GetThread({ id })
   const [restored] = yield* pull
-
-  yield* Deferred.succeed(release, undefined)
-
-  const late = yield* Fiber.await(pending)
 
   const receipt = yield* old.rpc.SubmitThreadInput({ id, inputId, text: 'A prompt' })
 
@@ -284,6 +139,9 @@ const scenario = Effect.gen(function* () {
     refused,
     rejected,
     late,
+    operation,
+    beforeDisconnect,
+    siblingState,
     receipt,
     other,
     old,
@@ -319,14 +177,15 @@ test('a valid session for the wrong database sends no bearer, command, upload or
 
   expect(rejected[0]._tag).toBe('Failure')
   expect(rejected[1]._tag).toBe('Failure')
-  expect(rejected[2].reason).toBe('Unauthorized')
-  expect(wrong.locked()).toBe(true)
+  expect(rejected[2].reason).toBe('EnvironmentMismatch')
+  expect(wrong.locked()).toBe(false)
+  expect(wrong.blocked()).toBe(true)
   expect(wrong.frames.join('')).not.toMatch(/Bearer|WatchThread|same-thread/u)
   expect(wrong.requests).toEqual([{ path: environmentPath, credential: false, body: 'Empty' }])
 })
 
 test('retiring a connection discards its late reply without interrupting the other node or replaying a run', () => {
-  expect(observed.late._tag).toBe('Failure')
+  expect(observed.late.reason).toBe('Unavailable')
   expect(observed.receipt).toBe(inputId)
   expect(observed.first.provider.requests).toHaveLength(1)
   expect(observed.other.timeline).toMatchObject([{ text: 'B prompt' }, { text: 'B reply' }])
@@ -360,8 +219,40 @@ test('an attachment uploaded to one environment is unknown to the other', () => 
 test('a verified HTTP route never releases a bearer or thread ID on a misdirected live socket', () => {
   const { split, refused } = observed
 
-  expect(refused.reason).toBe('Unauthorized')
+  expect(refused.reason).toBe('EnvironmentMismatch')
   expect(split.frames.join('')).toContain('ProveEnvironment')
   expect(split.frames.join('')).not.toMatch(/Bearer|WatchThread|same-thread/u)
-  expect(split.locked()).toBe(true)
+  expect(split.locked()).toBe(false)
+  expect(split.blocked()).toBe(true)
+})
+
+test('a rejected operation and then a failed watch leave healthy sibling sockets alone', () => {
+  expect(observed.operation.reason).toBe('Unavailable')
+  expect(observed.beforeDisconnect).toBe(WebSocket.OPEN)
+  expect(observed.siblingState).toBe(WebSocket.OPEN)
+})
+
+test('each replacement socket proves its identity before the first watch', () => {
+  const watches = observed.old.frames.filter((sent) => sent.join('').includes('WatchWorkspace'))
+
+  expect(watches).toHaveLength(2)
+
+  for (const sent of watches) {
+    expect(sent[0]).toContain('ProveEnvironment')
+    expect(sent[0]).not.toMatch(/Bearer|WatchWorkspace/u)
+    expect(sent[1]).toContain('WatchWorkspace')
+  }
+
+  expect(watches[0]?.[0]).not.toBe(watches[1]?.[0])
+})
+
+test('protected commands never give the HTTP listener a bearer or clear RPC payload', () => {
+  const sent = observed.old.requests.filter(({ path }) => path === workspaceRpcPath)
+
+  expect(sent.length).toBeGreaterThanOrEqual(2)
+
+  for (const request of sent) {
+    expect(request.credential).toBe(false)
+    expect(request.body).not.toMatch(/GetThread|SubmitThreadInput|same-thread|A prompt/u)
+  }
 })

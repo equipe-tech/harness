@@ -35,6 +35,7 @@ import {
 } from './thread-frames.ts'
 import type { WatchedThread } from './thread-frames.ts'
 import { threadWatchHeaders } from './thread-headers.ts'
+import { workspaceFailure } from './workspace-failure.ts'
 import { disconnectCause, workspaceRecovered } from './workspace-recovery.ts'
 import type { WorkspaceOutage } from './workspace-recovery.ts'
 
@@ -76,6 +77,7 @@ const WorkspacePingTimeout = Context.Reference<Effect.Effect<void>>('web/Workspa
 
 export const workspaceSocketProtocol = RpcClient.layerProtocolSocket({
   pingTimeout: workspacePingTimeout,
+  retryPolicy: Schedule.recurs(0),
   onPingTimeout: Effect.flatten(WorkspacePingTimeout),
 }).pipe(Layer.provide(RpcSerialization.layerJson))
 
@@ -248,8 +250,7 @@ const workspaceSnapshots = (open: OpenWatch) =>
     )
   })
 
-export const workspaceFailure = (error: { readonly _tag: string }) =>
-  error instanceof WorkspaceError ? error : new WorkspaceError({ reason: 'Unavailable' })
+export { workspaceFailure } from './workspace-failure.ts'
 
 export const workspaceCall = <Request, A, E extends { readonly _tag: string }, R>(
   call: (client: WorkspaceClient['Service']) => (request: Request) => Effect.Effect<A, E, R>,
@@ -411,9 +412,8 @@ export const workspaceWatches = (
     readonly verify?: (
       exchange: (challenge: string) => Effect.Effect<string, WorkspaceError>,
     ) => Effect.Effect<void, WorkspaceError>
-    readonly guard?: <A>(
-      stream: Stream.Stream<A, WorkspaceError>,
-    ) => Stream.Stream<A, WorkspaceError>
+    readonly redirect?: () => void
+    readonly guard?: <A, E>(stream: Stream.Stream<A, E>) => Stream.Stream<A, E>
   },
 ) => {
   const open: OpenWatch = (request) =>
@@ -436,11 +436,15 @@ export const workspaceWatches = (
       }),
     ).pipe(
       Stream.provide(socketProtocol),
-      Stream.mapError(workspaceFailure),
       (stream) => (access.guard ? access.guard(stream) : stream),
-      Stream.tapError(({ reason }) =>
-        reason === 'Unauthorized' ? Effect.sync(access.lock) : Effect.void,
-      ),
+      Stream.mapError(workspaceFailure),
+      Stream.tapError(({ reason }) => {
+        if (reason === 'EnvironmentMismatch' && access.redirect) {
+          return Effect.sync(access.redirect)
+        }
+
+        return reason === 'Unauthorized' ? Effect.sync(access.lock) : Effect.void
+      }),
     )
 
   return Layer.mergeAll(

@@ -4,10 +4,11 @@ import { BunHttpServer } from '@effect/platform-bun'
 import { GitHubStatus } from '@harness/contracts/github-connection'
 import type { EnvironmentId } from '@harness/contracts/ids'
 import { attachmentSizeLimit } from '@harness/contracts/input-attachment'
+import { channelHeader } from '@harness/contracts/workspace-channel'
 import {
-  challengeHeader,
   environmentHeader,
   environmentPath,
+  legacyWorkspaceScopeHeader,
   WorkspaceEnvironment,
 } from '@harness/contracts/workspace-environment'
 import {
@@ -30,12 +31,12 @@ import {
   mintSession,
   pairingCodes,
   pairingLink,
-  proveEnvironment,
   sessionCrypto,
   sessionKey,
   verifySession,
   workspaceScope,
 } from './browser-session.ts'
+import { environmentHttp } from './environment-http.ts'
 import { currentGitHubCli, GitHubCliUpdates } from './github-cli-updates.ts'
 import { GitHubConnection } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
@@ -132,7 +133,6 @@ const browserSessions = (bytes: Uint8Array, url: URL, id?: EnvironmentId) =>
     const key = yield* sessionKey(bytes)
     const crypto = yield* Effect.context<Mac.Mac | SecureRandom.SecureRandom>()
     const codes = pairingCodes()
-    const scope = yield* workspaceScope(key, id)
 
     const descriptor =
       id &&
@@ -142,20 +142,15 @@ const browserSessions = (bytes: Uint8Array, url: URL, id?: EnvironmentId) =>
         capabilities: { commands: true, uploads: true, live: true },
       })
 
-    const prove = (challenge: string | undefined) =>
-      Clock.currentTimeMillis.pipe(
-        Effect.flatMap((now) =>
-          id ? proveEnvironment(key, id, challenge, now) : Effect.succeed(undefined),
-        ),
-        Effect.provideContext(crypto),
-      )
+    const pairingHeaders = {
+      [workspaceScopeHeader]: yield* workspaceScope(key, id),
+      ...(descriptor && {
+        [environmentHeader]: descriptor,
+        [legacyWorkspaceScopeHeader]: yield* workspaceScope(key),
+      }),
+    }
 
-    const identify = Effect.gen(function* () {
-      const request = yield* HttpServerRequest.HttpServerRequest
-      const proof = yield* prove(request.headers[challengeHeader])
-
-      return proof ? HttpServerResponse.text(proof) : denied(401)
-    })
+    const http = yield* environmentHttp(key, id)
 
     const verify = (session: string) =>
       Clock.currentTimeMillis.pipe(
@@ -169,10 +164,7 @@ const browserSessions = (bytes: Uint8Array, url: URL, id?: EnvironmentId) =>
 
       return (yield* codes.redeem(code, yield* monotonicMillis))
         ? HttpServerResponse.text(yield* mintSession(key, yield* Clock.currentTimeMillis, id), {
-            headers: {
-              [workspaceScopeHeader]: scope,
-              ...(descriptor && { [environmentHeader]: descriptor }),
-            },
+            headers: pairingHeaders,
           })
         : denied(401)
     }).pipe(Effect.provideContext(crypto))
@@ -182,7 +174,7 @@ const browserSessions = (bytes: Uint8Array, url: URL, id?: EnvironmentId) =>
       Effect.provideContext(crypto),
     )
 
-    return { verify, pair, link, identify, prove }
+    return { verify, pair, link, ...http }
   }).pipe(Effect.provide(sessionCrypto))
 
 type BrowserSessions = Effect.Success<ReturnType<typeof browserSessions>>
@@ -235,41 +227,47 @@ const pages = (sessions: BrowserSessions | undefined, { scripts, file }: Browser
 
 const handshakes = new Set([sessionPath, environmentPath])
 
-const requestGuard = (url: URL, authorize: Authorize) =>
-  HttpRouter.middleware(
+const commandBodyLimit = (channel: boolean) => ByteSize.bytes(65_536 + (channel ? 16 : 0))
+
+const trustedOrigin = (
+  url: URL,
+  { method, headers: incoming }: HttpServerRequest.HttpServerRequest,
+) =>
+  incoming.host === url.host &&
+  ((method !== 'POST' && incoming.upgrade === undefined) || incoming.origin === url.origin)
+
+const requestGuard = (url: URL, authorize: Authorize, sessions?: BrowserSessions) => {
+  const dispatch = sessions?.dispatch ?? (() => Effect.succeed(denied(401)))
+
+  return HttpRouter.middleware(
     (next) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest
         const { headers: incoming } = request
-        const path = new URL(request.originalUrl, url).pathname
+        const destination = new URL(request.originalUrl, url)
+        const path = destination.pathname
+        const channel = request.method === 'POST' && incoming[channelHeader] !== undefined
 
-        if (incoming.host !== url.host) {
-          return denied(403)
-        }
-
-        if (
-          (request.method === 'POST' || incoming.upgrade !== undefined) &&
-          incoming.origin !== url.origin
-        ) {
+        if (!trustedOrigin(url, request)) {
           return denied(403)
         }
 
         if (
           request.method === 'POST' &&
+          !channel &&
           !handshakes.has(path) &&
           !(yield* authorize(incoming.authorization))
         ) {
           return denied(401)
         }
 
-        const handler =
-          request.method === 'POST' && path !== workspaceUploadPath
-            ? next.pipe(
-                Effect.provideService(HttpServerRequest.MaxBodySize, ByteSize.kibibytes(64)),
-              )
-            : next
+        const handler = channel ? dispatch(next, destination) : next
 
-        const response = yield* handler
+        const response = yield* request.method === 'POST' && path !== workspaceUploadPath
+          ? handler.pipe(
+              Effect.provideService(HttpServerRequest.MaxBodySize, commandBodyLimit(channel)),
+            )
+          : handler
 
         return HttpServerResponse.setHeaders(
           response,
@@ -278,6 +276,7 @@ const requestGuard = (url: URL, authorize: Authorize) =>
       }),
     { global: true },
   )
+}
 
 type ServeOptions = {
   readonly port: number
@@ -466,7 +465,7 @@ export const serveWorkspace = (options: ServeOptions) =>
     const client = yield* browserAssets()
 
     const routes = Layer.mergeAll(rpc, pages(sessions, client)).pipe(
-      Layer.provide(requestGuard(url, authorize)),
+      Layer.provide(requestGuard(url, authorize, sessions)),
     )
 
     const app = yield* HttpRouter.toHttpEffect(routes)

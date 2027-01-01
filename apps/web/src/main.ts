@@ -74,7 +74,7 @@ if (container) {
 
   const selected = threadOfUrl(location.href)
 
-  const connection = workspaceConnection(access.target, access.lock).pipe(
+  const connection = workspaceConnection(access.target, access.lock, access.redirect).pipe(
     Layer.provide([FetchHttpClient.layer, Socket.layerWebSocketConstructorGlobal]),
   )
 

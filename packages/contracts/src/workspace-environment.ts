@@ -7,6 +7,7 @@ import { EnvironmentId } from './ids.ts'
 import { WorkspaceError } from './workspace-error.ts'
 
 export const environmentHeader = 'x-harness-environment'
+export const legacyWorkspaceScopeHeader = 'x-harness-legacy-workspace-scope'
 export const environmentPath = '/environment'
 export const challengeHeader = 'x-harness-challenge'
 

@@ -91,6 +91,7 @@ const reasons: Record<WorkspaceError['reason'], string> = {
   Unavailable: 'The Harness server could not complete the request.',
   NotFound: 'The Harness server did not find the thread.',
   Unauthorized: 'The Harness server rejected the access token.',
+  EnvironmentMismatch: 'The Harness server did not match the expected workspace.',
   Busy: 'The thread is busy with another run.',
   InvalidSettings: 'The Harness server rejected the thread settings.',
   WorkingDirectoryMissing: 'The saved working directory is missing. Reconnect it in Harness.',

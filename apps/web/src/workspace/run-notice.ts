@@ -17,6 +17,7 @@ const draftError: Record<NonNullable<ThreadDraft['error']>, string> = {
   Unsaved: unsavedMessage,
   Unavailable: 'Could not confirm the send. Try again to check the same message.',
   NotFound: 'This thread no longer exists.',
+  EnvironmentMismatch: 'Reopen the original workspace to continue.',
   Unauthorized: 'Unlock Harness again to send a message.',
   Busy: 'This thread is already running.',
   InvalidSettings: 'Check this thread’s settings before retrying.',

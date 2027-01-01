@@ -1,31 +1,19 @@
-import type { EnvironmentId } from '@harness/contracts/ids'
-import {
-  challengeHeader,
-  EnvironmentChallenge,
-  environmentPath,
-  environmentProof,
-} from '@harness/contracts/workspace-environment'
 import {
   WorkspaceError,
   workspaceRpcPath,
   workspaceSocketPath,
   workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
-import { Deferred, Duration, Effect, Exit, Layer, Redacted, Schema, Scope, Stream } from 'effect'
-import { Mac, SecureRandom } from 'effect/crypto'
+import type { Redacted } from 'effect'
+import { Deferred, Duration, Effect, Exit, Layer, Predicate, Scope, Stream } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from 'effect/http'
 import { Socket } from 'effect/socket'
 
+import { verifyHttp, verifySocket } from './EnvironmentProof.ts'
+import type { Bound } from './EnvironmentProof.ts'
 import { openedSocketLayer } from './opened-socket.ts'
 import { workspaceRecoveryReports } from './workspace-recovery.ts'
-import { workspaceFailure, workspaceSocketProtocol, workspaceWatches } from './WorkspaceClient.ts'
-
-type Bound = {
-  readonly _tag: 'Paired'
-  readonly expected: EnvironmentId
-  readonly origin: string
-  readonly token: Redacted.Redacted<string>
-}
+import { workspaceSocketProtocol, workspaceWatches } from './WorkspaceClient.ts'
 
 type Target =
   | Bound
@@ -34,67 +22,24 @@ type Target =
       readonly token: Redacted.Redacted<string> | undefined
     }
 
-const encodeChallenge = Schema.encodeSync(EnvironmentChallenge)
-
-const cryptoLayer = Mac.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto))
-
-const requestProof = (client: HttpClient.HttpClient) => (challenge: string) =>
-  Effect.gen(function* () {
-    const response = yield* client.post(environmentPath, {
-      headers: { [challengeHeader]: challenge },
-    })
-
-    if (response.status !== 200) {
-      return yield* new WorkspaceError({
-        reason: response.status === 401 ? 'Unauthorized' : 'ServerOutdated',
-      })
-    }
-
-    return yield* response.text
-  }).pipe(Effect.mapError(workspaceFailure))
-
-const verify =
-  ({ expected, token }: Bound) =>
-  (exchange: (challenge: string) => Effect.Effect<string, WorkspaceError>) =>
-    Effect.gen(function* () {
-      const session = Redacted.value(token)
-      const expires = session.split('.')[0] ?? ''
-      const nonce = crypto.randomUUID()
-
-      const challenge = yield* Effect.try(() => encodeChallenge({ expires, nonce })).pipe(
-        Effect.mapError(() => new WorkspaceError({ reason: 'Unauthorized' })),
-      )
-
-      const response = yield* exchange(challenge)
-
-      const proof = yield* environmentProof(session, expected, nonce).pipe(
-        Effect.provide(cryptoLayer),
-      )
-
-      if (proof !== response) {
-        return yield* new WorkspaceError({ reason: 'Unauthorized' })
-      }
-    }).pipe(Effect.timeout('10 seconds'), Effect.mapError(workspaceFailure))
+type Exchange = Effect.Success<ReturnType<typeof verifyHttp>>
 
 const connectionLifetime = Effect.fnUntraced(function* (
-  identify: Effect.Effect<void, WorkspaceError>,
-  lock: () => void,
+  identify: Effect.Effect<Exchange | undefined, WorkspaceError>,
 ) {
   const owner = yield* Effect.scope
 
+  const stopped = yield* Deferred.make<never>()
+
   const next = Effect.gen(function* () {
-    const scope = yield* Scope.fork(owner)
     const end = yield* Deferred.make<never, WorkspaceError>()
 
     const confirm = yield* identify.pipe(
       Effect.raceFirst(Deferred.await(end)),
-      Effect.tapError(({ reason }) =>
-        reason === 'Unauthorized' && !Deferred.isDoneUnsafe(end) ? Effect.sync(lock) : Effect.void,
-      ),
       Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)),
     )
 
-    return { scope, end, confirm }
+    return { end, confirm }
   })
 
   let generation = yield* next
@@ -109,15 +54,13 @@ const connectionLifetime = Effect.fnUntraced(function* (
       generation = yield* next
 
       yield* Deferred.fail(current.end, new WorkspaceError({ reason: 'Unavailable' }))
-
-      yield* Scope.close(current.scope, Exit.void)
     }).pipe(Effect.uninterruptible)
 
   yield* Effect.addFinalizer(() =>
     Effect.suspend(() => {
       closed = true
 
-      return Deferred.interrupt(generation.end)
+      return Effect.andThen(Deferred.interrupt(stopped), Deferred.interrupt(generation.end))
     }),
   )
 
@@ -128,16 +71,16 @@ const connectionLifetime = Effect.fnUntraced(function* (
       return yield* Effect.interrupt
     }
 
-    yield* current.confirm
+    const dispatch = yield* current.confirm
 
     if (closed || current !== generation) {
       return yield* new WorkspaceError({ reason: 'Unavailable' })
     }
 
-    return current
+    return { current, dispatch }
   })
 
-  const guard = <A>(stream: Stream.Stream<A, WorkspaceError>) =>
+  const guard = <A, E>(stream: Stream.Stream<A, E>) =>
     Stream.unwrap(
       Effect.gen(function* () {
         if (closed) {
@@ -145,14 +88,14 @@ const connectionLifetime = Effect.fnUntraced(function* (
         }
 
         const current = generation
-        const lease = yield* Effect.acquireRelease(Scope.fork(current.scope), Scope.close)
+        const lease = yield* Effect.acquireRelease(Scope.fork(owner), Scope.close)
         const pull = yield* Scope.provide(Stream.toPull(stream), lease)
 
         return Stream.fromPull(Effect.succeed(pull)).pipe(
-          Stream.tapError(({ reason }) =>
-            reason === 'Unavailable' ? retire(current) : Effect.void,
+          Stream.tapError((failure) =>
+            Predicate.isTagged(failure, 'RpcClientError') ? retire(current) : Effect.void,
           ),
-          Stream.interruptWhen(Deferred.await(current.end)),
+          Stream.interruptWhen(Deferred.await(stopped)),
         )
       }),
     )
@@ -160,19 +103,20 @@ const connectionLifetime = Effect.fnUntraced(function* (
   return { enter, retire, guard }
 })
 
-const refused = (request: HttpClientRequest.HttpClientRequest) =>
+const refused = (request: HttpClientRequest.HttpClientRequest, cause?: WorkspaceError) =>
   new HttpClientError.HttpClientError({
     reason: new HttpClientError.TransportError({
       request,
       description: 'Workspace connection unavailable',
+      cause,
     }),
   })
 
 const commands = (
   client: HttpClient.HttpClient,
   token: Redacted.Redacted<string> | undefined,
-  lock: () => void,
   lifetime: Effect.Success<ReturnType<typeof connectionLifetime>>,
+  access?: { lock: () => void; redirect: () => void },
 ) =>
   HttpClient.makeWith(
     (input: Effect.Effect<HttpClientRequest.HttpClientRequest>) =>
@@ -183,14 +127,27 @@ const commands = (
           return yield* refused(request)
         }
 
-        const current = yield* lifetime.enter.pipe(Effect.mapError(() => refused(request)))
-        const authorized = token ? HttpClientRequest.bearerToken(request, token) : request
-
-        return yield* client.execute(authorized).pipe(
-          Effect.tap((reply) =>
-            reply.status === 401 ? Effect.sync(lock) : Effect.asVoid(reply.arrayBuffer),
+        const { current, dispatch } = yield* lifetime.enter.pipe(
+          Effect.tapError(({ reason }) =>
+            reason === 'EnvironmentMismatch' && access ? Effect.sync(access.redirect) : Effect.void,
           ),
-          Effect.tapError(() => lifetime.retire(current)),
+          Effect.mapError((failure) => refused(request, failure)),
+        )
+
+        const send = dispatch
+          ? dispatch(request).pipe(Effect.mapError((cause) => refused(request, cause)))
+          : client
+              .execute(token ? HttpClientRequest.bearerToken(request, token) : request)
+              .pipe(
+                Effect.tap((reply) =>
+                  reply.status === 401 && access
+                    ? Effect.sync(access.lock)
+                    : Effect.asVoid(reply.arrayBuffer),
+                ),
+              )
+
+        return yield* send.pipe(
+          Effect.tapError(() => (access ? lifetime.retire(current) : Effect.void)),
           Effect.raceFirst(
             Deferred.await(current.end).pipe(Effect.mapError(() => refused(request))),
           ),
@@ -199,7 +156,7 @@ const commands = (
     Effect.succeed,
   )
 
-export const workspaceConnection = (target: Target, lock: () => void) =>
+export const workspaceConnection = (target: Target, lock: () => void, redirect: () => void) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const origin =
@@ -222,9 +179,10 @@ export const workspaceConnection = (target: Target, lock: () => void) =>
         ),
       )
 
-      const authenticate = target._tag === 'Local' ? undefined : verify(target)
-      const identify = authenticate?.(requestProof(transport)) ?? Effect.void
-      const lifetime = yield* connectionLifetime(identify, lock)
+      const identify =
+        target._tag === 'Local' ? Effect.succeed(undefined) : verifyHttp(target, transport)
+
+      const lifetime = yield* connectionLifetime(identify)
       const constructor = yield* Socket.WebSocketConstructor
 
       const socket = workspaceSocketProtocol.pipe(
@@ -235,16 +193,21 @@ export const workspaceConnection = (target: Target, lock: () => void) =>
         ),
       )
 
-      const http = Layer.succeed(HttpClient.HttpClient, commands(transport, token, lock, lifetime))
+      const http = Layer.succeed(
+        HttpClient.HttpClient,
+        commands(transport, token, lifetime, { lock, redirect }),
+      )
 
       return Layer.mergeAll(
         http,
-        workspaceRecoveryReports(token).pipe(Layer.provide(http)),
+        workspaceRecoveryReports(token).pipe(
+          Layer.provide(Layer.succeed(HttpClient.HttpClient, commands(transport, token, lifetime))),
+        ),
         workspaceWatches(socket, {
           token: () => token,
           lock,
           guard: lifetime.guard,
-          ...(authenticate && { verify: authenticate }),
+          ...(target._tag === 'Paired' && { verify: verifySocket(target), redirect }),
         }),
       )
     }),

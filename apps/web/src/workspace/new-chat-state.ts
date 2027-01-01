@@ -137,6 +137,7 @@ export const failureCopy = {
   BranchMissing: 'That branch is missing. Choose an available branch.',
   Unavailable: 'Could not start the chat. Try again to send the same message.',
   NotFound: 'This project or worktree is no longer available.',
+  EnvironmentMismatch: 'Reopen the original workspace to continue.',
   Unauthorized: 'Unlock Harness again to start a chat.',
   Busy: 'This thread is already running.',
   InvalidSettings: 'The model, branch, project folder, or an AGENTS.md file is unavailable.',

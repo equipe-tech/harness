@@ -1,5 +1,5 @@
 import type { EnvironmentId } from '@harness/contracts/ids'
-import { EnvironmentChallenge, environmentProof } from '@harness/contracts/workspace-environment'
+import { EnvironmentChallenge } from '@harness/contracts/workspace-environment'
 import { Duration, Effect, Layer, Option, Result, Schema } from 'effect'
 import { Mac, SecureRandom } from 'effect/crypto'
 import { Base64Url } from 'effect/encoding'
@@ -110,7 +110,7 @@ export const verifySession = (key: SessionKey, session: string, now: number, id?
 
 const decodeChallenge = Schema.decodeUnknownOption(EnvironmentChallenge)
 
-export const proveEnvironment = Effect.fnUntraced(function* (
+export const challengedSession = Effect.fnUntraced(function* (
   key: SessionKey,
   id: EnvironmentId,
   header: string | undefined,
@@ -124,5 +124,5 @@ export const proveEnvironment = Effect.fnUntraced(function* (
 
   const session = yield* boundSession(key, id, challenge.expires)
 
-  return yield* environmentProof(session, id, challenge.nonce).pipe(Effect.orDie)
+  return { session, nonce: challenge.nonce }
 })
