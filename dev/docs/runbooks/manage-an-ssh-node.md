@@ -41,7 +41,22 @@ Use [SSH node management](../ARCHITECTURE.md#ssh-node-management) from a trusted
 4. If the connection drops, keep editing the draft or switch to Local. The last update can be stale; the run may still be active. Reconnect and inspect the conversation before retrying. For an unconfirmed start, keep the same target, message and settings to check the same request. Do not submit a different request as a status check.
 5. For a stale socket, refresh the registration as above. For a legacy or expired session, confirm the host and run `nodes renew "$id"`, then choose **Check again**. For a host key or environment mismatch, stop and verify the machine and database with the owner. Do not accept an unexpected identity. After registration changes, open **Search** and run **Refresh environments**. This works even for the first node. If a destination menu is available, you can also refresh there.
 
-To check the integration without a personal profile, run `bun test ./apps/web/src/App.environments.browser.test.ts` and `HARNESS_TEST_SSHD=1 bun test ./apps/desktop/src/desktop-nodes.test.ts`. The browser test controls the preload boundary. The transport test uses disposable servers and keys.
+### Recover a disconnected workspace
+
+1. Match the node ID with `nodes list`. Check Local and a second environment independently. A stale list is the last verified view, not evidence that work stopped. Closing Desktop or losing SSH does not stop an independently running server.
+2. For a dropped tunnel, let Desktop reconnect. Check `nodes status "$id"` independently. If status succeeds, compare the active run count with the conversation on that node after the stale indicator clears. A new tunnel alone does not verify the list. The client checks the saved cursor and requests a new snapshot for that node if the journal has a gap, the epoch changed or the proof fails. Do not clear the profile or edit the journal.
+3. If status fails after a restart, use `nodes probe "$route"`. Confirm the same ID and supported version before `nodes refresh "$id"`, then check status and **Refresh environments**. A restart can interrupt work. Check [server recovery](../adr/0133-continue-interrupted-runs-when-the-server-starts.md) before retrying. For a trust, session or protocol error, stop and follow [If it fails](#if-it-fails) instead of repeatedly reconnecting.
+4. For an existing chat, look for the accepted input in the same conversation before resending. For a new chat, reopen the original draft on the same node, project and group. Without editing the draft or changing settings, use **Send** to check the original reservation. If it is missing, Desktop can submit that same request. Verify the first input and the run outcome separately. Never paste an uncertain request into a new chat to check its status.
+5. Count completed reconnects in Desktop when the affected node's stale list becomes verified again. In the renderer console, `workspace.disconnected` marks a detected outage and `workspace.recovered` marks the first verified update after it, not a tunnel attempt. These events do not identify the node. For slow sends, time the first update and input receipt at the client. A remote Desktop watch sends no recovery reports to Local or to the owning server. Use the [owning server's trace](read-the-server-trace.md#steps) only to compare event-loop stalls, database waits and execution in the same window.
+
+To reproduce without a personal profile, use a non-root account with OpenSSH and run these checks from the repository root:
+
+```sh
+HARNESS_TEST_SSHD=1 bun test --isolate=modules ./apps/desktop/src/desktop-nodes.test.ts ./apps/desktop/src/desktop-recovery.test.ts
+bun test --isolate=modules ./apps/web/src/App.environments.browser.test.ts ./apps/web/src/App.start-recovery.browser.test.ts
+```
+
+The transport checks use disposable servers and keys. They drop a tunnel with a receipt in flight, hold teardown while another node serves a read and verify one execution after reopening. The browser checks exercise the editor and **Send** with a controlled preload bridge, including a changed default model during an outage.
 
 ### Start a remote thread
 

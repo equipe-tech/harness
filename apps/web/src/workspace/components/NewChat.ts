@@ -1,4 +1,7 @@
-import type { NewChat as NewChatData } from '@harness/contracts/workspace-rpc'
+import type {
+  CreateThread as CreateThreadRequest,
+  NewChat as NewChatData,
+} from '@harness/contracts/workspace-rpc'
 import { Layer, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Subscription } from 'effect/ui'
@@ -49,7 +52,13 @@ import {
   submittedProject,
   cannotSend,
 } from '../new-chat-destination.ts'
-import { changedNewChatDraft, editedStart, newChatDraft, startedDraft } from '../new-chat-draft.ts'
+import {
+  changedNewChatDraft,
+  editedStart,
+  newChatDraft,
+  startedDraft,
+  submittedStart,
+} from '../new-chat-draft.ts'
 import { chatImages, uploadImages } from '../new-chat-images.ts'
 import {
   checkoutPlace,
@@ -136,6 +145,11 @@ const pickedProject = NewChatDef.update('PickedProject', ($, { value }) => {
   return $.evolve(closedMenu)
 })
 
+const pendingStart = (submitted: NewChatModel['submitted'], input: CreateThreadRequest) =>
+  input.remoteProject && submitted === input
+    ? { start: {}, recovery: { recover: true as const } }
+    : { start: submittedStart(input), recovery: {} }
+
 const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) => {
   const data = $.queries.newChat
   const loaded = $.queries.checkout
@@ -167,16 +181,15 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
   const { inputId } = input
   const starting = startingChat(data.value, projectsOf(data.value, $.model), input, available)
 
+  const { start, recovery } = pendingStart($.model.submitted, input)
+
   const pending = $.evolve({
-    submitted: input,
+    ...start,
     starting,
     sending: true,
     error: null,
     uploadErrors: [],
   })
-
-  const recovery =
-    input.remoteProject && $.model.submitted === input ? { recover: true as const } : {}
 
   if (input.group !== undefined) {
     return pending.emit(NewChatEvents.Submitted({ inputId, request: input, starting, ...recovery }))

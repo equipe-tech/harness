@@ -120,6 +120,13 @@ export const branchChatDraft = (
 
 const draftKeys = Struct.keys(NewChatDraft.fields)
 
+export const submittedStart = (request: CreateThread) => ({
+  submitted: request,
+  ...(request.remoteProject && {
+    settings: Struct.pick(request, ['model', 'thinking', 'speed']),
+  }),
+})
+
 const hasContent = (model: NewChatDraft) =>
   model.message.text !== '' ||
   model.images.length > 0 ||

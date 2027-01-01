@@ -14,7 +14,7 @@ import {
   workspaceSyncHeader,
   workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
-import { confirmWorkspaceFrame, workspaceResumeHeader } from '@harness/contracts/workspace-sync'
+import { workspaceResumeHeader } from '@harness/contracts/workspace-sync'
 import type { WorkspaceState } from '@harness/contracts/workspace-sync'
 import { Clock, Context, Duration, Effect, Layer, Redacted, Schedule, Schema, Stream } from 'effect'
 import { Headers } from 'effect/http'
@@ -36,7 +36,7 @@ import {
 import type { WatchedThread } from './thread-frames.ts'
 import { threadWatchHeaders } from './thread-headers.ts'
 import { workspaceFailure } from './workspace-failure.ts'
-import { disconnectCause, workspaceRecovered } from './workspace-recovery.ts'
+import { disconnectCause, workspaceRecovered, WorkspaceVerifier } from './workspace-recovery.ts'
 import type { WorkspaceOutage } from './workspace-recovery.ts'
 
 const protocol = (url: string) =>
@@ -106,7 +106,6 @@ const observeWorkspace = (open: OpenWatch) => {
     held = held === undefined ? undefined : { ...held, cursor: undefined }
   }
 
-  let resuming = false
   let connectedAt: bigint | undefined
   let disconnectedAt: bigint | undefined
   let timedOut = false
@@ -142,10 +141,9 @@ const observeWorkspace = (open: OpenWatch) => {
       [sideChatsHeader]: '1',
     })
 
-    const cursor = held?.cursor
-
-    resuming = cursor?.checkpoint !== undefined && globalThis.crypto?.subtle !== undefined
-
+    let attemptBase = held
+    const cursor = attemptBase?.cursor
+    let resuming = cursor?.checkpoint !== undefined && globalThis.crypto?.subtle !== undefined
     const resume = resuming ? JSON.stringify(cursor) : outage ? 'reset' : undefined
 
     return client
@@ -165,6 +163,18 @@ const observeWorkspace = (open: OpenWatch) => {
 
           return disconnected(timedOut ? 'PingTimeout' : disconnectCause(error.reason._tag))
         }),
+        Stream.mapEffect((frame) =>
+          Effect.gen(function* () {
+            const verify = yield* WorkspaceVerifier
+            const state = yield* verify(attemptBase, frame, resuming)
+
+            attemptBase = state
+
+            resuming = false
+
+            return { frame, state }
+          }),
+        ),
       )
   }).pipe(
     Stream.provideService(
@@ -185,13 +195,9 @@ const observeWorkspace = (open: OpenWatch) => {
         disconnectedAt = now
       }),
     }),
-    Stream.mapEffect((frame) =>
+    Stream.mapEffect(({ frame, state }) =>
       Effect.gen(function* () {
         traffic.receivedRows += frame.threads.length
-
-        const state = yield* confirmWorkspaceFrame(held, frame, resuming)
-
-        resuming = false
 
         if (!state) {
           forgetCursor()

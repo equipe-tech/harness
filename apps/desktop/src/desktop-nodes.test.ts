@@ -334,8 +334,6 @@ test('disconnect retires one node, its pending read and late state even when the
 
       expect((yield* Fiber.join(read)).reason).toBe('Unavailable')
       expect(yield* Effect.promise(nodes.list)).toEqual([a.id, b.id])
-      expect(yield* first.child.isRunning).toBe(false)
-      expect(yield* fs.exists(dirname(first.path))).toBe(false)
       expect((yield* right.rpc.GetThread({ id: thread })).id).toBe(thread)
 
       yield* registry.remove(a.id)
@@ -347,6 +345,9 @@ test('disconnect retires one node, its pending read and late state even when the
       const reopened = yield* open(a.id)
 
       yield* reopened.connect
+
+      expect(yield* first.child.isRunning).toBe(false)
+      expect(yield* fs.exists(dirname(first.path))).toBe(false)
 
       desktop.deliver(online)
 

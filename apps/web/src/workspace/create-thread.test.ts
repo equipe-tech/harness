@@ -175,6 +175,31 @@ test.each(['Check this screenshot', ''])(
   },
 )
 
+test('leaving a remote start in flight keeps the settings that it sent for the retry', () => {
+  const starting = {
+    request: original,
+    projectName: 'fixture',
+    provider: 'Codex',
+    host: 'fixture',
+  } as const
+
+  const story = Story.start(AppNoDeps, {
+    selected: null,
+    initialNewChatDraft: {
+      ...blankNewChatDraft,
+      project: original.project,
+      message: { text: original.text, mentions: [] },
+    },
+  })
+    .keepPending('workspace')
+    .send(AppMessage.SubmittedChat({ inputId: original.inputId, starting }))
+
+  expect(story.model.newChatDraft).toMatchObject({
+    submitted: original,
+    settings: { model: 'sol', thinking: 'low', speed: 'standard' },
+  })
+})
+
 test('changing the reopened prompt starts a new request without the previous image', async () => {
   const sent = (await compose(original))
     .send(

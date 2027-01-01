@@ -1,5 +1,6 @@
 import { workspaceDurationLimitMs, WorkspaceRecovery } from '@harness/contracts/server-trace'
 import { WorkspaceRpc, workspaceRpcPath } from '@harness/contracts/workspace-rpc'
+import { confirmWorkspaceFrame } from '@harness/contracts/workspace-sync'
 import type { WireWorkspace } from '@harness/contracts/workspace-sync'
 import { Clock, Context, Duration, Effect, Layer, Schema } from 'effect'
 import type { Redacted } from 'effect'
@@ -12,7 +13,12 @@ export const disconnectCause = (tag: string) => (isCause(tag) ? tag : 'Other')
 
 const boundedMs = (ms: number) => Math.min(workspaceDurationLimitMs, Math.round(ms))
 
-const ReportRecovery = Context.Reference<(report: WorkspaceRecovery) => Effect.Effect<void>>(
+export const WorkspaceVerifier = Context.Reference<typeof confirmWorkspaceFrame>(
+  'web/WorkspaceVerifier',
+  { defaultValue: () => confirmWorkspaceFrame },
+)
+
+export const ReportRecovery = Context.Reference<(report: WorkspaceRecovery) => Effect.Effect<void>>(
   'web/ReportRecovery',
   { defaultValue: () => () => Effect.void },
 )

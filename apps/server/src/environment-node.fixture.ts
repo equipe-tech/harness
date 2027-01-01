@@ -47,6 +47,7 @@ export const node = Effect.fnUntraced(function* (
   name: string,
   key: Uint8Array,
   listener?: { socket: string; token: Redacted.Redacted<string> },
+  beforeReply: Effect.Effect<void> = Effect.void,
 ) {
   const fs = yield* FileSystem.FileSystem
   const cwd = yield* fs.makeTempDirectoryScoped()
@@ -64,7 +65,13 @@ export const node = Effect.fnUntraced(function* (
   })
 
   const provider = scriptedProvider(
-    [() => Stream.make(assistantText(name), responseEnded())],
+    [
+      () =>
+        Stream.concat(
+          Stream.fromEffectDrain(beforeReply),
+          Stream.make(assistantText(name), responseEnded()),
+        ),
+    ],
     [{ ...stubModel, imageInput: true, imageRequestByteLimit: 1024 }],
   )
 
@@ -107,6 +114,7 @@ export const node = Effect.fnUntraced(function* (
     scope: response.headers.get(workspaceScopeHeader),
     target: { _tag: 'Paired' as const, expected: descriptor.id, origin: url.origin, token },
     provider,
+    working: execution.working,
   }
 })
 
