@@ -1,3 +1,4 @@
+import type { DesktopNodeBridge } from '@harness/contracts/desktop-nodes'
 import { DesktopUpdateInstallResult, DesktopUpdateState } from '@harness/contracts/desktop-update'
 import type { DesktopUpdateInstall } from '@harness/contracts/desktop-update'
 import { Effect, Option, Queue, Schema, Stream } from 'effect'
@@ -18,6 +19,7 @@ type DesktopUpdateBridge = {
 declare global {
   var harnessDesktop:
     | {
+        readonly nodes?: DesktopNodeBridge
         readonly updates?: DesktopUpdateBridge
         readonly onFlushDrafts?: (flush: () => Promise<boolean>) => () => void
       }

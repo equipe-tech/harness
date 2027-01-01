@@ -4,7 +4,7 @@ import { Command, Component, Head, Subscription } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
 import { listedThread, liveSidebar, selectedId } from './app-queries.ts'
-import { isComposing, openThread } from './app-sheet.ts'
+import { opensNewChat, openThread } from './app-sheet.ts'
 import type { AppScope } from './app-sheet.ts'
 import { AppMessage, foreground } from './app-state.ts'
 import { heldUnread } from './app-thread-read.ts'
@@ -20,7 +20,7 @@ const pageSelection = ({ model, props, queries: { workspace } }: AppScope) => {
       ? 'Settings'
       : model.inboxOpen
         ? 'Inbox'
-        : isComposing(workspace, model.composing, selected)
+        : opensNewChat(workspace, model, selected)
           ? 'New chat'
           : undefined
 

@@ -13,7 +13,7 @@ type ThreadOptions<M> = {
   readonly changedOpen: (open: boolean) => M
   readonly archive: M
   readonly unarchive: M
-  readonly remove: M
+  readonly remove: M | false
 }
 
 export const threadOptions = <M>(h: Html.H<M>, options: ThreadOptions<M>) =>
@@ -46,15 +46,19 @@ export const threadOptions = <M>(h: Html.H<M>, options: ThreadOptions<M>) =>
             }),
         disabled: options.archiveDisabled,
       },
-      {
-        value: 'delete',
-        label: 'Delete',
-        icon: 'trash',
-        shortcut: 'D',
-        message: options.remove,
-        disabled: options.busy,
-        danger: true,
-      },
+      ...(options.remove === false
+        ? []
+        : [
+            {
+              value: 'delete',
+              label: 'Delete',
+              icon: 'trash' as const,
+              shortcut: 'D',
+              message: options.remove,
+              disabled: options.busy,
+              danger: true,
+            },
+          ]),
     ],
     changed: options.changedOpen,
   })

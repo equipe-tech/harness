@@ -9,6 +9,7 @@ import { activeComposer, editedDraft, steppedPromptHistory } from './app-compose
 import { AppDef, AppEvents } from './app-definition.ts'
 import {
   deliveryTarget,
+  inactiveTarget,
   outboxUpdates,
   rejectedSubmission,
   retryOutbox,
@@ -24,6 +25,7 @@ import { clearedThreadChanges } from './app-thread-changes.ts'
 import { withoutArchiveError, withoutNoticed } from './workspace/components/ThreadArchive.ts'
 import { deletedThread } from './workspace/components/ThreadDeletion.ts'
 import { draftSubmission, unchangedDraft } from './workspace/draft-submission.ts'
+import { isRemote } from './workspace/environments.ts'
 import { confirmedAgentDelivery } from './workspace/pull-request-state.ts'
 import { blankRoomDraft } from './workspace/room-draft.ts'
 import type { RoomDraft, RoomPanel } from './workspace/room-panel.ts'
@@ -137,7 +139,12 @@ export const submittedDraft = AppDef.update('SubmittedDraft', ($, { id, newInput
     SaveDraft.make(record).pipe(
       Command.match({
         onSuccess: () =>
-          AppMessage.SavedSubmission({ id, inputId, pending: record.pending === true }),
+          AppMessage.SavedSubmission({
+            id,
+            inputId,
+            pending: record.pending === true,
+            ...(isRemote($.model) && { navigation: $.model.manualNavigation }),
+          }),
         onFailure: (reason) =>
           AppMessage.RejectedDraft({
             id,
@@ -225,6 +232,10 @@ const retryBlocked = ({ settingsSaves, stops }: AppModel, { id, runId }: ThreadD
   settingsSaves[id]?.saving === true || stopBlocksRun(stops[id] ?? idleStop, runId)
 
 const retryQueuedDraft = AppDef.update('RetryQueuedDraft', ($, { id, inputId }) => {
+  if (inactiveTarget($.model)) {
+    return $.model
+  }
+
   const draft = $.model.drafts[id]
   const thread = chatThread($, id)
   const detail = composerThread($.queries.workspace, thread, { ...$.model, selected: id })

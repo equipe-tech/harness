@@ -16,6 +16,7 @@ export const staticAssets = [
   'src/bulk-threads.css',
   'src/group-looks.css',
   'src/inbox.css',
+  'src/environments.css',
   'src/lifecycle-views.css',
   'src/thread-preview.css',
   'src/lifecycle-actions.css',

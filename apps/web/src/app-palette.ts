@@ -22,6 +22,7 @@ import { settingsGroups } from './settings/settings-area.ts'
 import { enteredEntry, highlightedEntry, paletteEntries } from './workspace/command-palette.ts'
 import type { CommandPalette, PaletteEntry, PaletteGroup } from './workspace/command-palette.ts'
 import { commandPalette } from './workspace/components/CommandPalette.ts'
+import type { EnvironmentEntry } from './workspace/environments.ts'
 import { foldedText, queryWords, rankedGroups } from './workspace/palette-ranking.ts'
 import { groupKey, sidebarLists } from './workspace/sidebar-order.ts'
 import { shownRail } from './workspace/sidebar-rail.ts'
@@ -88,6 +89,32 @@ const projectEntries = ({ queries: { workspace, savedProjects } }: PaletteScope)
   }))
 }
 
+const otherEnvironments = ({ environments }: AppModel) =>
+  environments?.entries.filter(({ id }) => id !== environments.active) ?? []
+
+const environmentThreads = Function.memoize(({ id, name, threads }: EnvironmentEntry) => {
+  const { live, completed, snoozed } = sidebarLists({ threads, preview: false }, {})
+
+  return [...live, ...completed, ...snoozed].map((thread): Entry => ({
+    ...threadEntry(thread),
+    key: `environment:${id}:thread:${thread.id}`,
+    message: AppMessage.ChoseEnvironment({ id, thread: thread.id }),
+    environment: name,
+  }))
+})
+
+const environmentProjects = Function.memoize(({ id, name, projects }: EnvironmentEntry) =>
+  projects.map((project): Entry => ({
+    key: `environment:${id}:project:${project.path}`,
+    title: project.name,
+    text: foldedText(project.name),
+    icon: 'folder',
+    hint: 'New chat',
+    message: AppMessage.ChoseEnvironment({ id, project: project.path, newChat: true }),
+    environment: name,
+  })),
+)
+
 const settingsEntries = (model: AppModel) => {
   const hidden = hiddenSettings(model)
 
@@ -122,12 +149,20 @@ const paletteGroups = (
     )
   }
 
-  const threads = inOpeningOrder([...live, ...setAside], palette).map(threadEntry)
+  const elsewhere = otherEnvironments(scope.model)
+
+  const threads = [
+    ...inOpeningOrder([...live, ...setAside], palette).map(threadEntry),
+    ...elsewhere.flatMap(environmentThreads),
+  ]
 
   return rankedGroups<Entry, PaletteGroup<Message>>(
     [
       { name: 'Threads', entries: threads },
-      { name: 'Projects', entries: projectEntries(scope) },
+      {
+        name: 'Projects',
+        entries: [...projectEntries(scope), ...elsewhere.flatMap(environmentProjects)],
+      },
       commands,
       { name: 'Settings', entries: settingsEntries(scope.model) },
     ],

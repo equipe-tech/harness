@@ -10,6 +10,7 @@ import type { AppModel } from './app-state.ts'
 import { changesSection, locationSection } from './workspace/components/EnvironmentPanel.ts'
 import { mergeDialog } from './workspace/components/MergeDialog.ts'
 import { pullRequestSection } from './workspace/components/PullRequestSection.ts'
+import { isRemote } from './workspace/environments.ts'
 import { mergeable } from './workspace/pull-request-action.ts'
 import { agentPrompt, repeats } from './workspace/pull-request-prompts.ts'
 import {
@@ -29,6 +30,7 @@ export const pullRequestActions = (
   id: ThreadId,
   project: string,
   preview: boolean,
+  remote: boolean,
 ): PullRequestActions<typeof AppMessage.Type> => ({
   opened: (target) => AppMessage.ShownPullRequest({ id, target }),
   asked: (action, pullRequest) =>
@@ -44,6 +46,7 @@ export const pullRequestActions = (
   pickedThread: (thread) => AppMessage.PickedThread({ id: thread }),
   openedBranch:
     !preview &&
+    !remote &&
     ((branch, repository) =>
       AppMessage.OpenedBranchChat({ project, branch, ...(repository && { repository }) })),
   changedMenu: (pullRequest, open) => AppMessage.ChangedPullRequestMenu({ id, pullRequest, open }),
@@ -57,7 +60,7 @@ export const pullRequestActions = (
   retried: AppMessage.RetriedEnvironment(),
   toggledOthers: AppMessage.ToggledFinished({ list: 'PullRequests' }),
   focusedOther: (row) => AppMessage.FocusedOverviewRow({ row }),
-  openedGitHub: AppMessage.PickedSettingsArea({ area: 'Git & GitHub' }),
+  openedGitHub: !remote && AppMessage.PickedSettingsArea({ area: 'Git & GitHub' }),
 })
 
 export const pullRequestView = (
@@ -78,7 +81,7 @@ export const pullRequestView = (
     asking: (action, linked) =>
       !!environment && repeats(inFlight, agentPrompt(action, environment, linked)),
     badged: state.pullRequestBadges[id]?.number,
-    live: connectedWorkspace(workspace) !== undefined,
+    live: !isRemote(state) && connectedWorkspace(workspace) !== undefined,
     archived: isArchived(listedThread(workspace, id) ?? thread, archive),
     archiving: archive?.sending === true,
     expanded: state.workerPanel.unfolded.includes('PullRequests'),
@@ -113,7 +116,7 @@ export const environmentSections = (
   const pullRequests = pullRequestSection(
     h,
     pullRequestView(workspace, thread, state),
-    pullRequestActions(id, project, workspace.value.preview),
+    pullRequestActions(id, project, workspace.value.preview, isRemote(state)),
   )
 
   return [location, changesSection(h, environment), pullRequests]

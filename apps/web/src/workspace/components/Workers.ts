@@ -176,7 +176,7 @@ const workerOverview = <M, R>(
 }
 
 const overview = <M, R>(h: Html.H<M>, view: PanelView<M, R>, actions: WorkerActions<M>) => {
-  const { workers, list, panel, now, markRead, environment } = view
+  const { workers, list, panel, now, markRead, keepsCommands, environment } = view
 
   return h.div
     .class('worker-overview')
@@ -184,7 +184,7 @@ const overview = <M, R>(h: Html.H<M>, view: PanelView<M, R>, actions: WorkerActi
     .children(
       environment,
       workers.length > 0 && workerOverview(h, view, actions),
-      list && commandOverview(h, { list, panel, now, live: markRead }, actions),
+      list && commandOverview(h, { list, panel, now, live: markRead && !keepsCommands }, actions),
     )
 }
 
@@ -198,6 +198,9 @@ export type PanelView<M, R> = {
   readonly workspace: Result<unknown>
   readonly detail: Result<ThreadDetail>
   readonly markRead: boolean
+  readonly keepsCommands?: boolean
+  readonly outdated?: boolean
+  readonly notice?: View.Input<M, R>
   readonly workDisplay: WorkDisplay
   readonly environment?: View.Input<M, R>
   readonly pullRequest?: PullRequestTabs<M, R> | undefined
@@ -213,6 +216,7 @@ const workerView = <M, R>(h: Html.H<M>, view: PanelView<M, R>, id: ThreadId) => 
   return AsyncResult.isSuccess(detail) && detail.value.id === id
     ? conversation(h, detail.value, view.markRead, [], view.workDisplay, {
         label: 'Worker conversation',
+        outdated: view.outdated === true,
       })
     : workspaceNotice(h, view.workspace, detail, id)
 }

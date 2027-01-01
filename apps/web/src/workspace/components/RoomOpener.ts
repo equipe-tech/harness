@@ -8,6 +8,7 @@ import { namedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 
 import type { AppModel } from '../../app-state.ts'
+import { isRemote } from '../environments.ts'
 import { isRoomMember } from '../room-members.ts'
 import { roomKey } from '../room-panel.ts'
 
@@ -38,9 +39,10 @@ export const memberRoom = (
   }
 
   const target = { project: thread.project, group: thread.group.id }
+  const entry = roomEntry(rooms, target)
 
-  return isRoomMember(thread, target, state.archives[thread.id])
-    ? roomEntry(rooms, target)
+  return isRoomMember(thread, target, state.archives[thread.id]) && (entry?.on || !isRemote(state))
+    ? entry
     : undefined
 }
 

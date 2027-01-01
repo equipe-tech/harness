@@ -2,43 +2,59 @@ import type { Renderer } from 'effect/ui'
 
 import { AppMessage } from './app-state.ts'
 
+type Editor = Renderer.Root<unknown, typeof AppMessage.Type>
+
 export const desktopDrafts = () => {
-  let pending: PromiseWithResolvers<boolean> | undefined
+  const editors = new Set<Editor>()
+  const pending = new Map<Editor, PromiseWithResolvers<boolean>>()
 
-  const settled = ({ saved }: { readonly saved: boolean }) => {
-    pending?.resolve(saved)
+  const save = (editor: Editor) => {
+    const active = pending.get(editor)
 
-    pending = undefined
+    if (active) {
+      return active.promise
+    }
+
+    const request = Promise.withResolvers<boolean>()
+
+    pending.set(editor, request)
+
+    editor.send(AppMessage.RequestedDraftFlush())
+
+    return request.promise
   }
 
+  const flush = async () => (await Promise.all(Array.from(editors, save))).every(Boolean)
+
   return {
-    settled,
-    listen: (root: Renderer.Root<unknown, typeof AppMessage.Type>, signal: AbortSignal) => {
-      const unsubscribe = globalThis.harnessDesktop?.onFlushDrafts?.(() => {
-        if (pending) {
-          return pending.promise
-        }
+    save,
+    settled: (editor: Editor, saved: boolean) => {
+      pending.get(editor)?.resolve(saved)
 
-        const request = Promise.withResolvers<boolean>()
+      pending.delete(editor)
+    },
+    register: (editor: Editor) => {
+      editors.add(editor)
+    },
+    unregister: (editor: Editor) => {
+      editors.delete(editor)
+    },
+    listen: (signal: AbortSignal) => {
+      const unsubscribe = globalThis.harnessDesktop?.onFlushDrafts?.(flush)
 
-        pending = request
+      signal.addEventListener(
+        'abort',
+        () => {
+          unsubscribe?.()
 
-        root.send(AppMessage.RequestedDraftFlush())
+          for (const request of pending.values()) {
+            request.resolve(false)
+          }
 
-        return request.promise
-      })
-
-      if (unsubscribe) {
-        signal.addEventListener(
-          'abort',
-          () => {
-            unsubscribe()
-
-            settled({ saved: false })
-          },
-          { once: true },
-        )
-      }
+          pending.clear()
+        },
+        { once: true },
+      )
     },
   }
 }

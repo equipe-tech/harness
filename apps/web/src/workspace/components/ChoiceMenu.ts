@@ -21,6 +21,7 @@ export type Choice<M> = {
   readonly label: string
   readonly group?: string
   readonly icon?: IconName
+  readonly detail?: string | undefined
   readonly message?: M | undefined
   readonly href?: string
   readonly disabled?: boolean | undefined
@@ -77,6 +78,7 @@ const shortcutBadge = badgeClass({ variant: 'outline', size: 'sm', glyph: true }
 const itemContent = <M>(h: Html.H<M>, choice: Choice<M>) => [
   choice.icon !== undefined && icon(h, choice.icon),
   h.span.class('truncate').children(choice.label),
+  choice.detail !== undefined && h.span.class('menu-meta').children(choice.detail),
   choice.shortcut !== undefined &&
     h.kbd
       .class(shortcutBadge, 'menu-shortcut')
@@ -109,6 +111,7 @@ type ChoiceMenu<M> = {
   readonly wrapperClass?: string
   readonly menuClass?: string
   readonly side?: 'top' | 'bottom'
+  readonly align?: 'start' | 'end'
   readonly sideOffset?: number
   readonly content: View.Input<M>
   readonly choices: ReadonlyArray<Choice<M>>
@@ -130,6 +133,7 @@ export const choiceMenu = <M>(
     wrapperClass = 'pull-request-menu',
     menuClass = 'thread-row-menu',
     side = 'bottom',
+    align = 'end',
     sideOffset = 4,
     content,
     choices,
@@ -148,7 +152,7 @@ export const choiceMenu = <M>(
       disabled,
       open,
       items: menuItems(choices),
-      ...(!context && { side, align: 'end', sideOffset }),
+      ...(!context && { side, align, sideOffset }),
     },
     onEmit: choiceEvents(key, choices, changed),
     view: (menu) => {

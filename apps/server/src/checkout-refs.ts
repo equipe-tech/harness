@@ -64,7 +64,9 @@ const checkoutOrigin = (path: string, urls: 'First' | 'Only') =>
 
     const remote = gitHubRepository(url)
 
-    return remote === null ? undefined : { key: repositoryKey(remote), url: Redacted.make(url) }
+    return remote === null
+      ? undefined
+      : { remote, key: repositoryKey(remote), url: Redacted.make(url) }
   }).pipe(Effect.orElseSucceed(() => undefined))
 
 export const gitHubCheckout = (path: string) => checkoutOrigin(path, 'Only')

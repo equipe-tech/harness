@@ -9,6 +9,7 @@ import { composerPullRequest } from './workspace/components/PullRequestMark.ts'
 import { commandBadge, workerBadge } from './workspace/components/WorkerBadges.ts'
 import { workerTray } from './workspace/components/Workers.ts'
 import type { WorkerActions } from './workspace/components/Workers.ts'
+import { isDisconnected, isRemote } from './workspace/environments.ts'
 import { isActiveWorker, showsPullRequest } from './workspace/worker-panel.ts'
 
 export const workerActions: WorkerActions<typeof AppMessage.Type> = {
@@ -33,8 +34,11 @@ export const workerActions: WorkerActions<typeof AppMessage.Type> = {
   nudgedWidth: (steps) => AppMessage.NudgedPanelWidth({ steps }),
 }
 
+export const activityNow = (state: AppModel) => (isDisconnected(state) ? null : state.sidebarNow)
+
 const commandSlots = (h: H, thread: ThreadDetail, state: AppModel, live: boolean) => {
-  const { workerPanel: panel, sidebarNow: now } = state
+  const { workerPanel: panel } = state
+  const now = activityNow(state)
   const list = commandListFor(state, thread.id)
 
   if (list === null) {
@@ -48,7 +52,14 @@ const commandSlots = (h: H, thread: ThreadDetail, state: AppModel, live: boolean
   }
 
   return panel.tray === 'Commands'
-    ? { tray: commandTray(h, { list, panel, now, live }, commands, workerActions) }
+    ? {
+        tray: commandTray(
+          h,
+          { list, panel, now, live: live && !isRemote(state) },
+          commands,
+          workerActions,
+        ),
+      }
     : { commands: commandBadge(h, commands.length, workerActions) }
 }
 
@@ -75,7 +86,8 @@ export const activitySlots = (
 
   const pullRequest = pullRequestPill(h, thread, state)
 
-  const { workerPanel: panel, sidebarNow: now } = state
+  const { workerPanel: panel } = state
+  const now = activityNow(state)
   const { commands, tray } = commandSlots(h, thread, state, live)
 
   if (!workers.some(isActiveWorker)) {

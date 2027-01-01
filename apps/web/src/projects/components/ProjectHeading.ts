@@ -27,7 +27,7 @@ type ProjectHeadingActions<M> = {
   readonly startedChat: M | false
   readonly changedMenu: (open: boolean, context: boolean) => M
   readonly startedRename: M | false
-  readonly openedSettings: M
+  readonly openedSettings: M | false
   readonly editedName: (name: string) => M
   readonly submittedName: M
   readonly cancelledRename: M
@@ -50,12 +50,16 @@ const optionsMenu = <M>(
             message: actions.startedRename,
           },
         ]),
-    {
-      value: 'settings',
-      label: 'Project settings',
-      icon: 'sliders',
-      message: actions.openedSettings,
-    },
+    ...(actions.openedSettings === false
+      ? []
+      : [
+          {
+            value: 'settings',
+            label: 'Project settings',
+            icon: 'sliders' as const,
+            message: actions.openedSettings,
+          },
+        ]),
   ]
 
   return choiceMenu(h, {

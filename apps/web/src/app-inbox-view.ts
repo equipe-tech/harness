@@ -6,8 +6,10 @@ import type { H, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { inboxReadPlan } from './workspace/bulk-threads.ts'
+import { environmentBanner } from './workspace/components/EnvironmentNotice.ts'
 import { inboxOverview } from './workspace/components/InboxOverview.ts'
 import { triageControls } from './workspace/components/TriageControls.ts'
+import { isDisconnected, outdatedMark } from './workspace/environments.ts'
 import { lifecycleHold } from './workspace/lifecycle-actions.ts'
 import { attentionTarget } from './workspace/sidebar-order.ts'
 
@@ -25,9 +27,12 @@ export const inboxSheet = (
   previews: ReadonlyArray<ThreadAlertPreview>,
   state: AppModel,
 ) => {
-  const plan = inboxReadPlan(workspace, state)
+  const outdated = isDisconnected(state)
+  const plan = outdated ? undefined : inboxReadPlan(workspace, state)
 
-  return h.main.class('sheet inbox-sheet').children(
+  const main = h.main.class('sheet inbox-sheet').attr('data-outdated', outdatedMark(outdated))
+
+  return main.children(
     inboxOverview(
       h,
       {
@@ -42,6 +47,7 @@ export const inboxSheet = (
         markSeen: plan && AppMessage.RequestedBulkThreads({ plan }),
       },
       sidebarToggles(h, state),
+      environmentBanner(h, state),
     ),
   )
 }

@@ -43,6 +43,7 @@ const PreviousWorktree = Schema.Struct({
 })
 
 export const ProjectCheckout = Schema.Struct({
+  remoteProject: Schema.optionalKey(GitHubRemote),
   project: Schema.NonEmptyString,
   current: Schema.NullOr(Schema.String),
   branches: Schema.Array(Schema.NonEmptyString),

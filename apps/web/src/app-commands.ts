@@ -16,6 +16,7 @@ import type { ArchiveChange } from './workspace/components/ThreadArchive.ts'
 import { commandRows } from './workspace/composer-commands.ts'
 import type { ComposerCommand } from './workspace/composer-commands.ts'
 import { closedTrigger } from './workspace/composer-trigger.ts'
+import { isDisconnected, isRemote } from './workspace/environments.ts'
 import type { FileSearch } from './workspace/file-mentions.ts'
 import { leavingThreads } from './workspace/leaving-threads.ts'
 import type { ChipTarget } from './workspace/message-draft.ts'
@@ -36,6 +37,7 @@ type ThreadCommandContext = {
   readonly archive: ArchiveChange
   readonly archived: boolean
   readonly asks: boolean
+  readonly disconnected: boolean
 }
 
 export type ThreadCommandMessage = Extract<
@@ -59,24 +61,25 @@ export const threadCommands: ReadonlyArray<
   {
     name: 'model',
     description: 'Switch the model of this thread',
-    run: ({ thread }) =>
-      modelEditable(thread)
+    run: ({ thread, disconnected }) =>
+      modelEditable(thread) && !disconnected
         ? AppMessage.ChangedModelMenu({ id: thread.id, open: true })
         : undefined,
   },
   {
     name: 'stop',
     description: 'Stop the current run',
-    run: ({ thread: { id, runId }, stop }) =>
-      runId === undefined || stopBlocksRun(stop, runId)
+    run: ({ thread: { id, runId }, stop, disconnected }) =>
+      runId === undefined || disconnected || stopBlocksRun(stop, runId)
         ? undefined
         : AppMessage.RequestedStop({ id, runId }),
   },
   {
     name: 'archive',
     description: 'Archive this thread',
-    run: ({ thread, archive, archived }) =>
+    run: ({ thread, archive, archived, disconnected }) =>
       thread.runId === undefined &&
+      !disconnected &&
       !archived &&
       thread.coordinator === undefined &&
       !archive.sending
@@ -97,7 +100,7 @@ const leadsMessage = (draft: ThreadDraft | undefined) =>
 
 export const threadCommandContext = (
   thread: ThreadDetail,
-  model: Pick<AppModel, 'stops' | 'archives' | 'drafts'>,
+  model: Pick<AppModel, 'stops' | 'archives' | 'drafts'> & Partial<Pick<AppModel, 'environments'>>,
   summary: ThreadSummary = thread,
   connected = false,
 ): ThreadCommandContext => ({
@@ -105,8 +108,10 @@ export const threadCommandContext = (
   stop: model.stops[thread.id] ?? idleStop,
   archive: model.archives[thread.id] ?? idleArchiveChange,
   archived: isArchived(summary, model.archives[thread.id]),
+  disconnected: isDisconnected({ environments: model.environments ?? null }),
   asks:
     connected &&
+    !isRemote({ environments: model.environments ?? null }) &&
     hostsSideChats(summary, model.archives[thread.id]) &&
     leadsMessage(model.drafts[thread.id]),
 })

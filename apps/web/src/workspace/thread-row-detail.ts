@@ -51,7 +51,18 @@ export const threadRowDetail = (thread: ThreadSummary, now: number | null) => {
   }
 }
 
-export const projectRowDetail = (thread: ThreadSummary, now: number | null) => {
+export const outdatedStatus = ({ status }: Pick<ThreadSummary, 'status'>) =>
+  status === 'Running' || status === 'Waiting'
+    ? `${threadStatusLabel[status]} at the last update`
+    : threadStatusLabel[status]
+
+const isOpen = ({ status }: ThreadSummary) => status === 'Running' || status === 'Waiting'
+
+export const projectRowDetail = (thread: ThreadSummary, now: number | null, outdated = false) => {
+  if (outdated && isOpen(thread)) {
+    return outdatedStatus(thread)
+  }
+
   const detail = threadRowDetail(thread, now)
   const age = lastActive(thread, now)
 

@@ -6,6 +6,7 @@ import { HtmlCommand } from 'effect/ui/html'
 import { HtmlLocator } from 'effect/ui/html/testing'
 import { Locator, Story } from 'effect/ui/testing'
 
+import { commandEntries } from './app-palette-commands.ts'
 import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
@@ -178,6 +179,23 @@ test('offers only the commands that apply to the open thread', () => {
     'Archive thread',
     'Delete thread',
   ])
+})
+
+test('offers a refresh of the environments only in Desktop, also before any node exists', () => {
+  const story = Story.start(AppNoDeps, { selected: open.id }).loaded('workspace', {
+    threads: [open],
+    preview: false,
+  })
+
+  const refreshes = (desktop: boolean) =>
+    commandEntries({
+      model: { ...story.model, desktop, environments: null },
+      props: { selected: open.id },
+      queries: story.queries,
+    }).flatMap(({ title, message }) => (title === 'Refresh environments' ? [message] : []))
+
+  expect(refreshes(false)).toEqual([])
+  expect(refreshes(true)).toEqual([AppMessage.RefreshedEnvironments()])
 })
 
 test('offers no command that writes in the read-only preview', () => {

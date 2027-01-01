@@ -252,6 +252,8 @@ type Frame<M, R, S> = {
 type ComposerSlots<M, R = never> = {
   readonly above?: View.Content<M, R> | undefined
   readonly tray?: View.Content<M, R> | undefined
+  readonly status?: View.Content<M, R> | undefined
+  readonly remote?: boolean
 }
 
 export const composerFrame = <M, R = never, S = never>(h: Html.H<M>, frame: Frame<M, R, S>) =>
@@ -260,6 +262,7 @@ export const composerFrame = <M, R = never, S = never>(h: Html.H<M>, frame: Fram
     .attr('aria-label', frame.label)
     .children(
       frame.above,
+      frame.status,
       frame.recovery,
       frame.notice &&
         h.p
@@ -288,6 +291,8 @@ export const composerFrame = <M, R = never, S = never>(h: Html.H<M>, frame: Fram
 type Controls<M> = {
   readonly now: number | null
   readonly quota: Omit<QuotaControls<M>, 'retry'>
+  readonly remote?: boolean
+  readonly disconnected?: boolean
   readonly message: MessageDraft
   readonly blocked: boolean
   readonly recovery: WorkspaceError['reason'] | undefined
@@ -305,8 +310,8 @@ type Controls<M> = {
   readonly drawer: Drawer<M> | undefined
   readonly modelMenu: boolean
   readonly changedModelMenu: (open: boolean) => M
-  readonly entered: () => M
-  readonly submit: () => M
+  readonly entered: (() => M) | undefined
+  readonly submit: (() => M) | undefined
   readonly stop: (() => M) | undefined
   readonly keys: FieldKeys<M>
   readonly mentionScope: MentionScope | undefined
@@ -406,7 +411,7 @@ const savedComposer = <M, R>(h: Html.H<M>, thread: ThreadDetail, slots: Composer
         [sendButton(h, { sending: false, disabled: true })],
       ),
     ],
-    context: threadContext(h, thread, threadModelLabel(h, thread)),
+    context: threadContext(h, thread, threadModelLabel(h, thread), slots.remote),
   })
 
 const liveComposer = <M, R>(
@@ -464,10 +469,11 @@ const liveComposer = <M, R>(
           speed: thread.speed,
           ...(thread.account && { account: thread.account }),
           ...(thread.meters?.quota && { quota: thread.meters.quota }),
-          editable: modelEditable(thread),
+          editable: modelEditable(thread) && !controls.disconnected,
           open: controls.modelMenu,
           picker: controls.picker,
           ...(controls.pickedSettings && { unsent: true }),
+          ...(controls.remote && { remote: true }),
         },
         onEmit: {
           PickedUnsent: (settings) => controls.pickedSettings?.(settings),
@@ -475,6 +481,7 @@ const liveComposer = <M, R>(
           RequestedOpen: ({ open }) => controls.changedModelMenu(open),
         },
       }),
+      slots.remote,
     ),
   })
 

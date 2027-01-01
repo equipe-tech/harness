@@ -1,12 +1,18 @@
-import { RunId, ThreadId } from '@harness/contracts/ids'
+import { EnvironmentId, RunId, ThreadId } from '@harness/contracts/ids'
+import { workspaceEnvironment } from '@harness/contracts/workspace-environment'
 import type { CreateThread, ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Layer, Queue, Stream } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
-import { Component } from 'effect/ui'
 import { BrowserHost } from 'effect/ui/html'
 
+import { pairedEnvironment } from './access.fixture.ts'
+import { openAccess, storeAccess } from './Access.ts'
+import { AppMessage } from './app-state.ts'
 import { App } from './App.ts'
+import { fixtureNodes } from './desktop-environments.fixture.ts'
+import { mountDesktop } from './desktop-environments.ts'
+import { loadBackgroundImage } from './settings/background-image.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import {
   live,
@@ -26,7 +32,9 @@ const requests = workspaceRequests(
   'GetNewChat',
   'GetProjectCheckout',
   'GetProviderUsage',
+  'GetThreadLocation',
   'GetThreadRules',
+  'ListProjects',
   'ListSkills',
   'MarkThreadRead',
 )
@@ -96,6 +104,30 @@ const failed = (request: CreateThread): ThreadDetail => ({
   },
 })
 
+const pairedWindow = () => {
+  if (!localStorage.getItem('harness/session')) {
+    storeAccess(
+      '1893456000000.v1.' + 'b'.repeat(43),
+      'bound',
+      workspaceEnvironment(EnvironmentId.make(pairedEnvironment.id)),
+    )
+  }
+
+  globalThis.harnessDesktop = {
+    onFlushDrafts: (flush) => {
+      document.addEventListener('flush', () => {
+        void flush().then((saved) => {
+          document.body.dataset.flushed = String(saved)
+        })
+      })
+
+      return () => undefined
+    },
+  }
+
+  return openAccess()
+}
+
 const root = document.createElement('div')
 
 root.id = 'app'
@@ -135,33 +167,47 @@ Effect.gen(function* () {
         GetProviderUsage: () => Effect.succeed({ accounts: [] }),
         GetThreadRules: () =>
           Effect.succeed({ inactivityDays: null, merged: false, coordination: true }),
+        GetThreadLocation: () => Effect.succeed({ path: project, branch: 'main' }),
+        ListProjects: () => Effect.succeed([]),
         ListSkills: () => Effect.succeed([]),
         MarkThreadRead: () => Effect.fail(new WorkspaceError({ reason: 'Unavailable' })),
       }),
     ),
   )
 
-  const app = App.pipe(
-    Component.provide(
-      Layer.mergeAll(
-        client,
-        workspaceWatches(
-          workspaceProtocol(live({ threads: [other], preview: false }), (id) =>
-            id === other.id ? live(other) : Stream.fromQueue(details),
-          ),
-          { token: () => undefined, lock: () => undefined },
-        ),
-        RememberThread.toLayer(() => Effect.void),
-        KeyValueStore.layerMemory,
+  const paired = document.body.hasAttribute('data-paired')
+  const lifetime = paired ? pairedWindow() : new AbortController()
+
+  const services = Layer.mergeAll(
+    client,
+    workspaceWatches(
+      workspaceProtocol(live({ threads: [other], preview: false }), (id) =>
+        id === other.id ? live(other) : Stream.fromQueue(details),
       ),
+      { token: () => undefined, lock: () => undefined },
     ),
+    RememberThread.toLayer(() => Effect.void),
+    'storage' in lifetime
+      ? KeyValueStore.layerStorage(() => lifetime.storage)
+      : KeyValueStore.layerMemory,
   )
 
-  yield* BrowserHost.mountEffect(
-    app,
-    { selected: null, initialPreferences: defaultPreferences },
-    root,
-  )
+  const desktop = document.body.hasAttribute('data-environments') || location.search === '?desktop'
+
+  const open = desktop
+    ? mountDesktop(root, fixtureNodes(other), lifetime.signal)
+    : BrowserHost.mountEffect(App, { selected: null, initialPreferences: defaultPreferences }, root)
+
+  const context = yield* Layer.build(services)
+  const mounted = yield* open.pipe(Effect.provideContext(context))
+
+  if (paired) {
+    const image = yield* loadBackgroundImage.pipe(Effect.provideContext(context))
+
+    if (image) {
+      mounted.send(AppMessage.ChangedBackgroundImage({ image }))
+    }
+  }
 
   const show = (detail: (request: CreateThread) => ThreadDetail) =>
     Deferred.await(submitted).pipe(

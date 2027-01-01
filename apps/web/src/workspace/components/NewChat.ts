@@ -1,10 +1,5 @@
-import { InputId, ThreadId } from '@harness/contracts/ids'
-import {
-  CreateThread as CreateThreadRequest,
-  WorkspaceError,
-} from '@harness/contracts/workspace-rpc'
 import type { NewChat as NewChatData } from '@harness/contracts/workspace-rpc'
-import { Effect, Fiber, Layer, Stream } from 'effect'
+import { Layer, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Subscription } from 'effect/ui'
 
@@ -23,17 +18,15 @@ import {
   removedImage,
 } from '../attachment-draft.ts'
 import { closedTrigger, nextTrigger } from '../composer-trigger.ts'
+import { CreateThread } from '../create-thread.ts'
 import { editedChips, uploadedChipImage, withChipsOfImages } from '../image-chips.ts'
-import { rejectsReference } from '../mention-support.ts'
 import { emptyMessage } from '../message-draft.ts'
 import {
   canNameWorktree,
-  checkoutChoice,
   checkoutPick,
   currentCheckout,
   editScope,
   projectPick,
-  requestedCheckout,
 } from '../new-chat-checkout.ts'
 import {
   closedDrawer,
@@ -45,14 +38,25 @@ import {
 } from '../new-chat-composer.ts'
 import { NewChatDef, NewChatEvents, shownProject } from '../new-chat-definition.ts'
 import type { NewChatUpdate } from '../new-chat-definition.ts'
-import { changedNewChatDraft, newChatDraft, startedDraft } from '../new-chat-draft.ts'
+import {
+  acceptsAttachments,
+  destinationChoices,
+  destinationDraft,
+  destinationIssue,
+  loadingText,
+  shownCheckout,
+  submittedCheckout,
+  submittedProject,
+  cannotSend,
+} from '../new-chat-destination.ts'
+import { changedNewChatDraft, editedStart, newChatDraft, startedDraft } from '../new-chat-draft.ts'
 import { chatImages, uploadImages } from '../new-chat-images.ts'
 import {
-  branchMenu,
+  checkoutPlace,
   modelChoiceMenu,
-  offersBranches,
   projectMenu,
   projectSources,
+  repositoryPreparation,
 } from '../new-chat-menus.ts'
 import {
   NewChatMessage,
@@ -69,52 +73,19 @@ import {
   newChatModel,
   pickedChatSettings,
   projectsOf,
-  sendBlocked,
 } from '../new-chat-state.ts'
 import type { NewChatModel } from '../new-chat-state.ts'
 import { newChatSubmission } from '../new-chat-submission.ts'
-import { ProjectsTag } from '../projects-tag.ts'
-import { requireServerSupport, WorkspaceClient } from '../services/WorkspaceClient.ts'
+import { WorkspaceClient } from '../services/WorkspaceClient.ts'
 import { startingChat } from '../starting-chat.ts'
 import { submittedMessage } from '../thread-draft.ts'
-import { chipEditor } from './ChipEditor.ts'
-import {
-  composerFrame,
-  composerImages,
-  composerRow,
-  acceptedImages,
-  sendButton,
-} from './Composer.ts'
 import { composerContext, contextFact } from './ComposerContext.ts'
-import { fieldDrawer, shownRow } from './ComposerDrawer.ts'
 import { startingChatView } from './DisabledComposer.ts'
+import { newChatComposer } from './NewChatEditor.ts'
 import { sidebarTime } from './Sidebar.ts'
 import { UploadImage } from './UploadImage.ts'
 
-export class CreateThread extends Command.Service<CreateThread>()('workspace/CreateThread', {
-  args: CreateThreadRequest.fields,
-  success: ThreadId,
-  error: WorkspaceError,
-  invalidates: () => [ProjectsTag],
-}) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-      const scope = yield* Effect.scope
-
-      return ({ group, ...input }) => {
-        const request = { ...input, background: true } as const
-
-        return requireServerSupport(
-          group === undefined
-            ? client.CreateThread(request)
-            : client.CreateThreadInGroup({ ...request, group }),
-          (defect) => rejectsReference(defect, input.mentions),
-        ).pipe(Effect.forkIn(scope, { startImmediately: true }), Effect.flatMap(Fiber.join))
-      }
-    }),
-  )
-}
+export { CreateThread } from '../create-thread.ts'
 
 const availableFolders = (folders: NewChatUpdate['queries']['folders']) =>
   AsyncResult.isSuccess(folders) && !folders.waiting ? folders.value : []
@@ -140,7 +111,7 @@ const pickedProject = NewChatDef.update('PickedProject', ($, { value }) => {
       return $.evolve({
         ...closedMenu,
         ...projectPick($.model, shownProject($), folder.project ?? path, $.props.project),
-      })
+      }).emit(NewChatEvents.ChangedDestination())
     }
 
     return $.evolve(closedMenu).run(
@@ -159,7 +130,7 @@ const pickedProject = NewChatDef.update('PickedProject', ($, { value }) => {
     return $.evolve({
       ...closedMenu,
       ...projectPick($.model, shownProject($), project, $.props.project),
-    })
+    }).emit(NewChatEvents.ChangedDestination())
   }
 
   return $.evolve(closedMenu)
@@ -169,14 +140,14 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
   const data = $.queries.newChat
   const loaded = $.queries.checkout
 
-  if (!AsyncResult.isSuccess(data) || sendBlocked($.model)) {
+  if (!AsyncResult.isSuccess(data) || cannotSend($.props, $.model)) {
     return $.model
   }
 
   const project = chosenProject(data.value, $.model, $.props.project)
 
   const available = currentCheckout(loaded, project)
-  const checkout = requestedCheckout(available, $.model)
+  const checkout = submittedCheckout($.props, available, $.model)
 
   const target = groupTarget($.model, project, $.queries.workspace, data.waiting)
 
@@ -186,10 +157,11 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
 
   const input = newChatSubmission(
     newInputId,
-    $.model,
-    chatChoices(data.value, $.props.models, $.queries.usage),
+    destinationDraft($.props, $.model),
+    destinationChoices($.props, chatChoices(data.value, $.props.models, $.queries.usage)),
     project,
     checkout,
+    submittedProject($.props, available),
   )
 
   const { inputId } = input
@@ -203,12 +175,15 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
     uploadErrors: [],
   })
 
+  const recovery =
+    input.remoteProject && $.model.submitted === input ? { recover: true as const } : {}
+
   if (input.group !== undefined) {
-    return pending.emit(NewChatEvents.Submitted({ inputId, request: input, starting }))
+    return pending.emit(NewChatEvents.Submitted({ inputId, request: input, starting, ...recovery }))
   }
 
   return pending.emit(NewChatEvents.Submitted({ inputId, starting })).run(
-    CreateThread.make(input).pipe(
+    CreateThread.make({ ...input, ...recovery }).pipe(
       Command.match({
         onSuccess: (id) => NewChatMessage.SucceededCreate({ id, inputId }),
         onFailure: ({ reason }) => NewChatMessage.FailedCreate({ inputId, reason }),
@@ -217,13 +192,15 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
   )
 })
 
-const inputId = () => InputId.make(crypto.randomUUID())
-const submit = () => NewChatMessage.SubmittedDraft({ newInputId: inputId() })
+const newChatGreeting = NewChatDef.fragment((h) =>
+  h.p.class('new-chat-greeting').children('What’s next?'),
+)
 
 const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatData) => {
   const project = chosenProject(data, model, h.props.project)
   const loaded = currentCheckout(h.queries.checkout, project)
-  const checkout = checkoutChoice(loaded, model)
+  const checkout = shownCheckout(h.props, loaded, model)
+  const remote = h.props.remote === true
 
   const { target, issue } =
     groupTarget(model, project, h.queries.workspace, h.queries.newChat.waiting) ?? {}
@@ -232,63 +209,84 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
   const chosen = newChatModel(data, model)
   const settings = modelSettings(data, chosen)
 
-  const { images, area, overlay } = chatImages(h, model, settings.imageInput)
+  const { images, area, overlay } = chatImages(
+    h,
+    model,
+    acceptsAttachments(h.props, settings.imageInput),
+  )
+
   const { files, skills, workspace } = h.queries
   const mentionScope = newChatMentionScope(workspace, project, h.props)
   const drawer = newChatDrawer(model, files, skills, h.props.skillsInSlashMenu, mentionScope)
 
   const composer = h.div.class('new-chat').children(
-    h.p.class('new-chat-greeting').children('What’s next?'),
-    composerFrame(h, {
+    newChatGreeting(h),
+    newChatComposer(h, model, {
+      images,
       drawer,
-      label: 'New chat',
-      live: true,
-      notice: composerNotice(model, h.props.saveFailed, h.queries.checkout, issue),
-      submit,
-      raised: [
-        composerImages(h, images),
-        composerRow(
-          h,
-          images,
-          chipEditor(h, {
-            message: model.message,
-            placeholder: 'Ask anything · @ mentions · / commands · $ skills',
-            readOnly: model.sending,
-            edit: (message, caret, rejected) =>
-              NewChatMessage.EditedDraft({ message, caret, rejected }),
-            moved: (caret) => NewChatMessage.MovedCaret({ caret }),
-            entered: () =>
-              NewChatMessage.EnteredDraft({ newInputId: inputId(), shown: shownRow(drawer) }),
-            images: acceptedImages(images),
-            drawer: fieldDrawer(h, drawer),
-            mentionScope,
-            historyScope: editScope(project, model),
-            autofocusKey: 'new-chat',
-          }),
-          [
-            sendButton(h, {
-              sending: model.sending,
-              disabled: !ready || sendBlocked(model),
-            }),
-          ],
-        ),
-      ],
+      mentionScope,
+      historyScope: editScope(project, model),
+      notice: composerNotice(
+        model,
+        h.props.saveFailed,
+        h.queries.checkout,
+        issue ?? destinationIssue(h.props, loaded, model),
+      ),
+      submits: true,
+      disabled: !ready || cannotSend(h.props, model),
       context: composerContext(h, {
         place: [
-          projectMenu(h, data, model, project, availableFolders(h.queries.folders), target),
-          loaded && offersBranches(loaded, checkout) && branchMenu(h, loaded, model, checkout),
+          h.slots.environment,
+          projectMenu(h, data, model, project, availableFolders(h.queries.folders), target, remote),
+          checkoutPlace(h, remote, loaded, model, checkout),
         ],
         run: [
           modelChoiceMenu(h, data, model, chosen),
-          contextFact(h, 'screen', data.host).class('host-context'),
+          !remote && contextFact(h, 'screen', data.host).class('host-context'),
         ],
       }),
     }),
     h.slots.recovery,
-    ...projectSources(h, model),
+    remote ? repositoryPreparation(h, model, data.host) : projectSources(h, model),
   )
 
   return area.children(h.slots.header, composer, overlay)
+})
+
+const unloadedView = NewChatDef.fragment((h, model: NewChatModel) => {
+  const { newChat, checkout } = h.queries
+  const { offline, project, saveFailed } = h.props
+  const { images, area, overlay } = chatImages(h, model, false)
+  const text = offline ? undefined : loadingText(h.props, AsyncResult.isFailure(newChat))
+  const failure = AsyncResult.isFailure(newChat) ? text : undefined
+
+  const composer = newChatComposer(h, model, {
+    images,
+    historyScope: editScope(model.project ?? project ?? undefined, model),
+    notice: composerNotice(
+      model,
+      saveFailed,
+      checkout,
+      destinationIssue(h.props, undefined, model) ?? failure,
+    ),
+    submits: false,
+    disabled: true,
+    context: composerContext(h, {
+      place: [
+        h.slots.environment,
+        text !== undefined &&
+          failure === undefined &&
+          contextFact(h, 'folder', text).attr('role', 'status'),
+      ],
+      run: [],
+    }),
+  })
+
+  return area.children(
+    h.slots.header,
+    h.div.class('new-chat').children(newChatGreeting(h), composer, h.slots.recovery),
+    overlay,
+  )
 })
 
 const updateChat = NewChatDef.update({
@@ -358,6 +356,8 @@ const updateChat = NewChatDef.update({
           error: null,
         }),
   FailedAddProject: ($, { reason }) => $.evolve({ error: reason }),
+  PreparedRepository: ($, { repository }) =>
+    $.evolve({ sourceMenu: false }).emit(NewChatEvents.PreparedRepository({ repository })),
   ChangedSourceMenu: ($, { open }) => $.evolve({ sourceMenu: open }),
   PickedSource: ($, { source }) => $.evolve({ sourceMenu: false, source }),
   ClosedSource: ($) => $.evolve({ source: null }),
@@ -372,7 +372,9 @@ const updateChat = NewChatDef.update({
   PickedModelSettings: ($, { settings }) => {
     const picked = pickedChatSettings($, settings)
 
-    return picked === undefined ? $.model : $.evolve({ settings: picked, error: null })
+    return picked === undefined
+      ? $.model
+      : $.evolve({ settings: picked, error: null }).emit(NewChatEvents.ChangedDestination())
   },
 })
 
@@ -394,18 +396,22 @@ export const NewChatNoDeps = NewChatDef.make({
     )
   },
   update: ($) =>
-    $.combine(updateChat, (next) => {
-      if ($.props.draft === undefined || !changedNewChatDraft($.model, next.model)) {
-        return next.model
-      }
+    $.combine(
+      updateChat,
+      (next) => editedStart($.model, next.model),
+      (next) => {
+        if ($.props.draft === undefined || !changedNewChatDraft($.model, next.model)) {
+          return next.model
+        }
 
-      const draft = newChatDraft(
-        next.model,
-        shownProject(next) ?? next.model.project ?? $.props.project,
-      )
+        const draft = newChatDraft(
+          next.model,
+          shownProject(next) ?? next.model.project ?? $.props.project,
+        )
 
-      return next.emit(NewChatEvents.ChangedDraft({ draft }))
-    }),
+        return next.emit(NewChatEvents.ChangedDraft({ draft }))
+      },
+    ),
   view: (h, model) => {
     const { newChat } = h.queries
 
@@ -419,20 +425,28 @@ export const NewChatNoDeps = NewChatDef.make({
     }
 
     if (!AsyncResult.isSuccess(newChat)) {
+      if (h.props.remote) {
+        return unloadedView(h, model)
+      }
+
       return h.div.class('new-chat-sheet').children(
         h.slots.header,
-        h.div
-          .class('workspace-notice')
-          .attr('role', AsyncResult.isFailure(newChat) ? 'alert' : 'status')
-          .children(
-            AsyncResult.isFailure(newChat)
-              ? 'Could not load projects and models. Refresh to try again.'
-              : 'Loading projects…',
-          ),
+        h.div.class('new-chat-pending').children(
+          h.div
+            .class('workspace-notice')
+            .attr('role', AsyncResult.isFailure(newChat) ? 'alert' : 'status')
+            .children(loadingText(h.props, AsyncResult.isFailure(newChat))),
+          h.slots.recovery,
+          h.div.class('new-chat-destination').children(h.slots.environment),
+        ),
       )
     }
 
-    return newChatView(h, model, chatChoices(newChat.value, h.props.models, h.queries.usage))
+    return newChatView(
+      h,
+      destinationDraft(h.props, model),
+      destinationChoices(h.props, chatChoices(newChat.value, h.props.models, h.queries.usage)),
+    )
   },
 })
 

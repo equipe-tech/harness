@@ -26,6 +26,7 @@ import {
   threadAlerts,
   threadStatuses,
 } from './settings/thread-alerts.ts'
+import { remoteEnvironment } from './workspace/environments.ts'
 import { activeCoordinator, isArchived, isSideChat } from './workspace/thread-summary.ts'
 import { connectedWorkspace } from './workspace/workspace-connection.ts'
 
@@ -157,7 +158,16 @@ const observed = AppDef.update('ObservedThreads', ($) => {
     }
 
     const open: Open = { key, id, channel, level, status }
-    const notice = { id, key, channel: open.channel, content, sound: preferences.completionSound }
+    const environment = remoteEnvironment(model)
+
+    const notice = {
+      id,
+      key,
+      channel: open.channel,
+      content,
+      sound: preferences.completionSound,
+      ...(environment && { environment: environment.id }),
+    }
 
     const command = AnnounceThread.make(notice).pipe(
       Command.map((clicked) =>
@@ -204,6 +214,10 @@ const opened = AppDef.update('OpenedAlert', ($, message) => {
   }
 
   const open = $.model.openAlerts.find((alert) => alert.key === key)
+
+  if (open && $.model.parked && $.model.environments && stillCurrent($, open)) {
+    return $.emit(AppMessage.ChoseEnvironment({ id: $.model.environments.active, thread: open.id }))
+  }
 
   return open && stillCurrent($, open)
     ? $.combine(

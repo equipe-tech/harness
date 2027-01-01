@@ -2,7 +2,7 @@ import { Equal, Layer, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Subscription } from 'effect/ui'
 
-import { AppDef } from './app-definition.ts'
+import { AppDef, AppEvents } from './app-definition.ts'
 import { sidebarToggle } from './app-sheet-header.ts'
 import type { H, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
@@ -51,6 +51,8 @@ import {
 import { RevealSetting } from './settings/reveal-setting.ts'
 import type { SettingsArea } from './settings/settings-area.ts'
 import { accessChanges } from './settings/system-notifications.ts'
+import { windowSnapshot } from './settings/window-settings.ts'
+import { isRemote } from './workspace/environments.ts'
 import { leftThread } from './workspace/pull-request-state.ts'
 import { shownRail } from './workspace/sidebar-rail.ts'
 import { hasParent, isArchived } from './workspace/thread-summary.ts'
@@ -110,7 +112,10 @@ export const settingsSearchUpdates = {
   ),
 }
 
-export const preferenceUpdates = {
+const ownerUpdates = {
+  ChangedBackgroundImage: AppDef.update('ChangedBackgroundImage', ($, { image }) =>
+    $.evolve({ backgroundImage: image }),
+  ),
   ChangedPreferences: AppDef.update('ChangedPreferences', ($, { preferences }) => {
     const previous = $.model.preferences
     const editedAttention = previous.attentionOnly !== preferences.attentionOnly
@@ -165,6 +170,34 @@ export const preferenceUpdates = {
   }),
 }
 
+const sharedUpdate = AppDef.update(($) =>
+  $.model.desktop ? $.emit(AppEvents.ReceivedWindowSettings(windowSnapshot($.model))) : $.model,
+)
+
+export const preferenceUpdates = {
+  ChangedPreferences: AppDef.update('ChangedPreferences', ($, event) =>
+    isRemote($.model) && $.model.desktop
+      ? $.emit(event)
+      : $.combine(($) => ownerUpdates.ChangedPreferences($, event), sharedUpdate),
+  ),
+  SyncedNotifications: AppDef.update('SyncedNotifications', ($, event) =>
+    isRemote($.model) && $.model.desktop
+      ? $.emit(event)
+      : $.combine(($) => ownerUpdates.SyncedNotifications($, event), sharedUpdate),
+  ),
+  ChangedBackgroundImage: AppDef.update('ChangedBackgroundImage', ($, event) =>
+    isRemote($.model) && $.model.desktop
+      ? $.emit(event)
+      : $.combine(($) => ownerUpdates.ChangedBackgroundImage($, event), sharedUpdate),
+  ),
+  SettledPreferences: AppDef.update('SettledPreferences', ($, event) =>
+    $.combine(($) => ownerUpdates.SettledPreferences($, event), sharedUpdate),
+  ),
+  ReceivedWindowSettings: AppDef.update('ReceivedWindowSettings', ($, { _tag, ...state }) =>
+    $.evolve(state),
+  ),
+}
+
 export const quotaObservationSubscription = Subscription.make(
   'quota-observations',
   Stream.map(quotaNotices, AppMessage.ObservedQuota),
@@ -187,8 +220,22 @@ export const quotaAlertSubscription = (
   )
 }
 
-export const hiddenSettings = ({ desktopUpdate }: AppModel): ReadonlyArray<SettingsArea> =>
-  desktopUpdate === null ? ['Updates'] : []
+const localSettings: ReadonlyArray<SettingsArea> = [
+  'Terminal',
+  'Providers',
+  'Models',
+  'Threads',
+  'Memory',
+  'Projects',
+  'Worktrees',
+  'Git & GitHub',
+  'Server',
+]
+
+export const hiddenSettings = (model: AppModel): ReadonlyArray<SettingsArea> => [
+  ...(model.desktopUpdate === null ? (['Updates'] as const) : []),
+  ...(isRemote(model) ? localSettings : []),
+]
 
 export const appSettingsMenu = (
   h: H,

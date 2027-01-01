@@ -127,6 +127,7 @@ type Header = {
   readonly busy: boolean
   readonly change: SideChatState['changes'][string] | undefined
   readonly live: boolean
+  readonly managed: boolean
 }
 
 const action = <M>(h: Html.H<M>, name: IconName, label: string, clicked: M, disabled: boolean) =>
@@ -204,7 +205,7 @@ const accessControl = <M>(
   disabled: boolean,
   actions: SideChatActions<M>,
 ) => {
-  const { entry, archived } = header
+  const { entry, archived, managed } = header
   const readOnly = entry.access === 'ReadOnly'
 
   return h.div
@@ -213,13 +214,13 @@ const accessControl = <M>(
       h.span
         .class(badgeClass({ size: 'sm' }))
         .children(readOnly && icon(h, 'lock'), readOnly ? 'Read-only' : 'Can change files'),
-      !archived && !entry.gone && accessButton(h, header, disabled, actions),
+      managed && !archived && !entry.gone && accessButton(h, header, disabled, actions),
     )
 }
 
 const lifecycleActions = <M>(
   h: Html.H<M>,
-  { entry: { id, finished }, added, busy }: Header,
+  { entry: { id, finished }, added, busy, managed }: Header,
   disabled: boolean,
   actions: SideChatActions<M>,
 ) => [
@@ -230,26 +231,28 @@ const lifecycleActions = <M>(
     actions.added(id),
     disabled || added,
   ),
-  finished
-    ? action(h, 'retry', 'Reopen side chat', actions.changed(id, { _tag: 'Reopen' }), disabled)
-    : action(h, 'check', 'Finish side chat', actions.changed(id, { _tag: 'Finish' }), disabled),
-  action(
-    h,
-    'outgoing',
-    'Open as thread',
-    actions.changed(id, { _tag: 'OpenAsThread' }),
-    disabled || busy,
-  ),
+  managed &&
+    (finished
+      ? action(h, 'retry', 'Reopen side chat', actions.changed(id, { _tag: 'Reopen' }), disabled)
+      : action(h, 'check', 'Finish side chat', actions.changed(id, { _tag: 'Finish' }), disabled)),
+  managed &&
+    action(
+      h,
+      'outgoing',
+      'Open as thread',
+      actions.changed(id, { _tag: 'OpenAsThread' }),
+      disabled || busy,
+    ),
 ]
 
 const removal = <M>(
   h: Html.H<M>,
-  { id, unsent, gone, status, summary }: SideChatEntry,
+  { entry: { id, unsent, gone, status, summary }, managed }: Header,
   disabled: boolean,
   actions: SideChatActions<M>,
 ) => {
   if (summary !== undefined) {
-    return action(h, 'trash', 'Delete side chat', actions.removed(id), disabled)
+    return managed && action(h, 'trash', 'Delete side chat', actions.removed(id), disabled)
   }
 
   return (
@@ -273,7 +276,7 @@ const headerActions = <M>(h: Html.H<M>, header: Header, actions: SideChatActions
       summary !== undefined &&
         !archived &&
         lifecycleActions(h, header, disabled || unsent, actions),
-      removal(h, entry, disabled || starting(entry), actions),
+      removal(h, header, disabled || starting(entry), actions),
     )
 }
 

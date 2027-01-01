@@ -1,0 +1,279 @@
+import type {
+  DesktopNodeEvent,
+  DesktopNodeRequest,
+  DesktopNodeState,
+} from '@harness/contracts/desktop-nodes'
+import type { EnvironmentId } from '@harness/contracts/ids'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Deferred, Effect, FiberMap, Stream } from 'effect'
+
+import { WorkspaceTransport } from '../../web/src/workspace/services/EnvironmentConnection.ts'
+import { manageNodes } from './node-management.ts'
+import { nodeEvent, readNodeRequest } from './node-pipe.ts'
+import { prepareProject } from './node-projects.ts'
+import { nodeCommand, nodeWatch } from './node-rpc.ts'
+import type { SshWorkspace } from './ssh-workspace.ts'
+
+type Emit = (event: DesktopNodeEvent) => Effect.Effect<void>
+
+type Operation = Extract<DesktopNodeRequest, { readonly generation: string }>
+
+type Route = (request: Operation) => Effect.Effect<void>
+
+type Registration = { readonly attempt: number; revision?: string }
+
+const failure = (request: Operation, reason: string): DesktopNodeEvent => {
+  const { key, id, generation } = request
+
+  return { _tag: 'Failed', key, id, generation, reason }
+}
+
+const revalidate = new Set([
+  'Pairing',
+  'HostKey',
+  'Authentication',
+  'Unauthorized',
+  'EnvironmentMismatch',
+  'Untrusted',
+  'Corrupt',
+  'Unsafe',
+])
+
+const terminal = (reason: string) =>
+  revalidate.has(reason) ? 'Revalidate' : reason === 'ServerOutdated' ? 'Unavailable' : 'Offline'
+
+const openRoute = Effect.fnUntraced(function* (id: EnvironmentId, generation: string, send: Emit) {
+  const context = yield* Effect.context<SshWorkspace>()
+  const transport = yield* WorkspaceTransport
+  const calls = yield* FiberMap.make<string>()
+  const credits = new Map<string, Deferred.Deferred<void>>()
+  const interrupted = yield* Deferred.make<never, WorkspaceError>()
+
+  const handle = (
+    request: Operation,
+  ): Effect.Effect<void, { readonly reason: string }, SshWorkspace> => {
+    const { key } = request
+    const target = { id, generation, key }
+
+    switch (request._tag) {
+      case 'Prepare': {
+        let cloning = false
+
+        return prepareProject({ owner: request.owner, name: request.name }, () => {
+          cloning = true
+        }).pipe(
+          Effect.mapError((error) =>
+            cloning && error.reason === 'Unavailable' ? { reason: 'CloneUnconfirmed' } : error,
+          ),
+          Effect.flatMap((project) => send({ _tag: 'Prepared', ...target, project })),
+        )
+      }
+      case 'Command':
+        return nodeCommand(request.rpc).pipe(
+          Effect.flatMap((body) => send({ _tag: 'Reply', ...target, body })),
+        )
+      case 'Watch':
+        return nodeWatch(request.rpc).pipe(
+          Stream.runForEach((value) =>
+            Effect.gen(function* () {
+              const credit = yield* Deferred.make<void>()
+
+              credits.set(key, credit)
+
+              yield* send({ _tag: 'Frame', ...target, value })
+
+              yield* Deferred.await(credit)
+            }),
+          ),
+          Effect.andThen(send({ _tag: 'End', ...target })),
+          Effect.ensuring(Effect.sync(() => credits.delete(key))),
+        )
+      default:
+        return Effect.void
+    }
+  }
+
+  const route: Route = (request) => {
+    const { key } = request
+
+    if (request.generation !== generation) {
+      return send(failure(request, 'Unavailable'))
+    }
+
+    if (request._tag === 'Cancel') {
+      return FiberMap.remove(calls, key)
+    }
+
+    if (request._tag === 'Ack') {
+      const credit = credits.get(key)
+
+      return credit ? Effect.asVoid(Deferred.succeed(credit, undefined)) : Effect.void
+    }
+
+    const run = handle(request).pipe(
+      Effect.provideContext(context),
+      Effect.catchDefect(() => Effect.fail(new WorkspaceError({ reason: 'Unavailable' }))),
+      Effect.catch(({ reason }) => {
+        const reply = send(failure(request, reason))
+
+        return reason === 'Unavailable'
+          ? transport.confirm.pipe(
+              Effect.matchEffect({
+                onSuccess: () => reply,
+                onFailure: (error) => Deferred.fail(interrupted, error),
+              }),
+            )
+          : reply
+      }),
+    )
+
+    return Effect.asVoid(FiberMap.run(calls, key, run, { onlyIfMissing: true }))
+  }
+
+  return { route, lost: Deferred.await(interrupted) }
+})
+
+const desktopSession = Effect.fnUntraced(function* (directory: string, send: Emit) {
+  const nodes = manageNodes(directory)
+  const sessions = yield* FiberMap.make<EnvironmentId>()
+  const online = new Map<EnvironmentId, Route>()
+  const active = new Map<EnvironmentId, Registration>()
+  let latest = 0
+
+  const connect = (id: EnvironmentId, attempt: number) => {
+    const entry: Registration = { attempt }
+
+    const state = (state: DesktopNodeState['state'], reason?: string) =>
+      Effect.suspend(() =>
+        send({
+          _tag: 'State',
+          id,
+          attempt,
+          state,
+          generation: crypto.randomUUID(),
+          ...(reason && { reason }),
+        }),
+      )
+
+    const ready = Effect.gen(function* () {
+      const generation = crypto.randomUUID()
+      const { route, lost } = yield* openRoute(id, generation, send)
+
+      yield* Effect.addFinalizer(() => Effect.sync(() => online.delete(id)))
+
+      online.set(id, route)
+
+      yield* send({ _tag: 'State', id, generation, attempt, state: 'Online' })
+
+      return yield* lost
+    })
+
+    return Effect.sync(() => active.set(id, entry)).pipe(
+      Effect.andThen(state('Connecting')),
+      Effect.andThen(
+        nodes.projects(id, Effect.never, (revision) => {
+          entry.revision = revision
+
+          return { online: ready, reconnecting: state('Reconnecting') }
+        }),
+      ),
+      Effect.catch(({ reason }) => state(terminal(reason), reason)),
+      Effect.catchDefect(() => state('Unavailable')),
+      Effect.ensuring(Effect.sync(() => active.delete(id))),
+    )
+  }
+
+  const list = (key: string) =>
+    Effect.gen(function* () {
+      const records = yield* nodes.registrations
+
+      const revisions = new Map(
+        records.map(({ environment, revision }) => [environment.id, revision]),
+      )
+
+      for (const [id, { attempt, revision }] of active) {
+        const current = revisions.get(id)
+
+        if (!current || (revision && revision !== current)) {
+          yield* FiberMap.remove(sessions, id)
+
+          yield* send({
+            _tag: 'State',
+            id,
+            attempt,
+            generation: crypto.randomUUID(),
+            state: 'Offline',
+            reason: current ? 'Unavailable' : 'NotFound',
+          })
+        }
+      }
+
+      yield* send({ _tag: 'Listed', key, ids: Array.from(revisions.keys()) })
+    }).pipe(Effect.catch(() => send({ _tag: 'ListFailed', key })))
+
+  const dispatch = (request: DesktopNodeRequest) => {
+    switch (request._tag) {
+      case 'List':
+        return list(request.key)
+      case 'Connect': {
+        if (request.attempt <= latest) {
+          return Effect.void
+        }
+
+        latest = request.attempt
+
+        return FiberMap.remove(sessions, request.id).pipe(
+          Effect.andThen(FiberMap.run(sessions, request.id, connect(request.id, request.attempt))),
+        )
+      }
+      case 'Disconnect':
+        return active.get(request.id)?.attempt === request.attempt
+          ? FiberMap.remove(sessions, request.id)
+          : Effect.void
+      default:
+        return online.get(request.id)?.(request) ?? send(failure(request, 'Unavailable'))
+    }
+  }
+
+  return {
+    dispatch,
+    close: FiberMap.clear(sessions).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          latest = 0
+        }),
+      ),
+    ),
+  }
+})
+
+export const nodeSession = Effect.fnUntraced(function* (
+  directory: string,
+  send: (line: string) => Effect.Effect<void>,
+) {
+  let current: string | undefined
+
+  const session = yield* desktopSession(directory, (event) =>
+    Effect.suspend(() => (current ? send(nodeEvent(current, event)) : Effect.void)),
+  )
+
+  return Effect.fnUntraced(function* (line: string) {
+    const frame = readNodeRequest(line)
+
+    if (!frame || (current && current !== frame.document)) {
+      return
+    }
+
+    if (!frame.request) {
+      current = undefined
+
+      yield* session.close
+
+      return
+    }
+
+    current = frame.document
+
+    yield* session.dispatch(frame.request)
+  })
+})

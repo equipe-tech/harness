@@ -9,9 +9,11 @@ import {
   desktopServiceUpgrade,
   localService,
 } from '@harness/server/service-lifecycle'
-import { Effect, Queue, Redacted, Schema, Stream } from 'effect'
+import { Effect, Queue, Redacted, Schema, Semaphore, Stream } from 'effect'
 
 import { attach } from './attach.ts'
+import { nodeChannels } from './node-channels.ts'
+import { nodeSession } from './node-session.ts'
 
 export const desktopProfile = Effect.map(localDatabase, (database) => {
   const profile = new Bun.CryptoHasher('sha256').update(database).digest('hex')
@@ -38,10 +40,16 @@ const describeFailure = (failure: { readonly _tag: string; readonly message?: st
 export const connectDesktop = <E>(
   input: Stream.Stream<Uint8Array, E>,
   entry: string,
-  send: (line: string, owner?: URL) => Effect.Effect<void>,
+  write: (line: string, owner?: URL) => Effect.Effect<void>,
 ) =>
   Effect.gen(function* () {
     const requests = yield* Queue.unbounded<Request>()
+    const output = yield* Semaphore.make(1)
+
+    const send = (line: string, owner?: URL) =>
+      output.withPermits(1)(write(line, owner).pipe(Effect.uninterruptible))
+
+    const nodes = yield* nodeSession(join(homedir(), '.harness', 'nodes'), send)
 
     let quitting = false
 
@@ -50,6 +58,10 @@ export const connectDesktop = <E>(
       Stream.splitLines,
       Stream.runForEach((line) => {
         quitting ||= line === 'quit'
+
+        if (line.startsWith(nodeChannels.prefix)) {
+          return nodes(line)
+        }
 
         return isRequest(line) ? Queue.offer(requests, line) : Effect.void
       }),
@@ -145,4 +157,4 @@ export const connectDesktop = <E>(
     })
 
     yield* Effect.raceFirst(listen, serve)
-  })
+  }).pipe(Effect.scoped)

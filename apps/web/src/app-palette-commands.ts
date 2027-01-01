@@ -16,6 +16,7 @@ import { shownThreadId } from './app-thread-navigation.ts'
 import type { PaletteEntry, PaletteKey } from './workspace/command-palette.ts'
 import { memberRoom } from './workspace/components/RoomOpener.ts'
 import { commandMessage } from './workspace/composer-commands.ts'
+import { isDisconnected, isRemote } from './workspace/environments.ts'
 import { coversThread } from './workspace/inbox.ts'
 import { lifecycleBlock, lifecycleHold } from './workspace/lifecycle-actions.ts'
 import type { LifecycleAction } from './workspace/lifecycle-actions.ts'
@@ -83,6 +84,9 @@ const onThread =
       ? run({ ...context, thread: context.thread })
       : undefined
 
+const onConnectedThread = (run: (context: ThreadContext) => Message | undefined) =>
+  onThread((context) => (isDisconnected(context.model) ? undefined : run(context)))
+
 const stopRun = onThread(({ scope }) => {
   const { state, thread } = focusedChat(scope)
 
@@ -102,7 +106,7 @@ const threadAction = (
   action: ThreadAction,
   applies: (context: ThreadContext) => boolean = () => true,
 ) =>
-  onThread((context) =>
+  (action === 'CopyReference' ? onThread : onConnectedThread)((context) =>
     applies(context) ? AppMessage.PickedThreadAction({ id: context.thread.id, action }) : undefined,
   )
 
@@ -190,7 +194,7 @@ const commands: ReadonlyArray<PaletteCommand> = [
   {
     label: 'Archive thread',
     icon: 'archive',
-    run: onThread((context) => {
+    run: onConnectedThread((context) => {
       const { archived, archiveDisabled } = archiveStatus(context)
 
       return archived || archiveDisabled
@@ -201,7 +205,7 @@ const commands: ReadonlyArray<PaletteCommand> = [
   {
     label: 'Unarchive thread',
     icon: 'unarchive',
-    run: onThread((context) => {
+    run: onConnectedThread((context) => {
       const { archived, busy } = archiveStatus(context)
 
       return archived && !busy
@@ -255,11 +259,16 @@ const commands: ReadonlyArray<PaletteCommand> = [
     run: () => AppMessage.SwitchedView({ view: 'Archived' }),
   },
   {
+    label: 'Refresh environments',
+    icon: 'retry',
+    run: ({ model }) => (model.desktop ? AppMessage.RefreshedEnvironments() : undefined),
+  },
+  {
     label: 'Delete thread',
     icon: 'trash',
     danger: true,
     run: onThread((context) =>
-      archiveStatus(context).busy
+      isRemote(context.model) || archiveStatus(context).busy
         ? undefined
         : AppMessage.RequestedDelete({ id: context.thread.id }),
     ),

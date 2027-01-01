@@ -25,6 +25,7 @@ import { stackPopover } from './workspace/components/PullRequestStackPopover.ts'
 import type { PullRequestTabs } from './workspace/components/PullRequestTabs.ts'
 import { counted } from './workspace/count-label.ts'
 import { openConversationCounts } from './workspace/diff-files.ts'
+import { isRemote } from './workspace/environments.ts'
 import { stateMark } from './workspace/pull-request-label.ts'
 import { listsPullRequests, pullRequestCount } from './workspace/pull-request-list.ts'
 import type { PageActions, PageView } from './workspace/pull-request-page-view.ts'
@@ -44,8 +45,9 @@ const pageActions = (
   id: ThreadId,
   project: string,
   preview: boolean,
+  remote: boolean,
 ): PageActions<typeof AppMessage.Type> => ({
-  base: pullRequestActions(id, project, preview),
+  base: pullRequestActions(id, project, preview, remote),
   popover: (popover) => AppMessage.ChangedPagePopover({ popover }),
   mergedWith: (pullRequest, method) => AppMessage.OpenedMergeDialog({ id, pullRequest, method }),
   changed: (target, slot, change) =>
@@ -295,7 +297,7 @@ export const pullRequestTabs = (
   const scope: PageScope = { workspace, thread, state, queries, wide }
   const shown = shownPullRequest(state.pullRequests, id, state.pullRequestBadges[id]?.number)
   const view = shown && pageView(scope, shown)
-  const actions = pageActions(id, project, workspace.value.preview)
+  const actions = pageActions(id, project, workspace.value.preview, isRemote(state))
   const changes = state.workerPanel.view === 'Changes'
   const listing = listsPullRequests(state, id)
 

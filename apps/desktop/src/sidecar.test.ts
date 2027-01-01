@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 
 import { Schema } from 'effect'
 
+import { nodeRequest, readNodeEvent } from './node-pipe.ts'
 import { desktopMessages, desktopPath } from './packaged-runtime.ts'
 import { published } from './published-state.fixture.ts'
 
@@ -52,14 +53,32 @@ const start = async (
 
   await replies.next()
 
+  const exchange = async (action: string) => {
+    await child.stdin.write(`${action}\n`)
+
+    await child.stdin.flush()
+
+    const reply = await replies.next()
+
+    if (reply.done) {
+      throw new Error('Sidecar closed before its reply')
+    }
+
+    return reply.value
+  }
+
   return {
-    async request(action = 'connect') {
-      await child.stdin.write(`${action}\n`)
+    async list() {
+      const document = crypto.randomUUID()
+      const key = crypto.randomUUID()
 
-      await child.stdin.flush()
+      const reply = await exchange(nodeRequest(document, { _tag: 'List', key }))
 
-      return readReply((await replies.next()).value)
+      const event = readNodeEvent(reply, document)
+
+      return event?._tag === 'Listed' && event.key === key ? event.ids : undefined
     },
+    request: async (action = 'connect') => readReply(await exchange(action)),
     async close() {
       await child.stdin.end()
 
@@ -79,6 +98,8 @@ const lifetime = async () => {
 
     const primary = await start(home, database, processes)
 
+    const nodes = await primary.list()
+
     const beforeConnect = existsSync(state)
 
     const owned = (await primary.request()).owned
@@ -94,6 +115,7 @@ const lifetime = async () => {
     const stopped = await primary.close()
 
     return {
+      nodes,
       beforeConnect,
       owned,
       secondaryOwned,
@@ -115,6 +137,7 @@ beforeAll(async () => {
 
 test('closing the desktop pipe releases only the server that it started', () => {
   expect(observed).toEqual({
+    nodes: [],
     beforeConnect: false,
     owned: true,
     secondaryOwned: false,

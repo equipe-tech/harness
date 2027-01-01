@@ -217,18 +217,25 @@ export const nodeRegistry = (directory: string) => {
       })
     })
 
-  return {
-    list: access('Read', (db) =>
-      db
-        .query('SELECT id, entry FROM nodes ORDER BY rowid')
-        .all()
-        .map((row) => unpack(row).server.environment),
-    ).pipe(
-      Effect.catchIf(
-        ({ reason }) => reason === 'NotFound',
-        () => Effect.succeed([]),
-      ),
+  const registrations = access('Read', (db) =>
+    db
+      .query('SELECT id, entry FROM nodes ORDER BY rowid')
+      .all()
+      .map((row) => {
+        const { server, revision } = unpack(row)
+
+        return { environment: server.environment, revision }
+      }),
+  ).pipe(
+    Effect.catchIf(
+      ({ reason }) => reason === 'NotFound',
+      () => Effect.succeed([]),
     ),
+  )
+
+  return {
+    registrations,
+    list: Effect.map(registrations, (records) => records.map(({ environment }) => environment)),
     get: (id: EnvironmentId) =>
       access('Read', (db) => {
         const entry = lookup(db, id)

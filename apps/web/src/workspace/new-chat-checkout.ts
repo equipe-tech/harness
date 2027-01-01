@@ -48,6 +48,16 @@ const newWorktree = (checkout: ProjectCheckout, model: CheckoutTarget, base: str
   return { _tag: 'NewWorktree', base, ...(fromRemote && { fromRemote }) }
 }
 
+export const remoteCheckout = (checkout: ProjectCheckout | undefined): Checkout | undefined =>
+  checkout?.remoteProject
+    ? {
+        _tag: 'NewWorktree',
+        base: 'next',
+        fromRemote: true,
+        source: { remote: 'origin', branch: 'next' },
+      }
+    : undefined
+
 export const checkoutChoice = (
   checkout: ProjectCheckout | undefined,
   model: CheckoutTarget,

@@ -36,6 +36,7 @@ import { notificationChanges } from './settings/preferences.ts'
 import { systemDark } from './settings/window-appearance.ts'
 import { sidebarTime } from './workspace/components/Sidebar.ts'
 import { shownPrompt } from './workspace/deletion-prompts.ts'
+import { isRemote } from './workspace/environments.ts'
 import { attentionShortcuts, coversThread } from './workspace/inbox.ts'
 import { lifecycleHold } from './workspace/lifecycle-actions.ts'
 import { lifecycleLineBatch, lifecycleNotice } from './workspace/lifecycle-outcome.ts'
@@ -161,112 +162,143 @@ const canSwitchChat = ({ model, queries }: Pick<AppScope, 'model' | 'queries'>) 
   )
 }
 
-export const appSubscriptions = AppDef.subscriptions(({ model, props, queries }) => [
-  AsyncResult.isSuccess(queries.workspace) &&
-    Subscription.make(
-      'sidebar-clock',
-      Stream.map(sidebarTime, (now) => AppMessage.UpdatedSidebarTime({ now })),
-    ),
-  model.created !== null &&
-    threadListed(queries.workspace, model.created) &&
-    Subscription.make(
-      `listed-${model.created}`,
-      Stream.make(AppMessage.ListedCreatedThread({ id: model.created })),
-    ),
-  commandSubscription(commandThread({ model, props, queries }), model.commandAttempt),
-  ...pullRequestSubscriptions({ model, props, queries }),
-  ...terminalSubscriptions({ model, props, queries }),
-  HtmlSubscription.onWindow('focus', AppMessage.ChangedWindowFocus({ focused: true })),
-  HtmlSubscription.onWindow('blur', AppMessage.ChangedWindowFocus({ focused: false })),
-  HtmlSubscription.onVisibility((visible) => AppMessage.ChangedVisibility({ visible })),
-  model.pendingAttentionSaves === 0 &&
-    Subscription.make(
-      model.pendingPreferenceSaves === 0
-        ? 'notification-preferences'
-        : 'pending-notification-preferences',
-      Stream.map(notificationChanges(storageKeys(model)), (notifications) =>
-        AppMessage.SyncedNotifications({ notifications }),
-      ),
-    ),
-  threadStatusSubscription(queries.workspace),
-  ...retiredAlerts({ model, props, queries }),
-  quotaObservationSubscription,
-  quotaAlertSubscription(queries.workspace, model),
-  desktopUpdateSubscription(),
-  attentionSubscription({ model, props, queries }),
-  staleSelectionMenu({ model, props, queries }),
-  draftSaveSubscription(model),
-  roomSaveSubscription(model.rooms),
-  repeatedClicks,
-  draftConnectionSubscription(model, queries),
-  draftEchoSubscription(model, queries.thread),
-  draftConnectionSubscription(model, { workspace: queries.workspace, thread: queries.sideChat }),
-  draftEchoSubscription(model, queries.sideChat),
-  ...sideChatSubscriptions({ model, props, queries }),
-  ...roomSubscriptions(model, queries),
-  ...archiveSubscriptions(model, queries.workspace),
-  lifecycleNoticeSubscription(model),
-  ...threadChangeSubscriptions({ model, props, queries }),
-  answeredSubscription(model, queries.thread),
-  expiredPreview(model, queries.thread),
-  ...threadPrefetch(model, queries, props.selected),
-  Subscription.make(
-    'thread-history',
-    Stream.map(Stream.unwrap(Effect.service(ThreadHistory)), (id) =>
-      AppMessage.RestoredThreadFromHistory({ id }),
-    ),
-  ),
-  HtmlSubscription.shortcuts([
-    {
-      key: 'k',
-      mod: true,
-      whileTyping: true,
-      whileModal: model.palette !== null,
-      message: AppMessage.ToggledPalette(),
-    },
-    {
-      key: 'n',
-      mod: true,
-      whileTyping: true,
-      whileModal: model.palette !== null,
-      message: AppMessage.StartedChat({}),
-    },
-    sidebarShortcut(model),
-    ...escapeShortcut({ model, props, queries }),
-    ...(canSwitchChat({ model, queries })
-      ? [{ key: 'F6', whileTyping: true, message: AppMessage.SwitchedChat() }]
-      : []),
-    ...undoShortcut({ model, props, queries }),
-    ...(stepsThreads({ model, props, queries })
-      ? [
-          ...threadSteps.map(({ key, step }) => ({
-            key,
-            alt: true,
-            shift: false,
+const localOutbox = ({ model, queries }: AppScope) =>
+  isRemote(model)
+    ? []
+    : [
+        draftConnectionSubscription(model, queries),
+        queries.sideChat !== undefined &&
+          draftConnectionSubscription(model, {
+            workspace: queries.workspace,
+            thread: queries.sideChat,
+          }),
+      ]
+
+const visibleEchoes = (model: AppModel, { thread, sideChat }: AppScope['queries']) => [
+  thread !== undefined && draftEchoSubscription(model, thread),
+  sideChat !== undefined && draftEchoSubscription(model, sideChat),
+]
+
+export const appSubscriptions = AppDef.subscriptions(({ model, props, queries }) =>
+  model.parked
+    ? [
+        draftSaveSubscription(model),
+        roomSaveSubscription(model.rooms),
+        threadStatusSubscription(queries.workspace),
+        ...retiredAlerts({ model, props, queries }),
+        ...visibleEchoes(model, queries),
+        ...queries.parkedReplies.map(
+          ({ args, result }) =>
+            AsyncResult.isSuccess(result) &&
+            result.value.id === args.id &&
+            draftEchoSubscription(model, result),
+        ),
+      ]
+    : [
+        AsyncResult.isSuccess(queries.workspace) &&
+          Subscription.make(
+            'sidebar-clock',
+            Stream.map(sidebarTime, (now) => AppMessage.UpdatedSidebarTime({ now })),
+          ),
+        model.created !== null &&
+          threadListed(queries.workspace, model.created) &&
+          Subscription.make(
+            `listed-${model.created}`,
+            Stream.make(AppMessage.ListedCreatedThread({ id: model.created })),
+          ),
+        commandSubscription(commandThread({ model, props, queries }), model.commandAttempt),
+        ...pullRequestSubscriptions({ model, props, queries }),
+        ...terminalSubscriptions({ model, props, queries }),
+        HtmlSubscription.onWindow('focus', AppMessage.ChangedWindowFocus({ focused: true })),
+        HtmlSubscription.onWindow('blur', AppMessage.ChangedWindowFocus({ focused: false })),
+        HtmlSubscription.onVisibility((visible) => AppMessage.ChangedVisibility({ visible })),
+        model.pendingAttentionSaves === 0 &&
+          Subscription.make(
+            model.pendingPreferenceSaves === 0
+              ? 'notification-preferences'
+              : 'pending-notification-preferences',
+            Stream.map(notificationChanges(storageKeys(model)), (notifications) =>
+              AppMessage.SyncedNotifications({ notifications }),
+            ),
+          ),
+        threadStatusSubscription(queries.workspace),
+        ...retiredAlerts({ model, props, queries }),
+        quotaObservationSubscription,
+        quotaAlertSubscription(queries.workspace, model),
+        !isRemote(model) && desktopUpdateSubscription(),
+        attentionSubscription({ model, props, queries }),
+        staleSelectionMenu({ model, props, queries }),
+        draftSaveSubscription(model),
+        roomSaveSubscription(model.rooms),
+        repeatedClicks,
+        ...localOutbox({ model, props, queries }),
+        ...visibleEchoes(model, queries),
+        ...sideChatSubscriptions({ model, props, queries }),
+        ...roomSubscriptions(model, queries),
+        ...archiveSubscriptions(model, queries.workspace),
+        lifecycleNoticeSubscription(model),
+        ...threadChangeSubscriptions({ model, props, queries }),
+        answeredSubscription(model, queries.thread),
+        expiredPreview(model, queries.thread),
+        ...threadPrefetch(model, queries, props.selected),
+        Subscription.make(
+          'thread-history',
+          Stream.map(Stream.unwrap(Effect.service(ThreadHistory)), (id) =>
+            AppMessage.RestoredThreadFromHistory({ id }),
+          ),
+        ),
+        HtmlSubscription.shortcuts([
+          {
+            key: 'k',
+            mod: true,
             whileTyping: true,
-            message: AppMessage.SteppedThread({ step }),
-          })),
-          ...attentionShortcuts.map(({ key, step }) => ({
-            key,
-            alt: true,
-            shift: true,
+            whileModal: model.palette !== null,
+            message: AppMessage.ToggledPalette(),
+          },
+          {
+            key: 'n',
+            mod: true,
             whileTyping: true,
-            message: AppMessage.SteppedAttention({ step }),
-          })),
-        ]
-      : []),
-  ]),
-  HtmlSubscription.onMediaQuery(systemDark, (dark) => AppMessage.ChangedSystemDark({ dark })),
-  HtmlSubscription.onMediaQuery(overlaidPanelQuery, (overlaid) =>
-    AppMessage.ChangedPanelOverlay({ overlaid }),
-  ),
-  HtmlSubscription.onMediaQuery(overlaidSidebarQuery, (overlaid) =>
-    AppMessage.ChangedSidebarOverlay({ overlaid }),
-  ),
-  HtmlSubscription.onDocument('pointerup', ({ pointerId }) =>
-    AppMessage.ReleasedPointer({ pointer: pointerId }),
-  ),
-  HtmlSubscription.onDocument('pointercancel', ({ pointerId }) =>
-    AppMessage.CancelledPointer({ pointer: pointerId }),
-  ),
-])
+            whileModal: model.palette !== null,
+            message: AppMessage.StartedChat({}),
+          },
+          sidebarShortcut(model),
+          ...escapeShortcut({ model, props, queries }),
+          ...(canSwitchChat({ model, queries })
+            ? [{ key: 'F6', whileTyping: true, message: AppMessage.SwitchedChat() }]
+            : []),
+          ...undoShortcut({ model, props, queries }),
+          ...(stepsThreads({ model, props, queries })
+            ? [
+                ...threadSteps.map(({ key, step }) => ({
+                  key,
+                  alt: true,
+                  shift: false,
+                  whileTyping: true,
+                  message: AppMessage.SteppedThread({ step }),
+                })),
+                ...attentionShortcuts.map(({ key, step }) => ({
+                  key,
+                  alt: true,
+                  shift: true,
+                  whileTyping: true,
+                  message: AppMessage.SteppedAttention({ step }),
+                })),
+              ]
+            : []),
+        ]),
+        HtmlSubscription.onMediaQuery(systemDark, (dark) => AppMessage.ChangedSystemDark({ dark })),
+        HtmlSubscription.onMediaQuery(overlaidPanelQuery, (overlaid) =>
+          AppMessage.ChangedPanelOverlay({ overlaid }),
+        ),
+        HtmlSubscription.onMediaQuery(overlaidSidebarQuery, (overlaid) =>
+          AppMessage.ChangedSidebarOverlay({ overlaid }),
+        ),
+        HtmlSubscription.onDocument('pointerup', ({ pointerId }) =>
+          AppMessage.ReleasedPointer({ pointer: pointerId }),
+        ),
+        HtmlSubscription.onDocument('pointercancel', ({ pointerId }) =>
+          AppMessage.CancelledPointer({ pointer: pointerId }),
+        ),
+      ],
+)

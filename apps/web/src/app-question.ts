@@ -11,6 +11,7 @@ import type { AppModel } from './app-state.ts'
 import { threadContext } from './workspace/components/ComposerContext.ts'
 import { QuestionCard } from './workspace/components/QuestionCard.ts'
 import { idleArchiveChange, threadChangeFailureText } from './workspace/components/ThreadArchive.ts'
+import { isRemote } from './workspace/environments.ts'
 import { threadModelLabel } from './workspace/model-menu.ts'
 import { questionOwner } from './workspace/room-panel.ts'
 import { runNotice } from './workspace/run-notice.ts'
@@ -63,6 +64,7 @@ export const questionCard = (
       ...(next !== undefined && { next }),
       ...(inline ? { inline: true } : state.arrival === 'Question' && { arrived: true }),
       ...(docked && { docked: docked.preview }),
+      ...(isRemote(state) && { remote: true }),
     },
     onEmit: {
       Edited: ({ draft }) => AppMessage.EditedAnswer({ id, toolCallId, draft }),
@@ -83,7 +85,12 @@ export const questionArea = (
   question: PendingQuestion,
   live: boolean,
   state: AppModel,
-  slots: { readonly above: Slot; readonly tray: Slot },
+  slots: {
+    readonly above: Slot
+    readonly tray: Slot
+    readonly status: Slot
+    readonly remote: boolean
+  },
   next: string | undefined,
 ) => {
   const { id } = thread
@@ -111,6 +118,7 @@ export const questionArea = (
     .attr('aria-label', question.questions.length === 1 ? 'Question' : 'Questions')
     .children(
       slots.above,
+      slots.status,
       slots.tray,
       notice !== undefined && h.p.class('composer-notice').attr('role', 'alert').children(notice),
       questionCard(h, state, question, {
@@ -121,6 +129,6 @@ export const questionArea = (
         submitted: (inputId) => AppMessage.SubmittedAnswer({ id, toolCallId, inputId }),
         settled: (accepted) => AppMessage.SettledAnswer({ id, toolCallId, accepted }),
       }),
-      threadContext(h, thread, threadModelLabel(h, thread)),
+      threadContext(h, thread, threadModelLabel(h, thread), slots.remote),
     )
 }

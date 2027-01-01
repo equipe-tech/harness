@@ -1,11 +1,11 @@
-import type { ThreadId } from '@harness/contracts/ids'
+import { ThreadId } from '@harness/contracts/ids'
 import type {
   ThreadDetail,
   ThreadSummary,
   Workspace,
   WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
-import { Equal, Order } from 'effect'
+import { Equal, Order, Record } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 
 import { checkoutArgs, detailArgs, filesArgs } from './app-pull-request-queries.ts'
@@ -30,6 +30,7 @@ import { unsentSide } from './workspace/side-start.ts'
 import { attentionQueue, sidebarLists } from './workspace/sidebar-order.ts'
 import { listsSkills } from './workspace/skill-mentions.ts'
 import { changedWorkspace, deletingThread } from './workspace/thread-changes.ts'
+import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { failureSeen, newerActivity } from './workspace/thread-read.ts'
 import { activeCoordinator, isSideChat, isWorker } from './workspace/thread-summary.ts'
 import { focusedSideChat, shownSideChat, shownWorker } from './workspace/worker-panel.ts'
@@ -127,14 +128,71 @@ export const threadArgs = (id: ThreadId, generation: number, preview = false) =>
   ...(generation > 0 && { generation }),
 })
 
+const needsReplyEcho = ({ awaitingEcho, submission, sending, outbox, error }: ThreadDraft) =>
+  awaitingEcho !== null ||
+  (submission !== null &&
+    !submission.input.continuation &&
+    (sending || (outbox !== null && error === 'Unavailable')))
+
+const watchesReply = ({ drafts }: AppModel, id: ThreadId) => {
+  const draft = drafts[id]
+
+  return draft !== undefined && needsReplyEcho(draft)
+}
+
+const watchesThread = (model: AppModel, id: ThreadId, preview: boolean) =>
+  !model.parked || (!preview && watchesReply(model, id))
+
 const selectedThread = ({ model, props, queries: { workspace } }: Selection) => {
   const id = selectedId(workspace, model, props.selected)
 
   return id !== undefined &&
     AsyncResult.isSuccess(workspace) &&
+    watchesThread(model, id, workspace.value.preview) &&
     !isComposing(workspace, model.composing, id)
     ? threadArgs(id, model.threadGeneration, workspace.value.preview)
     : undefined
+}
+
+const watchedSideChat = ({ model, props, queries: { workspace } }: Selection) => {
+  const shown = shownSideChat(model.workerPanel)
+
+  if (
+    shown === null ||
+    !AsyncResult.isSuccess(workspace) ||
+    selectedId(workspace, model, props.selected) !== shown.parent ||
+    !watchesThread(model, shown.id, workspace.value.preview)
+  ) {
+    return undefined
+  }
+
+  const row = listedThread(workspace, shown.id)
+  const live = row === undefined ? model.drafts[shown.id]?.side?.started === true : isSideChat(row)
+
+  return live ? threadArgs(shown.id, 0, workspace.value.preview) : undefined
+}
+
+const parkedReplies = (scope: Selection) => {
+  const {
+    model,
+    queries: { workspace },
+  } = scope
+
+  if (!model.parked || !AsyncResult.isSuccess(workspace) || workspace.value.preview) {
+    return []
+  }
+
+  const watched = new Set([selectedThread(scope)?.id, watchedSideChat(scope)?.id])
+
+  return Record.toEntries(model.drafts).flatMap(([key, draft]) => {
+    const id = ThreadId.make(key)
+
+    return !watched.has(id) &&
+      needsReplyEcho(draft) &&
+      (!unsentSide(draft.side) || threadListed(workspace, id))
+      ? [threadArgs(id, 0)]
+      : []
+  })
 }
 
 export const workspaceQueries = {
@@ -142,7 +200,11 @@ export const workspaceQueries = {
   ...roomQueries,
   projects: {
     query: GetNewChat,
-    args: ({ queries }: Selection) => (hasNoThreads(queries.workspace) ? {} : undefined),
+    args: ({ queries, model }: Selection) =>
+      (model.environments !== null && connectedWorkspace(queries.workspace)) ||
+      hasNoThreads(queries.workspace)
+        ? {}
+        : undefined,
   },
   savedProjects: {
     query: ListProjects,
@@ -154,6 +216,11 @@ export const workspaceQueries = {
     dropPrevious: true as const,
     restore: false as const,
     args: selectedThread,
+  },
+  parkedReplies: {
+    queryMany: GetThread,
+    restore: false as const,
+    args: parkedReplies,
   },
   recentThread: {
     query: GetRecentThread,
@@ -179,7 +246,7 @@ export const workspaceQueries = {
       const id = shownWorker(model.workerPanel)
       const workspace = queries.workspace
 
-      if (id === null || !AsyncResult.isSuccess(workspace)) {
+      if (model.parked || id === null || !AsyncResult.isSuccess(workspace)) {
         return undefined
       }
 
@@ -195,24 +262,7 @@ export const workspaceQueries = {
     query: GetThread,
     dropPrevious: true as const,
     restore: false as const,
-    args: ({ model, props, queries: { workspace } }: Selection) => {
-      const shown = shownSideChat(model.workerPanel)
-
-      if (
-        shown === null ||
-        !AsyncResult.isSuccess(workspace) ||
-        selectedId(workspace, model, props.selected) !== shown.parent
-      ) {
-        return undefined
-      }
-
-      const row = listedThread(workspace, shown.id)
-
-      const live =
-        row === undefined ? model.drafts[shown.id]?.side?.started === true : isSideChat(row)
-
-      return live ? { id: shown.id, preview: workspace.value.preview } : undefined
-    },
+    args: watchedSideChat,
   },
   pullRequestDetail: {
     query: GetPullRequestDetail,

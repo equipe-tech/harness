@@ -21,6 +21,7 @@ import { changingThread } from './app-thread-delivery.ts'
 import { isCheckoutFailure } from './workspace/checkout-failure.ts'
 import { SendThreadInput } from './workspace/components/Composer.ts'
 import { unchangedDraft } from './workspace/draft-submission.ts'
+import { isDisconnected, isRemote } from './workspace/environments.ts'
 import { idleStop, stopBlocksRun } from './workspace/run-stop-state.ts'
 import { beginSideChat } from './workspace/side-chat-commands.ts'
 import { unsentSide } from './workspace/side-start.ts'
@@ -35,13 +36,15 @@ export const submissionOutbox = (
   detail: ThreadDetail | undefined,
   input: SubmitThreadInput,
 ): ThreadDraft['outbox'] =>
-  detail && !input.continuation
-    ? {
-        navigation: model.manualNavigation,
-        sequence: detail.sequence,
-        disconnected: isReconnecting(queries.workspace),
-      }
-    : null
+  isRemote(model) && !input.continuation
+    ? 'Manual'
+    : detail && !input.continuation
+      ? {
+          navigation: model.manualNavigation,
+          sequence: detail.sequence,
+          disconnected: isReconnecting(queries.workspace),
+        }
+      : null
 
 const automatic = (outbox: ThreadDraft['outbox'] | undefined) =>
   outbox && outbox !== 'Manual' ? outbox : undefined
@@ -216,8 +219,10 @@ const resumeTarget = ({ queries, model }: AppUpdate, id: ThreadId, sequence: num
     : undefined
 }
 
+export const inactiveTarget = (model: AppModel) => model.parked || isDisconnected(model)
+
 export const retryOutbox = ($: AppUpdate, draft: ThreadDraft, input: SubmitThreadInput) =>
-  unchangedDraft(draft, input)
+  !inactiveTarget($.model) && unchangedDraft(draft, input)
     ? $.evolve({
         drafts: (drafts) => ({
           ...drafts,
@@ -261,7 +266,7 @@ const reconnectedDraft = AppDef.update('ReconnectedDraft', ($, { id, inputId }) 
 })
 
 export const deliveryTarget = ($: AppUpdate, draft: ThreadDraft, id: ThreadId) => {
-  if (!activeComposer($, id) || changingThread($.model, id)) {
+  if (inactiveTarget($.model) || !activeComposer($, id) || changingThread($.model, id)) {
     return false
   }
 
@@ -294,6 +299,10 @@ const heldAfterSave = (
     return null
   }
 
+  if (isRemote($.model)) {
+    return deliveryTarget($, draft, input.id) ? undefined : 'Manual'
+  }
+
   if (unsentSide(draft.side)) {
     return disconnectedOutbox(draft, $.queries.workspace)
   }
@@ -308,22 +317,29 @@ const heldAfterSave = (
   return disconnectedOutbox(draft, $.queries.workspace)
 }
 
-const savedSubmission = AppDef.update('SavedSubmission', ($, { id, inputId, pending }) => {
-  const draft = $.model.drafts[id]
+const savedSubmission = AppDef.update(
+  'SavedSubmission',
+  ($, { id, inputId, pending, navigation }) => {
+    const draft = $.model.drafts[id]
 
-  if (!draft?.sending || draft.submission?.input.inputId !== inputId) {
-    return $.model
-  }
+    if (!draft?.sending || draft.submission?.input.inputId !== inputId) {
+      return $.model
+    }
 
-  const { input } = draft.submission
-  const outbox = heldAfterSave($, draft, input, pending)
+    const { input } = draft.submission
 
-  return outbox === undefined
-    ? $.run(sendInput(input, draft.side))
-    : $.evolve({
-        drafts: (drafts) => ({ ...drafts, [id]: { ...draft, outbox, sending: false } }),
-      })
-})
+    const outbox =
+      navigation !== undefined && navigation !== $.model.manualNavigation
+        ? ('Manual' as const)
+        : heldAfterSave($, draft, input, pending)
+
+    return outbox === undefined
+      ? $.run(sendInput(input, draft.side))
+      : $.evolve({
+          drafts: (drafts) => ({ ...drafts, [id]: { ...draft, outbox, sending: false } }),
+        })
+  },
+)
 
 export const outboxUpdates = {
   SavedSubmission: savedSubmission,

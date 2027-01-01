@@ -12,10 +12,11 @@ import { Combobox } from 'effect/ui/kit'
 import { badgeClass } from '#components/Badge'
 import { icon } from '#components/Icon'
 
+import { PrepareRepositoryDialog } from '../projects/components/PrepareRepositoryDialog.ts'
 import { projectSourceDialog } from '../projects/components/ProjectSourceDialog.ts'
 import { folderMeta } from '../projects/folder-meta.ts'
 import { sourcesMenu } from '../projects/project-sources.ts'
-import { contextLabel } from './components/ComposerContext.ts'
+import { contextFact, contextLabel } from './components/ComposerContext.ts'
 import { groupMark } from './components/GroupMark.ts'
 import { modelMenu } from './model-menu.ts'
 import type { ChosenModel } from './model-settings.ts'
@@ -45,6 +46,17 @@ const placement = { side: 'top', align: 'start', sideOffset: 8 } as const
 
 const projectSelectorId = 'new-chat-project'
 
+export const repositoryPreparation = (h: H, { sourceMenu }: NewChatModel, destination: string) =>
+  sourceMenu &&
+  PrepareRepositoryDialog(h, {
+    key: 'prepare-repository',
+    props: { destination },
+    onEmit: {
+      Prepared: ({ repository }) => NewChatMessage.PreparedRepository({ repository }),
+      Closed: () => NewChatMessage.ChangedSourceMenu({ open: false }),
+    },
+  })
+
 export const projectSources = (h: H, model: NewChatModel) => [
   sourcesMenu(h, {
     key: 'new-chat-project-sources',
@@ -65,6 +77,19 @@ const projectLabel = (project: ReturnType<typeof projectsOf>[number] | undefined
     ? { label: 'Choose project', title: 'Choose project' }
     : { label: project.name, title: `${project.name} (${project.path})` }
 
+const emptyProjects = (pathMode: boolean, remote: boolean) => {
+  if (remote) {
+    return 'No projects match.'
+  }
+
+  return pathMode ? 'No folders match this path.' : 'Type ~/ or / to add a folder.'
+}
+
+const addChoice = (remote: boolean) =>
+  remote
+    ? ({ label: 'Prepare repository', icon: 'repository' } as const)
+    : ({ label: 'Add project', icon: 'plus' } as const)
+
 export const projectMenu = (
   h: H,
   data: NewChatData,
@@ -72,9 +97,10 @@ export const projectMenu = (
   project: string | undefined,
   folders: ReadonlyArray<ProjectFolder>,
   group?: ThreadSummary['group'],
+  remote = false,
 ) => {
   const state = menuState(model, 'Project')
-  const pathMode = isPath(state.search)
+  const pathMode = !remote && isPath(state.search)
   const browsed = pathMode ? folders : []
   const projects = projectsOf(data, model)
   const current = projects.find(({ path }) => path === project)
@@ -89,12 +115,13 @@ export const projectMenu = (
   }
 
   const { label, title } = projectLabel(current)
+  const add = addChoice(remote)
 
   const items = pathMode
     ? browsed.map((folder) => ({ value: `folder:${folder.path}`, label: folder.name }))
     : [
         ...projects.map(({ path, name }) => ({ value: `project:${path}`, label: name })),
-        { value: 'add', label: 'Add project' },
+        { value: 'add', label: add.label },
       ]
 
   return Combobox(h, {
@@ -132,11 +159,7 @@ export const projectMenu = (
                   pathMode && h.span.class('menu-host').children(icon(h, 'screen'), data.host),
                 ),
               h.div.class('menu-divider'),
-              combobox
-                .empty(h.div.class('menu-empty'))
-                .children(
-                  pathMode ? 'No folders match this path.' : 'Type ~/ or / to add a folder.',
-                ),
+              combobox.empty(h.div.class('menu-empty')).children(emptyProjects(pathMode, remote)),
               combobox.list(h.div.class('menu-list')).children(
                 ...combobox.items.flatMap(({ value, label }) => {
                   if (value === 'add') {
@@ -144,7 +167,7 @@ export const projectMenu = (
                       h.div.class('menu-divider'),
                       combobox
                         .item({ element: h.div.class('menu-item'), value })
-                        .children(icon(h, 'plus'), h.span.class('truncate').children(label)),
+                        .children(icon(h, add.icon), h.span.class('truncate').children(label)),
                     ]
                   }
 
@@ -182,11 +205,14 @@ export const projectMenu = (
   })
 }
 
-export const offersBranches = (checkout: ProjectCheckout, choice: Checkout | undefined) =>
+const offersBranches = (checkout: ProjectCheckout, choice: Checkout | undefined) =>
   checkout.branches.length > 0 ||
   choice === undefined ||
   choice._tag === 'BranchWorktree' ||
   choice._tag === 'Worktree'
+
+const remoteBase = (h: H) =>
+  contextFact(h, 'branch', 'From origin/next', 'New worktree and branch from origin/next')
 
 const isRemoteStart = (choice: Checkout | undefined) =>
   choice?._tag === 'NewWorktree' && choice.fromRemote === true
@@ -240,7 +266,7 @@ const isChecked = (
   }
 }
 
-export const branchMenu = (
+const branchMenu = (
   h: H,
   checkout: ProjectCheckout,
   model: NewChatModel,
@@ -391,4 +417,18 @@ export const modelChoiceMenu = (
     requestedClose: () => NewChatMessage.RequestedCloseMenu({ menu: 'Model' }),
     editedSearch: (text) => NewChatMessage.EditedMenuSearch({ menu: 'Model', text }),
   })
+}
+
+export const checkoutPlace = (
+  h: H,
+  remote: boolean,
+  loaded: ProjectCheckout | undefined,
+  model: NewChatModel,
+  checkout: Checkout | undefined,
+) => {
+  if (remote) {
+    return checkout && remoteBase(h)
+  }
+
+  return loaded && offersBranches(loaded, checkout) && branchMenu(h, loaded, model, checkout)
 }

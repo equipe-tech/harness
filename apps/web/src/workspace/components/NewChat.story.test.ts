@@ -181,6 +181,7 @@ const lateCapabilities = () => {
         settings: { model: 'sol', account: 'personal', thinking: 'high', speed: 'fast' },
       }),
     )
+    .emitted(NewChatEvents.ChangedDestination())
     .loaded('usage', {
       accounts: [
         {
@@ -219,11 +220,15 @@ test('keeps the conflicting level on a speed change until a replacement is picke
   const story = lateCapabilities()
   const settings = { model: 'sol', account: 'personal', thinking: 'high', speed: 'standard' }
 
-  story.send(NewChatMessage.PickedModelSettings({ settings }))
+  story
+    .send(NewChatMessage.PickedModelSettings({ settings }))
+    .emitted(NewChatEvents.ChangedDestination())
 
   expect(story.model.settings).toEqual(settings)
 
-  story.send(NewChatMessage.PickedModelSettings({ settings: { ...settings, thinking: 'low' } }))
+  story
+    .send(NewChatMessage.PickedModelSettings({ settings: { ...settings, thinking: 'low' } }))
+    .emitted(NewChatEvents.ChangedDestination())
 
   expect(failedCreate(story, 'input')).toMatchObject({ thinking: 'low', speed: 'standard' })
 })
@@ -339,12 +344,15 @@ test('turns file chips into plain text when the project or the checkout changes'
 
   const edited = NewChatMessage.EditedDraft({ message: chipped, caret: null })
 
-  const same = story.send(edited).send(NewChatMessage.PickedProject({ value: 'project:/fixture' }))
-    .model.message
+  const same = story
+    .send(edited)
+    .send(NewChatMessage.PickedProject({ value: 'project:/fixture' }))
+    .emitted(NewChatEvents.ChangedDestination()).model.message
 
   const otherProject = story
     .send(edited)
     .send(NewChatMessage.PickedProject({ value: 'project:/other' }))
+    .emitted(NewChatEvents.ChangedDestination())
     .loaded('checkout', { ...fixtureCheckout, project: '/other' }).model.message
 
   const newWorktree = story

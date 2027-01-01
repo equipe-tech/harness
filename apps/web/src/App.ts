@@ -26,12 +26,13 @@ import {
 import { AppDef, dispatchAppUpdates } from './app-definition.ts'
 import { desktopUpdateUpdates } from './app-desktop-update.ts'
 import { enteredDraftUpdates } from './app-entered-draft.ts'
+import { dormant, environmentUpdates } from './app-environment-actions.ts'
 import { pullRequestMergeDialog } from './app-environment.ts'
 import { inboxUpdates } from './app-inbox.ts'
 import { shellLayoutUpdates } from './app-layout.ts'
 import { ChangeThreadLifecycle, lifecycleUpdates } from './app-lifecycle.ts'
 import { content, navigation } from './app-navigation.ts'
-import { acceptedGroupChat } from './app-new-chat-drafts.ts'
+import { acceptedChat } from './app-new-chat-drafts.ts'
 import { notificationUpdates } from './app-notifications.ts'
 import { appPalette, paletteUpdates } from './app-palette.ts'
 import {
@@ -54,6 +55,7 @@ import { pullRequestAgentUpdates } from './app-pull-request-agent.ts'
 import { pullRequestPageUpdates } from './app-pull-request-page.ts'
 import { pullRequestWatchUpdates, watchGeneration } from './app-pull-request-watch.ts'
 import { deletionTitle, selectedId, startingThread, titledWorkspace } from './app-queries.ts'
+import { repositoryDialog } from './app-repository-dialog.ts'
 import { roomUpdates } from './app-room-updates.ts'
 import { roomDock, roomOffDialog } from './app-room-view.ts'
 import { changedDraft, savedDraftUpdates } from './app-saved-drafts.ts'
@@ -151,8 +153,12 @@ export const AppNoDeps = AppDef.make({
     ),
     ...restoredShell($.props.initialLayout ?? null),
     focused: $.props.initialFocus ?? true,
+    desktop: $.props.desktop ?? false,
+    environments: $.props.directory ?? null,
+    parked: $.props.parked ?? false,
   }),
   update: dispatchAppUpdates({
+    ...environmentUpdates,
     ...threadNavigationUpdates,
     ...inboxUpdates,
     ...startupUpdates,
@@ -181,7 +187,7 @@ export const AppNoDeps = AppDef.make({
       $.model.creating === inputId ? $.evolve({ creating: null }) : $.model,
     CreatedThread: ($, event) =>
       $.combine(
-        ($) => acceptedGroupChat($, event),
+        ($) => acceptedChat($, event),
         ($) => {
           const { id, pending } = event
 
@@ -341,11 +347,14 @@ export const AppNoDeps = AppDef.make({
     ...notificationUpdates,
     ...desktopUpdateUpdates,
     ChangedAttention: changedAttention,
-    ChangedBackgroundImage: ($, { image }) => $.evolve({ backgroundImage: image }),
   }),
   head: appHead,
   subscriptions: appSubscriptions,
   view: (h, model) => {
+    if (dormant(model)) {
+      return h.div.children()
+    }
+
     const { workspace, thread } = h.queries
     const state = { ...model, selected: selectedId(workspace, model, h.props.selected) ?? null }
     const deletion = shownThreadPrompt(model.deletions)
@@ -395,7 +404,8 @@ export const AppNoDeps = AppDef.make({
           state,
         ),
         showsSidebarOverlay(model) && sidebarScrim(h),
-        AsyncResult.isSuccess(workspace) && railResizer(h, model.rail),
+        (AsyncResult.isSuccess(workspace) || model.environments !== null) &&
+          railResizer(h, model.rail),
         threadPreviewCard(h, { workspace, thread }, state),
         content(h, { workspace: titled, thread, ...sources }, state, maximized),
         dock,
@@ -409,6 +419,7 @@ export const AppNoDeps = AppDef.make({
         roomOffDialog(h, state, h.queries),
         roomLossDialog(h, state, workspace),
         appProjectDialog(h, model),
+        repositoryDialog(h, model),
         appPalette(h, { model, props: h.props, queries: h.queries }),
         model.preferences.inAppNotifications &&
           notificationToasts(

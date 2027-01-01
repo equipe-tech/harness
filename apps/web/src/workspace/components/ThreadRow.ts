@@ -51,6 +51,7 @@ export type ThreadRowState = {
   readonly neighbors?: (thread: ThreadSummary) => NeighborSides
   readonly archives: Readonly<Record<string, ArchiveChange>>
   readonly sidebarNow: number | null
+  readonly outdated?: boolean
   readonly selected: ThreadId | null
   readonly overlaidSidebar?: boolean
   readonly selection?: SidebarSelection | null
@@ -73,6 +74,8 @@ export type ThreadRowActions<M> = {
   readonly movedThread?: (id: ThreadId, side: PlacementSide) => M
   readonly requestedLifecycle?: (id: ThreadId, action: LifecycleAction) => M
   readonly groupingDisabled?: boolean
+  readonly revealsFolders?: false
+  readonly changesRooms?: false
   readonly hoveredThread: (id: ThreadId | null) => M
   readonly archivedThread: ((id: ThreadId) => M) | false
   readonly unarchivedThread: ((id: ThreadId) => M) | false
@@ -391,6 +394,7 @@ const listedRow = <M>(
       movedThread: actions.movedThread,
       requestedLifecycle: actions.requestedLifecycle,
       groupingDisabled: actions.groupingDisabled,
+      revealsFolders: actions.revealsFolders,
       deleted: actions.deletedThread,
     },
     { wrap, area, content },
@@ -399,9 +403,9 @@ const listedRow = <M>(
 
 const secondLine = (
   thread: ThreadSummary,
-  { inboxTexts, sidebarNow }: ThreadRowState,
+  { inboxTexts, sidebarNow, outdated }: ThreadRowState,
   tree: boolean,
-) => inboxTexts?.[thread.id] ?? (tree ? projectRowDetail(thread, sidebarNow) : null)
+) => inboxTexts?.[thread.id] ?? (tree ? projectRowDetail(thread, sidebarNow, outdated) : null)
 
 const rowMenu = ({ id }: ThreadSummary, { threadMenu }: ThreadRowState) =>
   threadMenu?.id === id ? threadMenu : null

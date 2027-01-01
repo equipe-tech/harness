@@ -32,7 +32,7 @@ import { ProjectCreation } from './project-creation.ts'
 import { ProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { PullRequests } from './pull-requests.ts'
-import { remoteCheckout } from './remote-project.ts'
+import { nodeProjectCheckout, remoteCheckout } from './remote-project.ts'
 import { roomHandlers, roomWatches } from './room-handlers.ts'
 import { Rooms } from './rooms.ts'
 import { ServerStatusReader } from './server-status.ts'
@@ -241,7 +241,12 @@ export const workspaceHandlers = (
             execution.updateSettings(request).pipe(Effect.tap(changed(request.id))),
           UploadAttachment: execution.uploadAttachment,
           GetThreadAttachment: reader.GetThreadAttachment,
-          GetMessageFile: ({ id, path }) => organization.getMessageFile(id, path),
+          GetMessageFile: ({ id, path }) =>
+            Effect.gen(function* () {
+              const file = yield* organization.getMessageFile(id, path)
+
+              return (yield* NodeSession) ? { ...file, canReveal: false } : file
+            }),
           RevealMessageFile: ({ id, path }) => organization.revealMessageFile(id, path),
           SubmitThreadInput: (request) =>
             Effect.gen(function* () {
@@ -364,7 +369,12 @@ export const workspaceHandlers = (
           SetDefaultFolder: live
             ? ({ path }) => folders.setDefaultFolder(path)
             : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-          GetProjectCheckout: ({ project }) => folders.checkout(project),
+          GetProjectCheckout: ({ project }) =>
+            Effect.flatMap(NodeSession, (node) =>
+              node
+                ? Effect.andThen(folders.ensureListed(project), nodeProjectCheckout(project))
+                : folders.checkout(project),
+            ),
           SearchFiles: sources.searchFiles,
           ListSkills: sources.listSkills,
           GetRemoteThreadStart: (request) =>

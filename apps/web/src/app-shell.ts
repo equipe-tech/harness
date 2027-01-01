@@ -4,12 +4,12 @@ import { AsyncResult } from 'effect/reactivity'
 
 import { resizer } from '#components/Resizer'
 
-import { workerActions } from './app-activity.ts'
+import { activityNow, workerActions } from './app-activity.ts'
 import type { MentionSources } from './app-commands.ts'
 import { environmentSections } from './app-environment.ts'
 import type { PageQueries } from './app-pull-request-page-view.ts'
 import { pullRequestTabs } from './app-pull-request-view.ts'
-import { isComposing, openThread, usesGlass } from './app-sheet.ts'
+import { opensNewChat, openThread, usesGlass } from './app-sheet.ts'
 import type { H, ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { sideChatsView } from './app-side-chat-view.ts'
 import { AppMessage, commandListFor } from './app-state.ts'
@@ -18,8 +18,10 @@ import { terminalTab } from './app-terminals.ts'
 import { canAcknowledge } from './app-thread-read.ts'
 import { paintBackdrop } from './settings/components/Backdrop.ts'
 import { nativeGlass } from './settings/window-appearance.ts'
+import { environmentBanner } from './workspace/components/EnvironmentNotice.ts'
 import { memberRoom } from './workspace/components/RoomOpener.ts'
 import { memberTabs, workerPanel } from './workspace/components/Workers.ts'
+import { isDisconnected, isRemote } from './workspace/environments.ts'
 import { coversThread } from './workspace/inbox.ts'
 import type { TerminalInput } from './workspace/services/TerminalInput.ts'
 import type { TerminalWatch } from './workspace/services/TerminalWatch.ts'
@@ -27,13 +29,18 @@ import type { TimelinePositions } from './workspace/services/TimelinePositions.t
 import type { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
 import { railLimits } from './workspace/sidebar-rail.ts'
 import type { SidebarRail } from './workspace/sidebar-rail.ts'
-import { dockedPreview, workerProfilesOf, workersOf } from './workspace/worker-panel.ts'
+import {
+  coversCoordinator,
+  dockedPreview,
+  workerProfilesOf,
+  workersOf,
+} from './workspace/worker-panel.ts'
 
 const showingNewChat = (workspace: WorkspaceResult, state: AppModel, maximized: boolean) =>
   !maximized &&
   !state.inboxOpen &&
   state.settings === null &&
-  isComposing(workspace, state.composing, state.selected)
+  opensNewChat(workspace, state, state.selected)
 
 export const windowWallpaper = (
   h: H,
@@ -149,6 +156,7 @@ export const workerDock = (
 
   const summary = workspace.value.threads.find(({ id }) => id === coordinator.id)
   const room = memberRoom(workspace.value.rooms, summary, state)
+  const outdated = isDisconnected(state)
 
   return workerPanel<typeof AppMessage.Type, DockServices>(
     h,
@@ -157,10 +165,15 @@ export const workerDock = (
       ...dockViews(h, workspace, thread, sideChat, coordinator, state, pullRequest, sources),
       room: room?.on ? AppMessage.OpenedRoom({ ...room.target, from: 'Thread' }) : undefined,
       profiles: workerProfilesOf(coordinator),
-      now: state.sidebarNow,
+      now: activityNow(state),
+      outdated,
+      notice: coversCoordinator(state.workerPanel, state.overlaidPanel)
+        ? environmentBanner(h, state)
+        : undefined,
       workspace,
       detail: worker,
-      markRead: canAcknowledge(state, workspace, worker),
+      markRead: canAcknowledge(state, workspace, worker) && !outdated,
+      keepsCommands: isRemote(state),
       workDisplay: state.preferences.workDisplay,
       environment: environmentSections(h, workspace, coordinator, state),
     },

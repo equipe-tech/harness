@@ -1,0 +1,366 @@
+.sidebar[data-environments] > :is(.projects, .activity) {
+  flex: none;
+}
+
+.environment {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.environment + .environment,
+.environment + .environment-heading,
+:is(.projects, .activity, .sidebar-empty) + .environment {
+  margin-block-start: var(--space-3);
+}
+
+.environment-heading {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--control-height-sm);
+  padding-inline-end: var(--space-1);
+}
+
+.environment-heading > h2 {
+  flex: 1;
+  min-width: 0;
+}
+
+.environment-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  height: var(--control-height-sm);
+  padding-inline: var(--space-2);
+  border-radius: var(--rounded-control-sm);
+  color: var(--ink-text-muted);
+  font-size: var(--type-small-size);
+  font-weight: var(--type-weight-medium);
+  line-height: var(--type-small-leading);
+  text-align: start;
+}
+
+.environment-name > .icon {
+  flex: none;
+  color: var(--ink-text-muted);
+}
+
+.environment-heading[data-active] > .environment-name {
+  color: var(--ink-text);
+}
+
+.environment-state {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--ink-text-muted);
+  font-size: var(--type-mini-size);
+  font-weight: var(--type-weight-regular);
+  line-height: var(--type-mini-leading);
+}
+
+.environment-notice {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: 0 var(--space-2) var(--space-2);
+  color: var(--ink-text-muted);
+  font-size: var(--type-mini-size);
+  line-height: var(--type-mini-leading);
+  overflow-wrap: anywhere;
+}
+
+.environment-notice > [role='alert'] {
+  color: var(--control-destructive-ink);
+}
+
+.environment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.environment-command {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: 100%;
+  padding: var(--space-0-5) var(--space-0-5) var(--space-0-5) var(--space-2);
+  border-radius: var(--rounded-md);
+  background: var(--surface-raised);
+}
+
+.environment-command > code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-text);
+  font: var(--type-weight-regular) var(--type-mini-size) / var(--type-mini-leading) var(--type-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.environment-project {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--control-height-sm);
+  padding-inline: var(--space-2) var(--space-1);
+}
+
+.environment-project > .avatar {
+  margin-inline: calc((var(--control-icon) - var(--space-5)) / 2);
+}
+
+.environment-project > h3 {
+  flex: 1;
+  font-size: var(--type-small-size);
+  font-weight: var(--type-weight-medium);
+  line-height: var(--type-small-leading);
+}
+
+.environment .project-action {
+  color: var(--ink-text-muted);
+}
+
+.environment .thread-row > .thread-status {
+  margin-inline: calc((var(--control-icon) - var(--thread-status-box)) / 2)
+    calc(var(--space-2) + (var(--control-icon) - var(--thread-status-box)) / 2);
+}
+
+.environment-more {
+  align-self: flex-start;
+  height: var(--control-height-xs);
+  padding-inline: calc(2 * var(--space-2) + var(--control-icon)) var(--space-2);
+  border-radius: var(--rounded-control-sm);
+  color: var(--ink-text-muted);
+  font-size: var(--type-mini-size);
+  line-height: var(--type-mini-leading);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .environment-name:is(button):hover,
+  .environment-more:hover {
+    background: var(--state-hover);
+    color: var(--ink-text);
+  }
+
+  .environment .project-action:not(:focus-visible) {
+    opacity: 0;
+  }
+
+  :is(.environment-heading, .environment-project):hover > .project-action {
+    opacity: 1;
+  }
+
+  .environment-heading {
+    position: relative;
+  }
+
+  .environment-heading > .project-action {
+    position: absolute;
+    inset-inline-end: var(--space-1);
+  }
+
+  .environment-heading:has(> .project-action):is(:hover, :has(> .project-action:focus-visible))
+    :is(.environment-state, .badge) {
+    opacity: 0;
+  }
+}
+
+.environment-name:is(button):active,
+.environment-more:active {
+  background: var(--state-press);
+}
+
+.new-chat > .environment-notice {
+  width: min(calc(100% - 2 * var(--space-4)), var(--conversation));
+  margin: var(--space-2) auto 0;
+  padding-block-end: 0;
+}
+
+.menu.environment-menu {
+  width: min(280px, calc(100vw - 2 * var(--space-2)));
+}
+
+.composer-context .environment-context {
+  flex: 0 1 auto;
+}
+
+.new-chat-destination:not(:empty) {
+  padding-inline: var(--space-4);
+}
+
+.environment-body {
+  display: flex;
+  flex: 1 1 320px;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.environment-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--ink-text);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+
+.environment-title > .icon {
+  flex: none;
+  color: var(--ink-text-muted);
+}
+
+.environment-title > strong {
+  font-weight: var(--type-weight-medium);
+}
+
+.environment-title > .environment-state {
+  margin-inline-start: 0;
+}
+
+.environment-summary {
+  color: var(--ink-text);
+}
+
+.environment-body > .environment-command {
+  margin-block-start: var(--space-1);
+}
+
+.environment-body > .environment-command > code {
+  white-space: normal;
+}
+
+.environment-banner {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  width: min(100%, var(--conversation));
+  margin: 0 auto var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: var(--edge-hairline-width) solid var(--edge-default);
+  border-radius: var(--rounded-lg);
+  background: var(--surface-tray);
+  color: var(--ink-text-muted);
+  font-size: var(--type-mini-size);
+  line-height: var(--type-mini-leading);
+}
+
+.new-chat > .environment-banner {
+  width: min(calc(100% - 2 * var(--space-4)), var(--conversation));
+  margin: var(--space-3) auto 0;
+}
+
+.inbox-overview > .environment-banner {
+  width: auto;
+  margin: 0 var(--space-2) var(--space-3);
+}
+
+.worker-panel > .environment-banner {
+  width: auto;
+  margin: 0 var(--space-3) var(--space-2);
+}
+
+.worker-panel:has(> .environment-banner) {
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+
+.worker-panel:has(> .environment-banner):has(> .worker-header) {
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+}
+
+.new-chat-pending {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  align-self: start;
+  min-width: 0;
+}
+
+.new-chat-pending > .environment-banner {
+  margin-block: var(--space-6) 0;
+}
+
+.environment-status {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  align-self: start;
+  width: min(100%, 600px);
+  min-width: 0;
+  padding: var(--space-8) var(--space-6);
+  color: var(--ink-text-muted);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+
+.environment-status > .environment-body {
+  flex: none;
+  gap: var(--space-2);
+}
+
+.environment-status .environment-title {
+  font-size: var(--type-regular-size);
+  line-height: var(--type-regular-leading);
+}
+
+:is(
+    [data-outdated]:not(.sidebar),
+    .sidebar[data-outdated] > :is(.projects, .activity),
+    .environment[data-stale]
+  )
+  :is(.thread-status[data-status='Running'], .work-mark[data-live]) {
+  color: var(--ink-text-muted);
+}
+
+:is(
+    [data-outdated]:not(.sidebar),
+    .sidebar[data-outdated] > :is(.projects, .activity),
+    .environment[data-stale]
+  )
+  .thread-status[data-status='Running']
+  path {
+  display: none;
+}
+
+:is(
+    [data-outdated]:not(.sidebar),
+    .sidebar[data-outdated] > :is(.projects, .activity),
+    .environment[data-stale]
+  )
+  .thread-status[data-status='Running']
+  .lit {
+  opacity: 1;
+}
+
+[data-outdated] .work-mark rect[data-phase] {
+  animation: none;
+}
+
+[data-outdated] .work-mark .lit[data-phase] {
+  opacity: 1;
+}
+
+[data-outdated] .working-text {
+  background: none;
+  color: inherit;
+  animation: none;
+}
+
+@media (max-width: 760px) {
+  .close-sidebar:first-child + .environment-heading,
+  .close-sidebar:first-child + .environment > .environment-heading {
+    padding-inline-end: calc(var(--control-height-sm) + var(--space-2));
+  }
+}

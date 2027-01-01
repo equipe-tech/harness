@@ -1,4 +1,5 @@
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
+import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { modelLabel } from '../model-menu.ts'
@@ -20,9 +21,14 @@ const factsModel = <M>(h: Html.H<M>, { provider, model, thinking, speed }: ChatF
     ? undefined
     : modelLabel(h, { provider, model, thinking, speed })
 
-export const disabledComposer = <M>(h: Html.H<M>, facts: ChatFacts) =>
+export const disabledComposer = <M, R = never>(
+  h: Html.H<M>,
+  facts: ChatFacts,
+  status?: View.Content<M, R>,
+) =>
   composerFrame(h, {
     above: h.div.class('composer-pills'),
+    status,
     label: 'Reply',
     drawer: undefined,
     live: false,

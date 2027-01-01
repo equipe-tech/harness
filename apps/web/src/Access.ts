@@ -136,6 +136,10 @@ export const openAccess = () => {
   const current = () => saved === localStorage.getItem(sessionKey)
   const lifetime = new AbortController()
 
+  lifetime.signal.addEventListener('abort', () => globalThis.harnessDesktop?.nodes?.revoke?.(), {
+    once: true,
+  })
+
   const redirect = () => {
     lifetime.abort()
 

@@ -14,11 +14,14 @@ import { StartingChat } from './starting-chat.ts'
 import { PendingMessage } from './thread-draft.ts'
 
 export const NewChatEvents = UiSchema.TaggedEnum({
+  PreparedRepository: { repository: Schema.String },
   Submitted: {
     inputId: InputId,
     request: Schema.optionalKey(CreateThread),
     starting: StartingChat,
+    recover: Schema.optionalKey(Schema.Boolean),
   },
+  ChangedDestination: {},
   FailedSubmission: { inputId: InputId },
   ChangedDraft: { draft: Schema.NullOr(NewChatDraft) },
   Created: { id: ThreadId, pending: PendingMessage },
@@ -26,9 +29,11 @@ export const NewChatEvents = UiSchema.TaggedEnum({
 
 export const NewChatDef = Html.component({
   name: 'NewChat',
-  slots: ['header', 'recovery'],
+  slots: ['header', 'environment', 'recovery'],
   props: Schema.Struct({
     project: Schema.NullOr(Schema.String),
+    remote: Schema.optionalKey(Schema.Boolean),
+    offline: Schema.optionalKey(Schema.Boolean),
     draft: Schema.optionalKey(Schema.NullOr(NewChatDraft)),
     saveFailed: Schema.optionalKey(Schema.Boolean),
     error: Schema.optionalKey(Schema.NullOr(WorkspaceError.fields.reason)),

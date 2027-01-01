@@ -108,7 +108,7 @@ const readStep = <M>(view: PageView, step: Step, actions: PageActions<M>) => {
     case 'Retry':
       return view.live ? actions.refreshed : undefined
     case 'GitHub':
-      return actions.base.openedGitHub
+      return actions.base.openedGitHub === false ? undefined : actions.base.openedGitHub
     default:
       return undefined
   }

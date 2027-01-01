@@ -37,6 +37,7 @@ export const NewChatDraft = Schema.Struct({
   message: MessageDraft,
   images: attachmentDraftFields.images,
   submitted: Schema.NullOr(CreateThread),
+  restored: Schema.optionalKey(Schema.Boolean),
   settings: Schema.NullOr(ModelSettings),
 })
 
@@ -119,7 +120,29 @@ export const branchChatDraft = (
 
 const draftKeys = Struct.keys(NewChatDraft.fields)
 
-const hasContent = (model: NewChatDraft) => model.message.text !== '' || model.images.length > 0
+const hasContent = (model: NewChatDraft) =>
+  model.message.text !== '' ||
+  model.images.length > 0 ||
+  (model.restored === true && model.submitted !== null)
+
+export const editedStart = <A extends NewChatDraft>(before: A, after: A) => {
+  if (!before.submitted?.remoteProject || after.submitted !== before.submitted) {
+    return after
+  }
+
+  if (
+    before.project === after.project &&
+    Equal.equals(before.message, after.message) &&
+    Equal.equals(before.images, after.images) &&
+    Equal.equals(before.settings, after.settings)
+  ) {
+    return after
+  }
+
+  const { restored: _, ...draft } = after
+
+  return { ...draft, submitted: null }
+}
 
 export const hasGroupChoices = (model: NewChatDraft) =>
   model.group !== undefined &&

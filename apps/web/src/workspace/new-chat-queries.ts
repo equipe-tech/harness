@@ -41,8 +41,16 @@ export const newChatQueries = {
     query: BrowseFolders,
     dropPrevious: true as const,
     debounce: '120 millis' as const,
-    args: ({ model }: { readonly model: NewChatModel }) =>
-      model.open === 'Project' && isPath(model.search) ? { path: model.search } : undefined,
+    args: ({
+      model,
+      props,
+    }: {
+      readonly model: NewChatModel
+      readonly props: { readonly remote?: boolean }
+    }) =>
+      !props.remote && model.open === 'Project' && isPath(model.search)
+        ? { path: model.search }
+        : undefined,
   },
   checkout: {
     query: GetProjectCheckout,

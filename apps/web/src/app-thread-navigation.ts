@@ -13,7 +13,7 @@ import {
   shownThread,
   threadListed,
 } from './app-queries.ts'
-import { isComposing } from './app-sheet.ts'
+import { opensNewChat } from './app-sheet.ts'
 import type { AppScope, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
@@ -123,7 +123,7 @@ export const shownThreadId = (
 ) => {
   const selected = selectedId(workspace, model, initial) ?? null
 
-  return isComposing(workspace, model.composing, selected) ? null : selected
+  return opensNewChat(workspace, model, selected) ? null : selected
 }
 
 export const shownSidebarOrder = (

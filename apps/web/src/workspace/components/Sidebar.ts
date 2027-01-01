@@ -11,10 +11,10 @@ import { icon } from '#components/Icon'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
 import { projectHeading } from '../../projects/components/ProjectHeading.ts'
-import { sourceButtons } from '../../projects/project-sources.ts'
 import type { ProjectSource } from '../../projects/project-sources.ts'
 import { archivingCount } from '../bulk-threads.ts'
 import type { BulkRun } from '../bulk-threads.ts'
+import { outdatedMark } from '../environments.ts'
 import type { KeptResult } from '../inbox.ts'
 import type { InlineRename } from '../inline-rename.ts'
 import type { HeadingMenu } from '../sidebar-groups.ts'
@@ -38,6 +38,7 @@ import { sidebarDrag } from './SidebarDrag.ts'
 import type { SidebarDrop } from './SidebarDrag.ts'
 import { sidebarHeading } from './SidebarHeading.ts'
 import { sidebarList } from './SidebarList.ts'
+import { noProjectThreads } from './SidebarProjectsEmpty.ts'
 import { shelfGroups } from './SidebarShelves.ts'
 import { archiveNotice } from './ThreadArchive.ts'
 import type { ArchiveNotice } from './ThreadArchive.ts'
@@ -88,13 +89,14 @@ type Actions<M> = ThreadRowActions<M> & {
   readonly closedSidebar: M
   readonly startedChat: M | false
   readonly openedSettings: M
-  readonly openedServerSettings: M
+  readonly openedServerSettings: M | false
   readonly changedProjectMenu: (open: boolean) => M
   readonly pickedProjectSource: ((source: ProjectSource) => M) | false
+  readonly preparedRepository?: M
   readonly startedProjectChat: ((project: string) => M) | false
   readonly changedProjectOptions: (project: string, open: boolean, context: boolean) => M
   readonly startedProjectRename: ((project: string, name: string) => M) | false
-  readonly openedProjectSettings: (project: string) => M
+  readonly openedProjectSettings: ((project: string) => M) | false
   readonly editedProjectName: (name: string) => M
   readonly submittedProjectName: M
   readonly cancelledProjectRename: M
@@ -105,6 +107,13 @@ type SidebarControls<M> = {
   readonly selection?: View.Content<M, never> | undefined
   readonly panel?: View.Content<M, never> | undefined
   readonly notice?: View.Content<M, never> | undefined
+  readonly environments?:
+    | {
+        readonly before: View.Input<M, never>
+        readonly active: View.Input<M, never>
+        readonly after: View.Input<M, never>
+      }
+    | undefined
 }
 
 const glyphBadge = badgeClass({ size: 'sm', glyph: true })
@@ -161,7 +170,7 @@ const projectHeadingActions = <M>(actions: Actions<M>, project: string, name: st
     actions.changedProjectOptions(project, open, context),
   startedRename:
     actions.startedProjectRename !== false && actions.startedProjectRename(project, name),
-  openedSettings: actions.openedProjectSettings(project),
+  openedSettings: actions.openedProjectSettings !== false && actions.openedProjectSettings(project),
   editedName: actions.editedProjectName,
   submittedName: actions.submittedProjectName,
   cancelledRename: actions.cancelledProjectRename,
@@ -203,25 +212,6 @@ const dragProjects = (groups: Sections, rename: InlineRename | null) => {
 
 type Shelves<M> = ReturnType<typeof shelfGroups<M>>
 
-const noProjectThreads = <M>(h: Html.H<M>, state: SidebarState, actions: Actions<M>) =>
-  h.div
-    .class('sidebar-empty')
-    .children(
-      h.p
-        .class('sidebar-empty-title')
-        .children(state.noProjects ? 'No projects yet' : 'No active threads'),
-      h.p
-        .class('sidebar-empty-detail')
-        .children(
-          state.noProjects
-            ? 'A project is a folder on this machine that agents work in.'
-            : 'Start a chat in a project, or add another one.',
-        ),
-      ...(actions.pickedProjectSource === false
-        ? []
-        : sourceButtons(h, actions.pickedProjectSource)),
-    )
-
 const groupRoom = <M>(
   rooms: Workspace['rooms'],
   target: RoomSummary,
@@ -230,7 +220,7 @@ const groupRoom = <M>(
 ) => {
   const entry = roomEntry(rooms, target)
 
-  return entry && actions.openedRoom
+  return entry && actions.openedRoom && (entry.on || actions.changesRooms !== false)
     ? { ...entry, open: actions.openedRoom(target), origin: state.roomOrigin === entry.key }
     : undefined
 }
@@ -355,12 +345,13 @@ const listControls = <M>(
   return [!replaced && sidebarHeading(h, state, actions), selection, panel]
 }
 
-const reconnection = <M>(h: Html.H<M>, reconnecting: boolean, opened: M) => [
+const reconnection = <M>(h: Html.H<M>, reconnecting: boolean, opened: M | false) => [
   h.span
     .class('visually-hidden')
     .attrs({ role: 'status', 'aria-live': 'polite' })
     .children(reconnecting ? 'Reconnecting' : ''),
   reconnecting &&
+    opened !== false &&
     h.button
       .class(iconButton, 'sidebar-reconnecting')
       .attrs({
@@ -371,6 +362,24 @@ const reconnection = <M>(h: Html.H<M>, reconnecting: boolean, opened: M) => [
       .on('click', opened)
       .children(icon(h, 'server')),
 ]
+
+const environmentPlaces = <M>(
+  environments: SidebarControls<M>['environments'],
+  listed: boolean,
+) => {
+  if (environments === undefined) {
+    return { before: undefined, active: undefined, after: undefined, marker: undefined }
+  }
+
+  const { before, active, after } = environments
+
+  return {
+    before: listed && before,
+    active,
+    after: listed && after,
+    marker: '',
+  }
+}
 
 export const sidebar = <M, R, U>(
   h: Html.H<M>,
@@ -385,6 +394,7 @@ export const sidebar = <M, R, U>(
   const { live, archived, completed } = lists
 
   const groups = projectSections(live, shown.preview, state)
+  const places = environmentPlaces(controls?.environments, isListView(state.view))
 
   const draggable = actions.droppedThreads ? dragProjects(groups, state.threadRename) : noKeys
 
@@ -424,7 +434,13 @@ export const sidebar = <M, R, U>(
   return aside
     .ref(WorkspaceSidebar)
     .class(state.panelOpen ? 'sidebar sidebar-open' : 'sidebar')
-    .attrs({ id: 'workspace-sidebar', tabindex: '-1', 'aria-label': 'Workspace' })
+    .attrs({
+      id: 'workspace-sidebar',
+      tabindex: '-1',
+      'aria-label': 'Workspace',
+      'data-environments': places.marker,
+      'data-outdated': outdatedMark(state.outdated),
+    })
     .children(
       h.div
         .class('shortcuts')
@@ -438,8 +454,11 @@ export const sidebar = <M, R, U>(
         .attrs({ type: 'button', ...namedHint('Close workspace sidebar') })
         .on('click', actions.closedSidebar)
         .children(icon(h, 'close')),
+      places.before,
+      places.active,
       listControls(h, state, actions, controls),
       views[state.view](),
+      places.after,
       h.div.class('sidebar-footer').children(
         controls?.notice,
         archiveNotice(

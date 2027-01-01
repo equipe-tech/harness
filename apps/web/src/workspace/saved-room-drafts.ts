@@ -11,7 +11,7 @@ import { groupDraftKey } from './new-chat-draft.ts'
 import { blankRoomDraft, roomMarks } from './room-draft.ts'
 import { OutgoingPost, RoomKey, roomKey } from './room-panel.ts'
 import type { RoomDraft, RoomPanel } from './room-panel.ts'
-import { roomDraftPrefix, savedDraftLimit } from './saved-drafts.ts'
+import { draftStorage, roomDraftPrefix, savedDraftLimit } from './saved-drafts.ts'
 
 const message = Schema.Struct({
   text: Schema.String,
@@ -81,7 +81,7 @@ const retainedDrafts = (drafts: ReturnType<typeof storedDrafts>, keys: ReadonlyA
   })
 
 export const loadRoomDrafts = Effect.gen(function* () {
-  const drafts = storedDrafts(yield* KeyValueStore.KeyValueStore)
+  const drafts = storedDrafts(yield* draftStorage)
   const keys = yield* Effect.orElseSucceed(drafts.keys, (): ReadonlyArray<string> => [])
 
   return yield* retainedDrafts(drafts, keys)
@@ -132,7 +132,7 @@ export class SaveRoomDraft extends Command.Service<SaveRoomDraft>()('workspace/S
   group: ['key'],
 }) {
   static readonly layer = this.toLayer(
-    Effect.map(KeyValueStore.KeyValueStore, (store) => {
+    Effect.map(draftStorage, (store) => {
       const drafts = storedDrafts(store)
 
       return ({ key, ...draft }) =>

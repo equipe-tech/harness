@@ -175,3 +175,39 @@ export const sshServerAt = Effect.fnUntraced(function* (database?: string) {
 })
 
 export const sshServer = sshServerAt()
+
+export const capture = () => {
+  const tunnels: Array<{ child: ChildProcessSpawner.ChildProcessHandle; path: string }> = []
+
+  const observe = (spawner: ChildProcessSpawner.ChildProcessSpawner['Service']) =>
+    ChildProcessSpawner.make((command) =>
+      Effect.gen(function* () {
+        if (command._tag !== 'StandardCommand' || command.command !== '/usr/bin/ssh') {
+          return yield* Effect.die('Expected the system SSH client')
+        }
+
+        const spec = command.args[command.args.indexOf('-L') + 1]
+        const [path, remote] = String(spec).split(':')
+
+        if (!path || !remote) {
+          return yield* Effect.die('Expected a private local forward')
+        }
+
+        const forward = ChildProcess.make(process.execPath, [
+          join(import.meta.dir, 'ssh-forward.fixture.ts'),
+          path,
+          remote,
+        ])
+
+        const child = yield* spawner.spawn(
+          process.env.HARNESS_TEST_SSHD === '1' ? command : forward,
+        )
+
+        tunnels.push({ child, path })
+
+        return child
+      }),
+    )
+
+  return { tunnels, observe }
+}

@@ -11,12 +11,14 @@ import { workerActions } from '../../app-activity.ts'
 import type { RoomPart, RoomView } from '../../app-room-view.ts'
 import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
+import { isDisconnected } from '../environments.ts'
 import { reopenedMessage } from '../room-draft.ts'
 import { roomChangeFailureText } from '../room-failure.ts'
 import { isArchived } from '../thread-summary.ts'
-import { composerFocus } from '../worker-panel.ts'
+import { composerFocus, coversCoordinator } from '../worker-panel.ts'
 import { isReconnecting } from '../workspace-connection.ts'
 import { CopyButton } from './CopyButton.ts'
+import { environmentBanner } from './EnvironmentNotice.ts'
 import { groupMark } from './GroupMark.ts'
 import { panelFrame } from './PanelFrame.ts'
 import { roomAnnouncements } from './RoomAnnouncements.ts'
@@ -178,14 +180,18 @@ const roomBody = (h: H, view: RoomView, title: RoomPart, focused: RoomFocus): Ro
 }
 
 export const roomPanel = (h: H, view: RoomView, tabs: RoomPart): RoomPart => {
-  const { workerPanel: panel } = view.state
+  const { workerPanel: panel, overlaidPanel } = view.state
   const { owns, claims } = composerFocus(panel, 'Room')
   const focused = owns && !claims ? undefined : AppMessage.FocusedChat({ composer: 'Room' })
   const title = heading(h, view)
 
   return panelFrame(
     h,
-    { panel },
+    {
+      panel,
+      outdated: isDisconnected(view.state),
+      notice: coversCoordinator(panel, overlaidPanel) && environmentBanner(h, view.state),
+    },
     workerActions,
     'Room',
     tabs ?? title,

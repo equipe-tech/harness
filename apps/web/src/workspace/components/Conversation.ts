@@ -13,10 +13,9 @@ import { commandOutcome } from '../background-commands.ts'
 import { conversationPages, pageEntries, visibleStep } from '../conversation-pages.ts'
 import type { ConversationEntry } from '../conversation-pages.ts'
 import { limitPause, quotaPaused } from '../quota-pause.ts'
-import { retryWait, runActivity, runActivityMark } from '../run-activity.ts'
 import { recordedStop, runStopText, unrecordedStopText } from '../run-stop.ts'
 import { markThreadRead, viewedThreadRead } from '../thread-read.ts'
-import { hasOpenRun, isRunning, isWorker, waitText } from '../thread-summary.ts'
+import { hasOpenRun, isRunning, isWorker } from '../thread-summary.ts'
 import { TimelineSelection, trackTimelinePosition } from '../timeline-position.ts'
 import { continuationText, isUserMessage, replySlots } from '../turns.ts'
 import type { Message } from '../turns.ts'
@@ -31,6 +30,7 @@ import { messageTime } from './MessageTime.ts'
 import { ModelContinued } from './ModelContinued.ts'
 import { roomPostsRow } from './RoomPostsRow.ts'
 import { foldedThrough, RunFoldPause, runFoldRow, RunFolds, shownFolds } from './RunFold.ts'
+import { runLine } from './RunLine.ts'
 import { runStopView, unrecordedStopView } from './RunStop.ts'
 import type { StopRetry } from './RunStop.ts'
 import { streamingReply } from './StreamingReply.ts'
@@ -39,7 +39,6 @@ import type { ThreadLinks } from './ThreadLink.ts'
 import { PromptFolds, userMessage } from './UserMessage.ts'
 import type { QueuedDelivery } from './UserMessage.ts'
 import { WorkBlock, WorkViews } from './WorkBlock.ts'
-import { WorkingLine } from './WorkingLine.ts'
 
 const AcknowledgeThreadRead = Mount.make(
   'AcknowledgeThreadRead',
@@ -241,19 +240,6 @@ const entriesView = <M>(
     return row
   })
 
-const workingView = <M>(h: Html.H<M>, thread: ThreadDetail, display: WorkDisplay) =>
-  thread.status === 'Running' &&
-  WorkingLine(h, {
-    key: `working-${thread.id}`,
-    props: {
-      mark: runActivityMark(thread),
-      activity: waitText(thread) ?? runActivity(thread),
-      retryAt: isRunning(thread) ? retryWait(thread) : null,
-      startedAt: isRunning(thread) ? thread.runStartedAt : null,
-      ...(display !== 'Zen' && thread.runUsage && { runUsage: thread.runUsage }),
-    },
-  })
-
 const emptyThread = ({ timeline, streaming, status }: ThreadDetail) =>
   timeline.length === 0 && !streaming && status !== 'Running'
 
@@ -337,11 +323,12 @@ const tailView = <M>(
   stopped: string | undefined,
   retry: StopRetry<M> | undefined,
   reply: ReturnType<typeof streamingReply<M>> | undefined,
+  outdated: boolean,
 ) => [
   display === 'Zen'
     ? notice !== undefined && h.p.key('run-notice').class('workspace-notice').children(notice)
     : reply,
-  workingView(h, thread, display),
+  runLine(h, thread, display, outdated),
   stopped !== undefined && unrecordedStopView(h, stopped, retry),
   missingCancellation(h, thread, retry),
 ]
@@ -366,6 +353,7 @@ const contentView = <M>(
   reply: ReturnType<typeof streamingReply<M>> | undefined,
   { first, history, latest, start }: Pages,
   empty: string,
+  outdated: boolean,
 ) => {
   const content = h.div.class('timeline-content')
   const notice = display === 'Zen' ? zenTailNotice(thread) : undefined
@@ -375,7 +363,7 @@ const contentView = <M>(
     return content.children(h.p.class('workspace-notice').children(empty))
   }
 
-  const activity = tailView(h, thread, display, notice, stopped, retry, reply)
+  const activity = tailView(h, thread, display, notice, stopped, retry, reply, outdated)
   const sending = pending !== undefined && pendingBubble(h, pending.text)
   const tail = isRunning(thread) ? [sending, ...activity] : [...activity, sending]
 
@@ -430,6 +418,7 @@ export const conversation = <M>(
     pending,
     retry,
     retained = false,
+    outdated = false,
     empty = 'No messages in this thread.',
   }: {
     readonly label?: string
@@ -438,6 +427,7 @@ export const conversation = <M>(
     readonly pending?: Pending | undefined
     readonly retry?: StopRetry<M> | undefined
     readonly retained?: boolean
+    readonly outdated?: boolean
     readonly empty?: string | undefined
   } = {},
 ) => {
@@ -459,6 +449,7 @@ export const conversation = <M>(
         reply,
         pages,
         empty,
+        outdated,
       )
 
       const request = markRead ? viewedThreadRead(thread, summary) : undefined
