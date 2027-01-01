@@ -2456,6 +2456,44 @@ textarea:focus-visible {
   height: 100%;
   margin-inline: auto;
 }
+.viewed-images {
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  max-width: 60%;
+  margin-inline-start: auto;
+}
+.work-duration + .viewed-images {
+  margin-inline-start: var(--space-2);
+}
+.viewed-images > .sent-image {
+  height: var(--space-6);
+  max-width: var(--space-12);
+  border-radius: var(--rounded-sm);
+}
+.viewed-images > .sent-image[aria-busy='true'] {
+  width: var(--space-8);
+}
+.viewed-images > .sent-image img {
+  width: 100%;
+  object-fit: cover;
+}
+.viewed-images > .sent-image-unavailable {
+  display: none;
+}
+.viewed-images-more {
+  height: var(--space-6);
+  padding-inline: var(--space-1-5);
+  border-radius: var(--rounded-sm);
+  background: var(--surface-tray);
+  color: var(--ink-text-muted);
+  font-size: var(--type-mini-size);
+}
+.viewed-images-more:hover {
+  color: var(--ink-text);
+}
 .image-mosaic {
   position: absolute;
   inset: 0;
@@ -2469,10 +2507,14 @@ textarea:focus-visible {
 .image-mosaic[hidden] {
   display: none;
 }
+.dialog-viewport.image-viewport {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
 .image-dialog {
-  display: grid;
-  max-width: 100%;
-  max-height: 100%;
+  display: flex;
+  width: 100%;
+  height: 100%;
 }
 .image-dialog:focus-visible {
   outline: 0;
@@ -2483,11 +2525,17 @@ textarea:focus-visible {
   overflow: hidden;
   cursor: zoom-out;
 }
-.image-dialog-close img {
-  display: block;
-  max-width: 100%;
-  max-height: calc(100dvh - 2 * var(--space-4));
-  object-fit: contain;
+::highlight(reply-hidden) {
+  color: transparent;
+}
+::highlight(reply-faint) {
+  color: color-mix(in srgb, var(--ink-text) 25%, transparent);
+}
+::highlight(reply-soft) {
+  color: color-mix(in srgb, var(--ink-text) 50%, transparent);
+}
+::highlight(reply-clear) {
+  color: color-mix(in srgb, var(--ink-text) 75%, transparent);
 }
 .markdown {
   min-width: 0;
@@ -2909,6 +2957,11 @@ textarea:focus-visible {
   font-size: var(--type-small-size);
   line-height: var(--type-regular-leading);
 }
+.work-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
 .work-summary {
   display: flex;
   align-items: center;
@@ -3051,6 +3104,14 @@ textarea:focus-visible {
 .step-glyph .icon {
   width: var(--space-4);
   height: var(--space-4);
+}
+.work-single {
+  flex: 1;
+  min-width: 0;
+}
+.work-head > .work-title {
+  color: var(--ink-text-muted);
+  font-size: var(--type-small-size);
 }
 .work-single .step {
   padding-inline-start: var(--space-6);
@@ -3798,6 +3859,14 @@ textarea:focus-visible {
 }
 .message-field:focus-visible {
   outline: 0;
+}
+.composer-link {
+  text-decoration: underline var(--control-link-underline);
+  text-underline-offset: 3px;
+}
+.message-field[data-follow-link] .composer-link:hover {
+  cursor: pointer;
+  text-decoration-color: currentcolor;
 }
 .message-field[data-empty]::before {
   content: attr(aria-placeholder);

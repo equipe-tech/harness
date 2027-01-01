@@ -1,0 +1,162 @@
+.zoom-viewer {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.zoom-tools,
+.zoom-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.zoom-tools {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: var(--space-2);
+  border-block-end: var(--edge-hairline-width) solid var(--edge-default);
+}
+.zoom-controls {
+  font-variant-numeric: tabular-nums;
+}
+.zoom-controls .button:first-child,
+.zoom-controls .button:last-of-type {
+  width: var(--control-height-xs);
+  font-size: var(--type-large-size);
+}
+.zoom-stage {
+  container-type: size;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.zoom-stage:focus-visible {
+  outline: var(--edge-hairline-width) solid var(--control-focus-ring);
+  outline-offset: calc(-1 * var(--edge-hairline-width));
+}
+.zoom-stage > * {
+  flex: none;
+  margin: auto;
+}
+.zoom-stage :is(img, video) {
+  display: block;
+  width: calc(min(var(--natural, 100cqw), 100cqw, 100cqh * var(--ratio, 1)) * var(--zoom, 1));
+  max-width: none;
+  height: auto;
+}
+.zoom-stage > .flow {
+  width: min(100cqw, 880px);
+  padding: var(--space-6);
+  overflow: visible;
+  zoom: var(--zoom, 1);
+}
+.inline-zoom {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  width: 100%;
+  min-width: 0;
+}
+.inline-stage {
+  flex: 1;
+  min-width: 0;
+}
+.inline-stage[data-zoomed] {
+  max-height: max(var(--fit-height), min(60dvh, 360px));
+  overflow: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  cursor: grab;
+  user-select: none;
+}
+.inline-stage[data-zoomed] > .flow {
+  width: var(--fit-width);
+  overflow: visible;
+  zoom: var(--zoom, 1);
+}
+.mermaid-preview .inline-stage {
+  display: flex;
+}
+.mermaid-preview .inline-stage > img {
+  flex: none;
+  margin: auto;
+}
+.mermaid-preview .inline-stage[data-zoomed] > img {
+  width: calc(var(--fit-width) * var(--zoom, 1));
+  max-width: none;
+  max-height: none;
+}
+:is(.inline-stage, .zoom-stage)[data-dragging],
+:is(.inline-stage, .zoom-stage)[data-dragging] * {
+  cursor: grabbing;
+}
+.inline-stage:focus-visible {
+  outline-offset: 2px;
+}
+.zoom-pad {
+  position: relative;
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(3, var(--control-height-xs));
+  align-self: start;
+  gap: var(--space-0-5);
+}
+.zoom-pad > :is(:first-child, :nth-child(6)) {
+  grid-column: 2;
+}
+.option-preview .zoom-pad {
+  display: none;
+}
+@container sheet (max-width: 640px) {
+  .inline-zoom {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    gap: var(--space-2);
+  }
+  .inline-stage {
+    flex: none;
+  }
+  .zoom-pad {
+    display: flex;
+    align-self: end;
+  }
+}
+.dialog.flow-dialog {
+  width: min(1080px, 100%);
+  height: min(84%, 900px);
+  overflow: hidden;
+}
+.dialog-viewport.flow-viewport {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.flow-figure {
+  position: relative;
+}
+.flow-actions {
+  position: absolute;
+  inset-block-start: var(--space-2);
+  inset-inline-end: var(--space-2);
+  display: flex;
+  gap: var(--space-1);
+}
+.flow-figure:not(:has(> .figure-head)) > .inline-zoom {
+  margin-block-start: var(--space-5);
+}
+.flow-figure > .figure-head {
+  padding-inline-end: var(--space-12);
+}
+.option-preview .flow-actions {
+  position: static;
+  justify-content: flex-end;
+  margin-block-start: var(--space-2);
+}
+.option-preview .flow-figure:not(:has(> .figure-head)) > .inline-zoom {
+  margin-block-start: 0;
+}
+.question-tile .flow-actions {
+  display: none;
+}

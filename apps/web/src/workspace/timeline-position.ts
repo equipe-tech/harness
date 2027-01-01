@@ -11,6 +11,7 @@ import {
   isTimelineNavigating,
   onTimelineNavigation,
 } from './timeline-glide.ts'
+import { isTimelineRising } from './timeline-rise.ts'
 import { isNearTimelineEnd, turnScrollTarget } from './timeline-scroll.ts'
 
 export const TimelineSelection = Schema.Struct({
@@ -83,6 +84,12 @@ const trackReading = (
   let unmounted = false
 
   const capture = () => {
+    if (isTimelineRising(timeline)) {
+      reading = null
+
+      return
+    }
+
     if (!waiting && !whenVisible && timeline.clientHeight > 0) {
       const current = readingPosition(timeline)
 

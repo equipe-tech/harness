@@ -1,5 +1,5 @@
-import { Effect, Schema, Stream } from 'effect'
-import { Command, Component, Mount, UiSchema } from 'effect/ui'
+import { Schema, Stream } from 'effect'
+import { Command, Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { Dialog } from 'effect/ui/kit'
 
@@ -11,7 +11,9 @@ import { exportMermaid, MermaidFormat } from '../mermaid-export.ts'
 import { MermaidImage, renderMermaid } from '../mermaid-renderer.ts'
 import { changedWrap, codeWrap, CodeWraps, wrapReads } from './CodeBlock.ts'
 import { CopyButton } from './CopyButton.ts'
+import { InlineZoom } from './InlineZoom.ts'
 import { PreviewImage } from './PreviewImage.ts'
+import { ZoomViewer } from './ZoomViewer.ts'
 
 const MermaidBlockProps = Schema.Struct({ code: Schema.String, block: Schema.String })
 
@@ -27,7 +29,6 @@ const MermaidBlockModel = Schema.Struct({
   wrapLines: Schema.Boolean,
   expanded: Schema.Boolean,
   fullscreen: Schema.Boolean,
-  zoom: Schema.Number,
   exportRequest: Schema.Number,
   download: Schema.Literals(['Idle', 'SVG', 'PNG', 'Failed']),
 })
@@ -39,7 +40,6 @@ export const MermaidBlockMessage = UiSchema.TaggedEnum({
   ToggledLineWrap: { pressed: Schema.Boolean },
   OpenedDiagram: {},
   ClosedDiagram: {},
-  ChangedZoom: { zoom: Schema.Number },
   ToggledFullscreen: {},
   ClickedExport: { format: MermaidFormat },
   SettledExport: { request: Schema.Number, ok: Schema.Boolean },
@@ -68,29 +68,8 @@ export const ExportDiagram = Command.make(
   ({ file, format }) => exportMermaid(file, format),
 )
 
-const ZoomDiagram = Mount.make(
-  'ZoomDiagram',
-  { args: { zoom: Schema.Number, ratio: Schema.Number } },
-  (area: HTMLElement, _initial, changes) =>
-    changes.pipe(
-      Stream.runForEach(({ zoom, ratio }) =>
-        Effect.sync(() => {
-          const x = (area.scrollLeft + area.clientWidth / 2) / area.scrollWidth
-          const y = (area.scrollTop + area.clientHeight / 2) / area.scrollHeight
-
-          area.style.setProperty('--mermaid-width', `min(${zoom}cqw, ${zoom * ratio}cqh)`)
-
-          area.scrollLeft = x * area.scrollWidth - area.clientWidth / 2
-          area.scrollTop = y * area.scrollHeight - area.clientHeight / 2
-        }),
-      ),
-      Effect.as(Component.noop),
-    ),
-)
-
 const controls = buttonClass({ variant: 'ghost', size: 'xs' })
 const iconButton = buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })
-const zoomSteps = [50, 75, 100, 125, 150, 200, 300, 400, 600, 800]
 
 const sourceToggle = (h: H, source: boolean) =>
   h.button
@@ -105,27 +84,6 @@ const diagramNotice = (h: H, image: Diagram | null | undefined) =>
     .class('mermaid-notice')
     .attr('role', 'status')
     .children(image === null ? 'Could not render diagram' : 'Rendering diagram…')
-
-const zoomControls = (h: H, zoom: number) => {
-  const step = zoomSteps.indexOf(zoom)
-
-  const button = (label: string, text: string, target: number | undefined) =>
-    h.button
-      .class(controls)
-      .attrs({ type: 'button', ...namedHint(label) })
-      .disabled(target === undefined)
-      .on('click', MermaidBlockMessage.ChangedZoom({ zoom: target ?? zoom }))
-      .children(text)
-
-  return h.div
-    .class('mermaid-zoom')
-    .children(
-      button('Zoom out', '−', zoomSteps[step - 1]),
-      button('Reset zoom', `${zoom}%`, 100),
-      button('Zoom in', '+', zoomSteps[step + 1]),
-      h.span.class('visually-hidden').attr('role', 'status').children(`Zoom ${zoom}%`),
-    )
-}
 
 const exporting = (download: Model['download']) => download === 'PNG' || download === 'SVG'
 
@@ -173,33 +131,34 @@ const diagramDialog = (h: H, model: Model, image: Diagram) =>
                 'data-fullscreen': model.fullscreen ? '' : undefined,
               })
               .children(
-                h.div.class('mermaid-tools').children(
-                  zoomControls(h, model.zoom),
-                  exportControls(h, model.download),
-                  h.div.class('mermaid-window').children(
-                    h.button
-                      .class(iconButton)
-                      .attrs({
-                        type: 'button',
-                        'aria-label': 'Full screen',
-                        'aria-pressed': `${model.fullscreen}`,
-                        ...describedHint(model.fullscreen ? 'Exit full screen' : 'Full screen'),
-                      })
-                      .on('click', MermaidBlockMessage.ToggledFullscreen())
-                      .children(icon(h, model.fullscreen ? 'collapse' : 'expand')),
-                    dialog
-                      .close(h.button.class(iconButton))
-                      .attr('aria-label', 'Close diagram')
-                      .children(icon(h, 'close')),
-                  ),
-                ),
+                ZoomViewer(h, {
+                  key: 'viewer',
+                  props: { label: 'Diagram viewer', ratio: image.ratio },
+                  slots: {
+                    tools: [
+                      exportControls(h, model.download),
+                      h.div.class('mermaid-window').children(
+                        h.button
+                          .class(iconButton)
+                          .attrs({
+                            type: 'button',
+                            'aria-label': 'Full screen',
+                            'aria-pressed': `${model.fullscreen}`,
+                            ...describedHint(model.fullscreen ? 'Exit full screen' : 'Full screen'),
+                          })
+                          .on('click', MermaidBlockMessage.ToggledFullscreen())
+                          .children(icon(h, model.fullscreen ? 'collapse' : 'expand')),
+                        dialog
+                          .close(h.button.class(iconButton))
+                          .attr('aria-label', 'Close diagram')
+                          .children(icon(h, 'close')),
+                      ),
+                    ],
+                    content: diagramImage(h, image, model.revision),
+                  },
+                }),
                 model.download === 'Failed' &&
                   h.div.class('mermaid-notice').attr('role', 'alert').children('Export failed'),
-                h.div
-                  .class('mermaid-stage')
-                  .attrs({ tabindex: '0', role: 'region', 'aria-label': 'Diagram viewer' })
-                  .onMount(ZoomDiagram({ zoom: model.zoom, ratio: image.ratio }))
-                  .children(diagramImage(h, image, model.revision)),
               ),
           ),
         ),
@@ -212,7 +171,7 @@ const currentImage = (model: Model, props: typeof MermaidBlockProps.Type) => {
   return drawing?.block === props.block && drawing.code === props.code ? drawing.image : undefined
 }
 
-const resetViewer = { expanded: false, fullscreen: false, zoom: 100 }
+const resetViewer = { expanded: false, fullscreen: false }
 
 export const MermaidBlock = Html.component({
   name: 'MermaidBlock',
@@ -260,7 +219,6 @@ export const MermaidBlock = Html.component({
           ),
     OpenedDiagram: ($) => $.evolve({ expanded: true }),
     ClosedDiagram: ($) => $.evolve(resetViewer),
-    ChangedZoom: ($, { zoom }) => $.evolve({ zoom }),
     ToggledFullscreen: ($) => $.evolve({ fullscreen: !$.model.fullscreen }),
     ClickedExport: ($, { format }) => {
       const image = currentImage($.model, $.props)
@@ -316,7 +274,13 @@ export const MermaidBlock = Html.component({
         wrap
           ? wrap.pre.children(h.code.children(h.props.code))
           : image &&
-              h.div.class('mermaid-preview').children(diagramImage(h, image, model.revision)),
+              h.div.class('mermaid-preview').children(
+                InlineZoom(h, {
+                  key: 'inline',
+                  props: { label: 'Mermaid diagram' },
+                  slots: { content: diagramImage(h, image, model.revision) },
+                }),
+              ),
       )
   },
 })

@@ -16,6 +16,8 @@ const paths = {
   inbox: 'M3 13h5l1.5 3h5l1.5-3h5M3 13l3-8h12l3 8v6H3v-6Z',
   list: 'M4 7h16M7 12h10M10 17h4',
   search: 'M21 21l-5-5M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Z',
+  zoomIn: 'M21 21l-5-5M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0ZM10.5 7.5v6M7.5 10.5h6',
+  zoomOut: 'M21 21l-5-5M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0ZM7.5 10.5h6',
   plus: 'M12 4v16M4 12h16',
   folder: 'M3 6h7l2 2h9v12H3V6Z',
   folderPlus: 'M3 6h7l2 2h9v12H3V6Zm9 5v6m-3-3h6',

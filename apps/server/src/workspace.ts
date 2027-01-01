@@ -79,6 +79,7 @@ type WorkspaceSnapshots<R = never> = {
   readonly GetThreadAttachment: (request: {
     readonly id: ThreadId
     readonly attachmentId: AttachmentId
+    readonly sequence?: number
   }) => Effect.Effect<typeof AttachmentContent.Type, WorkspaceError, R>
 }
 

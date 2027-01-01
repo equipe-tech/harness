@@ -28,6 +28,7 @@ import {
   snappedSelection,
 } from './chip-text.ts'
 import type { ChipText, Edited, Selection, TextRange } from './chip-text.ts'
+import { attachComposerLinks } from './composer-links.ts'
 import { fieldHistory, redone, undone } from './edit-history.ts'
 import type { EditKind } from './edit-history.ts'
 
@@ -401,6 +402,8 @@ export const attachChipField = <T, R>(
 
   const listening = new AbortController()
   const { signal } = listening
+
+  attachComposerLinks(node, signal, () => composing)
 
   node.addEventListener('beforeinput', onBeforeInput, { signal })
 

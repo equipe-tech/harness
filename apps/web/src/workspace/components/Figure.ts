@@ -8,7 +8,7 @@ import { icon } from '#components/Icon'
 
 import type { Figure, FigureHeading } from '../figures.ts'
 import { ChartFigure } from './ChartFigure.ts'
-import { flowFigure } from './FlowFigure.ts'
+import { FlowFigure } from './FlowFigure.ts'
 import { VisualPage } from './VisualPage.ts'
 
 const headingText = <M>(h: Html.H<M>, { label, value }: FigureHeading) =>
@@ -19,13 +19,11 @@ const headingText = <M>(h: Html.H<M>, { label, value }: FigureHeading) =>
 
 const hasHeading = ({ label, value }: FigureHeading) => label !== undefined || value !== undefined
 
+const figureHead = <M>(h: Html.H<M>, heading: FigureHeading) =>
+  hasHeading(heading) && h.div.class('figure-head').children(headingText(h, heading))
+
 const figureFrame = <M, R>(h: Html.H<M>, heading: FigureHeading, content: View.Input<M, R>) =>
-  h.figure
-    .class('figure')
-    .children(
-      hasHeading(heading) && h.div.class('figure-head').children(headingText(h, heading)),
-      content,
-    )
+  h.figure.class('figure').children(figureHead(h, heading), content)
 
 const DataFigure = Html.component({
   name: 'DataFigure',
@@ -82,7 +80,11 @@ export const figureView = <M, R>(
         },
       })
     case 'Flow':
-      return figureFrame(h, heading, flowFigure(h, figure.rows))
+      return FlowFigure(h, {
+        key,
+        props: { rows: figure.rows, title },
+        slots: { heading: figureHead(h, heading) },
+      })
     case 'Page':
       if (!pages) {
         return figureFrame(h, heading, source)

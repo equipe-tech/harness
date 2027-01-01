@@ -2,7 +2,7 @@ import { Schema } from 'effect'
 
 import { BackgroundCommand } from './background-command.ts'
 import { InputId, NoticeId, ThreadId } from './ids.ts'
-import { AttachmentName, InputAttachment } from './input-attachment.ts'
+import { AttachmentName, DeliveredAttachment, InputAttachment } from './input-attachment.ts'
 import { Mention } from './mention.ts'
 import { QuestionReply } from './question.ts'
 import {
@@ -120,6 +120,7 @@ export const TimelineEntry = Schema.TaggedUnion({
   Work: {
     sequence: ThreadSequence,
     steps: Schema.Array(WorkStep),
+    images: Schema.optionalKey(Schema.Array(DeliveredAttachment)),
     open: Schema.Boolean,
     startedAt: RecordedAt,
     finishedAt: RecordedAt,

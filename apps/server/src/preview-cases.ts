@@ -348,6 +348,16 @@ export const previewCases = (now: number): ReadonlyArray<PreviewCase> => {
     .after(2)
     .say('I see the bar at 0% on the reopened quote.')
     .end()
+    .after(30)
+    .input('Compare it with the fixed screen.')
+    .after(2)
+    .cell()
+    .nested('exec_command', { cmd: 'bun run capture' }, exited(0))
+    .endCell()
+    .show([previewImage('before.png'), previewImage('after.png')])
+    .after(2)
+    .say('The reopened quote now starts at the saved step.')
+    .end()
 
   return [
     {

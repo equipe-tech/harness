@@ -1,16 +1,24 @@
-export type FlowStep = {
-  readonly label: string
-  readonly note?: string
-  readonly key: boolean
-}
+import { Schema } from 'effect'
 
-export type FlowCell = FlowStep & { readonly repeated: boolean }
+const FlowStep = Schema.Struct({
+  label: Schema.String,
+  note: Schema.optionalKey(Schema.String),
+  key: Schema.Boolean,
+})
 
-export type FlowRow = {
-  readonly start: number
-  readonly branched: boolean
-  readonly cells: ReadonlyArray<FlowCell>
-}
+export type FlowStep = typeof FlowStep.Type
+
+const FlowCell = Schema.Struct({ ...FlowStep.fields, repeated: Schema.Boolean })
+
+export type FlowCell = typeof FlowCell.Type
+
+export const FlowRow = Schema.Struct({
+  start: Schema.Number,
+  branched: Schema.Boolean,
+  cells: Schema.Array(FlowCell),
+})
+
+export type FlowRow = typeof FlowRow.Type
 
 const columnLimit = 6
 

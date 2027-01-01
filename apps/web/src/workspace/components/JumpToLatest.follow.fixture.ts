@@ -32,11 +32,19 @@ if (document.body.hasAttribute('data-windowed')) {
   )
 }
 
+if (document.body.hasAttribute('data-live')) {
+  const working = document.createElement('p')
+
+  working.className = 'working-line'
+
+  content.append(working)
+}
+
 area.className = 'composer-area'
 
 pills.className = 'composer-pills'
 
-content.append(history)
+content.prepend(history)
 
 timeline.append(content)
 

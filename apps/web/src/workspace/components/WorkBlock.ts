@@ -3,6 +3,7 @@ import { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import type { WorkStep } from '@harness/contracts/workspace-rpc'
 import { Effect, Function, Schema } from 'effect'
 import { Component, Mount, UiSchema } from 'effect/ui'
+import type { View } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { icon } from '#components/Icon'
@@ -16,6 +17,7 @@ import { standaloneTool } from '../conversation-pages.ts'
 import { FollowWorkSteps } from '../work-step-scroll.ts'
 import { retryText, toolLabel, workDuration, workTitle } from '../work-summary.ts'
 import { HistoryWindow } from './HistoryWindow.ts'
+import { SentImages } from './SentImages.ts'
 import { Thought } from './Thought.ts'
 
 const Work = ThreadDetail.fields.timeline.value.cases.Work
@@ -195,7 +197,7 @@ const rangeButton = (h: H, full: boolean, count: number) =>
 export const KeepWorkFocus = Mount.make('KeepWorkFocus', {}, (summary: HTMLButtonElement) =>
   Effect.addFinalizer(() =>
     Effect.sync(() => {
-      const block = summary.parentElement
+      const block = summary.closest<HTMLElement>('.work')
 
       if (block?.contains(summary.ownerDocument.activeElement)) {
         block.focus({ preventScroll: true })
@@ -204,8 +206,22 @@ export const KeepWorkFocus = Mount.make('KeepWorkFocus', {}, (summary: HTMLButto
   ).pipe(Effect.as(Component.noop)),
 )
 
+const viewedImages = (h: H, { thread, work }: typeof WorkBlockProps.Type) =>
+  work.images !== undefined &&
+  SentImages(h, {
+    key: `viewed-${thread}-${work.sequence}`,
+    props: { thread, attachments: work.images, compact: true },
+  })
+
+const workHead = <R>(
+  h: H,
+  props: typeof WorkBlockProps.Type,
+  summary: View.Input<typeof WorkBlockMessage.Type, R>,
+) => h.div.key('head').class('work-head').children(summary, viewedImages(h, props))
+
 const summaryButton = (h: H, { work, active }: typeof WorkBlockProps.Type, expanded: boolean) =>
   h.button
+    .key('summary')
     .class('work-summary')
     .onMount(KeepWorkFocus())
     .attrs({
@@ -245,7 +261,7 @@ const workPanel = (
       'data-entry': String(props.work.sequence),
     })
     .children(
-      summaryButton(h, props, expanded),
+      workHead(h, props, summaryButton(h, props, expanded)),
       h.div
         .id(h.id('work-panel'))
         .attr('hidden', expanded ? undefined : '')
@@ -287,10 +303,28 @@ export const WorkBlock = Html.component({
         .class('work')
         .attrs({ tabindex: '-1', 'data-entry': String(work.sequence) })
         .children(
-          h.ol
-            .class('work-steps work-single')
-            .attr('aria-label', 'Steps')
-            .children(toolRow(h, only, h.props)),
+          workHead(
+            h,
+            h.props,
+            h.ol
+              .key('step')
+              .class('work-steps work-single')
+              .attr('aria-label', 'Steps')
+              .children(toolRow(h, only, h.props)),
+          ),
+        )
+    }
+
+    if (work.steps.length === 0) {
+      return h.div
+        .class('work')
+        .attrs({ tabindex: '-1', 'data-entry': String(work.sequence) })
+        .children(
+          workHead(
+            h,
+            h.props,
+            h.span.key('title').class('work-title').children(workTitle(work, active)),
+          ),
         )
     }
 

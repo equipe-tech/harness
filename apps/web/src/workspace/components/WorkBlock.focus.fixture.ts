@@ -1,5 +1,7 @@
 import { ThreadId } from '@harness/contracts/ids'
+import { AttachmentId } from '@harness/contracts/input-attachment'
 import { Effect } from 'effect'
+import { FetchHttpClient } from 'effect/http'
 import { BrowserHost } from 'effect/ui/html'
 
 import { WorkBlock } from './WorkBlock.ts'
@@ -22,6 +24,16 @@ const props = {
     open: true,
     startedAt: 1000,
     finishedAt: null,
+    images: [
+      {
+        id: AttachmentId.make('a'.repeat(64)),
+        name: 'screen.png',
+        mediaType: 'image/png',
+        size: 4,
+        sha256: 'a'.repeat(64),
+        sequence: 1,
+      },
+    ],
     steps: document.body.hasAttribute('data-single')
       ? [
           {
@@ -47,4 +59,4 @@ Effect.gen(function* () {
   )
 
   yield* Effect.never
-}).pipe(Effect.scoped, Effect.runFork)
+}).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer), Effect.runFork)

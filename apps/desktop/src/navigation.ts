@@ -21,14 +21,14 @@ export const pairingUrl = (text: string) => {
     : undefined
 }
 
-export const destination = (origin: string, text: string) => {
+export const destination = (origin: string, text: string, frameName?: string) => {
   const url = webLink(text)
 
   if (url === undefined) {
     return 'Blocked'
   }
 
-  return url.origin === origin ? 'Workspace' : 'Browser'
+  return url.origin === origin && frameName !== 'harness-composer' ? 'Workspace' : 'Browser'
 }
 
 export const previewFrame = (origin: string, text: string) => {

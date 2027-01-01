@@ -127,8 +127,8 @@ const openWindow = () => {
     )
   }
 
-  const targetOf = (url: string) =>
-    active === undefined ? 'Blocked' : destination(active.origin, url)
+  const targetOf = (url: string, frameName?: string) =>
+    active === undefined ? 'Blocked' : destination(active.origin, url, frameName)
 
   const trusted = (url: string) => targetOf(url) === 'Workspace'
 
@@ -210,8 +210,8 @@ const openWindow = () => {
     }
   })
 
-  contents.setWindowOpenHandler(({ url }) => {
-    const target = targetOf(url)
+  contents.setWindowOpenHandler(({ url, frameName }) => {
+    const target = targetOf(url, frameName)
 
     if (target !== 'Blocked') {
       const opening = target === 'Workspace' ? window.loadURL(url) : shell.openExternal(url)

@@ -19,6 +19,7 @@ import type { ProjectedWork, TimelineSeal } from './timeline-seal.ts'
 import {
   cellStatuses,
   clipTarget,
+  deliveredImages,
   describeToolCall,
   questionTarget,
   toolStatus,
@@ -104,6 +105,16 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
     }
 
     return work
+  }
+
+  const addImages = (event: Tagged<'ToolCallFinished'>) => {
+    const images = deliveredImages(event)
+
+    if (images.length > 0) {
+      const current = openWork(event)
+
+      current.images = [...(current.images ?? []), ...images]
+    }
   }
 
   const pushEntry = (entry: Exclude<TimelineEntry, Work>, at: At) => {
@@ -259,6 +270,8 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
       ToolCallFinished: (event) => {
         const tool = toolOf(event, null)
         const cell = cells.get(tool)
+
+        addImages(event)
 
         if (event.outcome._tag === 'Completed' && cell !== undefined && cell !== 'Completed') {
           return
@@ -420,7 +433,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
 
     const steps = entry.steps.filter(shown)
 
-    return steps.length === 0 ? [] : [{ ...entry, steps }]
+    return steps.length === 0 && !entry.images ? [] : [{ ...entry, steps }]
   }
 
   const runningTools = () => [

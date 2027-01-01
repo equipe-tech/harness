@@ -9,7 +9,11 @@ import { workspaceCall } from '../workspace/services/WorkspaceClient.ts'
 export class GetThreadAttachment extends Query.Service<GetThreadAttachment>()(
   'workspace/GetThreadAttachment',
   {
-    args: { id: ThreadId, attachmentId: AttachmentId },
+    args: {
+      id: ThreadId,
+      attachmentId: AttachmentId,
+      sequence: Schema.optionalKey(Schema.Natural),
+    },
     success: Schema.instanceOf(Blob),
     error: WorkspaceError,
     staleTime: 'Infinity',

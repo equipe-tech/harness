@@ -10,6 +10,7 @@ import { adoptSheet, installRenderer } from './terminal-renderer.ts'
 import { searchTerminal } from './terminal-search.ts'
 import type { TerminalMatches } from './terminal-search.ts'
 import { isTerminalShortcut, terminalAction } from './terminal-shortcut.ts'
+import { openWebLink } from './web-links.ts'
 
 const largestSide = 1000
 
@@ -44,13 +45,7 @@ const muteReplayedQueries = ({ parser }: Terminal, replaying: () => boolean) => 
   }
 }
 
-const openLink = (_event: MouseEvent, address: string) => {
-  const url = URL.parse(address)
-
-  if (url?.protocol === 'http:' || url?.protocol === 'https:') {
-    window.open(url.href, '_blank', 'noopener,noreferrer')
-  }
-}
+const openLink = (_event: MouseEvent, address: string) => openWebLink(address)
 
 export const loadTerminalScreen = async () => {
   const [xterm, fit, webgl, links, search, styles] = await Promise.all([

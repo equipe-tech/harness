@@ -20,6 +20,7 @@ export const staticAssets = [
   'src/thread-preview.css',
   'src/lifecycle-actions.css',
   'src/mermaid.css',
+  'src/zoom-viewer.css',
   'src/math.css',
   'src/pull-request.css',
   'src/message-file.css',
