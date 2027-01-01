@@ -15,6 +15,7 @@ import { Deferred, Effect, Exit, Option, Record, Schema } from 'effect'
 import { Argument, Command, Flag } from 'effect/cli'
 
 import { uploadPaths } from './cli-attachments.ts'
+import { nodeInfoCommand } from './node-info-command.ts'
 import { openCommand } from './open-command.ts'
 import {
   explainThreadErrors,
@@ -319,7 +320,13 @@ const run = Command.make('harness', parameters, (args) =>
 ).pipe(Command.withDescription('Run or resume a Harness thread.'))
 
 const command = run.pipe(
-  Command.withSubcommands([serverCommand, serviceCommand, openCommand, traceCommand]),
+  Command.withSubcommands([
+    serverCommand,
+    serviceCommand,
+    openCommand,
+    traceCommand,
+    nodeInfoCommand,
+  ]),
 )
 
 declare const HARNESS_VERSION: string

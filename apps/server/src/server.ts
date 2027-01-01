@@ -10,6 +10,7 @@ import {
   environmentPath,
   legacyWorkspaceScopeHeader,
   WorkspaceEnvironment,
+  workspaceEnvironment,
 } from '@harness/contracts/workspace-environment'
 import {
   WorkspaceAccess,
@@ -134,13 +135,7 @@ const browserSessions = (bytes: Uint8Array, url: URL, id?: EnvironmentId) =>
     const crypto = yield* Effect.context<Mac.Mac | SecureRandom.SecureRandom>()
     const codes = pairingCodes()
 
-    const descriptor =
-      id &&
-      encodeEnvironment({
-        id,
-        protocol: 1,
-        capabilities: { commands: true, uploads: true, live: true },
-      })
+    const descriptor = id && encodeEnvironment(workspaceEnvironment(id))
 
     const pairingHeaders = {
       [workspaceScopeHeader]: yield* workspaceScope(key, id),
@@ -174,7 +169,18 @@ const browserSessions = (bytes: Uint8Array, url: URL, id?: EnvironmentId) =>
       Effect.provideContext(crypto),
     )
 
-    return { verify, pair, link, ...http }
+    const issue = Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest
+      const expected = request.headers[environmentHeader]
+
+      if (expected !== undefined && expected !== id) {
+        return denied(403)
+      }
+
+      return HttpServerResponse.text(yield* link)
+    })
+
+    return { verify, pair, link, issue, ...http }
   }).pipe(Effect.provide(sessionCrypto))
 
 type BrowserSessions = Effect.Success<ReturnType<typeof browserSessions>>
@@ -217,7 +223,7 @@ const pages = (sessions: BrowserSessions | undefined, { scripts, file }: Browser
           HttpRouter.add('GET', '/pair', fileResponse('pair.html')),
           HttpRouter.add('POST', sessionPath, sessions.pair),
           HttpRouter.add('POST', environmentPath, sessions.identify),
-          HttpRouter.add('POST', pairingPath, Effect.map(sessions.link, HttpServerResponse.text)),
+          HttpRouter.add('POST', pairingPath, sessions.issue),
         ),
     ...browserEntries.map((entry) => scriptRoute(scripts, `/${entry}.js`)),
     scriptRoute(scripts, '/chunks/:name'),

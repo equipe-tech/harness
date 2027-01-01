@@ -13,6 +13,7 @@ import {
   sessionKeyFile,
 } from '@harness/contracts/server-state'
 import { serverTraceFile } from '@harness/contracts/server-trace'
+import { workspaceEnvironment } from '@harness/contracts/workspace-environment'
 import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
 import { makeRunProviders } from '@harness/thread-runtime/provider-runtime'
 import {
@@ -113,7 +114,11 @@ const encodeState = Schema.encodeEffect(Schema.fromJsonString(ServerState))
 
 const publish = Effect.fnUntraced(function* (
   database: string,
-  address: { readonly url: URL; readonly socket: string },
+  address: {
+    readonly url: URL
+    readonly socket: string
+    readonly environment: ReturnType<typeof workspaceEnvironment>
+  },
   token: string,
 ) {
   const fs = yield* FileSystem.FileSystem
@@ -142,6 +147,7 @@ const publish = Effect.fnUntraced(function* (
       url: address.url.href,
       socket: address.socket,
       threadSession: true,
+      environment: address.environment,
       ...(desktopBuild && { desktopBuild }),
     }),
   )
@@ -385,7 +391,11 @@ const serve = Effect.fnUntraced(function* (
     socket,
   })
 
-  yield* publish(database, { url: server.url, socket }, token)
+  yield* publish(
+    database,
+    { url: server.url, socket, environment: workspaceEnvironment(environmentId) },
+    token,
+  )
 
   yield* Effect.forkScoped(interrupted.resume(Context.get(runtime, ThreadExecution)))
 

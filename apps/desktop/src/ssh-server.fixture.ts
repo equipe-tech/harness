@@ -2,6 +2,7 @@ import { userInfo } from 'node:os'
 import { join } from 'node:path'
 
 import { accessTokenFile, serverStateFile } from '@harness/contracts/server-state'
+import { workspaceEnvironment } from '@harness/contracts/workspace-environment'
 import { localDatabase } from '@harness/server/local-connection'
 import { ConfigProvider, Deferred, Effect, Fiber, FileSystem, Redacted, Stream } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
@@ -29,7 +30,13 @@ export const sshNode = Effect.fnUntraced(function* (name: string) {
   )
 
   const database = yield* localDatabase.pipe(Effect.provide(provider))
-  const state = { socket, pid: process.pid, url: server.target.origin }
+
+  const state = {
+    socket,
+    pid: process.pid,
+    url: server.target.origin,
+    environment: workspaceEnvironment(server.environmentId),
+  }
 
   yield* fs.writeFileString(serverStateFile(database), JSON.stringify(state), { mode: 0o600 })
 
@@ -37,7 +44,7 @@ export const sshNode = Effect.fnUntraced(function* (name: string) {
 
   yield* pairSshWorkspace(credentials).pipe(Effect.provide(provider))
 
-  return { server, credentials, socket, provider }
+  return { server, credentials, socket, provider, database }
 })
 
 const makeKey = Effect.fnUntraced(function* (file: string) {
@@ -69,7 +76,23 @@ const startupFailures = [
   [/configuration option|bad configuration|badly formatted/iu, 'invalid configuration'],
 ] as const
 
-export const sshServer = Effect.gen(function* () {
+const session = (directory: string, database: string | undefined) => {
+  if (!database) {
+    return ['MaxSessions 0']
+  }
+
+  const entry = join(import.meta.dir, 'node-info.fixture.ts')
+
+  return [
+    'MaxSessions 1',
+    'PermitUserRC no',
+    'PermitTTY no',
+    `SetEnv HOME=${directory} ZDOTDIR=${directory} HARNESS_DATABASE=${database}`,
+    `ForceCommand ${Bun.$.escape(process.execPath)} --no-env-file --no-install ${Bun.$.escape(entry)}`,
+  ]
+}
+
+export const sshServerAt = Effect.fnUntraced(function* (database?: string) {
   const fs = yield* FileSystem.FileSystem
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const directory = yield* fs.makeTempDirectoryScoped({ directory: '/tmp', prefix: 'sshd-' })
@@ -106,7 +129,7 @@ export const sshServer = Effect.gen(function* () {
       'AuthenticationMethods publickey',
       'UsePAM no',
       'StrictModes no',
-      'MaxSessions 0',
+      ...session(directory, database),
       'AllowTcpForwarding local',
       'AllowStreamLocalForwarding local',
       'AllowAgentForwarding no',
@@ -150,3 +173,5 @@ export const sshServer = Effect.gen(function* () {
 
   return { route, correct, changed }
 })
+
+export const sshServer = sshServerAt()

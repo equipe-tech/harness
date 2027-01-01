@@ -1,12 +1,14 @@
 import { dirname } from 'node:path'
 
 import { canonicalDatabase } from '@harness/agent-loop/database-path'
+import type { EnvironmentId } from '@harness/contracts/ids'
 import {
   accessTokenFile,
   harnessDatabase,
   ServerState,
   serverStateFile,
 } from '@harness/contracts/server-state'
+import { environmentHeader } from '@harness/contracts/workspace-environment'
 import { Data, Effect, Layer, Redacted, Schema } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http'
 
@@ -24,7 +26,7 @@ export const localDatabase = Effect.flatMap(harnessDatabase, canonicalDatabase)
 const readPrivateText = (path: string) =>
   Effect.map(readPrivateFile(path), (bytes) => new TextDecoder().decode(bytes))
 
-const publishedServer = (database: string) =>
+export const publishedServer = (database: string) =>
   Effect.gen(function* () {
     const path = serverStateFile(database)
     const state = yield* decodeState(yield* readPrivateText(path))
@@ -63,7 +65,7 @@ export const localServer = Effect.gen(function* () {
   return { url, socket, authorization, http, threadSession }
 })
 
-export const requestPairingAt = (expectedSocket?: string) =>
+export const requestPairingAt = (expectedSocket?: string, expected?: EnvironmentId) =>
   Effect.gen(function* () {
     const { url, http, socket } = yield* localServer
 
@@ -71,7 +73,9 @@ export const requestPairingAt = (expectedSocket?: string) =>
       return yield* new ServerNotRunning()
     }
 
-    const link = yield* HttpClient.post(new URL('/pairing', url)).pipe(
+    const link = yield* HttpClient.post(new URL('/pairing', url), {
+      headers: expected ? { [environmentHeader]: expected } : {},
+    }).pipe(
       Effect.flatMap(HttpClientResponse.filterStatusOk),
       Effect.flatMap((response) => response.text),
       Effect.provide(http),

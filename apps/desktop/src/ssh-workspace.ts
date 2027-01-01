@@ -112,13 +112,11 @@ const supervise = (
     }),
   )
 
-export const withSshWorkspace = <A, E, R>(
-  config: string,
-  credentials: string,
+export const withSshDestination = <A, E, R>(
+  destination: Destination,
   use: Effect.Effect<A, E, R | WorkspaceClient | WorkspaceWatch>,
 ) =>
   Effect.gen(function* () {
-    const destination = yield* sshDestination(config, credentials)
     const fs = yield* FileSystem.FileSystem
 
     const directory = yield* fs
@@ -134,3 +132,12 @@ export const withSshWorkspace = <A, E, R>(
       Effect.raceFirst(supervise(destination, directory, connect, ready)),
     )
   }).pipe(Effect.scoped)
+
+export const withSshWorkspace = <A, E, R>(
+  config: string,
+  credentials: string,
+  use: Effect.Effect<A, E, R | WorkspaceClient | WorkspaceWatch>,
+) =>
+  Effect.flatMap(sshDestination(config, credentials), (destination) =>
+    withSshDestination(destination, use),
+  )
