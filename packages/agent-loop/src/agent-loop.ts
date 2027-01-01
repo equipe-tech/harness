@@ -132,7 +132,7 @@ export class AgentLoop extends Context.Service<
         output.render,
       )
 
-      const planning = tools.coordination?.openTeam ? tools.coordination.allowed : undefined
+      const { planning } = tools
       const admit = makeRunAdmission(tools.coordination?.canResumeInvitation)
 
       const loadInstructions = yield* instructionLoader(
@@ -210,6 +210,7 @@ export class AgentLoop extends Context.Service<
               pendingWorkers: new Set(
                 projectPendingCalls(history, run.id).map(({ worker }) => worker),
               ),
+              pendingCells: cells.hasRun({ threadId, runId: run.id }),
               waitingForThread: waitsForRun(history, run.id).length > 0,
               stop,
               notice,

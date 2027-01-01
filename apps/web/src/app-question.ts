@@ -59,7 +59,7 @@ export const questionCard = (
       toolCallId,
       questions,
       live,
-      ...(team === 'DismissOnly' && { dismissOnly: true }),
+      ...(team !== undefined && { team }),
       ...(kept?.toolCallId === toolCallId && { saved: kept.draft }),
       ...(next !== undefined && { next }),
       ...(inline ? { inline: true } : state.arrival === 'Question' && { arrived: true }),

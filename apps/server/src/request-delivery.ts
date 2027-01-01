@@ -12,15 +12,16 @@ import type { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { CreateThread } from '@harness/contracts/workspace-rpc'
-import { Deferred, Effect, Exit, Option, Semaphore } from 'effect'
+import type { Exit, Option } from 'effect'
+import { Deferred, Effect, Semaphore } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import type { AgentDelivery } from './agent-delivery.ts'
-import type { PublishFetch } from './checkout-fetch.ts'
 import { makeOutcomeDelivery, permanent } from './outcome-delivery.ts'
+import { admissionDenied, waitingForPeers } from './peer-admission.ts'
 import { recordedOutcome, recordedRequest } from './request-intent.ts'
 import type { Policy } from './request-intent.ts'
+import { requestPlacement } from './request-placement.ts'
 import { nextProgress, observeRequest } from './request-progress.ts'
 import type { ObservedRequest } from './request-progress.ts'
 import { withdrawOnClose } from './request-wait-cancellation.ts'
@@ -68,8 +69,6 @@ export type Delivery = {
   base: Exit.Exit<Option.Option<string>, WorkspaceError> | undefined
 }
 
-const concurrentFetches = 8
-
 const settle = (delivery: Delivery) => {
   delivery.closed = true
 
@@ -85,8 +84,6 @@ const observeOutcome = (delivery: Delivery, history: ReadonlyArray<ThreadEvent>)
 
   return outcome
 }
-
-const denied = () => new WorkspaceError({ reason: 'Unauthorized' })
 
 const idle = (events: ReadonlyArray<ThreadEvent>) =>
   projectThreadRun(events).runId === undefined && !hasQueuedUserInput(events)
@@ -117,7 +114,7 @@ const authorizeDelivery = Effect.fnUntraced(function* (
   }
 
   if (!services.invitationReader) {
-    return yield* denied()
+    return yield* admissionDenied()
   }
 
   const guard = {
@@ -141,7 +138,7 @@ const authorizeDelivery = Effect.fnUntraced(function* (
     .pipe(Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })))
 
   if (!permitted) {
-    return yield* denied()
+    return yield* admissionDenied()
   }
 
   return guard
@@ -155,9 +152,9 @@ export const makeRequestDelivery = (
 ) => {
   const finish = makeOutcomeDelivery(store, policy, services, active)
 
-  const { changes, agentBusy, submitAgent, resumeAcceptedAgent, place, fetchBase } = services
+  const { changes, agentBusy, submitAgent, resumeAcceptedAgent } = services
 
-  const fetches = Semaphore.makeUnsafe(concurrentFetches)
+  const { prepare, prefetch } = requestPlacement(store, policy, services)
 
   const close = Effect.fnUntraced(function* (
     delivery: Delivery,
@@ -176,99 +173,6 @@ export const makeRequestDelivery = (
 
       changes.publish(source, 'Durable')
     }
-  })
-
-  const authorizeStart = (
-    { source, intent: { request, target } }: Delivery,
-    create: CreateThread,
-  ) =>
-    request === create.inputId
-      ? policy.checkStartAudience(source, target, create)
-      : Effect.fail(denied())
-
-  const prefetch = Effect.fnUntraced(function* (delivery: Delivery) {
-    const {
-      base,
-      ended,
-      gate,
-      intent: { target, create },
-    } = delivery
-
-    if (
-      create?.checkout._tag !== 'NewWorktree' ||
-      !create.checkout.fromRemote ||
-      delivery.placed ||
-      delivery.closed ||
-      (base && Exit.isSuccess(base))
-    ) {
-      return
-    }
-
-    const authorize = authorizeStart(delivery, create)
-
-    const publish: PublishFetch = (update) =>
-      gate.withPermit(
-        Effect.gen(function* () {
-          if (delivery.closed || (yield* authorize)) {
-            return yield* denied()
-          }
-
-          return yield* update
-        }),
-      )
-
-    const fetch = authorize.pipe(
-      Effect.flatMap((saved) =>
-        saved ? Effect.succeed(Option.none<string>()) : fetchBase(target, create, publish),
-      ),
-      Effect.exit,
-      Effect.flatMap((fetched) =>
-        Effect.sync(() => {
-          delivery.base = fetched
-        }),
-      ),
-    )
-
-    yield* Effect.raceFirst(fetches.withPermit(fetch), Deferred.await(ended))
-  })
-
-  const prepare = Effect.fnUntraced(function* (delivery: Delivery) {
-    const {
-      source,
-      base,
-      intent: { target, request, create, title },
-    } = delivery
-
-    if (!delivery.placed && submittedInput(yield* store.read(target), request)) {
-      delivery.placed = true
-    }
-
-    if (!delivery.placed && create) {
-      yield* authorizeStart(delivery, create)
-
-      yield* place(target, create, title, source, base).pipe(
-        Effect.tapError(({ reason }) =>
-          reason === 'InvalidSettings' || reason === 'Unavailable'
-            ? authorizeStart(delivery, create)
-            : Effect.void,
-        ),
-        Effect.tapError((error) =>
-          Effect.sync(() => {
-            if (error.reason === 'Unavailable') {
-              delivery.placementFailures++
-            }
-          }),
-        ),
-      )
-
-      delivery.placed = true
-
-      changes.publish(source, 'Interactive')
-
-      changes.publish(target, 'Interactive')
-    }
-
-    return yield* policy.access(source, target)
   })
 
   const continueInvitation = Effect.fnUntraced(function* (
@@ -356,11 +260,15 @@ export const makeRequestDelivery = (
 
     yield* prepare(delivery)
 
+    if (yield* waitingForPeers(services.invitationReader, delivery)) {
+      return
+    }
+
     const observed = yield* observeRequest(store, target, request)
     const { events, state } = observed
 
     if (!bound(submittedInput(events, request), source, intent)) {
-      return yield* denied()
+      return yield* admissionDenied()
     }
 
     if (state._tag === 'ThreadRequestClosed') {

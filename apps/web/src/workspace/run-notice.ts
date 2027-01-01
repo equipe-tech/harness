@@ -31,6 +31,7 @@ const draftError: Record<NonNullable<ThreadDraft['error']>, string> = {
   OpenRun: 'This thread has an open run.',
   InheritorOpenRun: 'Could not send the message. Try again.',
   DeletionChanged: 'Could not send the message. Try again.',
+  TeamProposalChanged: 'Could not send the message. Try again.',
   ServerOutdated: 'The Harness server is older than this page. Update it, then try again.',
 }
 

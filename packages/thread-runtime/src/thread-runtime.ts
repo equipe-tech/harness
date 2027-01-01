@@ -343,6 +343,8 @@ export { makeThreadAuthority, ThreadLockError } from './thread-authority.ts'
 
 export type { ThreadAuthority, ThreadOwner } from './thread-authority.ts'
 
+export type { PeerAdmission } from './agent-starts.ts'
+
 export type { ArchiveCondition } from './thread-archives.ts'
 
 export { SideChatRefused } from './side-chats.ts'

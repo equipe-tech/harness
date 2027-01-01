@@ -1,4 +1,4 @@
-import type { ObjectiveId } from '@harness/contracts/board'
+import type { BoardProposal, ObjectiveId } from '@harness/contracts/board'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 
@@ -9,6 +9,7 @@ type Write = { readonly threadId: ThreadId; readonly events: ReadonlyArray<Threa
 export type CoordinationGuard = {
   readonly coordination: {
     readonly source: ThreadId
+    readonly peerProposal?: BoardProposal
     readonly invitation?: {
       readonly target: ThreadId
       readonly objective: ObjectiveId
@@ -42,6 +43,94 @@ export const coordinationAccessSql = `
 
 export const coordinationBindings = ({ coordination: { source, target } }: CoordinationGuard) =>
   [source, JSON.stringify([target ?? []].flat())] as const
+
+const denied = { query: 'SELECT 1 WHERE 0', params: [] }
+
+const peerProposalSql = `${coordinationAccessSql}
+  AND sender.read_only = 0 AND EXISTS (
+    SELECT 1 FROM board_runs run
+    JOIN board_objectives o ON o.id = run.objective AND o.origin = run.thread_id AND o.input_id = run.input_id
+    JOIN team_boards b ON b.room = o.room
+    JOIN rooms r ON r.id = b.room AND r.project = b.project AND r.group_id = b.group_id
+    JOIN room_members m ON m.room = r.id AND m.thread_id = run.thread_id
+    JOIN thread_events q ON q.thread_id = run.thread_id
+    WHERE run.thread_id = sender.id AND run.run_id = ? AND run.input_id = ? AND run.revoked = 0
+      AND q.sequence = ? AND json_extract(q.payload, '$._tag') = 'QuestionAsked'
+      AND json_extract(q.payload, '$.runId') = run.run_id AND json_extract(q.payload, '$.toolCallId') = ?
+      AND json_extract(q.payload, '$.team.inputId') = run.input_id
+      AND o.id = ? AND o.revision = ? AND o.paused = 0
+      AND json_extract(q.payload, '$.team.expansion.objective') = o.id
+      AND json_extract(q.payload, '$.team.expansion.command.revision') = o.revision
+      AND json_extract(q.payload, '$.team.goal') = o.goal AND json_extract(q.payload, '$.team.criteria') = o.criteria
+      AND r.id = ? AND r.project = ? AND r.group_id = ? AND b.revision = ?
+      AND json_extract(q.payload, '$.team.audience.room') = r.id
+      AND json_extract(q.payload, '$.team.audience.project') = r.project
+      AND json_extract(q.payload, '$.team.audience.group') = r.group_id
+      AND json_extract(q.payload, '$.team.audience.revision') = b.revision
+      AND json_extract(q.payload, '$.team.audience.sequence') = ?
+      AND json_extract(q.payload, '$.team.audience.members') = ?
+      AND json_extract(q.payload, '$.team.audience.sequence') = (
+        SELECT COALESCE(MAX(sequence), 0) FROM room_posts WHERE room = r.id
+      )
+      AND json_extract(q.payload, '$.team.audience.members') = (
+        SELECT json_group_array(thread_id) FROM (
+          SELECT member.thread_id, s.id AS starting FROM room_members member
+          LEFT JOIN thread_starts s ON s.id = member.thread_id
+          WHERE member.room = r.id ORDER BY member.thread_id
+        ) HAVING COUNT(starting) = 0
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM thread_events e WHERE e.thread_id = sender.id AND e.sequence > q.sequence
+          AND json_extract(e.payload, '$._tag') IN (
+            'QuestionAsked', 'QuestionAnswered', 'InputAccepted', 'RunCancelled', 'RunEnded'
+          )
+      )
+  )`
+
+const peerApproval = ([answer, finish]: Write['events']) => {
+  if (
+    answer?._tag === 'QuestionAnswered' &&
+    answer.reply?._tag === 'Answered' &&
+    finish?._tag === 'ToolCallFinished' &&
+    finish.runId === answer.runId &&
+    finish.toolCallId === answer.toolCallId &&
+    finish.outcome._tag === 'Completed'
+  ) {
+    return answer
+  }
+}
+
+const peerProposalCheck = (guard: CoordinationGuard, write?: Write) => {
+  const { source, peerProposal, invitation, target } = guard.coordination
+
+  const answer =
+    write?.threadId === source && write.events.length === 2 && peerApproval(write.events)
+
+  if (!answer || !answer.teamQuestionSequence || !peerProposal?.expansion || invitation || target) {
+    return denied
+  }
+
+  const { inputId, expansion, audience } = peerProposal
+
+  return {
+    query: peerProposalSql,
+    params: [
+      ...coordinationBindings(guard),
+      answer.runId,
+      inputId,
+      answer.teamQuestionSequence,
+      answer.toolCallId,
+      expansion.objective,
+      expansion.command.revision,
+      audience.room,
+      audience.project,
+      audience.group,
+      audience.revision,
+      audience.sequence,
+      JSON.stringify(audience.members),
+    ],
+  }
+}
 
 const admission = (guard: CoordinationGuard, write?: Write) => {
   const { source, target, invitation } = guard.coordination
@@ -228,6 +317,10 @@ const invitationAccessSql = `${coordinationAccessSql}
   )`
 
 export const coordinationCheck = (guard: CoordinationGuard, write?: Write) => {
+  if (guard.coordination.peerProposal !== undefined) {
+    return peerProposalCheck(guard, write)
+  }
+
   const params = coordinationBindings(guard)
   const peer = guard.coordination.invitation
 
@@ -252,5 +345,5 @@ export const coordinationCheck = (guard: CoordinationGuard, write?: Write) => {
           peer.objective,
         ],
       }
-    : { query: 'SELECT 1 WHERE 0', params: [] }
+    : denied
 }

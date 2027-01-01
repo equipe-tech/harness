@@ -375,7 +375,7 @@ test('a proposal to dismiss keeps its preview and never sends a saved choice', (
     toolCallId,
     questions: questions.slice(0, 1).map((question) => ({ ...question, preview: 'The full plan' })),
     live: true,
-    dismissOnly: true,
+    team: 'DismissOnly' as const,
     saved: { active: 0, drafts: [choice], inputId: null, dismissed: false },
   }
 

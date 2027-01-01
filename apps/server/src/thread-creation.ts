@@ -9,6 +9,7 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { CreateThread } from '@harness/contracts/workspace-rpc'
 import { makeProjectPrompt, personalInstructions } from '@harness/thread-runtime/project-prompt'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
+import type { PeerAdmission } from '@harness/thread-runtime/thread-runtime'
 import {
   resolveModelSettings,
   resolveStoredModelSettings,
@@ -38,7 +39,7 @@ import { automaticBranchName } from './thread-naming.ts'
 import type { NameSuggestion } from './thread-naming.ts'
 import { recoverThreadCheckout, releasePlacementLocks } from './thread-recovery.ts'
 import { placementError, threadStartup } from './thread-startup.ts'
-import type { AgentBase } from './thread-startup.ts'
+import type { AgentBase, AgentStart } from './thread-startup.ts'
 import { allocateWorktree, unlockPlacedWorktree } from './worktree-allocation.ts'
 import { WorktreeReclaim, worktreeRoot } from './worktree-reclaim.ts'
 
@@ -61,6 +62,7 @@ export class ThreadCreation extends Context.Service<
       title: string | undefined,
       source: ThreadId,
       base?: AgentBase,
+      admission?: PeerAdmission,
     ) => Effect.Effect<void, WorkspaceError>
     readonly ensureReady: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
   }
@@ -128,10 +130,10 @@ export const threadCreationLayer = <E>(
 
       const nameBranch = suggest && automaticBranchName(catalog, reclaim, execution, fs, suggest)
 
-      const checkGroup = (request: CreateThread, source?: ThreadId) =>
+      const checkGroup = (request: CreateThread, source?: ThreadId, admission?: PeerAdmission) =>
         (source === undefined
           ? catalog.starts.checkGroup(request)
-          : catalog.starts.checkAgentGroup(request, source)
+          : catalog.starts.checkAgentGroup(request, source, admission)
         ).pipe(Effect.mapError(placementError))
 
       const checkout = (
@@ -231,18 +233,13 @@ export const threadCreationLayer = <E>(
         request: CreateThread,
         startId?: ThreadId,
         recovering = false,
-        agent?: {
-          readonly source: ThreadId
-          readonly title: string | undefined
-          readonly allocation: string
-          readonly base: AgentBase | undefined
-        },
+        agent?: AgentStart & { readonly allocation: string },
       ) =>
         Effect.gen(function* () {
           yield* listedProject(catalog, request.project)
 
           if (startId === undefined || recovering || agent) {
-            yield* checkGroup(request, agent?.source)
+            yield* checkGroup(request, agent?.source, agent?.admission)
           }
 
           const { models, ...chosen } = yield* Effect.gen(function* () {
@@ -319,7 +316,7 @@ export const threadCreationLayer = <E>(
               Option.flatten(Exit.getSuccess(baseCommit)),
             )
 
-            yield* checkGroup(request, agent?.source)
+            yield* checkGroup(request, agent?.source, agent?.admission)
 
             const { cwd, automaticBranch } = yield* checkout(
               request,
@@ -471,17 +468,15 @@ export const threadCreationLayer = <E>(
         catalog,
         execution.changes,
         submitFirst,
-        (request, { source, target, title }, reserved, base) =>
+        (request, agent, reserved) =>
           reserved._tag === 'Saved'
-            ? recoverThreadCheckout(target, request, catalog, execution, reclaim, {
-                source,
+            ? recoverThreadCheckout(agent.target, request, catalog, execution, reclaim, {
+                source: agent.source,
                 allocation: reserved.allocation,
               }).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.scoped)
-            : make(request, target, reserved._tag === 'Recover', {
-                source,
-                title,
+            : make(request, agent.target, reserved._tag === 'Recover', {
+                ...agent,
                 allocation: reserved.allocation,
-                base,
               }).pipe(Effect.scoped, Effect.asVoid),
       )
 

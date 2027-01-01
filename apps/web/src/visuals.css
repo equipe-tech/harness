@@ -310,6 +310,23 @@
 .question-context {
   margin-block-end: var(--space-0-5);
 }
+.proposal-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.markdown .proposal-text > p {
+  margin-block: var(--space-3) var(--space-1);
+  font-weight: var(--type-weight-semibold);
+  line-height: inherit;
+}
+.markdown .proposal-text > p:first-child {
+  margin-block-start: 0;
+}
+.markdown .proposal-text > blockquote {
+  margin: 0;
+  border-color: var(--ink-text-faint);
+  color: inherit;
+}
 .question-field > .question-context {
   background: none;
   border-radius: 0;

@@ -1,18 +1,20 @@
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { CreateThread } from '@harness/contracts/workspace-rpc'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import { Deferred, Effect, Equal, Exit, Schedule } from 'effect'
+import type { PeerAdmission, ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
+import { Deferred, Effect, Exit, Schedule } from 'effect'
 import type { Option } from 'effect'
 
 import { rejection } from './thread-attempt.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
-type AgentStart = {
+export type AgentStart = {
   readonly source: ThreadId
   readonly target: ThreadId
   readonly title: string | undefined
+  readonly base: AgentBase | undefined
+  readonly admission: PeerAdmission | undefined
 }
 
 export type AgentBase = Effect.Effect<Option.Option<string>, WorkspaceError>
@@ -21,6 +23,19 @@ type PendingCreation = {
   readonly request: CreateThread
   readonly agent: AgentStart | undefined
   readonly done: Deferred.Deferred<ThreadId, WorkspaceError>
+}
+
+const sameAgent = (current: AgentStart | undefined, next: AgentStart | undefined) => {
+  if (!current || !next) {
+    return current === next
+  }
+
+  return (
+    current.source === next.source &&
+    current.target === next.target &&
+    current.title === next.title &&
+    (current.admission === undefined) === (next.admission === undefined)
+  )
 }
 
 export const placementError = ({ cause }: { readonly cause: unknown }) =>
@@ -43,7 +58,6 @@ export const threadStartup = Effect.fnUntraced(function* (
     request: CreateThread,
     agent: AgentStart,
     reservation: AgentReservation,
-    base: AgentBase | undefined,
   ) => Effect.Effect<void, WorkspaceError>,
 ) {
   const scope = yield* Effect.scope
@@ -112,11 +126,7 @@ export const threadStartup = Effect.fnUntraced(function* (
 
   const pending = new Map<InputId, PendingCreation>()
 
-  const startAgent = Effect.fnUntraced(function* (
-    request: CreateThread,
-    agent: AgentStart,
-    base: AgentBase | undefined,
-  ) {
+  const startAgent = Effect.fnUntraced(function* (request: CreateThread, agent: AgentStart) {
     const { target } = agent
 
     if (request.checkout._tag === 'Branch' || request.checkout._tag === 'BranchWorktree') {
@@ -124,7 +134,7 @@ export const threadStartup = Effect.fnUntraced(function* (
     }
 
     const reserved = yield* starts
-      .reserveAgent(target, request, agent.source)
+      .reserveAgent(target, request, agent.source, agent.admission)
       .pipe(Effect.mapError(placementError))
 
     if (reserved._tag === 'NotFound' || reserved._tag === 'Conflict') {
@@ -133,7 +143,7 @@ export const threadStartup = Effect.fnUntraced(function* (
       })
     }
 
-    yield* place(request, agent, reserved, base)
+    yield* place(request, agent, reserved)
 
     if (reserved.allocation !== null) {
       yield* starts.finishAllocation(target, reserved.allocation).pipe(Effect.mapError(unavailable))
@@ -155,12 +165,12 @@ export const threadStartup = Effect.fnUntraced(function* (
         )
       : check(starts.hasOrigin(request.inputId)).pipe(Effect.andThen(submit(request)))
 
-  const create = (request: CreateThread, agent?: AgentStart, base?: AgentBase) =>
+  const create = (request: CreateThread, agent?: AgentStart) =>
     Effect.uninterruptibleMask((restore) => {
       const current = pending.get(request.inputId)
 
       if (current) {
-        return Equal.equals(current.agent, agent) && starts.sameRequest(current.request, request)
+        return sameAgent(current.agent, agent) && starts.sameRequest(current.request, request)
           ? restore(Deferred.await(current.done))
           : Effect.fail(new WorkspaceError({ reason: 'InvalidInput' }))
       }
@@ -169,7 +179,7 @@ export const threadStartup = Effect.fnUntraced(function* (
 
       pending.set(request.inputId, { request, agent, done })
 
-      return restore(agent ? startAgent(request, agent, base) : start(request)).pipe(
+      return restore(agent ? startAgent(request, agent) : start(request)).pipe(
         Effect.onExit((exit) => {
           pending.delete(request.inputId)
 
@@ -186,7 +196,8 @@ export const threadStartup = Effect.fnUntraced(function* (
       title: string | undefined,
       source: ThreadId,
       base?: AgentBase,
-    ) => create(request, { source, target, title }, base).pipe(Effect.asVoid),
+      admission?: PeerAdmission,
+    ) => create(request, { source, target, title, base, admission }).pipe(Effect.asVoid),
     ensureReady: (id: ThreadId) => check(starts.includes(id)),
   }
 })

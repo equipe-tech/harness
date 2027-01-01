@@ -1,14 +1,15 @@
-import type { BoardProposal } from '@harness/contracts/board'
+import type { BoardAudience, BoardProposal, BoardExpansion } from '@harness/contracts/board'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { fitsQuestions, replyText } from '@harness/contracts/question'
-import type { Question } from '@harness/contracts/question'
+import type { QuestionReply } from '@harness/contracts/question'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { Effect, HashMap, Option } from 'effect'
+import { Effect, Equal, HashMap, Option, Struct } from 'effect'
 
 import { operationalState } from './history-lineage.ts'
 import { pendingInput, submittedInput } from './thread-projections.ts'
 import type { PendingInput, RunAdmission } from './thread-projections.ts'
 import { projectPendingQuestion, projectThreadRun, teamQuestionAction } from './thread-status.ts'
+import type { PendingQuestion } from './thread-status.ts'
 
 type Input = ReturnType<typeof submittedInput>
 
@@ -150,64 +151,189 @@ export const unattendedRequests = (events: ReadonlyArray<ThreadEvent>) => {
 }
 
 export const useTeamGroup = 'Use this group'
+export const startTeamPeers = 'Start these peers'
 
 type Answer = Extract<ThreadEvent, { _tag: 'QuestionAnswered' }>
 
-const approvedReply = (questions: ReadonlyArray<Question>, { reply, text }: Answer) => {
-  if (reply?._tag !== 'Answered' || reply.answers.length !== 1) {
+type Accepted = Extract<ThreadEvent, { _tag: 'InputAccepted' }>
+
+const selected = (reply: QuestionReply, label: string) =>
+  reply._tag === 'Answered' && reply.answers[0]?.choices[0] === label
+
+export const approvesPeers = (reply: QuestionReply) => selected(reply, startTeamPeers)
+
+type PeerDecision = {
+  readonly action: 'Declined' | 'Revise'
+  readonly proposal: BoardProposal
+}
+
+type Decisions = {
+  readonly approval?: BoardProposal
+  readonly formation?: BoardProposal
+  readonly peerDecision?: PeerDecision
+}
+
+const matchesQuestion = (
+  question: PendingQuestion,
+  answer: Answer,
+  threadId: ThreadId,
+  first: Accepted,
+) =>
+  question.team?.inputId === first.inputId &&
+  question.team.audience.members.includes(threadId) &&
+  question.sequence > first.sequence &&
+  question.sequence === answer.teamQuestionSequence &&
+  question.sequence < answer.sequence &&
+  question.toolCallId === answer.toolCallId &&
+  teamQuestionAction(question.questions, true) === 'Confirm' &&
+  question.questions[0]?.field === 'SingleChoice'
+
+const samePlan = (previous: BoardProposal, next: BoardProposal) =>
+  previous.goal === next.goal &&
+  previous.criteria === next.criteria &&
+  previous.audience.project === next.audience.project &&
+  previous.audience.group === next.audience.group &&
+  previous.audience.room === next.audience.room
+
+const instructions = ({ title, create }: BoardExpansion['placements'][number]) => ({
+  title,
+  create: Struct.omit(create, ['inputId']),
+})
+
+const samePeers = (previous: BoardExpansion, next: BoardExpansion) => {
+  const remaining = previous.placements.map(instructions)
+
+  for (const peer of next.placements) {
+    const placement = instructions(peer)
+    const index = remaining.findIndex((item) => Equal.equals(item, placement))
+
+    if (index === -1) {
+      return false
+    }
+
+    remaining.splice(index, 1)
+  }
+
+  return remaining.length === 0
+}
+
+export const revisesPeers = (
+  { action, proposal }: PeerDecision,
+  expansion: BoardExpansion,
+  audience: BoardAudience,
+) =>
+  action === 'Revise' &&
+  proposal.expansion?.objective === expansion.objective &&
+  !(Equal.equals(proposal.audience, audience) && samePeers(proposal.expansion, expansion))
+
+const validExpansion = (prior: Decisions, next: BoardProposal) => {
+  const { approval, peerDecision } = prior
+
+  if (approval?.expansion || (approval && !samePlan(approval, next))) {
     return false
   }
 
-  const [answer] = reply.answers
+  if (!peerDecision) {
+    return true
+  }
+
+  const { expansion } = next
 
   return (
-    answer?.choices.length === 1 &&
-    answer.choices[0] === useTeamGroup &&
-    answer.text === undefined &&
-    fitsQuestions(questions, reply) &&
-    replyText(questions, reply) === text
+    expansion !== undefined &&
+    samePlan(peerDecision.proposal, next) &&
+    revisesPeers(peerDecision, expansion, next.audience)
   )
 }
 
-const proposalFor = (events: ReadonlyArray<ThreadEvent>, answer: Answer) => {
-  const question = events.findLast(
-    (event) => event._tag === 'QuestionAsked' && event.runId === answer.runId,
-  )
+const peerDecision = (
+  prior: Decisions,
+  proposal: BoardProposal,
+  reply: QuestionReply,
+): Decisions | false => {
+  const { approval } = prior
 
-  if (
-    question?._tag === 'QuestionAsked' &&
-    question.sequence === answer.teamQuestionSequence &&
-    question.sequence < answer.sequence &&
-    question.toolCallId === answer.toolCallId &&
-    teamQuestionAction(question.questions, true) === 'Confirm' &&
-    approvedReply(question.questions, answer)
-  ) {
-    return question.team
+  if (!validExpansion(prior, proposal)) {
+    return false
   }
+
+  if (approvesPeers(reply)) {
+    return { approval: proposal, ...(approval && { formation: approval }) }
+  }
+
+  const action =
+    reply._tag === 'Answered' && reply.answers[0]?.text !== undefined ? 'Revise' : 'Declined'
+
+  return { ...prior, peerDecision: { action, proposal } }
 }
 
-const confirmedTeam = (events: ReadonlyArray<ThreadEvent>, runId: RunId, inputId: InputId) => {
-  const answer = events.findLast(
-    (event): event is Answer => event._tag === 'QuestionAnswered' && event.runId === runId,
+const peerOptions = ({ questions }: PendingQuestion) =>
+  Equal.equals(
+    questions[0]?.options.map((option) => option.label),
+    [startTeamPeers, 'Do not start them'],
   )
 
-  if (!answer) {
-    return
+const decisionFor = (
+  prior: Decisions,
+  question: PendingQuestion,
+  answer: Answer,
+): Decisions | false => {
+  const { team, questions } = question
+  const { reply, text } = answer
+
+  if (!team || !reply || !fitsQuestions(questions, reply) || replyText(questions, reply) !== text) {
+    return false
   }
 
-  const proposal = proposalFor(events, answer)
+  if (team.expansion) {
+    return peerOptions(question) ? peerDecision(prior, team, reply) : false
+  }
 
-  return proposal?.inputId === inputId ? { proposal, answer } : undefined
+  return !prior.approval && !prior.peerDecision && selected(reply, useTeamGroup)
+    ? { approval: team }
+    : false
+}
+
+const confirmedTeam = (events: ReadonlyArray<ThreadEvent>, threadId: ThreadId, first: Accepted) => {
+  let pending: PendingQuestion | undefined
+  let decisions: Decisions = {}
+
+  for (const event of events) {
+    if (!('runId' in event) || event.runId !== first.runId) {
+      continue
+    }
+
+    if (event._tag === 'QuestionAsked') {
+      if (pending) {
+        return false
+      }
+
+      pending = event
+    } else if (event._tag === 'QuestionAnswered') {
+      if (!pending || !matchesQuestion(pending, event, threadId, first)) {
+        return false
+      }
+
+      const next = decisionFor(decisions, pending, event)
+
+      if (!next) {
+        return false
+      }
+
+      decisions = next
+
+      pending = undefined
+    }
+  }
+
+  return decisions
 }
 
 type Origin =
   | { readonly kind: 'User'; readonly source: null }
   | { readonly kind: 'Invitation'; readonly source: ThreadId }
 
-export type PlanningOrigin = Origin & {
-  readonly inputId: InputId
-  readonly approval?: BoardProposal
-}
+export type PlanningOrigin = Origin & Decisions & { readonly inputId: InputId }
 
 const indirectPrefixes = ['room:', 'task:', 'message:']
 
@@ -262,16 +388,11 @@ const executionOrigin = (
   }
 }
 
-const stopsPlanning = (
-  event: ThreadEvent,
-  runId: RunId,
-  origin: Origin,
-  consent: Answer | undefined,
-) =>
+const stopsPlanning = (event: ThreadEvent, runId: RunId, origin: Origin) =>
   (event._tag === 'RunCancelled' ||
     event._tag === 'RunEnded' ||
     (event._tag === 'RunPaused' && (origin.kind !== 'User' || event.pendingEnd !== undefined)) ||
-    (event._tag === 'QuestionAnswered' && event !== consent)) &&
+    (event._tag === 'QuestionAnswered' && origin.kind !== 'User')) &&
   event.runId === runId
 
 export const planningOrigin = (
@@ -296,16 +417,17 @@ export const planningOrigin = (
   }
 
   const { inputId, sequence } = admitted.first
-  const consent = origin.kind === 'User' ? confirmedTeam(events, runId, inputId) : undefined
+
+  const approval = origin.kind === 'User' ? confirmedTeam(events, threadId, admitted.first) : {}
 
   const interrupted = events.some(
     (event) =>
-      stopsPlanning(event, runId, origin, consent?.answer) ||
+      stopsPlanning(event, runId, origin) ||
       (event.sequence > sequence &&
         (event._tag === 'InputAccepted' || (event._tag === 'InputQueued' && !event.origin))),
   )
 
-  if (!interrupted && (!consent || consent.proposal.audience.members.includes(threadId))) {
-    return { ...origin, inputId, ...(consent && { approval: consent.proposal }) }
+  if (!interrupted && approval !== false) {
+    return { ...origin, inputId, ...approval }
   }
 }

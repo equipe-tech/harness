@@ -8,6 +8,7 @@ import {
   boardName,
   invitePeerName,
   planBoardName,
+  workBoardName,
   ThreadCoordination,
   WaitThread,
 } from '@harness/agent-loop/thread-coordination'
@@ -29,6 +30,7 @@ import { boardPlanning, coordinationAccess, planningFailure } from './board-plan
 import { makeCoordinationOperations } from './coordination-operations.ts'
 import { invitationAccess } from './invitation-run.ts'
 import { outcomeText } from './outcome-delivery.ts'
+import { peerProposals } from './peer-proposal.ts'
 import { trackRequest } from './request-delivery.ts'
 import type { DeliveryServices } from './request-delivery.ts'
 import { planRequest, recordedOutcome, recordedRequest, requestId } from './request-intent.ts'
@@ -119,9 +121,8 @@ const makeSubmissions = (
   check: ThreadCreation['Service']['checkAgent'],
   { capacity, register }: RequestTracker,
   board: Effect.Success<ReturnType<typeof makeTeamBoard>> | undefined,
+  admission: Semaphore.Semaphore,
 ) => {
-  const admission = Semaphore.makeUnsafe(1)
-
   const admit = Effect.fnUntraced(
     function* (
       source: ThreadId,
@@ -218,9 +219,10 @@ const commands = (
   operations: ReturnType<typeof makeCoordinationOperations>,
   rooms: Rooms['Service'],
   board: Effect.Success<ReturnType<typeof makeTeamBoard>> | undefined,
+  admission: Semaphore.Semaphore,
 ) => {
   const { active, cancel } = tracker
-  const submit = makeSubmissions(stored, store, policy, services, check, tracker, board)
+  const submit = makeSubmissions(stored, store, policy, services, check, tracker, board, admission)
   const notify = makeNoticeSender(store, policy, services)
 
   const cancelRequest = Effect.fnUntraced(function* (source: ThreadId, args: Schema.Json) {
@@ -289,11 +291,14 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
   const ready = yield* Deferred.make<{
     readonly execute: ThreadCoordination['Service']['execute']
     readonly planning: ReturnType<typeof boardPlanning> | undefined
+    readonly startPeers: ReturnType<typeof peerProposals>
   }>()
 
   const service = ThreadCoordination.of({
     allowed: coordinationAccess(reader, teamPlanning),
     ...(teamPlanning && {
+      startPeers: (identity, command) =>
+        Effect.flatMap(Deferred.await(ready), ({ startPeers }) => startPeers(identity, command)),
       canResumeInvitation: invitationAccess(Layer.succeed(SqlClient.SqlClient, reader)),
       openTeam: (identity, goal) =>
         Effect.flatMap(Deferred.await(ready), ({ planning }) =>
@@ -306,7 +311,7 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
       ),
     execute: (identity, name, args) =>
       Effect.flatMap(Deferred.await(ready), ({ execute, planning }) => {
-        if (name === boardName || name === planBoardName) {
+        if (name === boardName || name === planBoardName || name === workBoardName) {
           return planning ? planning.execute(identity, name, args) : Effect.fail(unavailable())
         }
 
@@ -339,7 +344,10 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
     const tracker = yield* makeRequestTracker(database, store, policy, services)
     const planning = teamPlanning ? boardPlanning(board, rooms) : undefined
 
+    const admission = yield* Semaphore.make(1)
+
     yield* Deferred.succeed(ready, {
+      startPeers: peerProposals(board, stored, checkAgent, tracker, admission, services.changes),
       execute: commands(
         stored,
         store,
@@ -350,6 +358,7 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
         operations,
         rooms,
         teamPlanning ? board : undefined,
+        admission,
       ),
       planning,
     })

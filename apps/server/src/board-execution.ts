@@ -1,15 +1,19 @@
 import { planningOrigin } from '@harness/agent-loop/run-authority'
 import type { PlanningOrigin } from '@harness/agent-loop/run-authority'
 import { projectStaleWork, workerInput } from '@harness/agent-loop/task-delegation'
-import { openCommandSessions } from '@harness/agent-loop/thread-projections'
+import {
+  openCommandSessions,
+  recoverCells,
+  recoveryEvents,
+} from '@harness/agent-loop/thread-projections'
 import { projectRunTasks } from '@harness/agent-loop/thread-status'
 import type { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { ToolCallIdentity } from '@harness/agent-loop/tool-registry'
 import { BoardError } from '@harness/contracts/board'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
-import type { ThreadEvent } from '@harness/contracts/thread-event'
+import type { NestedToolCall, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
-import { Effect } from 'effect'
+import { Effect, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { jsonDigest } from './json-digest.ts'
@@ -32,6 +36,36 @@ export type BoardExecution = PlanningOrigin & {
 const inputReceipt = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) =>
   events.filter((event) => 'inputId' in event && event.inputId === inputId)
 
+const startsBackground = Schema.is(Schema.Struct({ action: Schema.Literal('start') }))
+
+const launchesCommand = ({ name, arguments: args }: NestedToolCall) =>
+  name === 'exec_command' || (name === 'background_command' && startsBackground(args))
+
+const interruptedCommand = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
+  const interrupted = new Set(
+    events.flatMap((event) =>
+      event._tag === 'ToolCallFinished' &&
+      event.runId === runId &&
+      event.nested &&
+      event.outcome._tag === 'InterruptedByRestart'
+        ? [event.toolCallId]
+        : [],
+    ),
+  )
+
+  return (
+    interrupted.size > 0 &&
+    events.some(
+      (event) =>
+        event._tag === 'ToolCallStarted' &&
+        event.runId === runId &&
+        event.nested &&
+        interrupted.has(event.toolCallId) &&
+        launchesCommand(event.nested),
+    )
+  )
+}
+
 const workerRunEnded = (
   events: ReadonlyArray<ThreadEvent>,
   taken: Extract<ThreadEvent, { _tag: 'InputAccepted' | 'QuestionAnswered' }>,
@@ -45,6 +79,7 @@ const workerRunEnded = (
     ends.length === 1 &&
     ends[0] !== undefined &&
     ends[0].sequence > taken.sequence &&
+    !interruptedCommand(events, taken.runId) &&
     !events.some(
       (event) =>
         event._tag === 'CommandSessionClosed' &&
@@ -86,21 +121,33 @@ const uniqueWorkerInput = (
       workerInput(event).inputId === inputId,
   ).length === 1
 
+const pendingEffects = (events: ReadonlyArray<ThreadEvent>, owner?: ToolCallIdentity) =>
+  openCommandSessions(events).size > 0 ||
+  recoverCells(events).length > 0 ||
+  recoveryEvents(events).some(
+    (call) => call.nested || call.runId !== owner?.runId || call.toolCallId !== owner.toolCallId,
+  )
+
 const unsettledWorker = (events: ReadonlyArray<ThreadEvent>) => {
   const stale = projectStaleWork(events, [])
 
-  return stale.run !== undefined || stale.inputs.length > 0 || openCommandSessions(events).size > 0
+  return stale.run !== undefined || stale.inputs.length > 0 || pendingEffects(events)
 }
 
 const boardWork = (
   events: ReadonlyArray<ThreadEvent>,
-  runId: RunId,
+  identity: ToolCallIdentity,
   authority: ThreadAuthority,
 ) => {
-  const { open, closed } = projectRunTasks(events, runId)
+  const { open, closed } = projectRunTasks(events, identity.runId)
   const calls = closed.flatMap((task) => task.calls.map(workerInput))
   const running = () => calls.some(({ worker }) => authority.running.has(worker))
-  const pending = open.length > 0 || openCommandSessions(events).size > 0 || running()
+
+  const pending =
+    open.length > 0 ||
+    pendingEffects(events, identity) ||
+    interruptedCommand(events, identity.runId) ||
+    running()
 
   return { calls, running, pending }
 }
@@ -166,12 +213,11 @@ export const checkWorkerWithdrawals = Effect.fnUntraced(function* (
 })
 
 export const makeBoardExecution = (store: ThreadStore['Service'], authority: ThreadAuthority) =>
-  Effect.fnUntraced(function* ({
-    threadId,
-    runId,
-    toolCallId,
-    nested,
-  }: ToolCallIdentity): Effect.fn.Return<BoardExecution, BoardError> {
+  Effect.fnUntraced(function* (
+    identity: ToolCallIdentity,
+  ): Effect.fn.Return<BoardExecution, BoardError> {
+    const { threadId, runId, toolCallId, nested } = identity
+
     const events = yield* store
       .read(threadId)
       .pipe(Effect.mapError(() => new BoardError({ reason: 'Unavailable' })))
@@ -188,7 +234,7 @@ export const makeBoardExecution = (store: ThreadStore['Service'], authority: Thr
       return yield* new BoardError({ reason: 'Denied' })
     }
 
-    const work = boardWork(events, runId, authority)
+    const work = boardWork(events, identity, authority)
     const missing: Array<MissingReceipt> = []
 
     const pending = work.pending || (yield* pendingWorkers(store, events, work.calls, missing))

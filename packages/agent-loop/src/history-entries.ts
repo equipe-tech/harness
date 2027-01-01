@@ -130,7 +130,7 @@ const projectedNote = (state: WindowState, event: ThreadEvent) => {
     !event.nested &&
     event.outcome._tag === 'InterruptedByRestart'
   ) {
-    const recorded = state.events.findLast(
+    const recorded = state.events.filter(
       (candidate) =>
         candidate._tag === 'ThreadRequested' &&
         candidate.runId === event.runId &&
@@ -138,7 +138,9 @@ const projectedNote = (state: WindowState, event: ThreadEvent) => {
         candidate.sequence < event.sequence,
     )
 
-    return recorded && runNote(recorded, noSessions)
+    const text = recorded.map((entry) => runNote(entry, noSessions)?.message.text).join('\n')
+
+    return text ? { runId: event.runId, message: { _tag: 'RunNote', text } as const } : undefined
   }
 
   return runNote(event, event._tag === 'RunCancelled' ? sessionsOf(state) : noSessions)

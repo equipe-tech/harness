@@ -14,6 +14,10 @@ const failureCopy = new Map<Reason, string>([
   ['NotFound', 'This thread no longer exists.'],
   ['Unauthorized', 'Unlock Harness again to answer.'],
   ['ReadOnly', 'This workspace is read-only.'],
+  [
+    'TeamProposalChanged',
+    'No peer was started. The group, its room or its board changed after this question was asked. Type “Update this proposal” to ask for a current one, or choose “Do not start them”.',
+  ],
 ])
 
 export const answerFailureText = (reason: Reason, dismissed: boolean) =>

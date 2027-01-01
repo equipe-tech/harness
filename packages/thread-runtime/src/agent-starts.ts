@@ -1,7 +1,36 @@
 import { InputId, ThreadId } from '@harness/contracts/ids'
-import { Schema } from 'effect'
+import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Effect, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
+
+import { invalidMembers, placementGroup } from './group-members.ts'
+
+type AdmissionStage = 'Check' | 'Insert'
+
+export type PeerAdmission = (
+  sql: SqlClient.SqlClient,
+  stage: AdmissionStage,
+) => Effect.Effect<void, WorkspaceError>
+
+export const admitPeer = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  project: string,
+  group: string | undefined,
+  source: ThreadId,
+  admission: PeerAdmission,
+  stage: AdmissionStage,
+) {
+  if (group === undefined) {
+    return yield* invalidMembers()
+  }
+
+  const current = yield* placementGroup(sql, project, group, source)
+
+  yield* admission(sql, stage)
+
+  return current
+})
 
 const AgentStart = Schema.Struct({
   id: ThreadId,

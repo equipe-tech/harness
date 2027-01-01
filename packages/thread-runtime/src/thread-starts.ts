@@ -4,7 +4,8 @@ import { Clock, Effect, Option, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 import { SqlSchema } from 'effect/sql'
 
-import { findAgentStart, savedPlacement } from './agent-starts.ts'
+import { admitPeer, findAgentStart, savedPlacement } from './agent-starts.ts'
+import type { PeerAdmission } from './agent-starts.ts'
 import { requireUnprotectedGroup } from './board-admission.ts'
 import { makeCoordination } from './coordination.ts'
 import { placementGroup } from './group-members.ts'
@@ -76,13 +77,20 @@ export const storedThreadStarts = (
 
   const agent = findAgentStart(sql)
 
-  const checkAgentGroup = (request: CreateThread, source: ThreadId) =>
-    request.group === undefined
+  const checkAgentGroup = (request: CreateThread, source: ThreadId, admission?: PeerAdmission) => {
+    if (admission) {
+      return admitPeer(sql, request.project, request.group, source, admission, 'Check').pipe(
+        Effect.asVoid,
+      )
+    }
+
+    return request.group === undefined
       ? requireUnprotectedGroup(sql, { thread: source })
       : checkGroup(request)
+  }
 
   const reserveAgent = Effect.fnUntraced(
-    function* (id: ThreadId, request: CreateThread, source: ThreadId) {
+    function* (id: ThreadId, request: CreateThread, source: ThreadId, admission?: PeerAdmission) {
       const origin = request.inputId
       const previous = Option.getOrUndefined(yield* agent({ id, origin }))
 
@@ -121,7 +129,7 @@ export const storedThreadStarts = (
         return { _tag: 'NotFound' } as const
       }
 
-      yield* checkAgentGroup(request, source)
+      yield* checkAgentGroup(request, source, admission)
 
       const allocation = crypto.randomUUID()
 
@@ -215,8 +223,11 @@ export const storedThreadStarts = (
         Effect.mapError(onUpdateError),
       ),
     clientOrigin,
-    checkAgentGroup: (request: CreateThread, source: ThreadId) =>
-      checkAgentGroup(request, source).pipe(Effect.mapError(onFindError)),
+    checkAgentGroup: (request: CreateThread, source: ThreadId, admission?: PeerAdmission) => {
+      const check = checkAgentGroup(request, source, admission)
+
+      return (admission ? sql.withTransaction(check) : check).pipe(Effect.mapError(onFindError))
+    },
     checkGroup: (request: CreateThread, member?: ThreadId) =>
       checkGroup(request, member).pipe(Effect.mapError(onFindError)),
     sameRequest,

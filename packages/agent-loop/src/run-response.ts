@@ -14,8 +14,7 @@ import { traceModelResponse } from './model-response-span.ts'
 import { promptCharacters } from './prompt-characters.ts'
 import type { QuotaLedger } from './quota-ledger.ts'
 import { snapshotWaits } from './task-checkouts.ts'
-import { teamCallStages } from './team-calls.ts'
-import { openTeamName } from './thread-coordination.ts'
+import { orderedTeamStages, teamCallStages } from './team-calls.ts'
 import type { ThreadCoordination } from './thread-coordination.ts'
 import type { ResponseItem } from './thread-projections.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
@@ -41,6 +40,7 @@ export type Streaming = {
   readonly request: ModelRequest
   readonly refresh: Effect.Effect<ModelRequest>
   readonly pendingWorkers: ReadonlySet<ThreadId>
+  readonly pendingCells?: Effect.Effect<boolean>
   readonly waitingForThread: boolean
   readonly stop: Deferred.Deferred<void>
   readonly notice: Deferred.Deferred<void>
@@ -49,7 +49,7 @@ export type Streaming = {
   readonly retries: number
   readonly startAt: number
   readonly executeCall: ReturnType<typeof makeToolPipeline>
-  readonly refuseOpening?: boolean
+  readonly refuseProposal?: boolean
 }
 
 type ToolFiber = Fiber.Fiber<void, ThreadStoreError>
@@ -135,7 +135,7 @@ export const makeResponseRunner = (
     { run, request, stop, notice, executeCall }: Streaming,
     item: ResponseItem,
     scope: Scope.Scope,
-    stageFor: (name: string) => CallStage | undefined,
+    stageFor: (item: StagedCall) => CallStage | undefined,
   ) =>
     Effect.gen(function* () {
       const { threadId, runId, responseId } = request
@@ -157,7 +157,7 @@ export const makeResponseRunner = (
 
       run.callIds.add(toolCallId)
 
-      const stage = stageFor(name)
+      const stage = stageFor(item)
 
       if (stage !== undefined) {
         yield* stage(item)
@@ -257,22 +257,7 @@ export const makeResponseRunner = (
               })),
         ])
 
-        let openingTeam = false
-
-        const separateOpening: CallStage = ({ toolCallId }) =>
-          refuse(toolCallId, 'Call open_team alone. Check its result before taking another action.')
-
-        const stageFor = (name: string) => {
-          if (openingTeam) {
-            return separateOpening
-          }
-
-          const stage = stages.get(name)
-
-          openingTeam = stage !== undefined && name === openTeamName
-
-          return openingTeam && toolsRan ? separateOpening : stage
-        }
+        const stageFor = orderedTeamStages(stages, refuse)
 
         const receive = (event: ProviderEvent) =>
           Effect.gen(function* () {

@@ -13,8 +13,15 @@ import {
   BoardMutation,
   BoardPlan,
   BoardSnapshot,
+  BoardStart,
+  BoardWork,
 } from '@harness/contracts/board'
-import type { BoardReceipt, BoardTaskId, ObjectiveId } from '@harness/contracts/board'
+import type {
+  BoardExpansion,
+  BoardReceipt,
+  BoardTaskId,
+  ObjectiveId,
+} from '@harness/contracts/board'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer, Schema } from 'effect'
@@ -30,6 +37,7 @@ import {
 import { dispatchPeer, savedDispatch } from './board-dispatch.ts'
 import { makeBoardExecution } from './board-execution.ts'
 import type { BoardExecution } from './board-execution.ts'
+import { expandBoard } from './board-expansion.ts'
 import {
   applyBoardMutation,
   checkBoardBudget,
@@ -128,6 +136,12 @@ const boundObjective = Effect.fnUntraced(function* (
   return binding?.objective
 })
 
+const differentGoal = (goal: BoardGoal, approval: BoardGoal) =>
+  approval.goal !== goal.goal || approval.criteria !== goal.criteria
+
+const formationDecision = (actor: BoardExecution) =>
+  actor.approval?.expansion ? actor.formation : actor.approval
+
 const userDirection = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   actor: BoardExecution,
@@ -137,9 +151,10 @@ const userDirection = Effect.fnUntraced(function* (
     return yield* new BoardError({ reason: 'Denied' })
   }
 
-  const { approval, threadId, inputId } = actor
+  const { threadId, inputId } = actor
+  const approval = formationDecision(actor)
 
-  if (approval && (approval.goal !== goal.goal || approval.criteria !== goal.criteria)) {
+  if (approval && differentGoal(goal, approval)) {
     return yield* new BoardError({ reason: 'Conflict' })
   }
 
@@ -311,7 +326,7 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
       }),
     )
 
-  const planning = (identity: ToolCallIdentity, plan?: Schema.Json) =>
+  const planning = (identity: ToolCallIdentity, plan?: Schema.Json, work = false) =>
     transaction(
       identity,
       Effect.fnUntraced(function* (actor) {
@@ -325,13 +340,48 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
           return yield* snapshot(sql, actor, objective)
         }
 
-        const input = yield* decoded(BoardPlan, plan)
+        const input = yield* work ? decoded(BoardWork, plan) : decoded(BoardPlan, plan)
 
         return yield* saveMutation(sql, actor, { ...input, objective })
       }),
     )
 
+  const startPeers = (
+    identity: ToolCallIdentity,
+    command: BoardStart,
+    capacity: boolean,
+    prepared?: BoardExpansion,
+  ) =>
+    transaction(
+      identity,
+      Effect.fnUntraced(function* (actor) {
+        const objective = yield* boundObjective(sql, actor)
+
+        if (identity.nested || actor.kind !== 'User' || !objective) {
+          return yield* new BoardError({ reason: 'Denied' })
+        }
+
+        const result = yield* expandBoard(
+          sql,
+          actor,
+          objective,
+          identity.toolCallId,
+          yield* decoded(BoardStart, command),
+          capacity,
+          prepared,
+        )
+
+        if (result._tag === 'Saved') {
+          yield* sql.afterCommit(Effect.sync(() => resident?.notifyHistory(actor.threadId)))
+        }
+
+        return result
+      }),
+      'SQL',
+    )
+
   return {
+    startPeers,
     open,
     openTeam: (identity: ToolCallIdentity, goal: BoardGoal) => form(identity, goal),
     planning,

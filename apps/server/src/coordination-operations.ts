@@ -158,6 +158,8 @@ const heldStatus = (state: HeldRequest, held: ReadonlyArray<SavedWait>, statusOn
     : { status: 'running', waitingFor: waitNames(held) }
 }
 
+const undeliveredStatus = (statusOnly: boolean) => (statusOnly ? 'saved' : 'queued')
+
 const sentProgress = (
   { closed, statusOnly }: Sent,
   input: InputId | undefined,
@@ -170,7 +172,7 @@ const sentProgress = (
   }
 
   if (input === undefined) {
-    return { status: statusOnly ? 'saved' : 'queued' }
+    return { status: undeliveredStatus(statusOnly) }
   }
 
   const state = followRequest(input, events)
@@ -223,7 +225,13 @@ const unplacedStarts = (
       .map(([request, item]) => ({
         id,
         status: 'Unavailable',
-        requests: [{ request, status: item.closed?.status ?? 'queued', ...failureOf(item) }],
+        requests: [
+          {
+            request,
+            status: item.closed?.status ?? undeliveredStatus(item.statusOnly),
+            ...failureOf(item),
+          },
+        ],
       })),
   )
 

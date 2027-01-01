@@ -79,7 +79,7 @@ export const dispatchPeer = Effect.fnUntraced(function* (
   const { member: target, objective } = invitation
   const { inputId: request } = receipt
 
-  const event = yield* eventWriter(sql)(actor.threadId, {
+  yield* saveDispatch(sql, actor, {
     _tag: 'ThreadRequested',
     runId: actor.runId,
     request,
@@ -89,6 +89,17 @@ export const dispatchPeer = Effect.fnUntraced(function* (
     notify: false,
     invitation: objective,
   })
+
+  return receipt
+})
+
+export const saveDispatch = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  actor: BoardExecution,
+  intent: Omit<ThreadRequest, 'sequence' | 'recordedAt'>,
+) {
+  const { target, request } = intent
+  const event = yield* eventWriter(sql)(actor.threadId, intent)
 
   const [saved] = yield* sql`
     INSERT INTO board_dispatches(input_id, source_sequence, target_sequence)
@@ -104,8 +115,6 @@ export const dispatchPeer = Effect.fnUntraced(function* (
   if (!saved) {
     return yield* new BoardError({ reason: 'Conflict' })
   }
-
-  return receipt
 })
 
 export const dispatchSchema = [

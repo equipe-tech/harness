@@ -1,4 +1,11 @@
-import { BoardGoal, BoardInvite, BoardPlan, BoardRead } from '@harness/contracts/board'
+import {
+  BoardGoal,
+  BoardInvite,
+  BoardPlan,
+  BoardRead,
+  BoardStart,
+  BoardWork,
+} from '@harness/contracts/board'
 import { GroupThreads as WorkspaceGroupThreads, ThreadGroup } from '@harness/contracts/coordination'
 import { ThreadId } from '@harness/contracts/ids'
 import { ReadRoomPosts, roomLimits } from '@harness/contracts/room'
@@ -14,7 +21,9 @@ import {
   invitePeerName,
   openTeamName,
   planBoardName,
+  startPeersName,
   WaitThread,
+  workBoardName,
 } from './thread-coordination.ts'
 import type { CoordinationAccess, ThreadCoordination } from './thread-coordination.ts'
 import { compileTool, toolDefinition } from './tool-registry.ts'
@@ -129,6 +138,13 @@ const openTeam = toolDefinition({
   inputSchema: BoardGoal,
 })
 
+const startPeers = toolDefinition({
+  name: startPeersName,
+  description:
+    'Call this tool alone to propose a batch of new independent peers for this Board. Use the current revision from board. Give each peer a title and short, fresh task instructions, never the private DM. Share the current checkout or request a new worktree with a base. The peers will see the Room and Board history. Wait for the server question, not your own ask. Repeat this call with the same arguments only after the user selects approval. A typed reply never approves: propose a revision only if the user asks for a change or refresh. Never retry a refusal. Keep working on the existing Board without reopening the team. Saved does not mean started. Check progress with tools.thread_status if needed; do not poll or expect an outcome wake.',
+  inputSchema: BoardStart,
+})
+
 const boardTools = [
   threadTool(
     boardName,
@@ -139,6 +155,11 @@ const boardTools = [
     planBoardName,
     'Plan authorized work on the shared Board. Create a task with its expected result and prerequisite IDs. Link replaces the entire prerequisite list: include every ID to keep, or [] to clear it. Use the current revision from board and read again if it changed. Never share the private DM. This starts no agents and claims no work.',
     BoardPlan,
+  ),
+  threadTool(
+    workBoardName,
+    'Use the current revision from board. Claim a ready task by ID or omit task to take the next one. Wait for the receipt before working. Use the exact task and attempt IDs it returns to Complete with a result and evidence, Release without a result, or Block with a reason. Settle commands and workers first. Resolve a work blocker with its task ID and resolution. On conflict read the Board again. Never share the private DM.',
+    BoardWork,
   ),
   threadTool(
     invitePeerName,
@@ -234,6 +255,7 @@ const nested = [
 
 export const coordinationNames = new Set([
   openTeam.name,
+  startPeers.name,
   ...[...direct, ...nested, ...boardTools, postRoom, room].map(({ definition }) => definition.name),
 ])
 
@@ -245,6 +267,7 @@ const noticeTools = new Set([
   room.definition.name,
   boardName,
   planBoardName,
+  workBoardName,
 ])
 
 export const scopeAllows = (scope: CoordinationScope | undefined, name: string) =>
@@ -272,6 +295,7 @@ export const coordinationTools = (
     definitions: [
       ...bound.map(({ definition }) => definition),
       ...(service.openTeam && scope === 'Full' ? [openTeam] : []),
+      ...(service.startPeers && scope === 'Full' && access === 'Board' ? [startPeers] : []),
     ],
     direct: bound,
     nested: bind(member ? [...nested, room] : nested),

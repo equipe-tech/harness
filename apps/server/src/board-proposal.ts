@@ -1,5 +1,10 @@
 import { BoardError } from '@harness/contracts/board'
-import type { BoardAudience, BoardGoal, BoardProposal } from '@harness/contracts/board'
+import type {
+  BoardAudience,
+  BoardExpansion,
+  BoardGoal,
+  BoardProposal,
+} from '@harness/contracts/board'
 import type { ThreadId } from '@harness/contracts/ids'
 import { Effect, Equal } from 'effect'
 import type { SqlClient } from 'effect/sql'
@@ -12,6 +17,7 @@ export const proposeTeam = Effect.fnUntraced(function* (
   actor: BoardExecution,
   goal: BoardGoal,
   audience: BoardAudience,
+  expansion?: BoardExpansion,
 ) {
   const [group] = yield* sql<{ readonly name: string | null }>`
     SELECT json_extract(thread_group, '$.name') AS name FROM threads WHERE id = ${actor.threadId}
@@ -32,7 +38,13 @@ export const proposeTeam = Effect.fnUntraced(function* (
     return yield* new BoardError({ reason: 'Changed' })
   }
 
-  const proposal: BoardProposal = { ...goal, inputId: actor.inputId, audience }
+  const proposal: BoardProposal = {
+    ...goal,
+    inputId: actor.inputId,
+    audience,
+    ...(expansion && { expansion }),
+  }
+
   const question = yield* teamQuestion(proposal, group.name, readers)
 
   return { _tag: 'Confirm' as const, question, proposal }

@@ -53,3 +53,10 @@ export const editedDraft = (
   question.field === 'SingleChoice' && text.trim() !== ''
     ? { choices: [], text }
     : { ...draft, text }
+
+export const unansweredDraft = (questions: ReadonlyArray<Question>): AnswerDraft => ({
+  active: 0,
+  drafts: questions.map(() => blankDraft),
+  inputId: null,
+  dismissed: false,
+})
