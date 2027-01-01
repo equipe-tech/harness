@@ -136,6 +136,7 @@ export const DesktopNodeEvent = Schema.TaggedUnion({
 export type DesktopNodeEvent = typeof DesktopNodeEvent.Type
 
 export type DesktopNodeBridge = {
+  readonly revoke?: () => void
   readonly send: (request: DesktopNodeRequest) => void
   readonly subscribe: (listen: (event: DesktopNodeEvent) => void) => () => void
 }

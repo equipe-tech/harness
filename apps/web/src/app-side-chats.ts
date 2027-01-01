@@ -18,7 +18,7 @@ import { openedSideThread } from './app-thread-navigation.ts'
 import { isUploading } from './workspace/attachment-draft.ts'
 import { insertedChips } from './workspace/chip-text.ts'
 import { closedTrigger } from './workspace/composer-trigger.ts'
-import { isRemote } from './workspace/environments.ts'
+import { startsSideChats } from './workspace/environments.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
 import { quotedPassage } from './workspace/quoted-passage.ts'
 import { threadMention } from './workspace/reference-text.ts'
@@ -43,7 +43,7 @@ export const sideHost = ({ model, props, queries }: AppScope, parent: ThreadId) 
   const detail = openThread(thread, parent)
 
   return detail !== undefined &&
-    !isRemote(model) &&
+    startsSideChats(model) &&
     !thread.waiting &&
     connectedWorkspace(workspace) !== undefined &&
     selectedId(workspace, model, props.selected) === parent &&

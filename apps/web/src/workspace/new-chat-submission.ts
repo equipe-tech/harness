@@ -6,6 +6,11 @@ import { submittedMentions } from './image-chips.ts'
 import { newChatModel, retriedCreate } from './new-chat-state.ts'
 import type { NewChatModel } from './new-chat-state.ts'
 
+const originalRequest = ({ restored, submitted, group }: NewChatModel, project: string) =>
+  restored && submitted?.remoteProject && submitted.project === project && submitted.group === group
+    ? submitted
+    : undefined
+
 export const newChatSubmission = (
   newInputId: InputId,
   draft: NewChatModel,
@@ -14,6 +19,12 @@ export const newChatSubmission = (
   checkout: Checkout,
   remoteProject?: ProjectCheckout['remoteProject'],
 ) => {
+  const retained = remoteProject && originalRequest(draft, project)
+
+  if (retained) {
+    return retained
+  }
+
   const { model, thinking, speed, account } = newChatModel(data, draft)
 
   const mentions = submittedMentions(draft)

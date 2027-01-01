@@ -6,54 +6,38 @@ type Editor = Renderer.Root<unknown, typeof AppMessage.Type>
 
 export const desktopDrafts = () => {
   const editors = new Set<Editor>()
-  const pending = new Set<Editor>()
-  let request: PromiseWithResolvers<boolean> | undefined
-  let ok = true
+  const pending = new Map<Editor, PromiseWithResolvers<boolean>>()
 
-  const finish = (saved: boolean) => {
-    request?.resolve(saved)
+  const save = (editor: Editor) => {
+    const active = pending.get(editor)
 
-    request = undefined
+    if (active) {
+      return active.promise
+    }
 
-    pending.clear()
+    const request = Promise.withResolvers<boolean>()
+
+    pending.set(editor, request)
+
+    editor.send(AppMessage.RequestedDraftFlush())
+
+    return request.promise
   }
 
-  const flush = () => {
-    if (request) {
-      return request.promise
-    }
-
-    const next = Promise.withResolvers<boolean>()
-
-    request = next
-
-    ok = true
-
-    for (const editor of editors) {
-      pending.add(editor)
-    }
-
-    for (const editor of editors) {
-      editor.send(AppMessage.RequestedDraftFlush())
-    }
-
-    return next.promise
-  }
+  const flush = async () => (await Promise.all(Array.from(editors, save))).every(Boolean)
 
   return {
+    save,
     settled: (editor: Editor, saved: boolean) => {
-      if (!pending.delete(editor)) {
-        return
-      }
+      pending.get(editor)?.resolve(saved)
 
-      ok &&= saved
-
-      if (pending.size === 0) {
-        finish(ok)
-      }
+      pending.delete(editor)
     },
     register: (editor: Editor) => {
       editors.add(editor)
+    },
+    unregister: (editor: Editor) => {
+      editors.delete(editor)
     },
     listen: (signal: AbortSignal) => {
       const unsubscribe = globalThis.harnessDesktop?.onFlushDrafts?.(flush)
@@ -63,7 +47,11 @@ export const desktopDrafts = () => {
         () => {
           unsubscribe?.()
 
-          finish(false)
+          for (const request of pending.values()) {
+            request.resolve(false)
+          }
+
+          pending.clear()
         },
         { once: true },
       )

@@ -218,8 +218,9 @@ export const environmentSections = (
 export const environmentSidebar = (
   h: H,
   state: Pick<AppModel, 'environments' | 'sidebarNow' | 'panelOpen'>,
+  composing = false,
 ) => {
-  const sections = environmentSections(h, state, false)
+  const sections = environmentSections(h, state, composing)
 
   return (
     sections &&

@@ -18,11 +18,12 @@ import { UpdateAction } from './desktop-update-status.ts'
 import { DesktopUpdate } from './desktop-updates.ts'
 import { ProjectSource } from './projects/project-sources.ts'
 import { OpenAlert } from './settings/announce-thread.ts'
-import { NotificationPreferences, Preferences } from './settings/preferences.ts'
+import type { Preferences } from './settings/preferences.ts'
 import { QuotaNotice } from './settings/quota-alerts.ts'
 import { SettingsArea } from './settings/settings-area.ts'
 import { ThreadStatuses } from './settings/thread-alerts.ts'
 import { UsageView } from './settings/usage-totals.ts'
+import { windowSettings, windowActions } from './settings/window-settings.ts'
 import { CommandRemoval, CommandSnapshot, CommandTarget } from './workspace/background-commands.ts'
 import type { CommandList } from './workspace/background-commands.ts'
 import { BulkRun, bulkThreadMessages } from './workspace/bulk-threads.ts'
@@ -81,6 +82,7 @@ import { closedWorkerPanel, DockedPreview, WorkerPanel } from './workspace/worke
 
 export const AppMessage = UiSchema.TaggedEnum({
   ...environmentMessages,
+  ...windowActions,
   ...sidebarGroupMessages,
   ...bulkThreadMessages,
   ...lifecycleMessages,
@@ -144,6 +146,7 @@ export const AppMessage = UiSchema.TaggedEnum({
     inputId: InputId,
     start: Schema.optionalKey(Schema.Natural),
     request: Schema.optionalKey(CreateThread),
+    recover: Schema.optionalKey(Schema.Boolean),
     starting: Schema.optionalKey(StartingChat),
   },
   RejectedGroupChat: {
@@ -254,9 +257,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClosedSettings: {},
   ChangedUsageDialog: { open: Schema.Boolean },
   PickedUsageView: { view: UsageView },
-  ChangedPreferences: { preferences: Preferences },
   ChangedSystemDark: { dark: Schema.Boolean },
-  SyncedNotifications: { notifications: NotificationPreferences },
   SettledPreferences: { saved: Schema.Boolean, editedAttention: Schema.Boolean },
   ChangedWindowFocus: { focused: Schema.Boolean },
   ChangedVisibility: { visible: Schema.Boolean },
@@ -265,7 +266,6 @@ export const AppMessage = UiSchema.TaggedEnum({
   ObservedQuota: QuotaNotice.fields,
   ObservedThreads: {},
   ChangedAttention: { count: Schema.Natural },
-  ChangedBackgroundImage: { image: Schema.NullOr(Schema.instanceOf(Blob)) },
   ReceivedDesktopUpdate: { state: DesktopUpdateState, initial: Schema.Boolean },
   RequestedDesktopUpdate: { action: UpdateAction },
   SettledUpdateCheck: {},
@@ -276,6 +276,8 @@ export const AppMessage = UiSchema.TaggedEnum({
 })
 
 export const AppModel = Schema.Struct({
+  ...windowSettings,
+  desktop: Schema.Boolean,
   environments: Schema.NullOr(EnvironmentDirectory),
   parked: Schema.Boolean,
   lifecycleBatch: Schema.NullOr(LifecycleBatch),
@@ -360,18 +362,13 @@ export const AppModel = Schema.Struct({
   settingsTarget: Schema.NullOr(
     Schema.Struct({ id: Schema.NullOr(Schema.String), request: Schema.Natural }),
   ),
-  preferences: Preferences,
   systemDark: Schema.NullOr(Schema.Boolean),
-  pendingPreferenceSaves: Schema.Natural,
-  pendingAttentionSaves: Schema.Natural,
-  preferencesSaved: Schema.Boolean,
   usageDialogOpen: Schema.Boolean,
   usageView: UsageView,
   focused: Schema.Boolean,
   visible: Schema.Boolean,
   openAlerts: Schema.Array(OpenAlert),
   threadStatuses: Schema.NullOr(ThreadStatuses),
-  backgroundImage: Schema.NullOr(Schema.instanceOf(Blob)),
   desktopUpdate: Schema.NullOr(DesktopUpdate),
 })
 
@@ -405,6 +402,7 @@ export const initialModel = (
   groupDrafts: ReadonlyArray<NewChatDraft> = [],
   roomDrafts: RoomPanel['drafts'] = {},
 ): AppModel => ({
+  desktop: false,
   environments: null,
   parked: false,
   lifecycleBatch: null,

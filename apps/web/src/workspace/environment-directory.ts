@@ -32,6 +32,7 @@ export const EnvironmentDirectory = Schema.Struct({
 export type EnvironmentDirectory = typeof EnvironmentDirectory.Type
 
 export const environmentActions = {
+  ChangedDestination: {},
   ChoseEnvironment: destination,
   ConnectedEnvironment: { id: destination.id },
   RefreshedEnvironments: {},

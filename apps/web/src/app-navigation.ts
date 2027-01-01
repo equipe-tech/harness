@@ -8,7 +8,7 @@ import type { MentionSources } from './app-commands.ts'
 import { inboxSheet, noTriage, triage } from './app-inbox-view.ts'
 import { liveSidebar, triageQueue } from './app-queries.ts'
 import { appSettingsMenu, appUsage, settingsSheet } from './app-settings.ts'
-import { isComposing, sheet } from './app-sheet.ts'
+import { opensNewChat, sheet } from './app-sheet.ts'
 import type { H, ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { groupingAvailable } from './app-sidebar-groups.ts'
 import { AppMessage } from './app-state.ts'
@@ -203,8 +203,12 @@ export const navigation = (
     return appSettingsMenu(h, settings, workspace, state)
   }
 
+  const composing = opensNewChat(workspace, state, state.selected)
+
   if (!AsyncResult.isSuccess(workspace)) {
-    return environmentSidebar(h, state) ?? h.div.class('sidebar').attr('aria-hidden', 'true')
+    return (
+      environmentSidebar(h, state, composing) ?? h.div.class('sidebar').attr('aria-hidden', 'true')
+    )
   }
 
   const shown = liveSidebar(workspace.value, thread, state.selected, state.threadChanges)
@@ -229,11 +233,7 @@ export const navigation = (
     {
       ...sidebarGroups(h, state, shown),
       notice: lifecycleFooter(h, workspace, state),
-      environments: environmentSections(
-        h,
-        state,
-        isComposing(workspace, state.composing, state.selected),
-      ),
+      environments: environmentSections(h, state, composing),
     },
   )
 }
@@ -272,7 +272,7 @@ export const content = (
     queries: { workspace, thread },
   })
 
-  const composing = isComposing(workspace, state.composing, state.selected)
+  const composing = opensNewChat(workspace, state, state.selected)
   const controls = composing || inbox ? noTriage : triage(h, workspace, queue, state)
 
   return [

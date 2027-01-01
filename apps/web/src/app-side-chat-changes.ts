@@ -19,6 +19,7 @@ import {
   shownSidePrompt,
   withoutPrompt,
 } from './workspace/deletion-prompts.ts'
+import { managesSideChats } from './workspace/environments.ts'
 import { RemoveSideChat, UpdateSideChat } from './workspace/side-chat-commands.ts'
 import { SideChatsTab, waitsForRun } from './workspace/side-chats.ts'
 import { discardableSide, editableSide, unsentSide } from './workspace/side-start.ts'
@@ -73,6 +74,9 @@ const refusedChange = ($: AppUpdate, id: ThreadId, change: SideChatChange) =>
     }),
   })
 
+const acceptsSideChange = ({ model, queries }: AppUpdate) =>
+  managesSideChats(model) && connectedWorkspace(queries.workspace) !== undefined
+
 const requestedChange = AppDef.update('RequestedSideChange', ($, { id, change }) => {
   const current = $.model.sideChats.changes[id]
   const draft = $.model.drafts[id] ?? blankDraft
@@ -83,7 +87,7 @@ const requestedChange = AppDef.update('RequestedSideChange', ($, { id, change })
       : $.model
   }
 
-  if (current?.error === null || connectedWorkspace($.queries.workspace) === undefined) {
+  if (current?.error === null || !acceptsSideChange($)) {
     return $.model
   }
 
@@ -224,7 +228,9 @@ export const sideChatChangeUpdates = {
   SettledSideChange: settledChange,
   ListedPromotedThread: listedPromoted,
   RequestedSideDeletion: AppDef.update('RequestedSideDeletion', ($, { id }) =>
-    shownPrompt($.model.deletions) !== null || deletionStarted($.model, id)
+    !managesSideChats($.model) ||
+    shownPrompt($.model.deletions) !== null ||
+    deletionStarted($.model, id)
       ? $.model
       : $.evolve({
           deletions: (prompts) => [

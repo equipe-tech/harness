@@ -1,8 +1,7 @@
 import type { DesktopNodeState } from '@harness/contracts/desktop-nodes'
 import { EnvironmentId } from '@harness/contracts/ids'
 import type { NewChat } from '@harness/contracts/workspace-rpc'
-import { Effect, Schema, Stream } from 'effect'
-import { KeyValueStore } from 'effect/persistence'
+import { Effect, Fiber, Schema, Stream } from 'effect'
 import type { Renderer } from 'effect/ui'
 import { BrowserHost } from 'effect/ui/html'
 
@@ -13,6 +12,7 @@ import { App } from './App.ts'
 import { desktopDrafts } from './desktop-drafts.ts'
 import { loadPreferences } from './settings/preferences.ts'
 import { pageInView } from './settings/system-notifications.ts'
+import { windowActions, windowSnapshot } from './settings/window-settings.ts'
 import type { EnvironmentDirectory } from './workspace/environment-directory.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { loadGroupDrafts, loadNewChatDraft, loadSavedDrafts } from './workspace/saved-drafts.ts'
@@ -27,6 +27,10 @@ import { threadOfUrl } from './workspace/thread-history.ts'
 type Nodes = NonNullable<ReturnType<typeof desktopNodes>>
 
 type Event = typeof AppEvents.Type
+
+type WindowEvent = Extract<Event, { _tag: keyof typeof windowActions }>
+
+const windowEvent = (event: Event): event is WindowEvent => event._tag in windowActions
 
 type Choice = Extract<Event, { _tag: 'ChoseEnvironment' }>
 
@@ -63,7 +67,8 @@ export const mountDesktop = (container: HTMLElement, nodes: Nodes, signal: Abort
   const drafts = desktopDrafts()
   const entries = new Map<string, Entry>([[local, initial(local)]])
   const editors = new Map<string, Editor>()
-  const pending = new Set<EnvironmentId>()
+  const scopes = new Map<EnvironmentId, Fiber.Fiber<never>>()
+  const removed = new Set<EnvironmentId>()
   const verified = new Set<string>()
   const live = new Set<string>()
   const preparing = new Map<string, NonNullable<EnvironmentDirectory['preparing']>>()
@@ -124,7 +129,7 @@ export const mountDesktop = (container: HTMLElement, nodes: Nodes, signal: Abort
   }
 
   const projection = (id: string) => ({
-    remote: id !== local,
+    remote: nodeId(id) ? id : undefined,
     workspace: ({ threads, reconnecting }: typeof WatchedWorkspace.Type) => {
       const entry = entries.get(id)
 
@@ -179,6 +184,10 @@ export const mountDesktop = (container: HTMLElement, nodes: Nodes, signal: Abort
       active = id
 
       update(previous)
+
+      if (nodeId(previous) && removed.has(previous)) {
+        void retire(previous)
+      }
 
       container.replaceChildren(editor.element)
 
@@ -250,16 +259,36 @@ export const mountDesktop = (container: HTMLElement, nodes: Nodes, signal: Abort
   }
 
   const connect = (id: string) => {
-    if (nodeId(id) && entries.has(id)) {
+    if (nodeId(id) && entries.has(id) && !removed.has(id)) {
       void nodes.connect(id)
     }
   }
 
-  const receive = (id: string, event: Event) => {
-    const editor = editors.get(id)
+  const forwardSettings = (event: WindowEvent) => {
+    if (event._tag !== 'ReceivedWindowSettings') {
+      editors.get(local)?.root.send(event)
 
-    if (!editor || signal.aborted) {
       return
+    }
+
+    for (const [key, target] of editors) {
+      if (key !== local) {
+        target.root.send(event)
+      }
+    }
+  }
+
+  const editorOf = (id: string) => (signal.aborted ? undefined : editors.get(id))
+
+  const receive = (id: string, event: Event) => {
+    const editor = editorOf(id)
+
+    if (!editor) {
+      return
+    }
+
+    if (windowEvent(event)) {
+      return forwardSettings(event)
     }
 
     switch (event._tag) {
@@ -273,6 +302,10 @@ export const mountDesktop = (container: HTMLElement, nodes: Nodes, signal: Abort
         break
       case 'ConnectedEnvironment':
         connect(event.id)
+
+        break
+      case 'ChangedDestination':
+        choice += 1
 
         break
       case 'RefreshedEnvironments':
@@ -290,11 +323,13 @@ export const mountDesktop = (container: HTMLElement, nodes: Nodes, signal: Abort
     }
   }
 
-  const mount = Effect.fnUntraced(function* (id: string) {
+  const localDisplay = () => editors.get(local)?.root.model()
+
+  const mountRoot = Effect.fnUntraced(function* (id: string) {
     const element = document.createElement('div')
     const parked = id !== active
     const directoryAtMount = directory(id)
-    const display = editors.get(local)?.root.model()
+    const display = localDisplay()
 
     if (!parked) {
       container.replaceChildren(element)
@@ -306,6 +341,7 @@ export const mountDesktop = (container: HTMLElement, nodes: Nodes, signal: Abort
       App,
       {
         initialPreferences,
+        desktop: true,
         ...(yield* restored),
         selected: parked ? null : threadOfUrl(location.href),
         initialFocus: !parked && pageInView(),
@@ -315,7 +351,13 @@ export const mountDesktop = (container: HTMLElement, nodes: Nodes, signal: Abort
       },
       element,
       { head: id === local, onEmit: (event) => receive(id, event) },
-    ).pipe(Effect.provideService(EnvironmentProjection, projection(id)))
+    )
+
+    const owner = localDisplay()
+
+    if (owner) {
+      root.send(AppMessage.ReceivedWindowSettings(windowSnapshot(owner)))
+    }
 
     drafts.register(root)
 
@@ -324,13 +366,14 @@ export const mountDesktop = (container: HTMLElement, nodes: Nodes, signal: Abort
     return root
   })
 
+  const mount = (id: string) =>
+    mountRoot(id).pipe(Effect.provideService(EnvironmentProjection, projection(id)))
+
   const open = (id: EnvironmentId) =>
     mount(id).pipe(
       Effect.andThen(() =>
         Effect.sync(() => {
-          pending.delete(id)
-
-          if (entries.has(id)) {
+          if (entries.has(id) && !removed.has(id)) {
             update(active)
 
             void nodes.connect(id)
@@ -344,19 +387,54 @@ export const mountDesktop = (container: HTMLElement, nodes: Nodes, signal: Abort
 
   let start: (id: EnvironmentId) => void
 
+  const retire = async (id: EnvironmentId) => {
+    const editor = editors.get(id)
+    const scope = scopes.get(id)
+
+    if (editor && !(await drafts.save(editor.root))) {
+      return
+    }
+
+    if (!removed.has(id) || active === id || scopes.get(id) !== scope) {
+      return
+    }
+
+    if (editor) {
+      drafts.unregister(editor.root)
+    }
+
+    editors.delete(id)
+
+    entries.delete(id)
+
+    verified.delete(id)
+
+    live.delete(id)
+
+    removed.delete(id)
+
+    scopes.delete(id)
+
+    if (scope) {
+      await Effect.runPromise(Fiber.interrupt(scope))
+    }
+
+    update(active)
+  }
+
   const removeMissing = (ids: ReadonlyArray<EnvironmentId>) => {
     for (const id of entries.keys()) {
       if (nodeId(id) && !ids.includes(id)) {
+        removed.add(id)
+
         nodes.disconnect(id)
 
         preparing.delete(id)
 
-        if (id === active) {
-          state({ id, state: 'Unavailable', reason: 'NotFound' })
-        } else {
-          entries.delete(id)
+        state({ id, state: 'Unavailable', reason: 'NotFound' })
 
-          verified.delete(id)
+        if (id !== active) {
+          void retire(id)
         }
       }
     }
@@ -374,13 +452,13 @@ export const mountDesktop = (container: HTMLElement, nodes: Nodes, signal: Abort
     removeMissing(ids)
 
     for (const id of ids) {
+      removed.delete(id)
+
       if (!entries.has(id)) {
         entries.set(id, initial(id))
       }
 
-      if (!editors.has(id) && !pending.has(id)) {
-        pending.add(id)
-
+      if (!scopes.has(id)) {
         start(id)
       } else {
         void nodes.connect(id)
@@ -393,7 +471,6 @@ export const mountDesktop = (container: HTMLElement, nodes: Nodes, signal: Abort
   return Effect.gen(function* () {
     const scope = yield* Effect.scope
     const context = yield* Effect.context<Effect.Services<ReturnType<typeof open>>>()
-    const storage = yield* KeyValueStore.KeyValueStore
     const root = yield* mount(local)
     const unsubscribe = nodes.subscribe(state)
 
@@ -402,15 +479,14 @@ export const mountDesktop = (container: HTMLElement, nodes: Nodes, signal: Abort
     drafts.listen(signal)
 
     start = (id) => {
-      const store = KeyValueStore.prefix(storage, `harness/node/${id}/`)
-
-      open(id).pipe(
-        Effect.provideService(KeyValueStore.KeyValueStore, store),
+      const scopeFiber = open(id).pipe(
         Effect.provideContext(context),
         Effect.scoped,
         Effect.forkIn(scope, { startImmediately: true }),
-        Effect.runFork,
+        Effect.runSync,
       )
+
+      scopes.set(id, scopeFiber)
     }
 
     void discover()

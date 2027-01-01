@@ -102,6 +102,7 @@ export const newChat = (
       ...destination(model),
     },
     onEmit: {
+      ChangedDestination: () => AppMessage.ChangedDestination(),
       ChangedDraft: ({ draft }) => AppMessage.ChangedNewChatDraft({ draft, start: chatStart }),
       Submitted: ({ _tag, ...submitted }) =>
         AppMessage.SubmittedChat({ ...submitted, start: chatStart }),

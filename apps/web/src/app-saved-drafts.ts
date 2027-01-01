@@ -9,6 +9,7 @@ import { activeComposer, editedDraft, steppedPromptHistory } from './app-compose
 import { AppDef, AppEvents } from './app-definition.ts'
 import {
   deliveryTarget,
+  inactiveTarget,
   outboxUpdates,
   rejectedSubmission,
   retryOutbox,
@@ -231,6 +232,10 @@ const retryBlocked = ({ settingsSaves, stops }: AppModel, { id, runId }: ThreadD
   settingsSaves[id]?.saving === true || stopBlocksRun(stops[id] ?? idleStop, runId)
 
 const retryQueuedDraft = AppDef.update('RetryQueuedDraft', ($, { id, inputId }) => {
+  if (inactiveTarget($.model)) {
+    return $.model
+  }
+
   const draft = $.model.drafts[id]
   const thread = chatThread($, id)
   const detail = composerThread($.queries.workspace, thread, { ...$.model, selected: id })

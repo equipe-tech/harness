@@ -1,7 +1,10 @@
 import { DesktopNodeRequest } from '@harness/contracts/desktop-nodes'
-import { Option, Schema } from 'effect'
+import { Clock, Duration, Effect, Option, Redacted, Schema } from 'effect'
+import type { Session, WebContents } from 'electron'
 
-import { nodeChannels } from './node-channels.ts'
+import { verifyLocalPairing } from './local-pairing.ts'
+import { destination } from './navigation.ts'
+import { nodeChannels, pairingKey } from './node-channels.ts'
 import { nodeRequest, readNodeEvent } from './node-pipe.ts'
 
 const decodeRequest = Schema.decodeUnknownOption(Schema.fromJsonString(DesktopNodeRequest), {
@@ -16,72 +19,239 @@ type Sender = {
 type NodeWindow = {
   isDestroyed(): boolean
   once(event: 'closed', listener: () => void): void
-  readonly webContents: {
+  readonly webContents: Pick<WebContents, 'executeJavaScriptInIsolatedWorld'> & {
     getURL(): string
     on(event: 'did-navigate', listener: (event: unknown, url: string) => void): void
+    on(
+      event: 'did-navigate-in-page',
+      listener: (event: unknown, url: string, main: boolean) => void,
+    ): void
+    on(
+      event: 'did-start-navigation',
+      listener: (event: {
+        readonly isMainFrame: boolean
+        readonly isSameDocument: boolean
+        readonly url: string
+      }) => void,
+    ): void
     once(event: 'render-process-gone', listener: () => void): void
     readonly mainFrame: { readonly url: string; send(channel: string, event: unknown): void }
-    readonly ipc: { on(channel: string, listener: (event: Sender, input: unknown) => void): void }
+    readonly session: Pick<Session, 'fetch'>
+    readonly ipc: {
+      on(channel: string, listener: (event: Sender, input: unknown) => void | Promise<void>): void
+    }
+  }
+}
+
+type Workspace = { readonly origin: string }
+
+const root = (workspace: Workspace, url: string) =>
+  destination(workspace.origin, url) === 'Workspace' && URL.parse(url)?.pathname === '/'
+
+const documentBridge = (
+  contents: NodeWindow['webContents'],
+  workspace: Workspace,
+  current: () => boolean,
+  write: (frame: string) => void,
+  clock: Clock.Clock,
+) => {
+  const lifetime = new AbortController()
+  const { signal } = lifetime
+  const frame = contents.mainFrame
+  let document: string | undefined
+  let pairing: Effect.Success<ReturnType<typeof verifyLocalPairing>> | undefined
+  let pending: Array<() => void> = []
+
+  const close = () => {
+    lifetime.abort()
+
+    pending = []
+
+    pairing = undefined
+
+    if (document) {
+      const previous = document
+
+      document = undefined
+
+      write(nodeRequest(previous, null))
+    }
+  }
+
+  const read = async () => {
+    const saved: unknown = await contents.executeJavaScriptInIsolatedWorld(1001, [
+      { code: `localStorage.getItem(${JSON.stringify(pairingKey)})` },
+    ])
+
+    return typeof saved === 'string' ? saved : null
+  }
+
+  const authorize = async () => {
+    const saved = await read()
+
+    if (signal.aborted) {
+      return
+    }
+
+    pairing = await Effect.runPromise(
+      verifyLocalPairing(workspace.origin, contents.session, saved),
+      { signal },
+    )
+
+    const remaining = pairing.expires - clock.currentTimeMillisUnsafe()
+
+    if (remaining <= 0) {
+      return close()
+    }
+
+    Effect.runFork(
+      clock.sleep(Duration.millis(remaining)).pipe(Effect.andThen(Effect.sync(close))),
+      { signal },
+    )
+  }
+
+  let queue = authorize().catch(close)
+
+  const valid = () =>
+    !signal.aborted &&
+    current() &&
+    frame === contents.mainFrame &&
+    root(workspace, frame.url) &&
+    root(workspace, contents.getURL())
+
+  const flush = async () => {
+    const batch = pending
+
+    pending = []
+
+    if (!valid()) {
+      return close()
+    }
+
+    const saved = await read()
+
+    if (
+      !pairing ||
+      !valid() ||
+      saved !== Redacted.value(pairing.saved) ||
+      clock.currentTimeMillisUnsafe() >= pairing.expires
+    ) {
+      return close()
+    }
+
+    for (const send of batch) {
+      send()
+    }
+  }
+
+  const dispatch = (send: () => void) => {
+    pending.push(send)
+
+    if (pending.length === 1) {
+      queue = queue.then(flush).catch(close)
+    }
+
+    return queue
+  }
+
+  return {
+    close,
+    request: (request: DesktopNodeRequest) =>
+      dispatch(() => {
+        document ??= crypto.randomUUID()
+
+        write(nodeRequest(document, request))
+      }),
+    receive: (line: string) => {
+      if (!document) {
+        return
+      }
+
+      const event = readNodeEvent(line, document)
+
+      if (event) {
+        return dispatch(() => frame.send(nodeChannels.event, event))
+      }
+    },
   }
 }
 
 export const windowNodes = (
   window: NodeWindow,
-  trusted: (url: string) => boolean,
+  active: () => Workspace | undefined,
   write: (frame: string) => void,
+  clock = Effect.runSync(Clock.Clock),
 ) => {
   const contents = window.webContents
-  let document: string | undefined
+  let bridge: ReturnType<typeof documentBridge> | undefined
 
-  const workspace = (url: string) => trusted(url) && URL.parse(url)?.pathname === '/'
+  const retire = () => {
+    bridge?.close()
 
-  const dispose = () => {
-    if (document) {
-      write(nodeRequest(document, null))
-
-      document = undefined
-    }
+    bridge = undefined
   }
 
-  contents.on('did-navigate', (_, url) => {
-    dispose()
+  contents.on('did-start-navigation', ({ isMainFrame, isSameDocument, url }) => {
+    const workspace = active()
 
-    if (workspace(url)) {
-      document = crypto.randomUUID()
+    if (
+      workspace &&
+      isMainFrame &&
+      !isSameDocument &&
+      destination(workspace.origin, url) === 'Workspace'
+    ) {
+      retire()
     }
   })
 
-  contents.once('render-process-gone', dispose)
+  contents.on('did-navigate-in-page', (_, url, main) => {
+    const workspace = active()
 
-  window.once('closed', dispose)
+    if (main && (!workspace || !root(workspace, url))) {
+      retire()
+    }
+  })
 
-  contents.ipc.on(nodeChannels.request, ({ sender, senderFrame }, input: unknown) => {
-    if (
-      !document ||
-      window.isDestroyed() ||
-      sender !== contents ||
-      senderFrame !== contents.mainFrame ||
-      !workspace(senderFrame.url)
-    ) {
+  contents.on('did-navigate', (_, url) => {
+    retire()
+
+    const workspace = active()
+
+    if (workspace && root(workspace, url)) {
+      bridge = documentBridge(
+        contents,
+        workspace,
+        () => !window.isDestroyed() && active() === workspace,
+        write,
+        clock,
+      )
+    }
+  })
+
+  contents.once('render-process-gone', retire)
+
+  window.once('closed', retire)
+
+  const trusted = ({ sender, senderFrame }: Sender) =>
+    !window.isDestroyed() && sender === contents && senderFrame === contents.mainFrame
+
+  contents.ipc.on(nodeChannels.revoke, (event) => {
+    if (trusted(event)) {
+      retire()
+    }
+  })
+
+  contents.ipc.on(nodeChannels.request, (event, input: unknown) => {
+    if (!bridge || !trusted(event)) {
       return
     }
 
     const request = decodeRequest(input)
 
     if (Option.isSome(request)) {
-      write(nodeRequest(document, request.value))
+      return bridge.request(request.value)
     }
   })
 
-  return (line: string) => {
-    if (!document || window.isDestroyed() || !workspace(contents.getURL())) {
-      return
-    }
-
-    const event = readNodeEvent(line, document)
-
-    if (event) {
-      contents.mainFrame.send(nodeChannels.event, event)
-    }
-  }
+  return { retire, receive: (line: string) => bridge?.receive(line) }
 }

@@ -9,7 +9,7 @@ import type { MentionSources } from './app-commands.ts'
 import { environmentSections } from './app-environment.ts'
 import type { PageQueries } from './app-pull-request-page-view.ts'
 import { pullRequestTabs } from './app-pull-request-view.ts'
-import { isComposing, openThread, usesGlass } from './app-sheet.ts'
+import { opensNewChat, openThread, usesGlass } from './app-sheet.ts'
 import type { H, ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { sideChatsView } from './app-side-chat-view.ts'
 import { AppMessage, commandListFor } from './app-state.ts'
@@ -40,7 +40,7 @@ const showingNewChat = (workspace: WorkspaceResult, state: AppModel, maximized: 
   !maximized &&
   !state.inboxOpen &&
   state.settings === null &&
-  isComposing(workspace, state.composing, state.selected)
+  opensNewChat(workspace, state, state.selected)
 
 export const windowWallpaper = (
   h: H,

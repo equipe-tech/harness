@@ -263,7 +263,7 @@ const retriedStartup = AppDef.update('RetriedStartup', ($, { id, inputId, revisi
   return $.evolve({
     startupRetries: (retries) => ({ ...retries, [id]: { revision, status: 'Pending' as const } }),
   }).run(
-    CreateThread.make(startup.request).pipe(
+    CreateThread.retrySetup(startup.request).pipe(
       Command.match({
         onSuccess: () => Component.noop,
         onFailure: ({ reason }) => AppMessage.FailedStartupRetry({ id, revision, reason }),

@@ -1,4 +1,5 @@
-import { Record } from 'effect'
+import type { CreateThread as ThreadRequest } from '@harness/contracts/workspace-rpc'
+import { Equal, Record } from 'effect'
 import { Command } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
@@ -74,46 +75,62 @@ const changedNewChatDraft = AppDef.update('ChangedNewChatDraft', ($, { draft, st
   })
 })
 
-const submittedGroupChat = AppDef.update('SubmittedChat', ($, { inputId, request, starting }) => {
-  const { chatProject, chatGroup, groupDrafts } = $.model
+const sameGroupMessage = (
+  draft: NonNullable<AppModel['newChatDraft']>,
+  request: ThreadRequest,
+  recover?: boolean,
+) => (recover ? Equal.equals(draft.submitted, request) : draft.message.text === request.text)
 
-  if (
-    !request ||
-    request.group !== chatGroup ||
-    request.project !== chatProject ||
-    request.inputId !== inputId
-  ) {
-    return $.model
-  }
+const createInGroup = (request: ThreadRequest, recover?: boolean) =>
+  CreateThread.make(recover ? { ...request, recover } : request)
 
-  const key = groupDraftKey(chatProject, chatGroup)
-  const entry = groupDrafts[key]
+const submittedGroupChat = AppDef.update(
+  'SubmittedChat',
+  ($, { inputId, request, starting, recover }) => {
+    const { chatProject, chatGroup, groupDrafts } = $.model
 
-  if (!entry?.draft || entry.draft.message.text !== request.text) {
-    return $.model
-  }
+    if (
+      !request ||
+      request.group !== chatGroup ||
+      request.project !== chatProject ||
+      request.inputId !== inputId
+    ) {
+      return $.model
+    }
 
-  const revision = entry.revision + 1
-  const draft = { ...entry.draft, submitted: request }
-  const pending = submittedMessage(request, draft.images)
+    const key = groupDraftKey(chatProject, chatGroup)
+    const entry = groupDrafts[key]
 
-  return $.evolve({
-    composing: true,
-    inboxOpen: false,
-    creating: inputId,
-    starting: starting ?? null,
-    groupDrafts: { ...groupDrafts, [key]: { draft: null, revision, save: 'Saving', error: null } },
-  }).run(
-    ...(starting ? [GlideComposer.make({ input: inputId })] : []),
-    writeNewChat(draft, revision, key),
-    CreateThread.make(request).pipe(
-      Command.match({
-        onSuccess: (id) => AppMessage.CreatedThread({ id, pending, submitted: { key, revision } }),
-        onFailure: ({ reason }) => AppMessage.RejectedGroupChat({ draft, revision, reason }),
-      }),
-    ),
-  )
-})
+    if (!entry?.draft || !sameGroupMessage(entry.draft, request, recover)) {
+      return $.model
+    }
+
+    const revision = entry.revision + 1
+    const draft = { ...entry.draft, submitted: request }
+    const pending = submittedMessage(request, draft.images)
+
+    return $.evolve({
+      composing: true,
+      inboxOpen: false,
+      creating: inputId,
+      starting: starting ?? null,
+      groupDrafts: {
+        ...groupDrafts,
+        [key]: { draft: null, revision, save: 'Saving', error: null },
+      },
+    }).run(
+      ...(starting ? [GlideComposer.make({ input: inputId })] : []),
+      writeNewChat(draft, revision, key),
+      createInGroup(request, recover).pipe(
+        Command.match({
+          onSuccess: (id) =>
+            AppMessage.CreatedThread({ id, pending, submitted: { key, revision } }),
+          onFailure: ({ reason }) => AppMessage.RejectedGroupChat({ draft, revision, reason }),
+        }),
+      ),
+    )
+  },
+)
 
 const retainedStart = (
   draft: AppModel['newChatDraft'],

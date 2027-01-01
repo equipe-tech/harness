@@ -108,6 +108,7 @@ const openWindow = () => {
 
   const contents = window.webContents
   let active: Workspace | undefined
+  let replacing = false
   let pending = true
   let connecting = true
   let quitting = false
@@ -135,7 +136,13 @@ const openWindow = () => {
   const trusted = (url: string) => targetOf(url) === 'Workspace'
 
   const saveDrafts = windowDrafts(window, () => trusted(contents.getURL()))
-  const nodes = windowNodes(window, trusted, request)
+  const nodes = windowNodes(window, () => (replacing ? undefined : active), request)
+
+  const retire = () => {
+    replacing = true
+
+    nodes.retire()
+  }
 
   if (app.isPackaged) {
     installing = startUpdates({
@@ -158,7 +165,13 @@ const openWindow = () => {
 
   const canInteract = () => !quitting && !isClosing() && !window.isDestroyed()
 
-  const replaceWorkspace = workspaceReplacement(window, saveDrafts, canInteract)
+  const replace = workspaceReplacement(window, saveDrafts, canInteract)
+
+  const replaceWorkspace = (load: () => Promise<void>) => {
+    retire()
+
+    return replace(load)
+  }
 
   const confirm = async (url: string) => {
     if (!controls || !active || pending || !canInteract() || !trusted(contents.getURL())) {
@@ -178,6 +191,8 @@ const openWindow = () => {
         window.setProgressBar(2)
 
         connecting = true
+
+        retire()
 
         request(action)
 
@@ -278,6 +293,8 @@ const openWindow = () => {
       if (!closingWindow) {
         quitting = true
 
+        retire()
+
         closingWindow = true
 
         window.hide()
@@ -313,6 +330,14 @@ const openWindow = () => {
       active.owned === owned &&
       contents.getURL() !== `${origin}/locked`
     ) {
+      if (replacing && trusted(contents.getURL())) {
+        await replaceWorkspace(() => {
+          replacing = false
+
+          return window.loadURL(contents.getURL())
+        })
+      }
+
       return
     }
 
@@ -328,6 +353,8 @@ const openWindow = () => {
       active?.close()
 
       active = { origin, socket, owned, close }
+
+      replacing = false
 
       await window.loadURL(link.href)
     }
@@ -400,7 +427,8 @@ const openWindow = () => {
     },
   })
 
-  return (line: string) => (line.startsWith(nodeChannels.prefix) ? nodes(line) : startup(line))
+  return (line: string) =>
+    line.startsWith(nodeChannels.prefix) ? void nodes.receive(line) : startup(line)
 }
 
 app.on('window-all-closed', () => app.quit())

@@ -1,5 +1,7 @@
+import { DesktopCommand } from '@harness/contracts/desktop-nodes'
+import type { sideChatRpcs } from '@harness/contracts/side-chat'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import { Function } from 'effect'
+import { Function, Schema } from 'effect'
 
 import type { EnvironmentDirectory } from './environment-directory.ts'
 import { sidebarLists, statusGroups } from './sidebar-order.ts'
@@ -23,6 +25,18 @@ const activeEnvironment = ({ environments }: Scope) =>
 
 export const remoteEnvironment = (scope: Scope) =>
   isRemote(scope) ? activeEnvironment(scope) : undefined
+
+type SideChatCommand = (typeof sideChatRpcs)[number]['_tag']
+
+const relayed = Schema.is(DesktopCommand.fields.tag)
+
+const permits = (scope: Scope, commands: ReadonlyArray<SideChatCommand>) =>
+  !isRemote(scope) || commands.every((command) => relayed(command))
+
+export const startsSideChats = (scope: Scope) => permits(scope, ['StartSideChat'])
+
+export const managesSideChats = (scope: Scope) =>
+  permits(scope, ['ChangeSideChat', 'DeleteSideChat'])
 
 export const disconnectedEnvironment = (scope: Scope) => {
   const environment = remoteEnvironment(scope)

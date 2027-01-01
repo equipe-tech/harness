@@ -71,13 +71,14 @@ const noticeBody = (h: H, entry: EnvironmentEntry, summary: string) => {
     )
 }
 
-const noticeActions = (h: H, scope: Scope, entry: EnvironmentEntry) => {
+const noticeActions = (h: H, scope: Scope, entry: EnvironmentEntry, starts = false) => {
   const local = localEnvironment(scope)
 
   return h.div
     .class('environment-actions')
     .children(
       retryButton(h, entry.id, environmentIssue(entry).retry),
+      starts && panelButton(h, 'New chat', AppMessage.StartedChat({})),
       local && panelButton(h, `Go to ${local.name}`, AppMessage.ChoseEnvironment({ id: local.id })),
     )
 }
@@ -110,6 +111,6 @@ export const environmentStatus = (h: H, scope: Scope) => {
     h.section
       .class('environment-status')
       .attr('aria-label', entry.name)
-      .children(noticeBody(h, entry, ''), noticeActions(h, scope, entry))
+      .children(noticeBody(h, entry, ''), noticeActions(h, scope, entry, true))
   )
 }

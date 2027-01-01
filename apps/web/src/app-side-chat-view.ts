@@ -19,7 +19,7 @@ import {
 } from './workspace/components/SideChats.ts'
 import type { SideChatActions } from './workspace/components/SideChats.ts'
 import { shownSidePrompt } from './workspace/deletion-prompts.ts'
-import { isDisconnected, isRemote } from './workspace/environments.ts'
+import { isDisconnected, managesSideChats, startsSideChats } from './workspace/environments.ts'
 import { hostsSideChats, sideChatsOf } from './workspace/side-chats.ts'
 import type { SideChatEntry } from './workspace/side-chats.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
@@ -87,6 +87,7 @@ const shownChat = (
         busy: sideRunOpen({ model, queries }, id),
         change: model.sideChats.changes[id],
         live: connectedWorkspace(workspace) !== undefined && !isDisconnected(model),
+        managed: managesSideChats(model),
       },
       actions,
     ).key(`header-${id}`),
@@ -132,7 +133,7 @@ const body = (
         entries,
         shown,
         parent,
-        live: live && !isRemote(model),
+        live: live && startsSideChats(model),
         expanded: model.workerPanel.unfolded.includes('SideChats'),
       },
       actions,
@@ -165,7 +166,7 @@ export const sideChatsView = (
   const entries = sideChatsOf(value, model.drafts, model.threadChanges, coordinator.id)
 
   const offered =
-    !isRemote(model) &&
+    startsSideChats(model) &&
     !value.preview &&
     hostsSideChats(coordinator, model.archives[coordinator.id])
 

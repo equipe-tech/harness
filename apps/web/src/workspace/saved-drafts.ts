@@ -18,6 +18,7 @@ import {
   NewChatDraft,
   newChatTarget,
 } from './new-chat-draft.ts'
+import { EnvironmentProjection } from './services/EnvironmentProjection.ts'
 import { SideStart } from './side-start.ts'
 import { blankDraft } from './thread-draft.ts'
 import type { ThreadDraft } from './thread-draft.ts'
@@ -65,16 +66,31 @@ export const newChatDraftKey = 'harness/new-chat-draft'
 
 const groupDraftPrefix = `${newChatDraftKey}/`
 
-export const isNewChatDraftKey = (key: string) =>
-  key === newChatDraftKey || key.startsWith(groupDraftPrefix)
+export const draftStorage = Effect.gen(function* () {
+  const store = yield* KeyValueStore.KeyValueStore
+  const id = (yield* EnvironmentProjection)?.remote
+
+  return id ? KeyValueStore.prefix(store, `harness/node/${id}/`) : store
+})
+
+const nativeKey = (key: string) => key.replace(/^harness\/node\/[^/]+\//u, '')
+
+const newChatKey = (key: string) => key === newChatDraftKey || key.startsWith(groupDraftPrefix)
+
+export const isNewChatDraftKey = (key: string) => newChatKey(nativeKey(key))
 
 const legacyDraftsKey = 'harness/drafts'
 
-export const isSavedDraftKey = (key: string) =>
-  isNewChatDraftKey(key) ||
-  key === legacyDraftsKey ||
-  key.startsWith(savedDraftPrefix) ||
-  key.startsWith(roomDraftPrefix)
+export const isSavedDraftKey = (name: string) => {
+  const key = nativeKey(name)
+
+  return (
+    newChatKey(key) ||
+    key === legacyDraftsKey ||
+    key.startsWith(savedDraftPrefix) ||
+    key.startsWith(roomDraftPrefix)
+  )
+}
 
 export const savedDraftLimit = 50
 
@@ -100,17 +116,24 @@ const SavedNewChatDraft = Schema.Struct({
   settings: Schema.optionalKey(NewChatDraft.fields.settings),
 })
 
+const restoreChat = (saved: typeof SavedNewChatDraft.Type): NewChatDraft => ({
+  ...blankNewChatDraft,
+  ...saved,
+  ...(saved.submitted?.remoteProject && {
+    restored: true,
+    settings: Struct.pick(saved.submitted, ['model', 'thinking', 'speed']),
+  }),
+})
+
 export const loadNewChatDraft = Effect.gen(function* () {
-  const store = KeyValueStore.toSchemaStore(yield* KeyValueStore.KeyValueStore, SavedNewChatDraft)
+  const store = KeyValueStore.toSchemaStore(yield* draftStorage, SavedNewChatDraft)
   const saved = yield* Effect.orElseSucceed(store.get(newChatDraftKey), Option.none)
 
-  return Option.isSome(saved) && saved.value.group === undefined
-    ? { ...blankNewChatDraft, ...saved.value }
-    : null
+  return Option.isSome(saved) && saved.value.group === undefined ? restoreChat(saved.value) : null
 })
 
 export const loadGroupDrafts = Effect.gen(function* () {
-  const store = KeyValueStore.prefix(yield* KeyValueStore.KeyValueStore, groupDraftPrefix)
+  const store = KeyValueStore.prefix(yield* draftStorage, groupDraftPrefix)
   const drafts = KeyValueStore.toSchemaStore(store, SavedNewChatDraft)
   const keys = yield* Effect.orElseSucceed(drafts.keys, (): ReadonlyArray<string> => [])
 
@@ -125,7 +148,7 @@ export const loadGroupDrafts = Effect.gen(function* () {
       const { project, group } = saved.value
 
       return project && group && key === groupDraftKey(project, group)
-        ? [{ ...blankNewChatDraft, ...saved.value }]
+        ? [restoreChat(saved.value)]
         : []
     }),
   )
@@ -154,7 +177,7 @@ export class SaveNewChatDraft extends Command.Service<SaveNewChatDraft>()(
   },
 ) {
   static readonly layer = this.toLayer(
-    Effect.map(KeyValueStore.KeyValueStore, (store) => {
+    Effect.map(draftStorage, (store) => {
       const drafts = KeyValueStore.toSchemaStore(store, StoredNewChatDraft)
 
       return ({ draft, key, discard }) =>
@@ -174,14 +197,21 @@ export class SaveNewChatDraft extends Command.Service<SaveNewChatDraft>()(
 }
 
 const savedChat = (current: NewChatDraft | null) => {
-  const message = current && savedMessage(current.message)
+  if (!current) {
+    return null
+  }
 
-  return current && message && (message.text.trim() !== '' || hasGroupChoices(current))
+  const message = savedMessage(current.message)
+
+  const submitted =
+    current.submitted?.text === current.message.text || current.restored ? current.submitted : null
+
+  return message.text.trim() !== '' || hasGroupChoices(current) || submitted?.remoteProject
     ? {
         ...Struct.pick(current, Struct.keys(newChatTarget)),
         message,
         settings: current.settings,
-        ...(current.submitted?.text === current.message.text && { submitted: current.submitted }),
+        ...(submitted && { submitted }),
       }
     : null
 }
@@ -264,7 +294,7 @@ const readDraft = (drafts: KeyValueStore.SchemaStore<typeof StoredDraft>, key: s
   })
 
 export const loadSavedDrafts = Effect.gen(function* () {
-  const drafts = storedDrafts(yield* KeyValueStore.KeyValueStore)
+  const drafts = storedDrafts(yield* draftStorage)
   const keys = yield* Effect.orElseSucceed(drafts.keys, (): ReadonlyArray<string> => [])
   const read = yield* Effect.forEach(keys, (key) => readDraft(drafts, key))
   const sorted = Arr.sort(read.flat(), bySavedAt)
@@ -339,7 +369,7 @@ export class SaveDraft extends Command.Service<SaveDraft>()('workspace/SaveDraft
   group: ['thread'],
 }) {
   static readonly layer = this.toLayer(
-    Effect.map(KeyValueStore.KeyValueStore, (store) => {
+    Effect.map(draftStorage, (store) => {
       const drafts = storedDrafts(store)
 
       return ({ thread, ...draft }) =>

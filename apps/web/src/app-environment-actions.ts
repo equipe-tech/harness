@@ -35,6 +35,9 @@ const received = AppDef.update('ReceivedEnvironments', ($, { directory, parked, 
 })
 
 export const environmentUpdates = {
+  ChangedDestination: AppDef.update('ChangedDestination', ($, event) =>
+    $.model.parked || !$.model.desktop ? $.model : $.emit(event),
+  ),
   ChoseEnvironment: AppDef.update('ChoseEnvironment', ($, action) =>
     $.model.parked ? $.model : $.evolve({ palette: null, panelOpen: false }).emit(action),
   ),

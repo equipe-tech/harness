@@ -259,6 +259,11 @@ const commands: ReadonlyArray<PaletteCommand> = [
     run: () => AppMessage.SwitchedView({ view: 'Archived' }),
   },
   {
+    label: 'Refresh environments',
+    icon: 'retry',
+    run: ({ model }) => (model.desktop ? AppMessage.RefreshedEnvironments() : undefined),
+  },
+  {
     label: 'Delete thread',
     icon: 'trash',
     danger: true,

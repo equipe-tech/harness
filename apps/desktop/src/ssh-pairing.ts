@@ -2,6 +2,7 @@ import { dirname } from 'node:path'
 
 import {
   environmentHeader,
+  LocalSessionToken,
   NodeSessionToken,
   WorkspaceEnvironment,
 } from '@harness/contracts/workspace-environment'
@@ -54,12 +55,7 @@ export const SshEndpoint = Schema.Struct({
 
 export const SshPairing = Schema.Struct({
   ...SshEndpoint.fields,
-  session: Schema.RedactedFromValue(
-    Schema.Union([
-      NodeSessionToken,
-      Schema.String.check(Schema.isPattern(/^\d{13}\.v1\.[\w-]{43}$/u)),
-    ]),
-  ),
+  session: Schema.RedactedFromValue(Schema.Union([NodeSessionToken, LocalSessionToken])),
 })
 
 const pairing = Schema.fromJsonString(SshPairing)

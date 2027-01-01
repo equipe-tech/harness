@@ -34,7 +34,13 @@ import { JumpToQuestion } from './workspace/components/JumpToQuestion.ts'
 import { PassageAction } from './workspace/components/PassageAction.ts'
 import { memberRoom } from './workspace/components/RoomOpener.ts'
 import { TurnNavigator } from './workspace/components/TurnNavigator.ts'
-import { hostedThread, isDisconnected, isRemote, outdatedMark } from './workspace/environments.ts'
+import {
+  hostedThread,
+  isDisconnected,
+  isRemote,
+  outdatedMark,
+  startsSideChats,
+} from './workspace/environments.ts'
 import { unrecordedStopText } from './workspace/run-stop.ts'
 import type { PartialThread } from './workspace/services/thread-frames.ts'
 import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
@@ -73,6 +79,15 @@ export const isComposing = (
   selected: ThreadId | null,
 ) =>
   AsyncResult.isSuccess(workspace) && !workspace.value.preview && (composing || selected === null)
+
+export const opensNewChat = (
+  workspace: WorkspaceResult,
+  model: Pick<AppModel, 'composing' | 'environments'>,
+  selected: ThreadId | null,
+) =>
+  AsyncResult.isSuccess(workspace)
+    ? isComposing(workspace, model.composing, selected)
+    : model.composing && isRemote(model)
 
 export const openThread = (thread: ThreadResult, selected: ThreadId | null) =>
   AsyncResult.isSuccess(thread) && thread.value.id === selected ? thread.value : undefined
@@ -366,7 +381,7 @@ const passageAction = (
   state: AppModel,
 ) =>
   thread !== undefined &&
-  !isRemote(state) &&
+  startsSideChats(state) &&
   connectedWorkspace(workspace) !== undefined &&
   hostsSideChats(thread, state.archives[thread.id]) &&
   PassageAction(h, {
@@ -423,7 +438,7 @@ export const sheet = (
 ) => {
   const summary = listedSummary(workspace, state.selected)
 
-  if (isComposing(workspace, state.composing, state.selected)) {
+  if (opensNewChat(workspace, state, state.selected)) {
     return homeSheet(h, state, summary?.project, workspace)
   }
 

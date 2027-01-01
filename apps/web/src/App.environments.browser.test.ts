@@ -1,50 +1,12 @@
 import { expect, test } from 'bun:test'
 
-import { serveBrowserFixture, waitFor } from './browser.test-utils.ts'
+import { desktopFixture } from './desktop-browser.test-utils.ts'
 
-const openPage = serveBrowserFixture(
-  import.meta.resolve('./App.starting-chat.browser.fixture.ts'),
-  { stylesheets: ['tokens', 'styles'] },
-)
+const desktop = desktopFixture()
 
 const draft = 'document.querySelector("message-field")'
 const send = 'document.querySelector(".composer .send:not(:disabled)")'
 const sent = 'JSON.parse(document.body.dataset.sent ?? "[]")'
-
-const desktop = async () => {
-  const page = await openPage({ body: '<body data-environments>', width: 1240, height: 820 })
-
-  const until = async (condition: string) => {
-    expect([condition, await waitFor(page, condition, 30_000)]).toEqual([condition, true])
-  }
-
-  const shown = (text: string) => until(`document.body.innerText.includes('${text}')`)
-
-  const click = async (name: string) => {
-    const button = `[...document.querySelectorAll('button')].find(b =>
-      b.textContent.includes('${name}') || b.getAttribute('aria-label') === '${name}')`
-
-    await until(`${button} !== undefined`)
-
-    await page.evaluate(`${button}.click()`)
-  }
-
-  const edit = async (text: string) => {
-    await until(`${draft} !== null`)
-
-    await page.evaluate(`${draft}.focus()`)
-
-    await page.cdp('Input.insertText', { text })
-  }
-
-  const signal = (name: string) => page.evaluate(`document.dispatchEvent(new Event('${name}'))`)
-
-  await shown('Review checkout')
-
-  await shown('Index invoices')
-
-  return { page, until, click, shown, edit, signal }
-}
 
 test('same thread and path, independent editors, delayed reply and a partial outage across rapid switches', async () => {
   const { page, until, click, shown, edit, signal } = await desktop()
@@ -153,4 +115,49 @@ test('a remote start stays on its selected node while another authority is in fr
   ])
 
   await until(`${draft}?.textContent === 'Review, not implement'`)
+})
+
+test('a paired window flushes Local and parked replies with the same thread ID and restores each on reload', async () => {
+  const { page, until, click, shown, edit, signal } = await desktop('data-paired')
+
+  await click('Review checkout')
+
+  await shown('Check the new checkout.')
+
+  await edit('Node note')
+
+  await click('Import customers')
+
+  await shown('Import them')
+
+  await edit('Local note')
+
+  await signal('flush')
+
+  await until('document.body.dataset.flushed !== undefined')
+
+  expect(await page.evaluate('document.body.dataset.flushed')).toBe('true')
+
+  await page.navigate(await page.evaluate<string>('location.href'))
+
+  await shown('Import them')
+
+  await until(`${draft} !== null`)
+
+  expect(await page.evaluate(`${draft}.textContent`)).toBe('Local note')
+
+  await click('Review checkout')
+
+  await shown('Check the new checkout.')
+
+  await until(`${draft} !== null`)
+
+  expect(await page.evaluate(`${draft}.textContent`)).toBe('Node note')
+
+  expect(
+    await page.evaluate("Object.keys(localStorage).filter(key => key.includes('/drafts/')).sort()"),
+  ).toEqual([
+    'harness/workspace/bound/harness/drafts/other',
+    'harness/workspace/bound/harness/node/bcf179fe-3e16-428f-9194-fe42f314e454/harness/drafts/other',
+  ])
 })

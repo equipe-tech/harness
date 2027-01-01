@@ -28,6 +28,8 @@ export const workspaceEnvironment = (id: EnvironmentId): typeof WorkspaceEnviron
   capabilities: { commands: true, uploads: true, live: true },
 })
 
+export const LocalSessionToken = Schema.String.check(Schema.isPattern(/^\d{13}\.v1\.[\w-]{43}$/u))
+
 export const NodeSessionToken = Schema.String.check(
   Schema.isPattern(/^\d{13}\.node-v1\.[\w-]{43}$/u),
 )

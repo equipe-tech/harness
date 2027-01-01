@@ -29,6 +29,7 @@ import { openDrawer, ShownRow } from './components/ComposerDrawer.ts'
 import { CommandName, commandRows } from './composer-commands.ts'
 import type { ComposerCommand } from './composer-commands.ts'
 import { Caret, closedTrigger, Trigger } from './composer-trigger.ts'
+import { counted } from './count-label.ts'
 import { fileQuery } from './file-mentions.ts'
 import type { FileSearch } from './file-mentions.ts'
 import { inputRetry } from './input-retry.ts'
@@ -177,17 +178,42 @@ const chatFailure = (model: NewChatModel, checkout: NewChatLoaded['checkout']) =
   return failure === undefined ? undefined : failureCopy[failure]
 }
 
+const unshownImages = (count: number) => {
+  const dropped = count === 1 ? 'that image' : 'those images'
+
+  return `This message includes ${counted(count, 'image')} not shown here. If you change it, Send starts a new chat without ${dropped}.`
+}
+
+const restoredNotice = (
+  { restored, submitted }: Pick<NewChatModel, 'restored' | 'submitted'>,
+  failure: string | undefined,
+) => {
+  if (!restored || submitted?.remoteProject === undefined) {
+    return failure
+  }
+
+  const images = submitted.attachmentIds?.length ?? 0
+
+  if (failure !== undefined) {
+    return images === 0 ? failure : `${failure} ${unshownImages(images)}`
+  }
+
+  const change = images === 0 ? 'If you change it, Send starts a new chat.' : unshownImages(images)
+
+  return `This chat may have already started. Send checks first and repeats it only if it did not. ${change}`
+}
+
 export const composerNotice = (
   model: NewChatModel,
   saveFailed: boolean | undefined,
   checkout: NewChatLoaded['checkout'],
   targetIssue?: string,
 ) => {
+  const failure =
+    targetIssue ?? uploadFailureText(model.uploadErrors) ?? chatFailure(model, checkout)
+
   const notice = withLengthNotice(
-    targetIssue ??
-      uploadFailureText(model.uploadErrors) ??
-      chatFailure(model, checkout) ??
-      limitNotice(model),
+    restoredNotice(model, failure) ?? limitNotice(model),
     model.message,
   )
 
@@ -408,7 +434,9 @@ export const modelSettings = (data: NewChatData, chosen: ChosenModel) => {
 export const retriedCreate = inputRetry(CreateThread)
 
 export const sendBlocked = (model: NewChatModel) =>
-  model.sending || isUploading(model) || !hasInputContent(model.message.text, model.images.length)
+  model.sending ||
+  isUploading(model) ||
+  (!model.restored && !hasInputContent(model.message.text, model.images.length))
 
 export const projectHint = (projects: ReadonlyArray<ProjectChoice>, project: ProjectChoice) =>
   projects.filter(({ name }) => name === project.name).length > 1

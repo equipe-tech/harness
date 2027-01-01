@@ -1,4 +1,3 @@
-import { InputId } from '@harness/contracts/ids'
 import type { NewChat as NewChatData } from '@harness/contracts/workspace-rpc'
 import { Layer, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
@@ -50,7 +49,7 @@ import {
   submittedProject,
   cannotSend,
 } from '../new-chat-destination.ts'
-import { changedNewChatDraft, newChatDraft, startedDraft } from '../new-chat-draft.ts'
+import { changedNewChatDraft, editedStart, newChatDraft, startedDraft } from '../new-chat-draft.ts'
 import { chatImages, uploadImages } from '../new-chat-images.ts'
 import {
   checkoutPlace,
@@ -80,17 +79,9 @@ import { newChatSubmission } from '../new-chat-submission.ts'
 import { WorkspaceClient } from '../services/WorkspaceClient.ts'
 import { startingChat } from '../starting-chat.ts'
 import { submittedMessage } from '../thread-draft.ts'
-import { chipEditor } from './ChipEditor.ts'
-import {
-  composerFrame,
-  composerImages,
-  composerRow,
-  acceptedImages,
-  sendButton,
-} from './Composer.ts'
 import { composerContext, contextFact } from './ComposerContext.ts'
-import { fieldDrawer, shownRow } from './ComposerDrawer.ts'
 import { startingChatView } from './DisabledComposer.ts'
+import { newChatComposer } from './NewChatEditor.ts'
 import { sidebarTime } from './Sidebar.ts'
 import { UploadImage } from './UploadImage.ts'
 
@@ -120,7 +111,7 @@ const pickedProject = NewChatDef.update('PickedProject', ($, { value }) => {
       return $.evolve({
         ...closedMenu,
         ...projectPick($.model, shownProject($), folder.project ?? path, $.props.project),
-      })
+      }).emit(NewChatEvents.ChangedDestination())
     }
 
     return $.evolve(closedMenu).run(
@@ -139,7 +130,7 @@ const pickedProject = NewChatDef.update('PickedProject', ($, { value }) => {
     return $.evolve({
       ...closedMenu,
       ...projectPick($.model, shownProject($), project, $.props.project),
-    })
+    }).emit(NewChatEvents.ChangedDestination())
   }
 
   return $.evolve(closedMenu)
@@ -184,14 +175,15 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
     uploadErrors: [],
   })
 
+  const recovery =
+    input.remoteProject && $.model.submitted === input ? { recover: true as const } : {}
+
   if (input.group !== undefined) {
-    return pending.emit(NewChatEvents.Submitted({ inputId, request: input, starting }))
+    return pending.emit(NewChatEvents.Submitted({ inputId, request: input, starting, ...recovery }))
   }
 
   return pending.emit(NewChatEvents.Submitted({ inputId, starting })).run(
-    CreateThread.make(
-      input.remoteProject && $.model.submitted === input ? { ...input, recover: true } : input,
-    ).pipe(
+    CreateThread.make({ ...input, ...recovery }).pipe(
       Command.match({
         onSuccess: (id) => NewChatMessage.SucceededCreate({ id, inputId }),
         onFailure: ({ reason }) => NewChatMessage.FailedCreate({ inputId, reason }),
@@ -200,8 +192,9 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
   )
 })
 
-const inputId = () => InputId.make(crypto.randomUUID())
-const submit = () => NewChatMessage.SubmittedDraft({ newInputId: inputId() })
+const newChatGreeting = NewChatDef.fragment((h) =>
+  h.p.class('new-chat-greeting').children('What’s next?'),
+)
 
 const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatData) => {
   const project = chosenProject(data, model, h.props.project)
@@ -227,46 +220,20 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
   const drawer = newChatDrawer(model, files, skills, h.props.skillsInSlashMenu, mentionScope)
 
   const composer = h.div.class('new-chat').children(
-    h.p.class('new-chat-greeting').children('What’s next?'),
-    composerFrame(h, {
+    newChatGreeting(h),
+    newChatComposer(h, model, {
+      images,
       drawer,
-      label: 'New chat',
-      live: true,
+      mentionScope,
+      historyScope: editScope(project, model),
       notice: composerNotice(
         model,
         h.props.saveFailed,
         h.queries.checkout,
         issue ?? destinationIssue(h.props, loaded, model),
       ),
-      submit,
-      raised: [
-        composerImages(h, images),
-        composerRow(
-          h,
-          images,
-          chipEditor(h, {
-            message: model.message,
-            placeholder: 'Ask anything · @ mentions · / commands · $ skills',
-            readOnly: model.sending,
-            edit: (message, caret, rejected) =>
-              NewChatMessage.EditedDraft({ message, caret, rejected }),
-            moved: (caret) => NewChatMessage.MovedCaret({ caret }),
-            entered: () =>
-              NewChatMessage.EnteredDraft({ newInputId: inputId(), shown: shownRow(drawer) }),
-            images: acceptedImages(images),
-            drawer: fieldDrawer(h, drawer),
-            mentionScope,
-            historyScope: editScope(project, model),
-            autofocusKey: 'new-chat',
-          }),
-          [
-            sendButton(h, {
-              sending: model.sending,
-              disabled: !ready || cannotSend(h.props, model),
-            }),
-          ],
-        ),
-      ],
+      submits: true,
+      disabled: !ready || cannotSend(h.props, model),
       context: composerContext(h, {
         place: [
           h.slots.environment,
@@ -284,6 +251,42 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
   )
 
   return area.children(h.slots.header, composer, overlay)
+})
+
+const unloadedView = NewChatDef.fragment((h, model: NewChatModel) => {
+  const { newChat, checkout } = h.queries
+  const { offline, project, saveFailed } = h.props
+  const { images, area, overlay } = chatImages(h, model, false)
+  const text = offline ? undefined : loadingText(h.props, AsyncResult.isFailure(newChat))
+  const failure = AsyncResult.isFailure(newChat) ? text : undefined
+
+  const composer = newChatComposer(h, model, {
+    images,
+    historyScope: editScope(model.project ?? project ?? undefined, model),
+    notice: composerNotice(
+      model,
+      saveFailed,
+      checkout,
+      destinationIssue(h.props, undefined, model) ?? failure,
+    ),
+    submits: false,
+    disabled: true,
+    context: composerContext(h, {
+      place: [
+        h.slots.environment,
+        text !== undefined &&
+          failure === undefined &&
+          contextFact(h, 'folder', text).attr('role', 'status'),
+      ],
+      run: [],
+    }),
+  })
+
+  return area.children(
+    h.slots.header,
+    h.div.class('new-chat').children(newChatGreeting(h), composer, h.slots.recovery),
+    overlay,
+  )
 })
 
 const updateChat = NewChatDef.update({
@@ -369,7 +372,9 @@ const updateChat = NewChatDef.update({
   PickedModelSettings: ($, { settings }) => {
     const picked = pickedChatSettings($, settings)
 
-    return picked === undefined ? $.model : $.evolve({ settings: picked, error: null })
+    return picked === undefined
+      ? $.model
+      : $.evolve({ settings: picked, error: null }).emit(NewChatEvents.ChangedDestination())
   },
 })
 
@@ -391,18 +396,22 @@ export const NewChatNoDeps = NewChatDef.make({
     )
   },
   update: ($) =>
-    $.combine(updateChat, (next) => {
-      if ($.props.draft === undefined || !changedNewChatDraft($.model, next.model)) {
-        return next.model
-      }
+    $.combine(
+      updateChat,
+      (next) => editedStart($.model, next.model),
+      (next) => {
+        if ($.props.draft === undefined || !changedNewChatDraft($.model, next.model)) {
+          return next.model
+        }
 
-      const draft = newChatDraft(
-        next.model,
-        shownProject(next) ?? next.model.project ?? $.props.project,
-      )
+        const draft = newChatDraft(
+          next.model,
+          shownProject(next) ?? next.model.project ?? $.props.project,
+        )
 
-      return next.emit(NewChatEvents.ChangedDraft({ draft }))
-    }),
+        return next.emit(NewChatEvents.ChangedDraft({ draft }))
+      },
+    ),
   view: (h, model) => {
     const { newChat } = h.queries
 
@@ -416,14 +425,17 @@ export const NewChatNoDeps = NewChatDef.make({
     }
 
     if (!AsyncResult.isSuccess(newChat)) {
+      if (h.props.remote) {
+        return unloadedView(h, model)
+      }
+
       return h.div.class('new-chat-sheet').children(
         h.slots.header,
         h.div.class('new-chat-pending').children(
-          !h.props.offline &&
-            h.div
-              .class('workspace-notice')
-              .attr('role', AsyncResult.isFailure(newChat) ? 'alert' : 'status')
-              .children(loadingText(h.props, AsyncResult.isFailure(newChat))),
+          h.div
+            .class('workspace-notice')
+            .attr('role', AsyncResult.isFailure(newChat) ? 'alert' : 'status')
+            .children(loadingText(h.props, AsyncResult.isFailure(newChat))),
           h.slots.recovery,
           h.div.class('new-chat-destination').children(h.slots.environment),
         ),

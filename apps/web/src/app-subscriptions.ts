@@ -174,6 +174,11 @@ const localOutbox = ({ model, queries }: AppScope) =>
           }),
       ]
 
+const visibleEchoes = (model: AppModel, { thread, sideChat }: AppScope['queries']) => [
+  thread !== undefined && draftEchoSubscription(model, thread),
+  sideChat !== undefined && draftEchoSubscription(model, sideChat),
+]
+
 export const appSubscriptions = AppDef.subscriptions(({ model, props, queries }) =>
   model.parked
     ? [
@@ -181,6 +186,13 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
         roomSaveSubscription(model.rooms),
         threadStatusSubscription(queries.workspace),
         ...retiredAlerts({ model, props, queries }),
+        ...visibleEchoes(model, queries),
+        ...queries.parkedReplies.map(
+          ({ args, result }) =>
+            AsyncResult.isSuccess(result) &&
+            result.value.id === args.id &&
+            draftEchoSubscription(model, result),
+        ),
       ]
     : [
         AsyncResult.isSuccess(queries.workspace) &&
@@ -220,8 +232,7 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
         roomSaveSubscription(model.rooms),
         repeatedClicks,
         ...localOutbox({ model, props, queries }),
-        draftEchoSubscription(model, queries.thread),
-        draftEchoSubscription(model, queries.sideChat),
+        ...visibleEchoes(model, queries),
         ...sideChatSubscriptions({ model, props, queries }),
         ...roomSubscriptions(model, queries),
         ...archiveSubscriptions(model, queries.workspace),

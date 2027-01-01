@@ -219,8 +219,10 @@ const resumeTarget = ({ queries, model }: AppUpdate, id: ThreadId, sequence: num
     : undefined
 }
 
+export const inactiveTarget = (model: AppModel) => model.parked || isDisconnected(model)
+
 export const retryOutbox = ($: AppUpdate, draft: ThreadDraft, input: SubmitThreadInput) =>
-  unchangedDraft(draft, input)
+  !inactiveTarget($.model) && unchangedDraft(draft, input)
     ? $.evolve({
         drafts: (drafts) => ({
           ...drafts,
@@ -262,8 +264,6 @@ const reconnectedDraft = AppDef.update('ReconnectedDraft', ($, { id, inputId }) 
         drafts: (drafts) => ({ ...drafts, [id]: { ...draft, outbox: 'Manual' as const } }),
       })
 })
-
-const inactiveTarget = (model: AppModel) => model.parked || isDisconnected(model)
 
 export const deliveryTarget = ($: AppUpdate, draft: ThreadDraft, id: ThreadId) => {
   if (inactiveTarget($.model) || !activeComposer($, id) || changingThread($.model, id)) {
