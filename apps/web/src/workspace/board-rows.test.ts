@@ -5,14 +5,14 @@ import { ThreadId } from '@harness/contracts/ids'
 import { boardTask } from './board-page.fixture.ts'
 import { finishedList, openSections } from './board-rows.ts'
 
-const by = (_tag: 'Claimed' | 'Suspended' | 'Completed' | 'Blocked') =>
+const by = (_tag: 'Claimed' | 'Suspended' | 'Completed') =>
   ({ _tag, member: ThreadId.make('api') }) as const
 
 test('open tasks follow how soon they need attention and keep the plan order within a section', () => {
   const sections = openSections([
     boardTask('later'),
     boardTask('next', { _tag: 'Open' }, { ready: true }),
-    boardTask('stuck', by('Blocked')),
+    boardTask('stuck', { _tag: 'Blocked', member: ThreadId.make('api'), reason: 'No access' }),
     boardTask('second', by('Claimed')),
     boardTask('calm', by('Suspended'), { stopped: 'ByUser' }),
     boardTask('resumed', by('Suspended')),

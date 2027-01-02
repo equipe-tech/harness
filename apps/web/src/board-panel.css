@@ -126,6 +126,16 @@ button.board-person {
   flex-basis: 100%;
 }
 
+.board-reason {
+  display: -webkit-box;
+  flex-basis: 100%;
+  padding-inline: var(--board-indent) var(--space-2);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
 .board-facts {
   display: grid;
   gap: var(--space-2);

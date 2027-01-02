@@ -93,6 +93,7 @@ type Rows = {
 const taskRow = (h: H, { view, people, task, detail }: Rows, row: BoardTaskRow, status: string) => {
   const { id, title, state } = row
   const open = id === task
+  const shown = open && detail?.id === id ? detail : undefined
 
   return h.li
     .key(id)
@@ -113,12 +114,15 @@ const taskRow = (h: H, { view, people, task, detail }: Rows, row: BoardTaskRow, 
         .on('click', AppMessage.ToggledBoardTask({ ...view.scope, task: id }))
         .children(icon(h, 'chevronRight'), h.span.children(title)),
       'member' in state && boardPerson(h, `owner:${id}`, state.member, people, view.selected),
+      !shown &&
+        state._tag === 'Blocked' &&
+        h.p.class('board-note board-reason').children(state.reason),
+      shown && taskDetail(h, shown, people, view.selected),
       open &&
-        (detail?.id === id
-          ? taskDetail(h, detail, people, view.selected)
-          : h.div
-              .class('room-loading board-loading')
-              .attrs({ role: 'progressbar', 'aria-label': 'Loading the task' })),
+        !shown &&
+        h.div
+          .class('room-loading board-loading')
+          .attrs({ role: 'progressbar', 'aria-label': 'Loading the task' }),
     )
 }
 

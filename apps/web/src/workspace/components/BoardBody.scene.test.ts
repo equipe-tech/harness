@@ -164,6 +164,34 @@ test('only a current member can be opened, and the open one is marked', () => {
     .emitted(AppMessage.PickedThread({ id: web.id }))
 })
 
+test('a blocked task says why in its row until its details say it in full', () => {
+  const blocked = boardTask('Ship it', {
+    _tag: 'Blocked',
+    member: api.id,
+    reason: 'Support has not…',
+  })
+
+  const row = Locator.text('Support has not…', { exact: true })
+  const detail = { ...blocked, expected: 'A release', needs: [] }
+
+  opened({ open: [blocked] })
+    .expect(row)
+    .toExist()
+
+  opened({ open: [blocked] }, { task: blocked.id })
+    .expect(row)
+    .toExist()
+
+  opened(
+    { open: [blocked], detail: { ...detail, outcome: { reason: 'Support has not answered.' } } },
+    { task: blocked.id },
+  )
+    .expect(row)
+    .toBeAbsent()
+    .expect(Locator.text('Support has not answered.', { exact: true }))
+    .toExist()
+})
+
 const stoppedFor = (member: ThreadId) =>
   opened({
     open: [boardTask('Ship it', { _tag: 'Suspended', member }, { stopped: 'Unexpected' })],
