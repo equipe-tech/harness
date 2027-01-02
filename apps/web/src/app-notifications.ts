@@ -1,6 +1,6 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
-import { Stream } from 'effect'
+import type { ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
+import { Function, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Subscription } from 'effect/ui'
 
@@ -93,6 +93,13 @@ export const retiredAlerts = (scope: Scope) => {
     .map(({ key }) => Subscription.make(`retire-${key}`, Stream.make(finished(key))))
 }
 
+const statusSubscription = Function.memoize((workspace: Workspace) =>
+  Subscription.make(
+    `${observedThreadsKey(observedThreads(workspace))}-${workspace.preview}`,
+    Stream.make(AppMessage.ObservedThreads()),
+  ),
+)
+
 export const threadStatusSubscription = (workspace: WorkspaceResult, model: AppModel) => {
   if (
     !AsyncResult.isSuccess(workspace) ||
@@ -102,13 +109,7 @@ export const threadStatusSubscription = (workspace: WorkspaceResult, model: AppM
     return false
   }
 
-  const { preview } = workspace.value
-  const threads = observedThreads(workspace.value)
-
-  return Subscription.make(
-    `${observedThreadsKey(threads)}-${preview}`,
-    Stream.make(AppMessage.ObservedThreads()),
-  )
+  return statusSubscription(workspace.value)
 }
 
 const observed = AppDef.update('ObservedThreads', ($) => {

@@ -249,3 +249,52 @@ test('the app badge counts the questions of another environment without reading 
   expect(story.subscriptions).toContain('attention-200')
   expect(reads).toBe(0)
 })
+
+test('a change in Studio leaves the rows of Local unread, and a new question on Local still alerts', () => {
+  let reads = 0
+
+  const row = Object.defineProperty({ ...calm }, 'lastActivityAt', {
+    enumerable: true,
+    get: () => {
+      reads += 1
+
+      return calm.lastActivityAt
+    },
+  })
+
+  const story = Story.start(AppNoDeps, {
+    selected: null,
+    desktop: true,
+    directory: directory('local', entry('Studio')),
+    initialFocus: false,
+    initialPreferences: preferences,
+  })
+    .loaded('workspace', { preview: false, threads: [row] })
+    .keepPending('projects')
+    .keepPending('thread')
+    .keepPending('recentThread')
+    .send(AppMessage.ObservedThreads())
+
+  const statuses = () => story.subscriptions.filter((key) => key.startsWith('thread-statuses-'))
+  const before = statuses()
+
+  expect(story.subscriptions).toContain('attention-0')
+  expect(before).toHaveLength(1)
+
+  reads = 0
+
+  story.send(moved(false, directory('local', entry('Studio', { threads: [waiting(4)] }))))
+
+  expect(story.subscriptions).toContain('attention-1')
+  expect(statuses()).toEqual(before)
+  expect(reads).toBe(0)
+
+  story.loaded('workspace', { preview: false, threads: [waiting(9)] })
+
+  expect(statuses()).not.toEqual(before)
+  expect(story.subscriptions).toContain('attention-2')
+
+  story.send(AppMessage.ObservedThreads()).keepPending(AnnounceThread)
+
+  expect(story.model.openAlerts.map(({ key }) => key)).toEqual(['thread:Waiting:9:shared'])
+})
