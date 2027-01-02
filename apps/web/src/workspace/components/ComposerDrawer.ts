@@ -9,6 +9,7 @@ import type { IconName } from '#components/Icon'
 
 import { Trigger } from '../composer-trigger.ts'
 import type { OpenTrigger, TriggerCharacter } from '../composer-trigger.ts'
+import type { Tone } from '../pull-request-label.ts'
 import { groupMark } from './GroupMark.ts'
 
 const visibleDrawerLines = 9
@@ -36,6 +37,7 @@ type DrawerIcon =
 export type DrawerRow<M> = {
   readonly key: string
   readonly icon?: DrawerIcon
+  readonly tone?: Tone
   readonly label: string
   readonly description: string
   readonly aside?: string
@@ -218,6 +220,7 @@ const drawerRow = <M>(h: Html.H<M>, drawer: Drawer<M>, row: DrawerRow<M>, index:
       role: 'option',
       'aria-selected': `${active}`,
       'data-highlighted': active ? '' : undefined,
+      'data-tone': row.tone,
       title: row.title,
     })
     .on('mousedown', () => drawer.highlighted(index), { preventDefault: true })
@@ -256,7 +259,8 @@ export const composerDrawer = <M>(h: Html.H<M>, drawer: Drawer<M>) => {
     })
 
   const scrolls =
-    drawer.trigger.character === '@' && drawer.rows.length + groups.length >= visibleDrawerLines
+    (drawer.trigger.character === '@' || drawer.trigger.character === '#') &&
+    drawer.rows.length + groups.length >= visibleDrawerLines
 
   return (scrolls ? list.onMount(RevealDrawerRow({ active: drawer.active })) : list).children(
     drawer.status &&

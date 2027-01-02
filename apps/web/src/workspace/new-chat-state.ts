@@ -28,9 +28,9 @@ import { accountGuidance, checkoutCopy } from './checkout-failure.ts'
 import { openDrawer, ShownRow } from './components/ComposerDrawer.ts'
 import { CommandName, commandRows } from './composer-commands.ts'
 import type { ComposerCommand } from './composer-commands.ts'
+import type { ComposerSources } from './composer-sources.ts'
 import { Caret, closedTrigger, Trigger } from './composer-trigger.ts'
 import { fileQuery } from './file-mentions.ts'
-import type { FileSearch } from './file-mentions.ts'
 import { inputRetry } from './input-retry.ts'
 import type { MentionScope } from './mention-catalog.ts'
 import { ChipTarget, MessageDraft, withLengthNotice } from './message-draft.ts'
@@ -39,9 +39,10 @@ import { chosenModel, ModelSettings, modelSummary, pickedModel } from './model-s
 import type { ChosenModel } from './model-settings.ts'
 import { checkoutChoice, currentCheckout } from './new-chat-checkout.ts'
 import { NewChatDraft, WorktreeName } from './new-chat-draft.ts'
+import { listsPullRequests, pullRequestDrawer, pullRequestLookup } from './pull-request-mentions.ts'
+import type { PullRequestSources } from './pull-request-mentions.ts'
 import { currentGroup } from './sidebar-groups.ts'
 import { listsSkills, skillDrawer, slashDrawer } from './skill-mentions.ts'
-import type { SkillList } from './skill-mentions.ts'
 import { StartingChat } from './starting-chat.ts'
 import { mentionDrawer } from './worker-mentions.ts'
 import { currentWorkspace } from './workspace-connection.ts'
@@ -288,6 +289,27 @@ export const newChatFileSearch = (
   return query === undefined || scope === undefined ? undefined : { scope, query }
 }
 
+export const newChatRecentPullRequests = (
+  model: NewChatModel,
+  loaded: NewChatLoaded,
+  initial: string | null,
+) => {
+  const scope = listsPullRequests(model) ? newChatScope(model, loaded, initial) : undefined
+
+  return scope === undefined ? undefined : { scope, query: '' }
+}
+
+export const newChatPullRequestLookup = (
+  model: NewChatModel,
+  loaded: NewChatLoaded & Pick<PullRequestSources, 'recentPullRequests'>,
+  initial: string | null,
+) => {
+  const query = pullRequestLookup(model, loaded.recentPullRequests)
+  const scope = query === undefined ? undefined : newChatScope(model, loaded, initial)
+
+  return query === undefined || scope === undefined ? undefined : { scope, query }
+}
+
 export const newChatSkillList = (
   model: NewChatModel,
   loaded: NewChatLoaded,
@@ -424,8 +446,7 @@ export const newChatCommands: ReadonlyArray<
 
 export const newChatDrawer = (
   model: NewChatModel,
-  files: FileSearch,
-  skills: SkillList,
+  { files, skills, recentPullRequests, foundPullRequests }: ComposerSources,
   skillsInSlashMenu: boolean,
   scope: MentionScope | undefined,
 ) =>
@@ -448,6 +469,12 @@ export const newChatDrawer = (
           NewChatMessage.PickedMention,
         ),
       $: (query) => skillDrawer(skills, query, NewChatMessage.PickedMention),
+      '#': (query) =>
+        pullRequestDrawer(
+          { recentPullRequests, foundPullRequests },
+          query,
+          NewChatMessage.PickedMention,
+        ),
     },
     (trigger) => ({
       clicked: (choice) => ({ ...choice, clicked: true }),

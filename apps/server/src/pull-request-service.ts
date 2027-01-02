@@ -8,6 +8,7 @@ import { legacyBadge } from './legacy-pull-request-badge.ts'
 import { makePullRequestActions } from './pull-request-actions.ts'
 import { makeCheckoutWatches } from './pull-request-checkout-watch.ts'
 import { makePullRequestFeed } from './pull-request-feed.ts'
+import { makePullRequestSearch } from './pull-request-search.ts'
 import { pullRequestKey } from './pull-request-store.ts'
 import { makePullRequestSync } from './pull-request-sync.ts'
 import { PullRequests } from './pull-requests.ts'
@@ -53,6 +54,7 @@ const makePullRequests = (database: string, activity: ExecutionActivity) =>
     const execution = yield* ThreadExecution
     const watches = yield* makeCheckoutWatches(sync, execution.changes)
     const actions = yield* makePullRequestActions(sync)
+    const search = yield* makePullRequestSearch(sync)
 
     yield* Effect.forkScoped(sync.run)
 
@@ -184,6 +186,7 @@ const makePullRequests = (database: string, activity: ExecutionActivity) =>
           }),
         ),
       ...actions,
+      search,
     } satisfies PullRequests['Service']
   })
 

@@ -167,9 +167,12 @@ export const insertedChips = <T>(
   value: ChipText<T>,
   range: TextRange,
   chips: ReadonlyArray<ChipLabel<T>>,
+  spaced = true,
 ): Edited<T> => {
   const { start, end } = coveredRange(value, range)
-  const before = start === 0 || startsWithSpace(value.text.slice(start - 1, start)) ? '' : ' '
+
+  const joins = !spaced || start === 0 || startsWithSpace(value.text.slice(start - 1, start))
+  const before = joins ? '' : ' '
 
   const placed = chips.reduce<ChipText<T>>(
     (insert, { label, target }, index) => {

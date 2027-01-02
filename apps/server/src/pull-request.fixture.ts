@@ -150,6 +150,7 @@ type Behavior = {
   stamping: boolean
   reserve: PullRequestHold | null
   confirming: Effect.Effect<void>
+  searching: GitHubPullRequests['Service']['search']
 }
 
 export const fakeGitHub = () => {
@@ -159,6 +160,7 @@ export const fakeGitHub = () => {
   const renames = new Map<string, GitHubRemote>()
   const repositories = new Set<string>()
   const merges: Array<unknown> = []
+  const searches: Array<{ readonly repository: GitHubRemote; readonly query: string }> = []
 
   const behavior: Behavior = {
     detailing: Effect.void,
@@ -167,6 +169,7 @@ export const fakeGitHub = () => {
     stamping: false,
     reserve: null,
     confirming: Effect.void,
+    searching: (repository) => Effect.succeed({ repository, pullRequests: [] }),
   }
 
   const layer = Layer.succeed(GitHubPullRequests, {
@@ -213,6 +216,12 @@ export const fakeGitHub = () => {
         Effect.map(pullRequestDetail),
       ),
     files: () => Effect.die('Unexpected file read'),
+    search: (repository, query) =>
+      Effect.suspend(() => {
+        searches.push({ repository, query })
+
+        return behavior.searching(repository, query)
+      }),
     change: () => Effect.die('Unexpected change'),
     markReady: () =>
       Effect.fail(new PullRequestError({ reason: 'Changed', detail: 'The head moved.' })),
@@ -224,7 +233,7 @@ export const fakeGitHub = () => {
       }),
   })
 
-  return { world, queries, parents, renames, repositories, merges, behavior, layer }
+  return { world, queries, parents, renames, repositories, merges, searches, behavior, layer }
 }
 
 export const gate = Effect.gen(function* () {

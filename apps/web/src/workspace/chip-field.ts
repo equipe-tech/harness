@@ -1,6 +1,7 @@
 import { threadInputLength } from '@harness/contracts/workspace-rpc'
 import { Equal } from 'effect'
 
+import { chipTransfer } from './chip-clipboard.ts'
 import {
   arrows,
   collapsed,
@@ -135,8 +136,8 @@ export const attachChipField = <T, R>(
     commitEdit(edited, 'Other', short ? [options.tooLong] : [])
   }
 
-  const commitPaste = (text: string, at: TextRange) =>
-    commitCut(options.pasted(value, at, lines(text)))
+  const commitPaste = (text: string, at: TextRange, chips = '') =>
+    commitCut(options.pasted(value, at, lines(text), chips))
 
   const insert: ChipField<T>['insert'] = (edit) => {
     if (composing) {
@@ -288,7 +289,7 @@ export const attachChipField = <T, R>(
     if (text === '') {
       insertFiles(filesOf(event.clipboardData), current())
     } else {
-      commitPaste(text, current())
+      commitPaste(text, current(), event.clipboardData?.getData(chipTransfer))
     }
   }
 
@@ -342,7 +343,13 @@ export const attachChipField = <T, R>(
 
     event.preventDefault()
 
-    event.clipboardData?.setData('text/plain', options.copied(slicedChips(value, at)))
+    const { text, chips } = options.copied(slicedChips(value, at))
+
+    event.clipboardData?.setData('text/plain', text)
+
+    if (chips !== undefined) {
+      event.clipboardData?.setData(chipTransfer, chips)
+    }
 
     if (cut) {
       commit(at, undefined, 'Other')

@@ -21,6 +21,8 @@
     "./pull-request": "./src/pull-request.ts",
     "./pull-request-status": "./src/pull-request-status.ts",
     "./pull-request-detail": "./src/pull-request-detail.ts",
+    "./pull-request-mention": "./src/pull-request-mention.ts",
+    "./pull-request-search": "./src/pull-request-search.ts",
     "./provider-account": "./src/provider-account.ts",
     "./provider-quota": "./src/provider-quota.ts",
     "./request-failure": "./src/request-failure.ts",

@@ -41,7 +41,7 @@ const content = {
 
 const drawer = openDrawer(
   Trigger.Open({ character: '@', start: 0, query: '', active: null }),
-  { '@': () => content, '/': () => content, $: () => content },
+  { '@': () => content, '/': () => content, $: () => content, '#': () => content },
   () => ({ clicked: (choice) => choice, highlighted: () => picked, closed: picked }),
 )
 

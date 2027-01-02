@@ -15,6 +15,7 @@ import { GetProjectCheckout } from '../../queries/GetProjectCheckout.ts'
 import { GetProviderUsage } from '../../queries/GetProviderUsage.ts'
 import { ListSkills } from '../../queries/ListSkills.ts'
 import { SearchFiles } from '../../queries/SearchFiles.ts'
+import { SearchPullRequests } from '../../queries/SearchPullRequests.ts'
 import {
   addedImages,
   DraftImage,
@@ -22,6 +23,7 @@ import {
   failedImage,
   removedImage,
 } from '../attachment-draft.ts'
+import { composerSources } from '../composer-sources.ts'
 import { closedTrigger, nextTrigger } from '../composer-trigger.ts'
 import { editedChips, uploadedChipImage, withChipsOfImages } from '../image-chips.ts'
 import { rejectsReference } from '../mention-support.ts'
@@ -233,9 +235,15 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
   const settings = modelSettings(data, chosen)
 
   const { images, area, overlay } = chatImages(h, model, settings.imageInput)
-  const { files, skills, workspace } = h.queries
+  const { workspace } = h.queries
   const mentionScope = newChatMentionScope(workspace, project, h.props)
-  const drawer = newChatDrawer(model, files, skills, h.props.skillsInSlashMenu, mentionScope)
+
+  const drawer = newChatDrawer(
+    model,
+    composerSources(h.queries),
+    h.props.skillsInSlashMenu,
+    mentionScope,
+  )
 
   const composer = h.div.class('new-chat').children(
     h.p.class('new-chat-greeting').children('What’s next?'),
@@ -445,6 +453,7 @@ export const NewChat = NewChatNoDeps.pipe(
       GetProjectCheckout.layer,
       SearchFiles.layer,
       ListSkills.layer,
+      SearchPullRequests.layer,
       AddProject.layer,
       UploadImage.layer,
     ).pipe(Layer.provide(WorkspaceClient.layer)),

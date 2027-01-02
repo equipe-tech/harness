@@ -434,6 +434,8 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
     merges,
     failed,
     limit: limits.waiting,
+    limited: limits.limited,
+    held: limits.held,
     partial: (target: PullRequestTarget) => partial.has(pullRequestKey(target)),
     lookup: (state: Repository, query: ObserveQuery) =>
       state.lock.withPermit(observe(state, query)),

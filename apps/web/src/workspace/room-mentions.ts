@@ -67,7 +67,7 @@ export const roomDrawer = (
 
   return openDrawer<Message>(
     draft.trigger,
-    { '@': content, '/': content, $: content },
+    { '@': content, '/': content, $: content, '#': content },
     (trigger) => ({
       clicked: (choice) =>
         choice._tag === 'PickedRoomMention' ? { ...choice, clicked: true } : choice,

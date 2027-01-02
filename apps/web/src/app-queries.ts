@@ -23,9 +23,12 @@ import { GetThread } from './queries/GetThread.ts'
 import { ListProjects } from './queries/ListProjects.ts'
 import { ListSkills } from './queries/ListSkills.ts'
 import { fileSearchDebounce, SearchFiles } from './queries/SearchFiles.ts'
+import { pullRequestSearchDebounce, SearchPullRequests } from './queries/SearchPullRequests.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { shownPrompt } from './workspace/deletion-prompts.ts'
 import { fileQuery } from './workspace/file-mentions.ts'
+import { listsPullRequests, pullRequestLookup } from './workspace/pull-request-mentions.ts'
+import type { PullRequestSources } from './workspace/pull-request-mentions.ts'
 import { unsentSide } from './workspace/side-start.ts'
 import { attentionQueue, sidebarLists } from './workspace/sidebar-order.ts'
 import { listsSkills } from './workspace/skill-mentions.ts'
@@ -249,6 +252,21 @@ export const workspaceQueries = {
     dropPrevious: true as const,
     args: ({ model, queries }: AppScope) => threadSkillList(model, queries.thread),
   },
+  recentPullRequests: {
+    query: SearchPullRequests,
+    dropPrevious: true as const,
+    args: ({ model, queries }: AppScope) => threadRecentPullRequests(model, queries.thread),
+  },
+  foundPullRequests: {
+    query: SearchPullRequests,
+    dropPrevious: true as const,
+    debounce: pullRequestSearchDebounce,
+    args: ({
+      model,
+      queries,
+    }: AppScope & { readonly queries: Pick<PullRequestSources, 'recentPullRequests'> }) =>
+      threadPullRequestLookup(model, queries.thread, queries.recentPullRequests),
+  },
 }
 
 export const triageQueue = ({ model, props, queries: { workspace, thread } }: AppScope) => {
@@ -305,6 +323,30 @@ const threadSkillList = (
     listsSkills(draft, model.preferences.skillsInSlashMenu)
     ? { scope: { _tag: 'Thread' as const, id } }
     : undefined
+}
+
+const threadRecentPullRequests = (
+  model: Pick<AppModel, 'drafts' | 'workerPanel'>,
+  thread: AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>,
+) => {
+  const { id, draft } = typedDraft(model, thread)
+
+  return id !== null && draft !== undefined && listsPullRequests(draft)
+    ? { scope: { _tag: 'Thread' as const, id }, query: '' }
+    : undefined
+}
+
+const threadPullRequestLookup = (
+  model: Pick<AppModel, 'drafts' | 'workerPanel'>,
+  thread: AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>,
+  recent: PullRequestSources['recentPullRequests'],
+) => {
+  const { id, draft } = typedDraft(model, thread)
+  const query = draft && pullRequestLookup(draft, recent)
+
+  return id === null || query === undefined
+    ? undefined
+    : { scope: { _tag: 'Thread' as const, id }, query }
 }
 
 const threadFileSearch = (

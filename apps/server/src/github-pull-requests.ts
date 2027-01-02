@@ -17,6 +17,8 @@ import { Context, Data, Effect, Layer } from 'effect'
 
 import { gitHubTransport } from './github-graphql.ts'
 import type { GitHubFailure } from './github-graphql.ts'
+import { pullRequestSearch } from './github-pull-request-search.ts'
+import type { FoundPullRequests } from './github-pull-request-search.ts'
 import { pullRequestChanges } from './pull-request-changes.ts'
 import { pullRequestDetails } from './pull-request-detail.ts'
 import { pullRequestFiles } from './pull-request-files.ts'
@@ -61,6 +63,10 @@ export class GitHubPullRequests extends Context.Service<
       target: PullRequestTarget,
     ) => Effect.Effect<PullRequestDetail, PullRequestError | PullRequestHostFailure>
     readonly files: (target: PullRequestTarget) => Effect.Effect<DiffFiles, PullRequestHostFailure>
+    readonly search: (
+      repository: GitHubRemote,
+      query: string,
+    ) => Effect.Effect<FoundPullRequests, PullRequestHostFailure>
     readonly change: (
       target: PullRequestTarget,
       change: PullRequestChange,
@@ -83,6 +89,7 @@ export class GitHubPullRequests extends Context.Service<
         const writes = pullRequestWrites(transport, reader)
         const detail = pullRequestDetails(transport, reader)
         const files = pullRequestFiles(transport)
+        const search = pullRequestSearch(transport)
         const change = pullRequestChanges(transport)
 
         return {
@@ -98,6 +105,7 @@ export class GitHubPullRequests extends Context.Service<
             Effect.mapError(reader.observe(repository, query), hostFailure),
           detail: (target) => detail(target).pipe(Effect.catchTag('GitHubFailure', failAsHost)),
           files: (target) => Effect.mapError(files(target), hostFailure),
+          search: (repository, query) => Effect.mapError(search(repository, query), hostFailure),
           change: (target, requested) =>
             change(target, requested).pipe(Effect.catchTag('GitHubFailure', failAsHost)),
           markReady: (target, head) =>

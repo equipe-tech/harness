@@ -37,6 +37,7 @@ import {
 } from './workspace/components/ThreadArchive.ts'
 import { UploadImage } from './workspace/components/UploadImage.ts'
 import { commandMessage } from './workspace/composer-commands.ts'
+import { composerSources } from './workspace/composer-sources.ts'
 import {
   closedTrigger,
   dismissedTrigger,
@@ -148,11 +149,7 @@ const activeThread = ({ model, queries, props }: AppUpdate, id: ThreadId) => {
 export const activeComposer = ($: AppUpdate, id: ThreadId) =>
   activeThread($, id) && !startingThread($.queries, id)
 
-const currentDrawer = (
-  $: AppUpdate,
-  id: ThreadId,
-  shownFiles: typeof $.queries.files = $.queries.files,
-) => {
+const currentDrawer = ($: AppUpdate, id: ThreadId, ahead = false) => {
   const { model, queries } = $
   const draft = model.drafts[id]
 
@@ -160,7 +157,6 @@ const currentDrawer = (
     return undefined
   }
 
-  const { skills } = queries
   const thread = chatThread($, id)
   const state = { ...model, selected: id }
   const workspace = titledWorkspace(queries.workspace, state)
@@ -179,7 +175,7 @@ const currentDrawer = (
   const drawer = threadDrawer(
     draft,
     context,
-    { files: shownFiles, skills, ...namedSources(workspace, detail, model) },
+    { ...composerSources(queries, ahead), ...namedSources(workspace, detail, model) },
     model.preferences.skillsInSlashMenu,
   )
 
@@ -198,7 +194,7 @@ export const enteredDrawerRow = (
   }
 
   const ahead = typedAhead(shown, trigger)
-  const current = currentDrawer($, id, ahead ? AsyncResult.initial(true) : $.queries.files)
+  const current = currentDrawer($, id, ahead)
   const entered = current && enteredRow(current.drawer, shown)
 
   return ahead && entered !== 'Wait' && entered?._tag === 'RanCommand' ? 'Wait' : entered

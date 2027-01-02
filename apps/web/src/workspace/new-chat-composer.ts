@@ -1,9 +1,9 @@
 import { Equal } from 'effect'
-import { AsyncResult } from 'effect/reactivity'
 
 import { enteredRow, hasDrawerChoice, typedAhead } from './components/ComposerDrawer.ts'
 import type { ShownRow } from './components/ComposerDrawer.ts'
 import { commandMessage } from './composer-commands.ts'
+import { composerSources } from './composer-sources.ts'
 import {
   closedTrigger,
   dismissedTrigger,
@@ -22,8 +22,13 @@ export const requestedOpenMenu = NewChatDef.update('RequestedOpenMenu', ($, { me
 const mentionScopeOf = ($: NewChatUpdate) =>
   newChatMentionScope($.queries.workspace, shownProject($), $.props)
 
-const currentDrawer = ($: NewChatUpdate, files: typeof $.queries.files = $.queries.files) =>
-  newChatDrawer($.model, files, $.queries.skills, $.props.skillsInSlashMenu, mentionScopeOf($))
+const currentDrawer = ($: NewChatUpdate, ahead = false) =>
+  newChatDrawer(
+    $.model,
+    composerSources($.queries, ahead),
+    $.props.skillsInSlashMenu,
+    mentionScopeOf($),
+  )
 
 export const ranCommand = NewChatDef.update('RanCommand', ($, choice) => {
   if (!hasDrawerChoice(currentDrawer($), choice)) {
@@ -75,7 +80,7 @@ export const enteredChoice = ($: NewChatUpdate, shown: typeof ShownRow.Type | nu
   const { trigger } = $.model
 
   const ahead = trigger._tag === 'Open' && typedAhead(shown, trigger)
-  const drawer = currentDrawer($, ahead ? AsyncResult.initial(true) : $.queries.files)
+  const drawer = currentDrawer($, ahead)
 
   const entered = drawer && enteredRow(drawer, shown)
 

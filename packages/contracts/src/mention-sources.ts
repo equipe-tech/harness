@@ -4,7 +4,7 @@ import { Checkout } from './checkout.ts'
 import { ThreadId } from './ids.ts'
 import { SkillName, SkillSource } from './mention.ts'
 
-const MentionScope = Schema.TaggedUnion({
+export const MentionScope = Schema.TaggedUnion({
   Thread: { id: ThreadId },
   NewChat: { project: Schema.NonEmptyString, checkout: Checkout },
 })

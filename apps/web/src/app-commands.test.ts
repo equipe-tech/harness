@@ -29,6 +29,8 @@ const nothing = {
   scope: undefined,
   now: null,
   skills: AsyncResult.initial(),
+  recentPullRequests: AsyncResult.initial(),
+  foundPullRequests: AsyncResult.initial(),
 }
 
 const draft = {
