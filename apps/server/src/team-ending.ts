@@ -110,6 +110,7 @@ const deleteBoard = Effect.fnUntraced(function* (sql: Sql, room: RoomId) {
       'board_reviewers',
       'board_operations',
       'board_stops',
+      'board_limits',
     ]) {
       yield* sql`DELETE FROM ${sql(table)} WHERE objective = ${objective}`
     }

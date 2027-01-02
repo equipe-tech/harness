@@ -1,6 +1,6 @@
 import type { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { Deferred, Effect, Semaphore, TxReentrantLock } from 'effect'
+import { Deferred, Effect, RcMap, Semaphore, TxReentrantLock } from 'effect'
 
 import type { CodeModeCells } from './code-mode-cells.ts'
 import type { Run, Streaming } from './run-response.ts'
@@ -45,6 +45,15 @@ export const makeControl = Effect.sync((): ThreadControl => ({
   runner: Semaphore.makeUnsafe(1),
   phase: idle,
 }))
+
+export const guardedControl =
+  (threads: RcMap.RcMap<ThreadId, ThreadControl>) =>
+  <A, E>(threadId: ThreadId, use: (control: ThreadControl) => Effect.Effect<A, E>) =>
+    Effect.scoped(
+      Effect.flatMap(RcMap.get(threads, threadId), (control) =>
+        control.gate.withPermit(Effect.uninterruptible(Effect.suspend(() => use(control)))),
+      ),
+    )
 
 export const closeInterruptedRun = Effect.fnUntraced(function* (
   threadId: ThreadId,

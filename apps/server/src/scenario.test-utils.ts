@@ -6,7 +6,7 @@ import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, RunId } from '@harness/contracts/ids'
 import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
-import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
+import type { SubmitThreadInput, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import {
   ThreadCatalog,
   threadCatalogLayer,
@@ -162,16 +162,16 @@ export const waitingSleeps = (done: (count: number) => boolean) =>
     ),
   )
 
+export const whenReleased = <A>(work: Effect.Effect<A, WorkspaceError>) =>
+  Effect.retry(work, {
+    while: ({ reason }) => reason === 'Busy',
+    schedule: Schedule.spaced('20 millis'),
+  })
+
 export const submitWhenParked = (
   execution: ThreadExecution['Service'],
   request: SubmitThreadInput,
-) =>
-  execution.submit(request).pipe(
-    Effect.retry({
-      while: ({ reason }) => reason === 'Busy',
-      schedule: Schedule.spaced('20 millis'),
-    }),
-  )
+) => whenReleased(execution.submit(request))
 
 export const capture = (requested: Deferred.Deferred<ModelRequest>) => (request: ModelRequest) =>
   Stream.fromEffect(Deferred.succeed(requested, request)).pipe(

@@ -6,6 +6,7 @@ import { ThreadId } from './ids.ts'
 import { ProviderName } from './provider-account.ts'
 import { RoomChannel } from './room.ts'
 import { SideChat } from './side-chat.ts'
+import { TeamLimitPause } from './team-limit.ts'
 import { RecordedAt, RunFailure, ThreadSequence } from './thread-event.ts'
 import { ThreadLifecycle } from './thread-lifecycle.ts'
 import { threadTitleLimit } from './thread-organization.ts'
@@ -35,6 +36,7 @@ const ThreadAlert = Schema.Union([
     sequence: ThreadSequence,
     reason: ThreadFailure.fields.reason,
     paused: Schema.Boolean,
+    teamLimit: Schema.optionalKey(TeamLimitPause),
   }),
 ])
 
@@ -330,6 +332,7 @@ const fields = [
   ...Object.keys(SideChat.fields),
   ...Object.keys(ThreadLifecycle.fields),
   ...ThreadAlert.members.flatMap((alert) => Object.keys(alert.fields)),
+  ...Object.keys(TeamLimitPause.fields),
 ]
 
 const encoder = new TextEncoder()

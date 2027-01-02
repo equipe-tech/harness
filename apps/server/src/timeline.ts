@@ -15,7 +15,7 @@ import { trackQueuedInputs } from './queued-inputs.ts'
 import type { RunBoundary } from './run-boundary.ts'
 import { pauseSettled } from './run-pause.ts'
 import { projectResponses } from './run-usage.ts'
-import { threadStopEntry } from './thread-stop-entry.ts'
+import { runPauseEntry, runStopEntry, threadStopEntry } from './thread-stop-entry.ts'
 import { timelineRequests } from './timeline-requests.ts'
 import { emptySeal } from './timeline-seal.ts'
 import type { ProjectedWork, TimelineSeal } from './timeline-seal.ts'
@@ -135,19 +135,8 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
     boundaryAt = null
   }
 
-  const pushStop = (
-    event: ThreadEvent,
-    stop: Pick<Extract<TimelineEntry, { _tag: 'RunStopped' }>, 'cause' | 'reason'>,
-  ) => {
-    pushEntry(
-      {
-        _tag: 'RunStopped',
-        sequence: event.sequence,
-        ...stop,
-        ...(event.recordedAt !== null && { at: event.recordedAt }),
-      },
-      event.recordedAt,
-    )
+  const pushStop = (event: ThreadEvent, entry: ReturnType<typeof runStopEntry>) => {
+    pushEntry(entry, event.recordedAt)
 
     boundaryAt = null
   }
@@ -389,7 +378,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
         )
       },
       RunPaused: (event) => {
-        pushStop(event, { cause: 'Paused', reason: event.reason })
+        pushStop(event, runPauseEntry(event))
 
         limitPause = event.reason === 'UsageLimitReached' ? event : undefined
       },
@@ -407,7 +396,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
         if (limitPause?.runId === event.runId && last?.sequence === limitPause.sequence) {
           stopRun(event)
         } else {
-          pushStop(event, { cause: 'Cancelled' })
+          pushStop(event, runStopEntry(event, { cause: 'Cancelled' }))
         }
       },
       RunEnded: (event) => {
@@ -416,7 +405,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
         reports.endRun(event)
 
         if (event.failure) {
-          pushStop(event, { cause: 'Failed', reason: event.failure.reason })
+          pushStop(event, runStopEntry(event, { cause: 'Failed', reason: event.failure.reason }))
         } else {
           stopRun(event)
         }

@@ -2,19 +2,16 @@ import { Schema } from 'effect'
 
 import { InputId, RunId, ThreadId } from './ids.ts'
 import type { ProviderName, ProviderUsage } from './provider-account.ts'
-import { Quota, quotaAppliesToModel } from './provider-quota.ts'
+import { Quota, quotaAppliesToModel, ResumeSchedule } from './provider-quota.ts'
+import { TeamLimitPause } from './team-limit.ts'
 import { ThreadSequence } from './thread-event.ts'
-
-const resetsAt = Schema.Natural.check(Schema.isLessThanOrEqualTo(8.64e15))
-
-export const ResumeSchedule = Schema.Struct({ token: Schema.NonEmptyString, resetsAt })
 
 export const SetQuotaResume = Schema.Struct({
   id: ThreadId,
   runId: RunId,
   stopSequence: ThreadSequence,
   change: Schema.TaggedUnion({
-    Schedule: { resetsAt },
+    Schedule: { resetsAt: ResumeSchedule.fields.resetsAt },
     Cancel: { token: Schema.NonEmptyString },
   }),
 })
@@ -25,6 +22,7 @@ export const QuotaPause = Schema.Struct({
   account: Schema.NonEmptyString,
   runId: RunId,
   stopSequence: ThreadSequence,
+  teamLimit: Schema.optionalKey(TeamLimitPause),
   schedule: Schema.optionalKey(
     Schema.Struct({ ...ResumeSchedule.fields, window: Schema.optionalKey(Quota.fields.window) }),
   ),
@@ -43,9 +41,10 @@ export const ContinueWithModel = Schema.Struct({
 export type ContinueWithModel = typeof ContinueWithModel.Type
 
 export const matchingQuota = (
-  usage: ProviderUsage,
+  usage: Pick<ProviderUsage, 'accounts'>,
   target: { readonly provider: ProviderName; readonly account: string; readonly model: string },
   now: number,
+  limit = 100,
 ) => {
   const account = usage.accounts.find(
     ({ provider, id }) => provider === target.provider && id === target.account,
@@ -60,7 +59,7 @@ export const matchingQuota = (
       quotaAppliesToModel(quota.window, target.model),
   )
 
-  const exhausted = windows?.filter(({ usedPercent }) => usedPercent === 100) ?? []
+  const exhausted = windows?.filter(({ usedPercent }) => usedPercent >= limit) ?? []
   const latest = exhausted.reduce((reset, quota) => Math.max(reset, quota.resetsAt), 0)
 
   return {

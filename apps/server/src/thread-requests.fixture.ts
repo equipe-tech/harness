@@ -21,6 +21,7 @@ import {
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { readOnlyDelivery } from './agent-delivery.ts'
+import type { QuotaSources } from './quota-resume.ts'
 import { makeRequestDelivery, trackRequest } from './request-delivery.ts'
 import type { DeliveryServices } from './request-delivery.ts'
 import { Rooms } from './rooms.ts'
@@ -121,6 +122,7 @@ export const requestServer = Effect.fnUntraced(function* (
   liveRooms?: {
     readonly beforeSignal?: ((id: ThreadId) => Effect.Effect<void>) | undefined
     readonly teamPlanning?: boolean
+    readonly quota?: QuotaSources
   },
 ) {
   const authority = yield* makeThreadAuthority
@@ -140,7 +142,7 @@ export const requestServer = Effect.fnUntraced(function* (
     (handoff) =>
       nameThread(handoff).pipe(Effect.ensuring(Effect.sync(() => titled.add(handoff.threadId)))),
     undefined,
-    undefined,
+    liveRooms?.quota,
     undefined,
     manager.service,
   ).pipe(Layer.provide(BunServices.layer))

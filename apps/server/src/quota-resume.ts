@@ -1,9 +1,11 @@
 import { selectModelSettings } from '@harness/agent-loop/model-provider'
 import { cancelledRun } from '@harness/agent-loop/run-cancellation'
 import type { PausedRun } from '@harness/agent-loop/run-cancellation'
+import type { ThreadCoordination } from '@harness/agent-loop/thread-coordination'
 import { submittedInput } from '@harness/agent-loop/thread-projections'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { AccountTarget, ProviderUsage } from '@harness/contracts/provider-account'
+import type { TeamLimitPause } from '@harness/contracts/team-limit'
 import type { ThreadSettingsError, UpdateThreadSettings } from '@harness/contracts/thread-settings'
 import { matchingQuota, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type {
@@ -42,6 +44,7 @@ type Execution = {
   readonly recovery: WorktreeReclaim['Service']['recovery'] | undefined
   readonly changes: ThreadChanges
   readonly busy: (id: ThreadId) => boolean
+  readonly teamLimit: ThreadCoordination['Service']['teamLimit']
   readonly continuation: (
     id: ThreadId,
     claim: ContinuationClaim,
@@ -120,6 +123,11 @@ const freshBlockers = (job: ResumeJob, quota: ReturnType<typeof matchingQuota>, 
   return confirmed ? required : undefined
 }
 
+const teamWait = ({ resetsAt, window }: TeamLimitPause) => ({
+  resetsAt,
+  windows: Array.of(window),
+})
+
 const waitUntil = Effect.fnUntraced(function* (reset: number) {
   while (true) {
     const remaining = reset - (yield* Clock.currentTimeMillis)
@@ -159,9 +167,7 @@ const setup = Effect.fnUntraced(function* (
       ),
     )
 
-  const attempt = Effect.fnUntraced(function* (job: ResumeJob) {
-    yield* validate(job)
-
+  const quotaWait = Effect.fnUntraced(function* (job: ResumeJob) {
     const usage = yield* sources.usage(true, job)
     const now = yield* Clock.currentTimeMillis
     const quota = matchingQuota(usage, job, now)
@@ -176,15 +182,34 @@ const setup = Effect.fnUntraced(function* (
       return yield* unavailable()
     }
 
-    if (quota.resetsAt > 0) {
-      const windows = Array.dedupe(
-        Array.appendAll(
-          required,
-          quota.exhausted.map(({ window }) => window),
-        ),
-      )
+    if (quota.resetsAt <= 0) {
+      return undefined
+    }
 
-      const next = { ...job, resetsAt: quota.resetsAt, windows }
+    const windows = Array.dedupe(
+      Array.appendAll(
+        required,
+        quota.exhausted.map(({ window }) => window),
+      ),
+    )
+
+    return { resetsAt: quota.resetsAt, windows }
+  })
+
+  const teamLimitWait = Effect.fnUntraced(function* (
+    pause: Effect.Success<ReturnType<typeof validate>>,
+  ) {
+    const limit = execution.teamLimit && (yield* execution.teamLimit.reached(pause.id, pause))
+
+    return limit && teamWait(limit)
+  })
+
+  const attempt = Effect.fnUntraced(function* (job: ResumeJob) {
+    const pause = yield* validate(job)
+    const wait = yield* pause.teamLimit ? teamLimitWait(pause) : quotaWait(job)
+
+    if (wait) {
+      const next = { ...job, ...wait }
 
       yield* store.postpone(job, next)
 
@@ -245,7 +270,11 @@ const setup = Effect.fnUntraced(function* (
 
       const pause = quotaPause(yield* savedEvents(database, id).pipe(Effect.mapError(unavailable)))
 
-      return pause?.runId === job.runId && pause.stopSequence === job.stopSequence
+      return (
+        pause?.runId === job.runId &&
+        pause.stopSequence === job.stopSequence &&
+        pause.teamLimit === undefined
+      )
     })
 
   const unschedule = Effect.fnUntraced(function* ({ id, runId, stopSequence }: Target) {
@@ -324,6 +353,53 @@ const setup = Effect.fnUntraced(function* (
 
   const continueWith = (request: ContinueWithModel) => inTurn(request.id, switchModel(request))
 
+  const resumeBelowLimit = Effect.fnUntraced(function* (id: ThreadId) {
+    const found = quotaPause(yield* savedEvents(database, id).pipe(Effect.mapError(unavailable)))
+
+    if (!found?.teamLimit) {
+      return
+    }
+
+    const pause = yield* currentPause(database, execution.stored, sources, { id, ...found })
+
+    if (yield* teamLimitWait(pause)) {
+      return
+    }
+
+    const held = yield* store.find(id)
+    const scheduled = held?.stopSequence === pause.stopSequence ? held : undefined
+
+    const job = {
+      ...pause,
+      ...teamWait(found.teamLimit),
+      token: scheduled?.token ?? crypto.randomUUID(),
+      resetsAt: yield* Clock.currentTimeMillis,
+    }
+
+    yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        yield* scheduled ? store.postpone(scheduled, job) : store.save(job)
+
+        yield* watch(job)
+
+        yield* changed(id)
+      }),
+    )
+  })
+
+  const quotaReset = Effect.fnUntraced(function* (
+    pause: Effect.Success<ReturnType<typeof currentPause>>,
+  ) {
+    if (pause.teamLimit) {
+      return teamWait(pause.teamLimit)
+    }
+
+    const usage = yield* sources.usage(false, pause)
+    const quota = matchingQuota(usage, pause, yield* Clock.currentTimeMillis)
+
+    return { resetsAt: quota.resetsAt, windows: quota.exhausted.map(({ window }) => window) }
+  })
+
   const set = Effect.fnUntraced(function* (request: SetQuotaResume) {
     const { id, change } = request
 
@@ -344,15 +420,9 @@ const setup = Effect.fnUntraced(function* (
     }
 
     const pause = yield* currentPause(database, execution.stored, sources, request)
-    const usage = yield* sources.usage(false, pause)
-    const quota = matchingQuota(usage, pause, yield* Clock.currentTimeMillis)
-    const windows = quota.exhausted.map(({ window }) => window)
+    const { resetsAt, windows } = yield* quotaReset(pause)
 
-    if (
-      quota.resetsAt <= 0 ||
-      quota.resetsAt !== change.resetsAt ||
-      !Array.isArrayNonEmpty(windows)
-    ) {
+    if (resetsAt <= 0 || resetsAt !== change.resetsAt || !Array.isArrayNonEmpty(windows)) {
       return yield* stale()
     }
 
@@ -360,7 +430,7 @@ const setup = Effect.fnUntraced(function* (
       return yield* new WorkspaceError({ reason: 'Busy' })
     }
 
-    const job = { ...pause, token: crypto.randomUUID(), resetsAt: change.resetsAt, windows }
+    const job = { ...pause, token: crypto.randomUUID(), resetsAt, windows }
 
     yield* Effect.uninterruptible(
       Effect.gen(function* () {
@@ -375,7 +445,7 @@ const setup = Effect.fnUntraced(function* (
     )
   })
 
-  return { set, holds, continueWith }
+  return { set, holds, continueWith, resumeBelowLimit }
 })
 
 export const makeQuotaResumes = (
@@ -384,13 +454,19 @@ export const makeQuotaResumes = (
   execution: Execution,
 ) =>
   sources === undefined
-    ? Effect.succeed({ set: readOnly, holds: () => Effect.succeed(false), continueWith: readOnly })
+    ? Effect.succeed({
+        set: readOnly,
+        holds: () => Effect.succeed(false),
+        continueWith: readOnly,
+        resumeBelowLimit: readOnly,
+      })
     : setup(database, sources, execution).pipe(
         Effect.catch(() =>
           Effect.as(Effect.logWarning('Could not load scheduled quota resumes.'), {
             set: () => Effect.fail(unavailable()),
             holds: () => Effect.succeed(false),
             continueWith: () => Effect.fail(unavailable()),
+            resumeBelowLimit: () => Effect.fail(unavailable()),
           }),
         ),
       )

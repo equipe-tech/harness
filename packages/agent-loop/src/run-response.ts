@@ -14,6 +14,7 @@ import type { ModelProvider, ModelRequest, ProviderEvent } from './model-provide
 import { traceModelResponse } from './model-response-span.ts'
 import { promptCharacters } from './prompt-characters.ts'
 import type { QuotaLedger } from './quota-ledger.ts'
+import type { LimitRefusal } from './request-limit.ts'
 import type { BoardDispatch } from './run-start.ts'
 import { snapshotWaits } from './task-checkouts.ts'
 import { orderedTeamStages, settleBoardCall, teamCallStages } from './team-calls.ts'
@@ -119,6 +120,7 @@ export const makeResponseRunner = (
   observeQuota: typeof QuotaLedger.Service.observe,
   delegation?: WorkerDelegation,
   coordination?: ThreadCoordination['Service'],
+  refuseAtLimit: LimitRefusal = () => Effect.undefined,
 ) => {
   const withReplies = Effect.fnUntraced(function* (
     threadId: ThreadId,
@@ -333,7 +335,13 @@ export const makeResponseRunner = (
         }
 
         const superseded = Deferred.isDoneUnsafe(notice)
-        const dispatch = providerDispatch(phase, superseded, () => provider.stream(request))
+
+        const dispatch = providerDispatch(
+          phase,
+          superseded,
+          () => provider.stream(request),
+          refuseAtLimit(request),
+        )
 
         const response = yield* traceModelResponse(provider.models, request, (observe) =>
           Stream.unwrap(dispatch.enter).pipe(

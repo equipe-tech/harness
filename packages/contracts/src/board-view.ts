@@ -3,6 +3,7 @@ import { Schema } from 'effect'
 import { BoardTask, BoardTaskId, boardLimits } from './board.ts'
 import { ThreadGroup } from './coordination.ts'
 import { RoomId, ThreadId } from './ids.ts'
+import { TeamLimit } from './team-limit.ts'
 import { ThreadTitle } from './thread-organization.ts'
 
 export const BoardAttention = Schema.Struct({
@@ -16,6 +17,7 @@ export const BoardChannel = Schema.Struct({
   room: RoomId,
   member: ThreadId,
   attention: Schema.Array(BoardAttention),
+  limit: Schema.optionalKey(TeamLimit),
 })
 
 export type BoardChannel = typeof BoardChannel.Type

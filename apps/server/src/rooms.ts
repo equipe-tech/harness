@@ -22,6 +22,7 @@ import type {
   ChangeRoom,
   PostToRoom,
   ReadRoomPosts,
+  RoomAction,
   RoomChannel,
   RoomFailure,
   RoomFrame,
@@ -44,6 +45,7 @@ import { RoomDelivery } from './room-delivery.ts'
 import { makeRoomFeed, readableRoom } from './room-feed.ts'
 import { makeRoomTools } from './room-tools.ts'
 import { teamAudience } from './team-audience.ts'
+import { pausedMembers, saveTeamLimit } from './team-limit.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { readOnly, roomFailure } from './workspace-unavailable.ts'
 
@@ -184,7 +186,36 @@ const makeRooms = Effect.fnUntraced(function* (
     Effect.forkScoped,
   )
 
+  const setLimit = Effect.fnUntraced(
+    function* (target: RoomSummary, action: Extract<RoomAction, { _tag: 'SetLimit' }>) {
+      if (!teamPlanning) {
+        return yield* new RoomError({ reason: 'Off' })
+      }
+
+      const objective = yield* writer.withTransaction(saveTeamLimit(writer, target, action))
+
+      for (const { member } of yield* pausedMembers(writer, [action.room])) {
+        yield* execution.resumeBelowLimit(member.thread).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning('Could not continue a member below the team limit.', {
+              id: member.thread,
+              reason: error.reason,
+            }),
+          ),
+        )
+      }
+
+      execution.changes.publishBoard({ objective })
+    },
+    Effect.uninterruptible,
+    Effect.mapError(roomFailure),
+  )
+
   const change = ({ action, ...target }: ChangeRoom) => {
+    if (action._tag === 'SetLimit') {
+      return setLimit(target, action)
+    }
+
     if (action._tag === 'SetBudget') {
       return setRoomBudget(writer, target, action).pipe(
         Effect.tap(({ met }) =>

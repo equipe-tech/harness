@@ -8,6 +8,7 @@ import { attachmentCountLimit, InputAttachment, InputAttachments } from './input
 import { Mentions } from './mention.ts'
 import { legacyQuestion, QuestionReply, Questions } from './question.ts'
 import { RoomId, roomLimits } from './room.ts'
+import { TeamLimitPause } from './team-limit.ts'
 import { CreateThread } from './thread-input.ts'
 import { ThreadSettings } from './thread-settings.ts'
 import { WatchReport } from './thread-watch.ts'
@@ -362,6 +363,7 @@ export const ThreadEventData = Schema.Union([
   Schema.TaggedStruct('RunPaused', {
     runId: RunId,
     ...RunFailure.fields,
+    teamLimit: Schema.optionalKey(TeamLimitPause),
     failedBoardNote: Schema.optionalKey(InputId),
     pendingEnd: Schema.optionalKey(Schema.Literal('CommandSessionClosure')),
   }),

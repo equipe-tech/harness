@@ -5,6 +5,7 @@ import { InputId, NoticeId, ThreadId } from './ids.ts'
 import { AttachmentName, DeliveredAttachment, InputAttachment } from './input-attachment.ts'
 import { Mention } from './mention.ts'
 import { QuestionReply } from './question.ts'
+import { TeamLimitPercent } from './team-limit.ts'
 import {
   RecordedAt,
   RetriedFailure,
@@ -130,6 +131,7 @@ export const TimelineEntry = Schema.TaggedUnion({
     sequence: ThreadSequence,
     cause: Schema.Literals(['Cancelled', 'Paused', 'Failed']),
     reason: Schema.optionalKey(RunFailure.fields.reason),
+    teamLimit: Schema.optionalKey(TeamLimitPercent),
     at: Schema.optionalKey(Schema.Natural),
   },
   ThreadStopped: { sequence: ThreadSequence, at: Schema.optionalKey(Schema.Natural) },

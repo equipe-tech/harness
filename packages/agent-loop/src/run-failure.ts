@@ -9,6 +9,9 @@ import { CommandSessionClosureError } from './run-recovery.ts'
 import { activeRun, isInvitationInput, queuedInputs, replayDecision } from './thread-projections.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
 
+const teamPause = (error: ProviderError | ThreadStoreError) =>
+  error._tag === 'ProviderError' && error.teamLimit ? { teamLimit: error.teamLimit } : {}
+
 const recordedRunFailure = (error: ProviderError | ThreadStoreError): RunFailure =>
   error._tag === 'ProviderError'
     ? { reason: error.reason, message: error.recordedMessage ?? error.message }
@@ -87,6 +90,7 @@ export const recordOpenRunPause = Effect.fnUntraced(
       _tag: 'RunPaused',
       runId: run.value,
       ...recordedRunFailure(error),
+      ...teamPause(error),
       ...(pendingEnd && { pendingEnd: 'CommandSessionClosure' }),
     }
 

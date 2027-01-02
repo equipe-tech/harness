@@ -42,6 +42,7 @@ import type { RequestTracker } from './request-reconciliation.ts'
 import { Rooms } from './rooms.ts'
 import { makeTeamBoard } from './team-board.ts'
 import { makeTeamEnding } from './team-ending.ts'
+import { makeTeamLimit } from './team-limit.ts'
 import { makeTeamStop, TeamStop } from './team-stop.ts'
 import { ThreadArchive } from './thread-archive.ts'
 import { storedThread } from './thread-attempt.ts'
@@ -296,6 +297,7 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
   const service = ThreadCoordination.of({
     allowed: coordinationAccess(reader, teamPlanning),
     ...(planning && {
+      teamLimit: makeTeamLimit(reader, writer, store),
       openTeam: planning.openTeam,
       recoverAttempt: (identity, command) =>
         Effect.andThen(Deferred.await(ready), planning.recoverAttempt(identity, command)),

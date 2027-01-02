@@ -7,6 +7,7 @@ import type { SqlClient } from 'effect/sql'
 
 import { activeGuaranteeSql, boardReaders } from './board-access.ts'
 import { stoppedTasks } from './board-stopped-tasks.ts'
+import { teamLimits } from './team-limit.ts'
 
 type Sql = SqlClient.SqlClient
 
@@ -47,7 +48,7 @@ const boardOwners = Effect.fnUntraced(function* (sql: Sql, objectives: ReadonlyA
 
 export type ObservedBoard = {
   readonly objective: ObjectiveId
-  readonly owners: ReadonlySet<ThreadId>
+  readonly threads: ReadonlySet<ThreadId>
 }
 
 export const boardChannels = Effect.fnUntraced(function* (
@@ -75,6 +76,11 @@ export const boardChannels = Effect.fnUntraced(function* (
     boards.map(({ objective }) => objective),
   )
 
+  const limits = yield* teamLimits(
+    sql,
+    boards.map(({ room }) => room),
+  )
+
   const byGroup = new Map(boards.map((board) => [board.group, board]))
 
   const rows = summaries.map((summary): RoomChannel => {
@@ -88,13 +94,21 @@ export const boardChannels = Effect.fnUntraced(function* (
     const { member, objective, room, unreviewed } = found
     const attention = boardAttention(unreviewed === 1, owners.get(objective) ?? [])
 
-    return { group, project, board: { room, member, attention } }
+    const limit = limits.get(room)
+
+    return { group, project, board: { room, member, attention, ...(limit && { limit }) } }
   })
 
   const observed = new Map(
     boards.map(({ room, objective }): [RoomId, ObservedBoard] => [
       room,
-      { objective, owners: new Set(owners.get(objective)?.map(({ owner }) => owner)) },
+      {
+        objective,
+        threads: new Set([
+          ...(owners.get(objective)?.map(({ owner }) => owner) ?? []),
+          ...(limits.get(room)?.members.map(({ thread }) => thread) ?? []),
+        ]),
+      },
     ]),
   )
 

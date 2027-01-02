@@ -7,6 +7,7 @@ import { boardReportSchema } from './board-reports.ts'
 import { stoppedTasksView } from './board-stopped-tasks.ts'
 import { installBoardWaits } from './board-wait-schema.ts'
 import { quotaResumeTable } from './quota-resume-store.ts'
+import { teamLimitSchema } from './team-limit.ts'
 
 const tables = [
   `CREATE TABLE IF NOT EXISTS team_boards (
@@ -127,6 +128,7 @@ export const installBoardSchema = Effect.fnUntraced(function* (sql: SqlClient.Sq
         ...dispatchSchema,
         ...boardReportSchema,
         quotaResumeTable,
+        ...teamLimitSchema,
         stoppedTasksView,
         suspendAttempt,
       ]) {

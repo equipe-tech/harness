@@ -24,6 +24,7 @@ export const readOnlyExecution = {
   stopMember: readOnly,
   setQuotaResume: readOnly,
   continueWithModel: readOnly,
+  resumeBelowLimit: readOnly,
   cancelInput: readOnly,
   follow: () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
   updateSettings: readOnly,

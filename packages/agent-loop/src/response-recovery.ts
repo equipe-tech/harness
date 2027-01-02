@@ -80,8 +80,12 @@ export const recoverResponse = (
   ) => Effect.Effect<never, ThreadStoreError | ProviderError>,
   accounts: AccountChoice,
 ) => {
-  const fallBack = (phase: Streaming) =>
+  const fallBack = (phase: Streaming, { teamLimit }: ProviderError) =>
     Effect.gen(function* () {
+      if (teamLimit) {
+        return Option.none()
+      }
+
       const history = yield* store.readForRun(threadId)
       const current = Option.getOrUndefined(runAccount(history, phase.run.id))
 
@@ -167,7 +171,7 @@ export const recoverResponse = (
 
     if (failure.reason === 'UsageLimitReached') {
       return yield* Effect.flatMap(
-        fallBack(phase),
+        fallBack(phase, failure),
         Option.match({ onNone: () => retryOrFail(phase, failure), onSome: Effect.succeed }),
       )
     }

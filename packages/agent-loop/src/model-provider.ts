@@ -2,6 +2,7 @@ import type { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { InputAttachment } from '@harness/contracts/input-attachment'
 import type { ProviderIssue, ProviderProbe } from '@harness/contracts/provider-account'
 import type { SideChatAccess } from '@harness/contracts/side-chat'
+import type { TeamLimitPause } from '@harness/contracts/team-limit'
 import type {
   ModelUsage,
   ProviderFailureReason,
@@ -174,6 +175,7 @@ export class ProviderError extends Data.TaggedError('ProviderError')<{
   readonly reason: ProviderFailureReason
   readonly recordedMessage?: string
   readonly retryAfter?: Duration.Duration
+  readonly teamLimit?: TeamLimitPause
 }> {}
 
 export type AccountLookup = {

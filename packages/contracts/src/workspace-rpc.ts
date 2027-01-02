@@ -143,7 +143,9 @@ const ThreadSessionState = ThreadDetail.mapFields(
 
 export type ThreadSessionState = typeof ThreadSessionState.Type
 
-export { ContinueWithModel, matchingQuota, ResumeSchedule, SetQuotaResume } from './quota-resume.ts'
+export { ResumeSchedule } from './provider-quota.ts'
+
+export { ContinueWithModel, matchingQuota, SetQuotaResume } from './quota-resume.ts'
 
 export const threadMetadataHeader = 'x-harness-thread-metadata'
 

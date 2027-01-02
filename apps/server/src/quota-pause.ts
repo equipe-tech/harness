@@ -38,5 +38,10 @@ export const quotaPause = (events: ReadonlyArray<ThreadEvent>) => {
 
   return pause === undefined || account === undefined
     ? undefined
-    : { account, runId: pause.runId, stopSequence: pause.sequence }
+    : {
+        account,
+        runId: pause.runId,
+        stopSequence: pause.sequence,
+        ...(pause.teamLimit && { teamLimit: pause.teamLimit }),
+      }
 }

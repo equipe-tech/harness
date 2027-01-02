@@ -33,3 +33,8 @@ export const Quota = Schema.Struct({
 })
 
 export type Quota = typeof Quota.Type
+
+export const ResumeSchedule = Schema.Struct({
+  token: Schema.NonEmptyString,
+  resetsAt: Schema.Natural.check(Schema.isLessThanOrEqualTo(8.64e15)),
+})

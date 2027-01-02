@@ -15,6 +15,7 @@ import { ThreadGroup } from './coordination.ts'
 import { RoomId, ThreadId } from './ids.ts'
 import { SubmittedMention } from './mention.ts'
 import { quotedText } from './quoted-text.ts'
+import { TeamLimitPercent } from './team-limit.ts'
 import { WorkspaceError } from './workspace-error.ts'
 
 export const roomLimits = {
@@ -120,6 +121,7 @@ export const RoomAction = Schema.TaggedUnion({
       }),
     ]),
   },
+  SetLimit: { room: RoomId, percent: Schema.NullOr(TeamLimitPercent) },
 })
 
 export type RoomAction = typeof RoomAction.Type

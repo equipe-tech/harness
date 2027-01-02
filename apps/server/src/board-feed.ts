@@ -78,8 +78,8 @@ const affectedRooms = (
   threads: ReadonlySet<ThreadId>,
   objectives: ReadonlySet<ObjectiveId>,
 ) =>
-  Array.from(observed).flatMap(([room, { objective, owners }]) =>
-    objectives.has(objective) || !threads.isDisjointFrom(owners) ? [room] : [],
+  Array.from(observed).flatMap(([room, board]) =>
+    objectives.has(board.objective) || !threads.isDisjointFrom(board.threads) ? [room] : [],
   )
 
 const openedRooms = (

@@ -1,6 +1,7 @@
 import { Deferred, Effect, Fiber, References, Schedule, Scope, Stream } from 'effect'
 
 import type { ModelProvider } from './model-provider.ts'
+import type { LimitRefusal } from './request-limit.ts'
 import type { Streaming } from './run-response.ts'
 import type { BoardDispatch } from './run-start.ts'
 
@@ -45,13 +46,26 @@ const enterBoardProvider = Effect.fnUntraced(function* (
   return opening ? Stream.fromPull(Fiber.join(opening)) : Stream.empty
 })
 
-export const providerDispatch = (phase: Streaming, superseded: boolean, start: StartProvider) => {
+export const providerDispatch = (
+  phase: Streaming,
+  superseded: boolean,
+  start: StartProvider,
+  refusal: ReturnType<LimitRefusal>,
+) => {
   const { dispatchWake, stop } = phase
   let pending = superseded ? undefined : dispatchWake
 
   const enter = Effect.gen(function* () {
     if (superseded || Deferred.isDoneUnsafe(stop)) {
       return Stream.empty
+    }
+
+    const refused = yield* refusal
+
+    if (refused) {
+      pending = undefined
+
+      return Stream.fail(refused)
     }
 
     if (!dispatchWake) {

@@ -1,4 +1,5 @@
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
+import { RequestLimit } from '@harness/agent-loop/request-limit'
 import { TaskDelegation } from '@harness/agent-loop/task-delegation'
 import { ThreadCoordination } from '@harness/agent-loop/thread-coordination'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
@@ -83,13 +84,17 @@ export const makeThreadEnvironment = <E>(
     const sessions = Context.get(tools, CommandSessions)
     const watches = yield* makeThreadWatches(database, sessions.check, watchHost)
 
-    const worker = Context.add(tools, RunObserver, (output) => {
+    const observed = Context.add(tools, RunObserver, (output) => {
       observe(output)
 
       if (output._tag === 'EventAppended') {
         watches.rooms.observe(output.threadId, output.event)
       }
     })
+
+    const worker = coordination?.teamLimit
+      ? Context.add(observed, RequestLimit, coordination.teamLimit.check)
+      : observed
 
     const taskWorktrees = yield* makeTaskWorktrees(database, catalog, home, sessions.closeThread)
 

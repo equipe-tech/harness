@@ -287,9 +287,11 @@ Effect.gen(function* () {
             ? SubscriptionRef.set(room, page)
             : action._tag === 'SetBudget'
               ? setBudget(action)
-              : confirm(action.sequence).pipe(
-                  Effect.andThen(SubscriptionRef.set(room, { _tag: 'Off' })),
-                ),
+              : action._tag === 'SetLimit'
+                ? Effect.void
+                : confirm(action.sequence).pipe(
+                    Effect.andThen(SubscriptionRef.set(room, { _tag: 'Off' })),
+                  ),
       }),
     ),
   )

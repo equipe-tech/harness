@@ -11,6 +11,7 @@ import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts
 import { ParentThreads } from './parent-threads.ts'
 import { QuotaLedger } from './quota-ledger.ts'
 import { makeRequestInheritance } from './request-inheritance.ts'
+import { limitRefusal, RequestLimit } from './request-limit.ts'
 import { replayableMemory } from './request-memory.ts'
 import { firstRequest, recoverResponse, requestAfter } from './response-recovery.ts'
 import type { RequestStart } from './response-recovery.ts'
@@ -28,6 +29,7 @@ import { makeRunStart } from './run-start.ts'
 import type { BoardDispatch } from './run-start.ts'
 import {
   closeInterruptedRun,
+  guardedControl,
   idle,
   interruptResponse,
   makeControl,
@@ -159,6 +161,7 @@ export class AgentLoop extends Context.Service<
         quota.observe,
         settings.sideChat ? undefined : delegation,
         tools.coordination,
+        limitRefusal(yield* RequestLimit, store, model, accounts),
       )
 
       const runThread = (threadId: ThreadId, control: ThreadControl, admission?: RunAdmission) => {
@@ -413,15 +416,7 @@ export class AgentLoop extends Context.Service<
         )
       }
 
-      const guarded = <A, E>(
-        threadId: ThreadId,
-        use: (control: ThreadControl) => Effect.Effect<A, E>,
-      ) =>
-        Effect.scoped(
-          Effect.flatMap(RcMap.get(threads, threadId), (control) =>
-            control.gate.withPermit(Effect.uninterruptible(Effect.suspend(() => use(control)))),
-          ),
-        )
+      const guarded = guardedControl(threads)
 
       const stop = (threadId: ThreadId, target?: RunTarget | AgentCancellation) =>
         guarded(threadId, (control) =>

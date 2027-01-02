@@ -6,6 +6,15 @@ import type { BoardStop } from '@harness/contracts/board-view'
 import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
+export const resumedAfterPause = (stop: string) => `EXISTS (
+      SELECT 1 FROM thread_events e WHERE e.thread_id=${stop}.thread_id AND e.sequence>${stop}.sequence
+        AND json_extract(e.payload,'$._tag') IN (
+          'ToolCallStarted','ItemCompleted','RoomPostsRead','ThreadNoticeRead','ProviderAccountBound',
+          'InstructionsLoaded','HistoryCompacted'
+        )
+        AND json_extract(e.payload,'$.runId')=json_extract(${stop}.payload,'$.runId')
+    )`
+
 export const stoppedTasksView = `CREATE VIEW IF NOT EXISTS board_stopped_tasks AS
   SELECT t.id AS task,t.objective,t.owner,stop.sequence,
     CASE WHEN ${cancelledByUser('stop.payload')} THEN 'ByUser' ELSE 'Unexpected' END AS stop
@@ -15,14 +24,8 @@ export const stoppedTasksView = `CREATE VIEW IF NOT EXISTS board_stopped_tasks A
   WHERE t.finished IS NULL
     AND json_extract(stop.payload,'$._tag') IN ('RunEnded','RunPaused','RunCancelled')
     AND EXISTS (SELECT 1 FROM threads WHERE id=t.owner)
-    AND NOT (json_extract(stop.payload,'$._tag')='RunPaused' AND EXISTS (
-      SELECT 1 FROM thread_events e WHERE e.thread_id=t.owner AND e.sequence>stop.sequence
-        AND json_extract(e.payload,'$._tag') IN (
-          'ToolCallStarted','ItemCompleted','RoomPostsRead','ThreadNoticeRead','ProviderAccountBound',
-          'InstructionsLoaded','HistoryCompacted'
-        )
-        AND json_extract(e.payload,'$.runId')=json_extract(stop.payload,'$.runId')
-    ))
+    AND json_type(stop.payload,'$.teamLimit') IS NULL
+    AND NOT (json_extract(stop.payload,'$._tag')='RunPaused' AND ${resumedAfterPause('stop')})
     AND ${heldWaitsSql('t.owner')} IS NULL
     AND NOT EXISTS (
       SELECT 1 FROM thread_quota_resumes

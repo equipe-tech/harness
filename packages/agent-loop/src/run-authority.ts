@@ -294,6 +294,30 @@ export const answersMessage = (events: ReadonlyArray<ThreadEvent>, runId: RunId)
   return step !== undefined && acceptsMessage(events, step)
 }
 
+const sentByUser = (events: ReadonlyArray<ThreadEvent>, event: ThreadEvent) => {
+  if (event._tag !== 'InputAccepted') {
+    return event._tag === 'QuestionAnswered'
+  }
+
+  const input = submittedInput(events, event.inputId)
+
+  return (
+    userMessage(input) ||
+    (input?._tag === 'InputQueued' && plainContinue(input) && input.origin === undefined)
+  )
+}
+
+export const answersUser = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
+  const answered = events.findLastIndex(
+    (event) =>
+      (event._tag === 'ResponseEnded' || event._tag === 'RunPaused') && event.runId === runId,
+  )
+
+  return events
+    .slice(answered + 1)
+    .some((event) => 'runId' in event && event.runId === runId && sentByUser(events, event))
+}
+
 export const parkedWithoutMessage = (
   events: ReadonlyArray<ThreadEvent>,
   runId: RunId,

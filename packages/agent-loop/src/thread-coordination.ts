@@ -11,8 +11,10 @@ import type {
 } from '@harness/contracts/board'
 import type { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { Question } from '@harness/contracts/question'
+import type { TeamLimitPause } from '@harness/contracts/team-limit'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { TurnItem } from '@harness/contracts/turn-item'
+import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Context, Effect, HashMap, HashSet, Option, Schema } from 'effect'
 import type { Scope } from 'effect'
 
@@ -23,6 +25,7 @@ import { callKey } from './cell-collection.ts'
 import type { AppendGuard } from './database-protocol.ts'
 import { operationalState } from './history-lineage.ts'
 import { waitThreadName } from './operational-state.ts'
+import type { LimitedAccount, RequestLimit } from './request-limit.ts'
 import type { InvitationAccess } from './run-authority.ts'
 import type { ThreadStoreError } from './thread-store-error.ts'
 import { ToolFailure } from './tool-registry.ts'
@@ -91,6 +94,13 @@ export class ThreadCoordination extends Context.Service<
   ThreadCoordination,
   {
     readonly allowed: (thread: ThreadId) => Effect.Effect<false | CoordinationAccess>
+    readonly teamLimit?: {
+      readonly check: (typeof RequestLimit)['Service']
+      readonly reached: (
+        thread: ThreadId,
+        target: LimitedAccount,
+      ) => Effect.Effect<TeamLimitPause | undefined, WorkspaceError>
+    }
     readonly canResumeInvitation?: InvitationAccess
     readonly confirmBoardWake?: (
       threadId: ThreadId,

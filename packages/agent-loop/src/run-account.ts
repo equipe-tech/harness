@@ -4,6 +4,7 @@ import type { ModelCapability, ModelProvider } from './model-provider.ts'
 import type { QuotaLedger } from './quota-ledger.ts'
 
 export type AccountChoice = {
+  readonly select: Effect.Effect<string | undefined>
   readonly initial: Effect.Effect<string | undefined>
   readonly fallback: (tried: ReadonlySet<string>) => Effect.Effect<string | undefined>
 }
@@ -58,5 +59,5 @@ export const makeAccountChoice = (
     ? Effect.flatMap(deferred, (bind) => (bind ? Effect.succeed(undefined) : select))
     : select
 
-  return { initial, fallback: pick }
+  return { select, initial, fallback: pick }
 }

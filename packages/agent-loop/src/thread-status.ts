@@ -213,6 +213,7 @@ const failedStatus = (
             sequence: cause.sequence,
             reason: failure.reason,
             paused: cause._tag === 'RunPaused',
+            ...(cause._tag === 'RunPaused' && cause.teamLimit && { teamLimit: cause.teamLimit }),
           },
   }
 }

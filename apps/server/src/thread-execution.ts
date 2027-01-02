@@ -111,6 +111,7 @@ export class ThreadExecution extends Context.Service<
       readonly continueWithModel: (
         request: ContinueWithModel,
       ) => Effect.Effect<void, WorkspaceError>
+      readonly resumeBelowLimit: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
       readonly cancelInput: (id: ThreadId, inputId: InputId) => Effect.Effect<void, WorkspaceError>
       readonly follow: (request: FollowThread) => Stream.Stream<ThreadOutput, WorkspaceError>
       readonly updateSettings: (
@@ -409,6 +410,7 @@ export const threadExecutionLayer = <E>(
         recovery,
         changes,
         busy: (id) => attempts.has(id),
+        teamLimit: coordination?.teamLimit,
         continuation,
         cancel: tasks.cancel,
         resume,
@@ -479,6 +481,7 @@ export const threadExecutionLayer = <E>(
         }),
         setQuotaResume: quotaResumes.set,
         continueWithModel: quotaResumes.continueWith,
+        resumeBelowLimit: quotaResumes.resumeBelowLimit,
         cancelInput: (id, inputId) => cancel(tasks.cancelInput(id, inputId)),
         follow,
         updateSettings,
