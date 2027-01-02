@@ -50,6 +50,7 @@ test('a check named after the room is work, not listening', () => {
   const check = member('check', { status: 'Running', waitingFor: ['Room: Group'] })
 
   expect(roomMemberRows([check]).glance).toBe('1 working')
+  expect(roomMemberRows([check]).counts).toBe('1 waiting')
   expect(roomWaitText(check)).toBe('Waiting for Room: Group')
 })
 

@@ -8,6 +8,7 @@ import { ReturnFocus } from '#components/ReturnFocus'
 import { threadStatus } from '#components/ThreadStatus'
 
 import { SideChatsTab } from '../side-chats.ts'
+import type { RoomTab, WorkerPanel } from '../worker-panel.ts'
 import { panelTab } from './PullRequestTabs.ts'
 
 type Status = ThreadSummary['status']
@@ -60,8 +61,37 @@ export const sideChatsTab = <M, R>(
         .children('Chats', count > 0 && h.span.class('pull-request-count').children(String(count))),
     )
 
-export const roomTab = <M>(h: Html.H<M>, opened: M, active: boolean) =>
+export type ChannelControls<M> = {
+  readonly room?: M | undefined
+  readonly board?: M | undefined
+}
+
+const channelTab = <M>(h: Html.H<M>, tab: RoomTab, opened: M | undefined, active: boolean) =>
+  opened !== undefined &&
   h.div
-    .key('room')
+    .key(tab)
     .class('worker-tab room-tab')
-    .children(panelTab(h, active, opened).children('Room'))
+    .children(panelTab(h, active, opened).children(tab))
+
+export const channelTabList = <M>(
+  h: Html.H<M>,
+  { room, board }: ChannelControls<M>,
+  view: WorkerPanel['view'],
+) =>
+  h.div
+    .key('channel')
+    .class('channel-tab-pair', board !== undefined && 'channel-tab-board')
+    .children(
+      channelTab(h, 'Room', room, view === 'Room'),
+      channelTab(h, 'Board', board, view === 'Board'),
+    )
+
+export const channelTabs = <M>(
+  h: Html.H<M>,
+  controls: ChannelControls<M>,
+  view: WorkerPanel['view'],
+) =>
+  h.nav
+    .class('worker-tab-list channel-tabs')
+    .attr('aria-label', 'Room views')
+    .children(channelTabList(h, controls, view))

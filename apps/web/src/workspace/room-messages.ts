@@ -1,3 +1,5 @@
+import { BoardTaskId } from '@harness/contracts/board'
+import { FinishedTasks, StoppedTeam } from '@harness/contracts/board-view'
 import { InputId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import {
   RoomFailure,
@@ -15,15 +17,29 @@ import { ShownRow } from './components/ComposerDrawer.ts'
 import { Caret, Trigger } from './composer-trigger.ts'
 import { ChipTarget, MessageDraft } from './message-draft.ts'
 import { RoomReason } from './room-failure.ts'
-import { RoomKey, RoomLoss, RoomOrigin, RoomPanel, RoomQuestion } from './room-panel.ts'
+import { BoardScope, RoomKey, RoomLoss, RoomOrigin, RoomPanel, RoomQuestion } from './room-panel.ts'
+import { RoomTab } from './worker-panel.ts'
 
 const key = RoomKey
 const post = { key, post: RoomPostId }
 const older = { key, before: Schema.Natural }
+const board = BoardScope.fields
+const olderTasks = { ...board, before: Schema.Natural }
 const answer = { thread: ThreadId, toolCallId: ToolCallId }
 
 export const roomMessages = {
-  OpenedRoom: { ...RoomSummary.fields, from: RoomOrigin },
+  OpenedRoom: { ...RoomSummary.fields, from: RoomOrigin, tab: Schema.optionalKey(RoomTab) },
+  ToggledBoardTask: { ...board, task: BoardTaskId },
+  ToggledFinishedTasks: board,
+  RequestedOlderTasks: olderTasks,
+  LoadedOlderTasks: { ...olderTasks, page: FinishedTasks },
+  FailedOlderTasks: olderTasks,
+  RetriedBoard: board,
+  RequestedTeamStop: { key },
+  StoppedTeam: { ...board, result: StoppedTeam },
+  FailedTeamStop: { ...board, reason: RoomReason },
+  RequestedMemberStop: { id: ThreadId },
+  SettledStops: {},
   MissedRoomOpener: { id: ThreadId },
   RequestedRoomOn: { key },
   PickedRoomBudget: { key, room: RoomId, hours: Schema.NullOr(RoomHours) },

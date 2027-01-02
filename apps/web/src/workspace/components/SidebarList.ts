@@ -3,14 +3,16 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import type { HeadingMenu } from '../sidebar-groups.ts'
-import { threadRow } from './ThreadRow.ts'
+import { ownsStopped, threadRow } from './ThreadRow.ts'
 import type { ThreadRowActions, ThreadRowState } from './ThreadRow.ts'
 import { threadSections } from './ThreadSections.ts'
+import type { SectionLead } from './ThreadSections.ts'
 
 type Group<M> = {
   readonly key: string
   readonly look?: string
   readonly heading: () => View.Content<M, never>
+  readonly leads?: ReadonlyArray<SectionLead<M>>
   readonly threads: ReadonlyArray<ThreadSummary>
 }
 
@@ -73,9 +75,12 @@ export const sidebarList = <M>(
         key: group.key,
         element: h.section.class(look),
         heading: group.heading,
+        leads: group.leads ?? [],
         threads: group.threads,
         detailed: (thread) =>
-          tree || (state.inboxTexts !== undefined && state.threadRename?.target !== thread.id),
+          tree ||
+          (state.threadRename?.target !== thread.id &&
+            (state.inboxTexts !== undefined || ownsStopped(thread, state, tree))),
         row: row(tree),
       }
     }),

@@ -849,9 +849,21 @@ A task of a stopped owner has `stopped`: `ByUser` after a stop of the user, for 
 
 An owner can stop without a new Board revision. The [feed](../../apps/server/src/board-feed.ts) therefore listens to Board changes and to the threads. It keeps the objective and the current owners of each Room in memory and ignores an event of any other thread without a query. A change that the sidebar shows at once, such as a new title, also wakes the readers when the thread is the origin of the Board. A matching event wakes only the readers of that Room, at most once every 100 milliseconds. A refresh of the Rooms wakes every open Board. A message of the user that starts a run causes one, as do changes of membership and of groups.
 
+### The channel in the web app
+
+The sidebar shows a [channel](../../apps/web/src/workspace/components/SidebarChannels.ts) above the members of a group that has `board` in `Workspace.rooms`. Other groups keep the icon that opens their Room. An owner that stopped unexpectedly marks its own row. A stop of the user marks nothing. A guarantee without a reviewer, or a reason whose thread is not in the list, marks the channel. In the list by status, a marked channel appears under "Waiting for you".
+
+The side panel gains a Room and a [Board](../../apps/web/src/workspace/components/BoardPanel.ts) tab, also for a thread outside the group. [Opening the channel](../../apps/web/src/app-rooms.ts) keeps the open conversation and its draft, and returns to the last of the two tabs. Opening a member keeps the tab beside a wide thread and closes a panel that covers the thread.
+
+One [query](../../apps/web/src/queries/WatchBoard.ts) watches the Board, only while its tab is on screen. The [Board state](../../apps/web/src/workspace/board-state.ts) accepts a page only for the same project, group, Room and member, and keeps it while the details of another task load. `Off` starts no retry. It also arrives when the member that anchors the watch leaves, often before the workspace names the next one. After a page, the query therefore reports an empty Board first and `Off` one second later, unless another target replaces the watch. The tab then offers to load the Board again.
+
+The [rows](../../apps/web/src/workspace/board-rows.ts) group the unfinished tasks by how soon they need the user. The guarantee comes after the tasks. Older finished tasks that the user loaded join each new page by task ID. If the page no longer overlaps them, the list starts again from the page, so it never hides a gap.
+
 ### Stopping a team
 
 `StopTeam` is an RPC of the client. No agent tool reaches it. With `member` it stops that member alone, which is how the client stops a member that only waits. `CancelThreadRun` still needs an open run, and a thread without a Board keeps that behavior.
+
+The [channel header](../../apps/web/src/workspace/components/ChannelHeader.ts) offers the stop while a member works or waits. It answers the click at once and names only members without a confirmed stop that still work. The composer, `/stop` and the command palette use `StopTeam` with `member` for a [member that only waits](../../apps/web/src/workspace/team-stop.ts), and `CancelThreadRun` for an open run.
 
 The [team stop](../../apps/server/src/team-stop.ts) first retires the invitations that no run accepted, including those of approved agents without a thread. The existing admission checks then refuse their placement and delivery. It stops all members at the same time and repeats both steps until it finds no new member or invitation, so an agent that starts during the stop is included.
 

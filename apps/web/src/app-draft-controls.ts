@@ -28,6 +28,7 @@ import { blankDraft, draftBlocked, queuedRetry } from './workspace/thread-draft.
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { isRunning } from './workspace/thread-summary.ts'
 import { composerFocus, threadComposerOwner } from './workspace/worker-panel.ts'
+import { connectedWorkspace } from './workspace/workspace-connection.ts'
 
 export type ChatMentions = Mentionable & { readonly connected: boolean }
 
@@ -85,6 +86,14 @@ const sideSettings = (id: ThreadId, { side }: ThreadDraft, summary: ThreadSummar
     ? (settings: typeof PickedSettings.Type) => AppMessage.PickedSideSettings({ id, settings })
     : undefined
 
+const stopMessage = ({ id, runId }: ThreadDetail, waits: boolean) => {
+  if (runId !== undefined) {
+    return () => AppMessage.RequestedStop({ id, runId })
+  }
+
+  return waits ? () => AppMessage.RequestedMemberStop({ id }) : undefined
+}
+
 export const renderDraft = (
   thread: ThreadDetail,
   state: AppModel,
@@ -98,7 +107,15 @@ export const renderDraft = (
   const draft = state.drafts[id] ?? blankDraft
   const save = state.settingsSaves[id] ?? idleSettingsSave
   const busy = save.saving || pending
-  const context = threadCommandContext(thread, state, summary, mentionable.connected)
+
+  const context = threadCommandContext(
+    thread,
+    state,
+    summary,
+    mentionable.connected,
+    connectedWorkspace(workspace)?.value.rooms,
+  )
+
   const { stop, archive } = context
   const stopping = stopBlocksRun(stop, runId)
   const { recovery, notice } = composerNotice(thread, draft, stop, save.failure, archive.error)
@@ -129,7 +146,7 @@ export const renderDraft = (
     changedModelMenu: (open: boolean) => AppMessage.ChangedModelMenu({ id, open }),
     entered: enterDraft(id, shownRow(drawer)),
     submit: submitDraft(id),
-    stop: runId === undefined ? undefined : () => AppMessage.RequestedStop({ id, runId }),
+    stop: stopMessage(thread, context.waits),
     keys: {
       escape: escapeMessage(state, thread, workspace),
       previous: historyKey(thread, draft, mentionable.workers, 'Previous'),

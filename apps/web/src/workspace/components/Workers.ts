@@ -12,15 +12,21 @@ import { foldFinished } from '../finished-fold.ts'
 import type { FinishedList } from '../finished-fold.ts'
 import { lastActive } from '../thread-row-detail.ts'
 import { workingElapsed } from '../work-summary.ts'
-import { isActiveWorker, showsPullRequest, showsTerminals, shownWorker } from '../worker-panel.ts'
+import {
+  isActiveWorker,
+  showsChannel,
+  showsPullRequest,
+  showsTerminals,
+  shownWorker,
+} from '../worker-panel.ts'
 import type { DockedPreview, WorkerPanel } from '../worker-panel.ts'
 import { workspaceNotice } from '../workspace-notice.ts'
 import { activityRow, finishedToggle, overviewHeading, trayHeading } from './ActivityRow.ts'
 import { commandDetail, commandOverview } from './BackgroundCommands.ts'
 import { conversation } from './Conversation.ts'
 import { panelFrame } from './PanelFrame.ts'
-import { activityTab, closeTab, roomTab, sideChatsTab } from './PanelTabs.ts'
-import type { SideChatsView } from './PanelTabs.ts'
+import { activityTab, channelTabList, closeTab, sideChatsTab } from './PanelTabs.ts'
+import type { ChannelControls, SideChatsView } from './PanelTabs.ts'
 import { previewPanel } from './PreviewPanel.ts'
 import type { ShownPreview } from './PreviewPanel.ts'
 import { backToChat, panelTab, pullRequestTabList } from './PullRequestTabs.ts'
@@ -203,7 +209,7 @@ export type PanelView<M, R> = {
   readonly pullRequest?: PullRequestTabs<M, R> | undefined
   readonly preview?: ShownPreview | undefined
   readonly terminal?: TerminalTab<M, R> | undefined
-  readonly room?: M | undefined
+  readonly channel?: ChannelControls<M> | undefined
   readonly sideChats?: SideChatsView<M, R> | undefined
 }
 
@@ -241,7 +247,7 @@ const workerHeader = <M, R>(
 
 type Tabs<M, R> = Pick<
   PanelView<M, R>,
-  'panel' | 'list' | 'workers' | 'pullRequest' | 'terminal' | 'preview' | 'sideChats' | 'room'
+  'panel' | 'list' | 'workers' | 'pullRequest' | 'terminal' | 'preview' | 'sideChats' | 'channel'
 >
 
 const openedTab = <M, R>({ panel, pullRequest, terminal, preview, sideChats }: Tabs<M, R>) => ({
@@ -260,7 +266,7 @@ const panelSelection = <M, R>(view: Tabs<M, R>) => {
   const tab = openedTab(view)
 
   const overview =
-    panel.view !== 'Room' &&
+    !showsChannel(panel.view) &&
     ![selected, shown, ...Object.values(tab)].some((open) => open !== undefined)
 
   return { command, selected, worker, shown, ...tab, overview }
@@ -316,7 +322,7 @@ const panelTabs = <M, R>(
     terminal: terminals,
     preview: docked,
     sideChats: chats,
-    room,
+    channel,
   }: Tabs<M, R>,
   {
     command,
@@ -348,7 +354,7 @@ const panelTabs = <M, R>(
           .class('worker-tab pull-request-tab')
           .children(panelTab(h, terminal !== undefined, terminals.opened).children('Terminal')),
       chats && sideChatsTab(h, chats, sideChats !== undefined),
-      room !== undefined && roomTab(h, room, panel.view === 'Room'),
+      channel && channelTabList(h, channel, panel.view),
       docked && previewTab(h, docked, preview !== undefined, actions),
       worker &&
         activityTab(

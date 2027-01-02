@@ -22,7 +22,7 @@ import { coversThread } from './workspace/inbox.ts'
 import { leftThread } from './workspace/pull-request-state.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { isRoomMember } from './workspace/room-members.ts'
-import { onScreenRoom } from './workspace/room-panel.ts'
+import { onScreenChannel } from './workspace/room-panel.ts'
 import {
   adjacentThread,
   attentionQueue,
@@ -74,7 +74,7 @@ type Opening = {
 
 const returnTo = ({ queries, model }: Opening, id: ThreadId | null) => {
   const thread = listedThread(queries.workspace, id)
-  const room = onScreenRoom(model)
+  const room = onScreenChannel(model)
 
   return {
     overlaid: model.overlaidPanel,

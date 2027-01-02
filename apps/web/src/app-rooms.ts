@@ -1,4 +1,6 @@
+import type { BoardChannel } from '@harness/contracts/board-view'
 import { RoomAction } from '@harness/contracts/room'
+import type { RoomSummary } from '@harness/contracts/room'
 import { Effect, Option, Record } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Renderer } from 'effect/ui'
@@ -8,12 +10,14 @@ import { AppDef } from './app-definition.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import type { pickedThread } from './app-thread-navigation.ts'
+import { channelBoard } from './workspace/channel-attention.ts'
 import { RoomHeading, TurnOnRoom } from './workspace/components/RoomPanel.ts'
 import { roomPause } from './workspace/room-budget.ts'
 import { blocksRoom, changeableRoom } from './workspace/room-changes.ts'
 import { ChangeRoom } from './workspace/room-commands.ts'
-import { onScreenRoom, roomKey } from './workspace/room-panel.ts'
-import { openedRoom } from './workspace/worker-panel.ts'
+import { onScreenChannel, onScreenRoom, roomKey } from './workspace/room-panel.ts'
+import { openedChannel, openedRoom, shownBoard } from './workspace/worker-panel.ts'
+import type { RoomTab, WorkerPanel } from './workspace/worker-panel.ts'
 
 type Update = Parameters<typeof pickedThread>[0]
 
@@ -45,7 +49,21 @@ const FocusRoomOptions = Command.make('workspace/FocusRoomOptions', {}, () =>
 
 const focusTurnOn = () => HtmlCommand.focus(TurnOnRoom, () => Component.noop)
 
-const opened = AppDef.update('OpenedRoom', ($, { project, group, from }) => {
+const channelPanel = (
+  panel: WorkerPanel,
+  target: RoomSummary,
+  board: BoardChannel | undefined,
+  tab: RoomTab | undefined,
+  switched: RoomTab | undefined,
+) =>
+  board || (switched && shownBoard(panel))
+    ? openedChannel(panel, target, tab)
+    : openedRoom(panel, target)
+
+const keepsTabs = (board: BoardChannel | undefined, switched: RoomTab | undefined) =>
+  switched === 'Board' || (switched !== undefined && board !== undefined)
+
+const opened = AppDef.update('OpenedRoom', ($, { project, group, from, tab }) => {
   const { workspace } = $.queries
   const { model } = $
   const target = { project, group }
@@ -55,11 +73,14 @@ const opened = AppDef.update('OpenedRoom', ($, { project, group, from }) => {
   }
 
   const key = roomKey(target)
-  const same = showing(model, key)
-  const { rooms } = model
+  const shown = onScreenChannel(model)
+  const same = shown !== null && roomKey(shown) === key
+  const board = channelBoard(workspace.value.rooms, target)
+  const { rooms, workerPanel } = model
+  const switched = same ? tab : undefined
 
-  return $.evolve({
-    workerPanel: openedRoom(model.workerPanel, target),
+  const next = $.evolve({
+    workerPanel: channelPanel(workerPanel, target, board, tab, switched),
     panelOpen: false,
     inboxOpen: false,
     settings: null,
@@ -68,7 +89,7 @@ const opened = AppDef.update('OpenedRoom', ($, { project, group, from }) => {
     arrival: null,
     rooms: {
       ...rooms,
-      origin: { from, key },
+      ...(!switched && { origin: { from, key } }),
       menu: null,
       ...(!same && {
         question: 'First',
@@ -78,7 +99,9 @@ const opened = AppDef.update('OpenedRoom', ($, { project, group, from }) => {
         turningOff: null,
       }),
     },
-  }).run(focusHeading())
+  })
+
+  return keepsTabs(board, switched) ? next : next.run(focusHeading())
 })
 
 type Rooms = AppModel['rooms']

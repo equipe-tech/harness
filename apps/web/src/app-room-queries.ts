@@ -5,7 +5,9 @@ import type { Query } from 'effect/ui'
 import type { AppScope } from './app-sheet.ts'
 import { GetInboxPreviews } from './queries/GetInboxPreviews.ts'
 import { GetMemberQuestion } from './queries/GetMemberQuestion.ts'
+import { WatchBoard } from './queries/WatchBoard.ts'
 import { WatchRoom } from './queries/WatchRoom.ts'
+import { boardTarget } from './workspace/board-state.ts'
 import { roomMembers } from './workspace/room-members.ts'
 import { onScreenRoom, openRoomQuestion } from './workspace/room-panel.ts'
 
@@ -46,6 +48,14 @@ const memberQuestion = (scope: AppScope) => {
   return member && openRoomQuestion(scope.model, member) ? question : undefined
 }
 
+export const watchedBoard = ({
+  model,
+  queries: { workspace },
+}: {
+  readonly model: AppScope['model']
+  readonly queries: Pick<AppScope['queries'], 'workspace'>
+}) => (AsyncResult.isSuccess(workspace) ? boardTarget(model, workspace.value.rooms) : undefined)
+
 const live = {
   dropPrevious: true,
   restore: false,
@@ -53,6 +63,7 @@ const live = {
 
 export const roomQueries = {
   room: { query: WatchRoom, ...live, args: visible },
+  board: { query: WatchBoard, restore: false as const, args: watchedBoard },
   roomPreviews: { query: GetInboxPreviews, ...live, args: previews },
   memberQuestion: { query: GetMemberQuestion, ...live, args: memberQuestion },
 }

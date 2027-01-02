@@ -24,6 +24,7 @@ import type { Stop } from './workspace/run-stop-state.ts'
 import { hostsSideChats, sideChatsOf } from './workspace/side-chats.ts'
 import { skillDrawer, slashDrawer } from './workspace/skill-mentions.ts'
 import type { SkillList } from './workspace/skill-mentions.ts'
+import { waitingMember } from './workspace/team-stop.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { isArchived } from './workspace/thread-summary.ts'
 import { mentionDrawer } from './workspace/worker-mentions.ts'
@@ -33,6 +34,7 @@ import { workersOf } from './workspace/worker-panel.ts'
 type ThreadCommandContext = {
   readonly thread: ThreadDetail
   readonly stop: typeof Stop.Type
+  readonly waits: boolean
   readonly archive: ArchiveChange
   readonly archived: boolean
   readonly asks: boolean
@@ -44,6 +46,7 @@ export type ThreadCommandMessage = Extract<
     readonly _tag:
       | 'ChangedModelMenu'
       | 'RequestedStop'
+      | 'RequestedMemberStop'
       | 'RequestedArchive'
       | 'StartedChat'
       | 'RequestedSideChat'
@@ -67,10 +70,17 @@ export const threadCommands: ReadonlyArray<
   {
     name: 'stop',
     description: 'Stop the current run',
-    run: ({ thread: { id, runId }, stop }) =>
-      runId === undefined || stopBlocksRun(stop, runId)
-        ? undefined
-        : AppMessage.RequestedStop({ id, runId }),
+    run: ({ thread: { id, runId }, stop, waits }) => {
+      if (stopBlocksRun(stop, runId)) {
+        return undefined
+      }
+
+      if (runId !== undefined) {
+        return AppMessage.RequestedStop({ id, runId })
+      }
+
+      return waits ? AppMessage.RequestedMemberStop({ id }) : undefined
+    },
   },
   {
     name: 'archive',
@@ -100,8 +110,10 @@ export const threadCommandContext = (
   model: Pick<AppModel, 'stops' | 'archives' | 'drafts'>,
   summary: ThreadSummary = thread,
   connected = false,
+  rooms?: Workspace['rooms'],
 ): ThreadCommandContext => ({
   thread,
+  waits: waitingMember(rooms, thread, model.archives[thread.id]) !== undefined,
   stop: model.stops[thread.id] ?? idleStop,
   archive: model.archives[thread.id] ?? idleArchiveChange,
   archived: isArchived(summary, model.archives[thread.id]),

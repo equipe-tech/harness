@@ -68,29 +68,31 @@ const memberStatus = (thread: ThreadSummary) => {
   return finished(thread) ? 'Done' : status
 }
 
-const glance = (
-  needs: number,
-  working: number,
-  listening: number,
-  done: number,
-  failed: number,
-  idle: number,
-) => {
-  if (done > 0 && needs + working + listening + failed + idle === 0) {
-    return `All ${done} done`
-  }
+type Tally = Record<
+  'needs' | 'working' | 'listening' | 'waiting' | 'done' | 'failed' | 'idle',
+  number
+>
 
-  return [
+const tallyText = ({ needs, working, listening, waiting, done, failed, idle }: Tally) =>
+  [
     needs > 0 && counted(needs, 'needs you', 'need you'),
     working > 0 && `${working} working`,
     listening > 0 && `${listening} listening`,
+    waiting > 0 && `${waiting} waiting`,
     done > 0 && `${done} done`,
     failed > 0 && `${failed} failed`,
     idle > 0 && `${idle} idle`,
   ]
     .filter(Boolean)
     .join(' · ')
-}
+
+const glance = (tally: Tally, total: number) => ({
+  counts: tallyText(tally),
+  glance:
+    tally.done > 0 && tally.done === total
+      ? `All ${total} done`
+      : tallyText({ ...tally, working: tally.working + tally.waiting, waiting: 0 }),
+})
 
 export const roomMemberRows = Function.memoize((threads: Workspace['threads']) => {
   const groups = Map.groupBy(latestFirst(threads), memberStatus)
@@ -114,6 +116,8 @@ export const roomMemberRows = Function.memoize((threads: Workspace['threads']) =
     ({ thread }) => thread.waitingFor?.length === 1 && listensToRoom(thread),
   ).length
 
+  const held = running.filter(({ thread }) => thread.waitingFor !== undefined).length - listening
+
   const done = rows('Done')
   const failed = rows('Failed')
   const idle = rows('Idle')
@@ -122,13 +126,17 @@ export const roomMemberRows = Function.memoize((threads: Workspace['threads']) =
     needs,
     first,
     members: [...running, ...done, ...failed, ...idle],
-    glance: glance(
-      needs.length,
-      running.length - listening,
-      listening,
-      done.length,
-      failed.length,
-      idle.length,
+    ...glance(
+      {
+        needs: needs.length,
+        working: running.length - listening - held,
+        listening,
+        waiting: held,
+        done: done.length,
+        failed: failed.length,
+        idle: idle.length,
+      },
+      threads.length,
     ),
   }
 })

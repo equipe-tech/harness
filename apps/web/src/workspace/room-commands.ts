@@ -1,4 +1,10 @@
 import {
+  FinishedTasks,
+  ReadFinishedTasks as ReadFinished,
+  StoppedTeam,
+  StopTeam as Stop,
+} from '@harness/contracts/board-view'
+import {
   ChangeRoom as Change,
   PostToRoom as Post,
   ReadRoomPosts as Read,
@@ -119,10 +125,37 @@ export class CountLostPosts extends Command.Service<CountLostPosts>()('workspace
   )
 }
 
+export class ReadFinishedTasks extends Command.Service<ReadFinishedTasks>()(
+  'workspace/ReadFinishedTasks',
+  { args: ReadFinished.fields, success: FinishedTasks, error: RoomFailure },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      WorkspaceClient,
+      (client) => (request) => requireRoomSupport(client.ReadFinishedTasks(request)),
+    ),
+  )
+}
+
+export class StopTeam extends Command.Service<StopTeam>()('workspace/StopTeam', {
+  args: Stop.fields,
+  success: StoppedTeam,
+  error: RoomFailure,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      WorkspaceClient,
+      (client) => (request) => requireRoomSupport(client.StopTeam(request)),
+    ),
+  )
+}
+
 export const roomCommandLayer = Layer.mergeAll(
   ChangeRoom.layer,
   PostToRoom.layer,
   CheckRoomPost.layer,
   ReadRoomPosts.layer,
   CountLostPosts.layer,
+  ReadFinishedTasks.layer,
+  StopTeam.layer,
 )

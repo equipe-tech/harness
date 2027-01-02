@@ -18,6 +18,7 @@ import {
 import { composerThread, openThread } from './app-sheet.ts'
 import { requestedSideChat } from './app-side-chat-name.ts'
 import { AppMessage, startupRetry } from './app-state.ts'
+import { requestedMemberStop } from './app-team-stop.ts'
 import {
   advancedThread,
   archiveAdvance,
@@ -51,7 +52,7 @@ import { holdsOnlyBranch } from './workspace/new-chat-draft.ts'
 import { steppedPrompt } from './workspace/prompt-history.ts'
 import { idleStop, stopBlocksRun } from './workspace/run-stop-state.ts'
 import { completedSideCommand } from './workspace/side-command.ts'
-import { blankDraft } from './workspace/thread-draft.ts'
+import { blankDraft, outboxHeld } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { isSideChat } from './workspace/thread-summary.ts'
 import { coversCoordinator, workersOf } from './workspace/worker-panel.ts'
@@ -173,8 +174,15 @@ const currentDrawer = (
     return undefined
   }
 
-  const connected = connectedWorkspace(queries.workspace) !== undefined
-  const context = threadCommandContext(detail, model, listedThread(workspace, id), connected)
+  const connected = connectedWorkspace(queries.workspace)
+
+  const context = threadCommandContext(
+    detail,
+    model,
+    listedThread(workspace, id),
+    connected !== undefined,
+    connected?.value.rooms,
+  )
 
   const drawer = threadDrawer(
     draft,
@@ -315,16 +323,7 @@ export const requestedStop = AppDef.update('RequestedStop', ($, { id, runId }) =
   startingThread($.queries, id) || stopBlocksRun($.model.stops[id] ?? idleStop, runId)
     ? $.model
     : $.evolve({
-        drafts: (drafts) => {
-          const draft = drafts[id]
-
-          return draft === undefined
-            ? drafts
-            : {
-                ...drafts,
-                [id]: { ...draft, error: null, outbox: draft.outbox ? ('Manual' as const) : null },
-              }
-        },
+        drafts: (drafts) => outboxHeld(drafts, id),
         stops: (stops) => ({ ...stops, [id]: { runId, sending: true, error: null } }),
         archives: (archives) => withoutArchiveError(archives, id),
       }).run(
@@ -390,6 +389,8 @@ const commandStep = ($: AppUpdate, message: ThreadCommandMessage) => {
       return changedModelMenu($, message)
     case 'RequestedStop':
       return requestedStop($, message)
+    case 'RequestedMemberStop':
+      return requestedMemberStop($, message)
     case 'RequestedArchive':
       return requestedArchive($, message)
     case 'StartedChat':

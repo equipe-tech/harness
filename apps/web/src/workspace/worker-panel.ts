@@ -22,6 +22,10 @@ export const DockedPreview = Schema.Struct({
 
 export type DockedPreview = typeof DockedPreview.Type
 
+export const RoomTab = Schema.Literals(['Room', 'Board'])
+
+export type RoomTab = typeof RoomTab.Type
+
 const PanelView = Schema.Literals([
   'Overview',
   ...PullRequestView.literals,
@@ -30,7 +34,7 @@ const PanelView = Schema.Literals([
   'Terminal',
   'Preview',
   'SideChat',
-  'Room',
+  ...RoomTab.literals,
 ])
 
 const ShownSideChat = Schema.Struct({ id: ThreadId, parent: ThreadId })
@@ -61,6 +65,7 @@ export const WorkerPanel = Schema.Struct({
   resize: Schema.NullOr(WidthDrag),
   sideChat: Schema.NullOr(ShownSideChat),
   room: Schema.NullOr(RoomSummary),
+  roomTab: RoomTab,
   composer: ComposerOwner,
   claimsFocus: Schema.Boolean,
   sidePlaces: Schema.Record(Schema.String, SidePlace),
@@ -84,6 +89,7 @@ export const closedWorkerPanel: WorkerPanel = {
   resize: null,
   sideChat: null,
   room: null,
+  roomTab: 'Room',
   composer: 'Parent',
   claimsFocus: false,
   sidePlaces: {},
@@ -124,6 +130,7 @@ export const closedPanel = (panel: WorkerPanel): WorkerPanel => ({
   ...closedWorkerPanel,
   width: panel.width,
   splitDiff: panel.splitDiff,
+  roomTab: panel.roomTab,
   sidePlaces: leftPlaces(panel),
 })
 
@@ -132,6 +139,8 @@ export const dismissedPanel = (panel: WorkerPanel): WorkerPanel => ({
   tray: panel.tray,
   sidePlaces: withoutPlace(panel),
 })
+
+const channelTab = ({ view }: WorkerPanel): RoomTab => (view === 'Board' ? 'Board' : 'Room')
 
 export const returnedPanel = (
   panel: WorkerPanel,
@@ -152,7 +161,13 @@ export const returnedPanel = (
   const remembered = parent && place ? { ...closed, sideChat: { id: place.id, parent } } : closed
 
   if (room && !overlaid) {
-    return { ...remembered, open: true, view: 'Room', room, focusedRow: panel.focusedRow }
+    return {
+      ...remembered,
+      open: true,
+      view: channelTab(panel),
+      room,
+      focusedRow: panel.focusedRow,
+    }
   }
 
   return place?.shown && !overlaid
@@ -231,8 +246,30 @@ export const openedRoom = (panel: WorkerPanel, { project, group }: RoomSummary):
   claimsFocus: false,
 })
 
+const sameRoom = (shown: RoomSummary | null, { project, group }: RoomSummary) =>
+  shown?.project === project && shown.group === group
+
+export const openedChannel = (
+  panel: WorkerPanel,
+  target: RoomSummary,
+  tab: RoomTab = panel.roomTab,
+): WorkerPanel => ({
+  ...openedRoom(panel, target),
+  maximized: panel.maximized && sameRoom(shownChannel(panel), target),
+  view: tab,
+  roomTab: tab,
+})
+
 export const shownRoom = ({ open, view, room }: WorkerPanel) =>
   open && view === 'Room' ? room : null
+
+export const shownBoard = ({ open, view, room }: WorkerPanel) =>
+  open && view === 'Board' ? room : null
+
+export const shownChannel = (panel: WorkerPanel) => shownRoom(panel) ?? shownBoard(panel)
+
+export const showsChannel = (view: WorkerPanel['view'] | null) =>
+  view === 'Room' || view === 'Board'
 
 export const leftRoom = (panel: WorkerPanel): WorkerPanel => {
   if (panel.room === null) {
@@ -244,8 +281,8 @@ export const leftRoom = (panel: WorkerPanel): WorkerPanel => {
   return {
     ...next,
     room: null,
-    ...(panel.view === 'Room' && { open: false, view: 'Overview', maximized: false }),
-    ...(panel.coveredView === 'Room' && { coveredView: null }),
+    ...(showsChannel(panel.view) && { open: false, view: 'Overview', maximized: false }),
+    ...(showsChannel(panel.coveredView) && { coveredView: null }),
   }
 }
 

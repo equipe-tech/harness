@@ -24,6 +24,7 @@ import { selectableThread } from './workspace/sidebar-selection.ts'
 import type { ThreadAction } from './workspace/thread-organization.ts'
 import { archiveState, hasParent } from './workspace/thread-summary.ts'
 import { coversCoordinator, showsTerminals } from './workspace/worker-panel.ts'
+import { connectedWorkspace } from './workspace/workspace-connection.ts'
 
 type Message = typeof AppMessage.Type
 
@@ -83,10 +84,13 @@ const onThread =
       ? run({ ...context, thread: context.thread })
       : undefined
 
-const stopRun = onThread(({ scope }) => {
+const stopRun = onThread(({ scope, workspace }) => {
   const { state, thread } = focusedChat(scope)
 
-  return thread && commandMessage(threadCommands, threadCommandContext(thread, state), 'stop')
+  const rooms = connectedWorkspace(workspace)?.value.rooms
+  const context = thread && threadCommandContext(thread, state, thread, false, rooms)
+
+  return context && commandMessage(threadCommands, context, 'stop')
 })
 
 const lifecycleCommand = (action: LifecycleAction) =>

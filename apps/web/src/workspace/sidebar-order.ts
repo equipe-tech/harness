@@ -186,6 +186,7 @@ type Section = {
   readonly key: string
   readonly project: string
   readonly groupId: string | null
+  readonly group: ThreadSummary['group'] | undefined
   readonly members: ReadonlyArray<ThreadSummary>
   readonly name: string
   readonly count: number
@@ -212,6 +213,7 @@ export const startableGroups = ({ live, completed, snoozed }: Lists): ReadonlySe
 const threadGroup = (
   project: string,
   id: string,
+  group: ThreadSummary['group'] | undefined,
   rows: ReadonlyArray<ThreadSummary>,
   hidden: ReadonlySet<string>,
   selected: ThreadId | null,
@@ -223,8 +225,9 @@ const threadGroup = (
     key,
     project,
     groupId: id,
+    group,
     members: rows,
-    name: rows[0]?.group?.name ?? id,
+    name: group?.name ?? id,
     count: rows.length,
     collapsed,
     threads: rows.filter(
@@ -233,58 +236,81 @@ const threadGroup = (
   }
 }
 
+const groupSections = (
+  project: string,
+  threads: ReadonlyArray<ThreadSummary>,
+  homes: ReadonlyArray<ThreadSummary>,
+  hidden: ReadonlySet<string>,
+  selected: ThreadId | null,
+) => {
+  const sections: Array<Section> = []
+
+  for (const [id, rows] of Map.groupBy(threads, (thread) => thread.group?.id)) {
+    if (id !== undefined) {
+      sections.push(threadGroup(project, id, rows[0]?.group, rows, hidden, selected))
+    }
+  }
+
+  for (const { group } of homes) {
+    if (group) {
+      sections.push(threadGroup(project, group.id, group, [], hidden, selected))
+    }
+  }
+
+  return sections.sort(
+    (left, right) => Order.String(left.name, right.name) || Order.String(left.key, right.key),
+  )
+}
+
+const placedSections = (
+  project: string,
+  members: ReadonlyArray<ThreadSummary>,
+  homes: ReadonlyArray<ThreadSummary>,
+  hidden: ReadonlySet<string>,
+  selected: ThreadId | null,
+): ReadonlyArray<Section> => {
+  const collapsed = hidden.has(project)
+  const ordered = collapsed ? [] : pinnedFirst(members)
+
+  const section = {
+    key: project,
+    project,
+    groupId: null,
+    group: undefined,
+    members,
+    name: (members[0] ?? homes[0])?.projectName ?? project,
+    count: members.length,
+    collapsed,
+    threads: ordered.filter(
+      (thread) =>
+        thread.group === undefined ||
+        (thread.pinnedAt !== undefined &&
+          (thread.id === selected || !hidden.has(groupKey(project, thread.group.id)))),
+    ),
+  }
+
+  return [section, ...groupSections(project, ordered, collapsed ? [] : homes, hidden, selected)]
+}
+
 export const projectGroups = (
   threads: ReadonlyArray<ThreadSummary>,
   preview: boolean,
   collapsed: ReadonlyArray<string>,
   selected: ThreadId | null = null,
+  homes: ReadonlyArray<ThreadSummary> = [],
 ) => {
-  const sections: Array<Section> = []
   const hidden = new Set(collapsed)
-
-  const projects = [...Map.groupBy(threads, (thread) => thread.project)]
+  const rows = Map.groupBy(threads, (thread) => thread.project)
+  const resting = Map.groupBy(homes, (thread) => thread.project)
+  const projects = [...new Set([...rows.keys(), ...resting.keys()])]
 
   if (!preview) {
-    projects.sort(([left], [right]) => Order.String(left, right))
+    projects.sort(Order.String)
   }
 
-  for (const [project, members] of projects) {
-    const closed = hidden.has(project)
-    const ordered = closed ? [] : pinnedFirst(members)
-    const groups = Map.groupBy(ordered, (thread) => thread.group?.id)
-
-    sections.push({
-      key: project,
-      project,
-      groupId: null,
-      members,
-      name: members[0]?.projectName ?? project,
-      count: members.length,
-      collapsed: closed,
-      threads: ordered.filter(
-        (thread) =>
-          thread.group === undefined ||
-          (thread.pinnedAt !== undefined &&
-            (thread.id === selected || !hidden.has(groupKey(project, thread.group.id)))),
-      ),
-    })
-
-    const subgroups: Array<Section> = []
-
-    for (const [id, rows] of groups) {
-      if (id !== undefined) {
-        subgroups.push(threadGroup(project, id, rows, hidden, selected))
-      }
-    }
-
-    sections.push(
-      ...subgroups.sort(
-        (left, right) => Order.String(left.name, right.name) || Order.String(left.key, right.key),
-      ),
-    )
-  }
-
-  return sections
+  return projects.flatMap((project) =>
+    placedSections(project, rows.get(project) ?? [], resting.get(project) ?? [], hidden, selected),
+  )
 }
 
 export const statusGroups = (threads: ReadonlyArray<ThreadSummary>) => {

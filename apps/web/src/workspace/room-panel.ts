@@ -1,3 +1,5 @@
+import { BoardTaskId } from '@harness/contracts/board'
+import { BoardTaskRow, FinishedTasks } from '@harness/contracts/board-view'
 import { GroupThreads } from '@harness/contracts/coordination'
 import { ThreadId, ToolCallId } from '@harness/contracts/ids'
 import {
@@ -21,7 +23,7 @@ import { MessageDraft } from './message-draft.ts'
 import { groupDraftKey } from './new-chat-draft.ts'
 import { RoomPostFailure, RoomReason } from './room-failure.ts'
 import { isRoomMember } from './room-members.ts'
-import { coversCoordinator, shownRoom } from './worker-panel.ts'
+import { coversCoordinator, shownBoard, shownChannel, shownRoom } from './worker-panel.ts'
 
 export const RoomKey = Schema.NonEmptyString
 
@@ -90,6 +92,33 @@ const RoomMenu = Schema.Struct({
   room: RoomId,
 })
 
+export const BoardScope = Schema.Struct({ key: RoomKey, room: RoomId })
+
+export type BoardScope = typeof BoardScope.Type
+
+export const BoardChoice = Schema.Struct({
+  ...BoardScope.fields,
+  task: Schema.NullOr(BoardTaskId),
+  finished: Schema.Boolean,
+  older: Schema.NullOr(
+    Schema.Struct({ ...FinishedTasks.fields, tasks: Schema.Array(BoardTaskRow) }),
+  ),
+  loading: Schema.Literals(['Idle', 'Loading', 'Failed']),
+})
+
+export type BoardChoice = typeof BoardChoice.Type
+
+const TeamStop = Schema.Struct({
+  room: RoomId,
+  sending: Schema.Boolean,
+  failure: Schema.NullOr(RoomReason),
+  unconfirmed: Schema.Array(ThreadId),
+  complete: Schema.Boolean,
+  stopped: Schema.Boolean,
+})
+
+export type TeamStop = typeof TeamStop.Type
+
 export const RoomOrigin = Schema.Literals(['Group', 'Thread'])
 
 const deliveries = Schema.requiredKey(RoomPost.fields.deliveries)
@@ -129,6 +158,8 @@ export const RoomPanel = Schema.Struct({
   finished: Schema.Boolean,
   origin: Schema.NullOr(Schema.Struct({ from: RoomOrigin, key: RoomKey })),
   menu: Schema.NullOr(RoomMenu),
+  board: Schema.NullOr(BoardChoice),
+  teamStops: Schema.Record(RoomKey, TeamStop),
 })
 
 export type RoomPanel = typeof RoomPanel.Type
@@ -155,12 +186,20 @@ export const initialRooms = (drafts: RoomPanel['drafts']): RoomPanel => ({
   finished: false,
   origin: null,
   menu: null,
+  board: null,
+  teamStops: {},
 })
 
 type PanelState = Pick<AppModel, 'workerPanel' | 'inboxOpen' | 'settings'>
 
 export const onScreenRoom = (state: PanelState) =>
   coversThread(state) ? null : shownRoom(state.workerPanel)
+
+export const onScreenBoard = (state: PanelState) =>
+  coversThread(state) ? null : shownBoard(state.workerPanel)
+
+export const onScreenChannel = (state: PanelState) =>
+  coversThread(state) ? null : shownChannel(state.workerPanel)
 
 type QuestionState = PanelState & Pick<AppModel, 'archives' | 'rooms' | 'overlaidPanel'>
 

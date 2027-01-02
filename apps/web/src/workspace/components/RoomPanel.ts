@@ -16,6 +16,7 @@ import { roomChangeFailureText } from '../room-failure.ts'
 import { isArchived } from '../thread-summary.ts'
 import { composerFocus } from '../worker-panel.ts'
 import { isReconnecting } from '../workspace-connection.ts'
+import { channelAttention, teamStopButton, teamStopStatus } from './ChannelHeader.ts'
 import { CopyButton } from './CopyButton.ts'
 import { groupMark } from './GroupMark.ts'
 import { panelFrame } from './PanelFrame.ts'
@@ -29,7 +30,7 @@ import { roomQuestions } from './RoomQuestions.ts'
 export const RoomHeading = Html.ref('RoomHeading', 'h2')
 export const TurnOnRoom = Html.ref('TurnOnRoom', 'button')
 
-const heading = (h: H, { members }: RoomView) => {
+export const channelTitle = (h: H, { members }: RoomView) => {
   const group = members[0]?.group
 
   return h.div.class('room-title').children(
@@ -84,7 +85,7 @@ const offRoom = (h: H, view: RoomView, name: string) => {
   )
 }
 
-const missingGroup = (h: H, { state, key, workspace, target }: RoomView) => {
+export const missingGroup = (h: H, { state, key, workspace, target }: RoomView) => {
   const archived = workspace.threads.some(
     (thread) =>
       thread.project === target.project &&
@@ -103,7 +104,7 @@ const missingGroup = (h: H, { state, key, workspace, target }: RoomView) => {
     .children(
       h.p.children(
         archived
-          ? 'Unarchive a thread in this group to open the room.'
+          ? `Unarchive a thread in this group to open the ${state.workerPanel.view === 'Board' ? 'board' : 'room'}.`
           : roomChangeFailureText('NotMember'),
       ),
       text && CopyButton(h, { key, props: { text, caption: 'Copy your draft' } }),
@@ -120,7 +121,13 @@ const roomHeader = (
 
   return h.header
     .class('room-header')
-    .children(h.div.class('room-headline').children(title ?? glance, menu), title && glance, alert)
+    .children(
+      h.div.class('room-headline').children(title ?? glance, teamStopButton(h, view), menu),
+      title && glance,
+      teamStopStatus(h, view),
+      channelAttention(h, view),
+      alert,
+    )
 }
 
 type RoomFocus = ReturnType<typeof AppMessage.FocusedChat> | undefined
@@ -181,7 +188,7 @@ export const roomPanel = (h: H, view: RoomView, tabs: RoomPart): RoomPart => {
   const { workerPanel: panel } = view.state
   const { owns, claims } = composerFocus(panel, 'Room')
   const focused = owns && !claims ? undefined : AppMessage.FocusedChat({ composer: 'Room' })
-  const title = heading(h, view)
+  const title = channelTitle(h, view)
 
   return panelFrame(
     h,

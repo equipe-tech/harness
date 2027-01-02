@@ -1,0 +1,91 @@
+import type { RoomSummary } from '@harness/contracts/room'
+import type { ThreadDetail, ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
+
+import type { AppModel } from '../app-state.ts'
+import { channelBoard } from './channel-attention.ts'
+import type { ArchiveChange } from './components/ThreadArchive.ts'
+import { roomChangeFailureText } from './room-failure.ts'
+import { isRoomMember } from './room-members.ts'
+import { roomKey } from './room-panel.ts'
+import type { TeamStop } from './room-panel.ts'
+
+const works = ({ status, starting }: ThreadSummary) =>
+  status === 'Running' || status === 'Waiting' || starting === true
+
+export const teamWorks = (members: ReadonlyArray<ThreadSummary>) => members.some(works)
+
+const named = (titles: ReadonlyArray<string>) =>
+  titles.length > 3
+    ? `${titles.slice(0, 2).join(', ')} and ${titles.length - 2} others`
+    : [titles.slice(0, -1).join(', '), titles.at(-1)].filter(Boolean).join(' and ')
+
+export const teamStopNotice = (
+  { failure, unconfirmed, complete }: TeamStop,
+  members: ReadonlyArray<ThreadSummary>,
+) => {
+  if (failure) {
+    return failure === 'ServerOutdated'
+      ? roomChangeFailureText(failure)
+      : 'Could not confirm that the team stopped.'
+  }
+
+  const active = members.filter((member) => unconfirmed.includes(member.id))
+
+  return (
+    [
+      active.length > 0 &&
+        `Could not confirm that ${named(active.map(({ title }) => title))} stopped.`,
+      !complete && 'Some agents may still start.',
+    ]
+      .filter(Boolean)
+      .join(' ') || undefined
+  )
+}
+
+export const settledTeamStop = (
+  key: string,
+  stop: TeamStop,
+  threads: Workspace['threads'],
+): TeamStop => {
+  const working = threads.filter(works)
+  const ids = new Set(working.map(({ id }) => id))
+  const unconfirmed = stop.unconfirmed.filter((id) => ids.has(id))
+
+  const failed =
+    stop.failure !== null &&
+    working.some(({ project, group }) => group && roomKey({ project, group: group.id }) === key)
+
+  return unconfirmed.length === stop.unconfirmed.length && failed === (stop.failure !== null)
+    ? stop
+    : { ...stop, unconfirmed, failure: failed ? stop.failure : null }
+}
+
+const onlyWaits = ({ status, waitingFor }: ThreadSummary) =>
+  status === 'Running' && waitingFor !== undefined
+
+export const staleMemberStops = (stops: AppModel['stops'], threads: Workspace['threads']) => {
+  const failed = Object.entries(stops).filter(
+    ([, { runId, error }]) => runId === null && error !== null,
+  )
+
+  return failed.flatMap(([id]) =>
+    threads.some((thread) => thread.id === id && onlyWaits(thread)) ? [] : [id],
+  )
+}
+
+export const waitingMember = (
+  rooms: Workspace['rooms'],
+  thread: ThreadDetail,
+  change?: ArchiveChange,
+) => {
+  const { project, group, runId } = thread
+
+  if (!group || runId !== undefined || !onlyWaits(thread)) {
+    return undefined
+  }
+
+  const target: RoomSummary = { project, group: group.id }
+  const board = channelBoard(rooms, target)
+
+  return board && isRoomMember(thread, target, change) ? { ...target, room: board.room } : undefined
+}

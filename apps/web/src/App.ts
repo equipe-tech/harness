@@ -91,6 +91,7 @@ import { GetThread } from './queries/GetThread.ts'
 import { ListProjects } from './queries/ListProjects.ts'
 import { ListSkills } from './queries/ListSkills.ts'
 import { SearchFiles } from './queries/SearchFiles.ts'
+import { WatchBoard } from './queries/WatchBoard.ts'
 import { WatchRoom } from './queries/WatchRoom.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { defaultPreferences } from './settings/preferences.ts'
@@ -442,6 +443,7 @@ export const App = AppNoDeps.pipe(
       GetInboxPreviews.layer,
       GetMemberQuestion.layer,
       WatchRoom.layer,
+      WatchBoard.layer,
       GetNewChat.layer,
       ListProjects.layer,
       GetPullRequestDetail.layer,

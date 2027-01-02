@@ -24,6 +24,7 @@ import { sidebarGroups } from './workspace/components/SidebarGroups.ts'
 import { UpdatePill } from './workspace/components/UpdatePill.ts'
 import { lifecycleHold } from './workspace/lifecycle-actions.ts'
 import type { LifecycleAction } from './workspace/lifecycle-actions.ts'
+import { onScreenChannel, roomKey } from './workspace/room-panel.ts'
 import type { PartialThread } from './workspace/services/thread-frames.ts'
 import { sideStatuses } from './workspace/side-chats.ts'
 import type { GroupAction } from './workspace/sidebar-groups.ts'
@@ -162,6 +163,7 @@ export const navigation = (
   }
 
   const shown = liveSidebar(workspace.value, thread, state.selected, state.threadChanges)
+  const channel = onScreenChannel(state)
 
   return sidebar(
     h,
@@ -169,6 +171,7 @@ export const navigation = (
     {
       ...state,
       roomOrigin: state.rooms.origin?.from === 'Group' ? state.rooms.origin.key : null,
+      shownChannel: channel && roomKey(channel),
       lifecycleHold: (id) => lifecycleHold(workspace, state, [id]),
       reconnecting: workspace.value.reconnecting === true,
       previews: readPreviews(previews),

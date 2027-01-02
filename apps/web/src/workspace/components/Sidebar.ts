@@ -8,15 +8,16 @@ import { badgeClass } from '#components/Badge'
 import { buttonClass } from '#components/Button'
 import { describedHint, namedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
-import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
 import { projectHeading } from '../../projects/components/ProjectHeading.ts'
 import { sourceButtons } from '../../projects/project-sources.ts'
 import type { ProjectSource } from '../../projects/project-sources.ts'
 import { archivingCount } from '../bulk-threads.ts'
 import type { BulkRun } from '../bulk-threads.ts'
+import { stoppedOwners } from '../channel-attention.ts'
 import type { KeptResult } from '../inbox.ts'
 import type { InlineRename } from '../inline-rename.ts'
+import { channelHomes } from '../sidebar-channels.ts'
 import type { HeadingMenu } from '../sidebar-groups.ts'
 import {
   attentionQueue,
@@ -25,7 +26,6 @@ import {
   sidebarLists,
   sidebarShelves,
   startableGroups,
-  statusGroups,
 } from '../sidebar-order.ts'
 import { selectableThread } from '../sidebar-selection.ts'
 import { isListView } from '../sidebar-views.ts'
@@ -33,12 +33,14 @@ import type { SidebarShelf, SidebarView } from '../sidebar-views.ts'
 import { neighborSides } from '../thread-placement.ts'
 import { groupHeading } from './GroupHeading.ts'
 import { inboxQueue } from './Inbox.ts'
-import { roomEntry } from './RoomOpener.ts'
+import { groupChannels, waitingChannels } from './SidebarChannels.ts'
+import type { ChannelState } from './SidebarChannels.ts'
 import { sidebarDrag } from './SidebarDrag.ts'
 import type { SidebarDrop } from './SidebarDrag.ts'
 import { sidebarHeading } from './SidebarHeading.ts'
 import { sidebarList } from './SidebarList.ts'
 import { shelfGroups } from './SidebarShelves.ts'
+import { statusList } from './StatusList.ts'
 import { archiveNotice } from './ThreadArchive.ts'
 import type { ArchiveNotice } from './ThreadArchive.ts'
 import type { ThreadRowActions, ThreadRowState } from './ThreadRow.ts'
@@ -51,27 +53,27 @@ export const sidebarTime = Stream.fromEffect(Clock.currentTimeMillis).pipe(
   Stream.repeat(Schedule.spaced('2 seconds')),
 )
 
-type SidebarState = ThreadRowState & {
-  readonly roomOrigin?: string | null
-  readonly groupMenu?: HeadingMenu | null
-  readonly view: SidebarView
-  readonly listView: SidebarView
-  readonly viewMenu: boolean
-  readonly openShelves: ReadonlyArray<SidebarShelf>
-  readonly completedShown: number
-  readonly inboxOpen: boolean
-  readonly keptResult: KeptResult | null
-  readonly previews: ReadonlyArray<ThreadAlertPreview>
-  readonly reconnecting: boolean
-  readonly collapsed: ReadonlyArray<string>
-  readonly panelOpen: boolean
-  readonly projectMenu: boolean
-  readonly noProjects: boolean
-  readonly projectOptions: HeadingMenu | null
-  readonly projectRename: InlineRename | null
-  readonly archiveNotice: ArchiveNotice | null
-  readonly bulkRuns: ReadonlyArray<BulkRun>
-}
+type SidebarState = ThreadRowState &
+  ChannelState & {
+    readonly groupMenu?: HeadingMenu | null
+    readonly view: SidebarView
+    readonly listView: SidebarView
+    readonly viewMenu: boolean
+    readonly openShelves: ReadonlyArray<SidebarShelf>
+    readonly completedShown: number
+    readonly inboxOpen: boolean
+    readonly keptResult: KeptResult | null
+    readonly previews: ReadonlyArray<ThreadAlertPreview>
+    readonly reconnecting: boolean
+    readonly collapsed: ReadonlyArray<string>
+    readonly panelOpen: boolean
+    readonly projectMenu: boolean
+    readonly noProjects: boolean
+    readonly projectOptions: HeadingMenu | null
+    readonly projectRename: InlineRename | null
+    readonly archiveNotice: ArchiveNotice | null
+    readonly bulkRuns: ReadonlyArray<BulkRun>
+  }
 
 type Actions<M> = ThreadRowActions<M> & {
   readonly openedRoom?: (room: RoomSummary) => M
@@ -171,8 +173,16 @@ type Sections = ReturnType<typeof projectGroups>
 
 type Lists = ReturnType<typeof sidebarLists>
 
-const projectSections = (live: Lists['live'], preview: boolean, state: SidebarState) =>
-  state.view === 'Threads' ? projectGroups(live, preview, state.collapsed, state.selected) : []
+const projectSections = (lists: Lists, { preview, rooms }: Workspace, state: SidebarState) =>
+  state.view === 'Threads'
+    ? projectGroups(
+        lists.live,
+        preview,
+        state.collapsed,
+        state.selected,
+        channelHomes(lists, rooms),
+      )
+    : []
 
 const noKeys: ReadonlySet<string> = new Set()
 
@@ -201,8 +211,6 @@ const dragProjects = (groups: Sections, rename: InlineRename | null) => {
   return available
 }
 
-type Shelves<M> = ReturnType<typeof shelfGroups<M>>
-
 const noProjectThreads = <M>(h: Html.H<M>, state: SidebarState, actions: Actions<M>) =>
   h.div
     .class('sidebar-empty')
@@ -222,19 +230,6 @@ const noProjectThreads = <M>(h: Html.H<M>, state: SidebarState, actions: Actions
         : sourceButtons(h, actions.pickedProjectSource)),
     )
 
-const groupRoom = <M>(
-  rooms: Workspace['rooms'],
-  target: RoomSummary,
-  state: SidebarState,
-  actions: Actions<M>,
-) => {
-  const entry = roomEntry(rooms, target)
-
-  return entry && actions.openedRoom
-    ? { ...entry, open: actions.openedRoom(target), origin: state.roomOrigin === entry.key }
-    : undefined
-}
-
 const projects = <M>(
   h: Html.H<M>,
   groups: Sections,
@@ -243,13 +238,22 @@ const projects = <M>(
   lists: Lists,
   rooms: Workspace['rooms'],
 ): View.Input<M> => {
-  const shelves = shelfGroups(h, sidebarShelves(lists, state), actions)
+  const shelved = sidebarShelves(lists, state)
+  const shelves = shelfGroups(h, shelved, actions)
 
   if (groups.length + shelves.length === 0) {
     return noProjectThreads(h, state, actions)
   }
 
   const startable = actions.pickedGroupAction ? startableGroups(lists) : noKeys
+
+  const channelOf = groupChannels(h, {
+    rooms,
+    lists,
+    sections: [...groups, ...shelved],
+    state,
+    opened: actions.openedRoom,
+  })
 
   const list = sidebarList(
     h,
@@ -262,10 +266,12 @@ const projects = <M>(
           const menu = actions.changedGroupMenu
           const picked = actions.pickedGroupAction
           const groupMenu = state.groupMenu?.key === key ? state.groupMenu : null
+          const shown = groupId === null ? {} : channelOf({ project, group: groupId }, name)
 
           return {
             key,
             threads,
+            leads: collapsed || !shown.lead ? [] : [shown.lead],
             heading: () =>
               groupId !== null
                 ? groupHeading(h, section, groupMenu, {
@@ -277,7 +283,8 @@ const projects = <M>(
                     completed: groupMenu === null ? [] : lists.completed,
                     newChat: startable.has(key),
                     disabled: actions.groupingDisabled,
-                    room: groupRoom(rooms, { project, group: groupId }, state, actions),
+                    room: shown.room,
+                    channel: shown.channel,
                   })
                 : projectHeading(
                     h,
@@ -301,33 +308,6 @@ const projects = <M>(
   )
 
   return [groups.length === 0 && noProjectThreads(h, state, actions), list]
-}
-
-const activity = <M>(
-  h: Html.H<M>,
-  threads: ReadonlyArray<ThreadSummary>,
-  state: SidebarState,
-  actions: Actions<M>,
-  shelves: Shelves<M> = [],
-): View.Input<M> => {
-  const groups = statusGroups(threads).map(({ status, threads: members }) => ({
-    key: status,
-    threads: members,
-    heading: () =>
-      h.h2
-        .class('activity-heading')
-        .children(
-          threadStatus(h, status),
-          h.span(threadStatusLabel[status]),
-          h.span.class('sidebar-count').children(String(members.length)),
-        ),
-  }))
-
-  return [
-    groups.length === 0 && h.p.class('search-empty').children('No active threads.'),
-    groups.length + shelves.length > 0 &&
-      sidebarList(h, { kind: 'activity', groups: [...groups, ...shelves] }, state, actions),
-  ]
 }
 
 const archivedList = <M>(
@@ -384,7 +364,8 @@ export const sidebar = <M, R, U>(
   const lists = sidebarLists(shown, state.archives)
   const { live, archived, completed } = lists
 
-  const groups = projectSections(live, shown.preview, state)
+  const groups = projectSections(lists, shown, state)
+  const stopped = stoppedOwners(shown.rooms)
 
   const draggable = actions.droppedThreads ? dragProjects(groups, state.threadRename) : noKeys
 
@@ -396,6 +377,7 @@ export const sidebar = <M, R, U>(
         {
           ...state,
           completed,
+          stoppedOwners: stopped,
           dragProjects: draggable,
           neighbors: (thread) => neighborSides(groups, thread),
         },
@@ -403,14 +385,24 @@ export const sidebar = <M, R, U>(
         lists,
         shown.rooms,
       ),
-    Activity: () =>
-      activity(
+    Activity: () => {
+      const shelves = sidebarShelves(lists, state)
+
+      return statusList(
         h,
         live,
-        { ...state, completed },
+        { ...state, completed, stoppedOwners: stopped },
         actions,
-        shelfGroups(h, sidebarShelves(lists, state), actions),
-      ),
+        shelfGroups(h, shelves, actions),
+        waitingChannels(h, {
+          rooms: shown.rooms,
+          lists,
+          sections: [{ threads: live }, ...shelves],
+          state,
+          opened: actions.openedRoom,
+        }),
+      )
+    },
     Inbox: () =>
       inboxQueue(h, attentionQueue(live, state.keptResult), state.previews, state, actions),
     Archived: () => archivedList(h, archived, state, actions),

@@ -8,6 +8,7 @@ import type { RoomQueries } from '../../app-room-queries.ts'
 import type { RoomPart, RoomView } from '../../app-room-view.ts'
 import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
+import { channelBoard } from '../channel-attention.ts'
 import { foldRows } from '../finished-fold.ts'
 import { membersExpanded, roomMemberRows, roomWaitText } from '../room-members.ts'
 import { activityAge } from '../thread-summary.ts'
@@ -19,15 +20,17 @@ export const roomReconnecting = ({ workspace, room }: RoomQueries) =>
 
 export const roomGlance = (
   h: H,
-  { members, queries }: RoomView,
-  phrase: string | undefined,
+  { members, queries, workspace, target }: RoomView,
+  phrase?: string,
+  reconnecting = roomReconnecting(queries),
 ): RoomPart => {
-  const { glance } = roomMemberRows(members)
+  const { glance, counts } = roomMemberRows(members)
+  const text = channelBoard(workspace.rooms, target) && counts ? `Members: ${counts}` : glance
 
   return h.p
     .class('room-line')
     .children(
-      roomReconnecting(queries) ? `${glance} · Reconnecting…` : glance,
+      reconnecting ? `${text} · Reconnecting…` : text,
       phrase && ' · ',
       phrase && h.span.class('room-state').children(phrase),
     )
