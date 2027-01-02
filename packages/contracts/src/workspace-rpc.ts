@@ -51,11 +51,11 @@ import { ContinueWithModel, QuotaPause, SetQuotaResume } from './quota-resume.ts
 import { RoomFailure, roomLiveRpcs, roomRpcs } from './room.ts'
 import { ServerStatus } from './server-status.ts'
 import { WorkspaceRecovery } from './server-trace.ts'
-import { sideChatRpcs } from './side-chat.ts'
 import { GetThreadAlertPreviews } from './thread-alert-preview.ts'
 import { ArchiveCompletedThread, ArchiveThread, UnarchiveThread } from './thread-archive.ts'
 import { ThreadDeletion, WorktreeOutcome } from './thread-deletion.ts'
 import { RecordedAt, ThreadEvent, ThreadSequence } from './thread-event.ts'
+import { InheritedFrom, inheritingThreadRpcs } from './thread-fork.ts'
 import { CreateThread, CreateThreadInGroup, SubmitThreadInput } from './thread-input.ts'
 import { lifecycleRpcs } from './thread-lifecycle.ts'
 import { RunUsage, ThreadMeters } from './thread-meters.ts'
@@ -107,6 +107,7 @@ export const ThreadDetail = Schema.Struct({
   runningTools: Schema.optionalKey(Schema.Array(ToolKind)),
   streaming: Schema.optionalKey(Schema.String),
   cwd: Schema.optionalKey(Schema.NonEmptyString),
+  inherited: Schema.optionalKey(InheritedFrom),
   model: Schema.String,
   imageInput: Schema.optionalKey(Schema.Boolean),
   thinking: Schema.String,
@@ -302,7 +303,7 @@ export const WorkspaceRpc = RpcGroup.make(
   ...lifecycleRpcs,
   ...memoryRpcs,
   ...workerLimitRpcs,
-  ...sideChatRpcs,
+  ...inheritingThreadRpcs,
   ...roomRpcs,
   placementRpc,
   Rpc.make('EditThreadGroup', {

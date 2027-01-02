@@ -1,6 +1,7 @@
 import { RunId, ThreadId } from '@harness/contracts/ids'
 import type { InputId } from '@harness/contracts/ids'
 import type { StartSideChat } from '@harness/contracts/side-chat'
+import type { ForkThread, InheritedConversation } from '@harness/contracts/thread-fork'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { SubmitThreadInput, ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Stream, SubscriptionRef } from 'effect'
@@ -66,6 +67,8 @@ const requests = workspaceRequests(
   'StartSideChat',
   'ChangeSideChat',
   'DeleteSideChat',
+  'ForkThread',
+  'GetInheritedConversation',
 )
 
 type SideRequest =
@@ -74,6 +77,7 @@ type SideRequest =
   | { readonly _tag: 'Cancel'; readonly id: ThreadId }
   | { readonly _tag: 'Change'; readonly id: ThreadId; readonly change: string }
   | { readonly _tag: 'Delete'; readonly id: ThreadId }
+  | { readonly _tag: 'Fork'; readonly request: ForkThread }
 
 const startedDetail = ({
   parent,
@@ -121,6 +125,16 @@ export const answered = (thread: ThreadDetail, text: string): ThreadDetail => {
   }
 }
 
+const forkedDetail = ({ id, title, thread, response }: ForkThread): ThreadDetail => ({
+  ...base,
+  id,
+  title,
+  status: 'Idle',
+  inherited: { thread: response?.thread ?? thread, forked: true },
+  sequence: 0,
+  timeline: [],
+})
+
 type StartOutcome = 'Reply' | 'Lose' | 'Refuse' | 'Down' | 'Gone'
 
 type Answers = {
@@ -128,6 +142,9 @@ type Answers = {
   readonly prepares?: Effect.Effect<void> | undefined
   readonly beforeThreadWatch?: ((id: ThreadId) => Effect.Effect<void>) | undefined
   readonly changes?: Effect.Effect<void, WorkspaceError> | undefined
+  readonly forks?: ((request: ForkThread) => Effect.Effect<void, WorkspaceError>) | undefined
+  readonly lists?: Effect.Effect<void> | undefined
+  readonly inherited?: InheritedConversation | undefined
   readonly deletes?: ((id: ThreadId) => Effect.Effect<void, WorkspaceError>) | undefined
 }
 
@@ -141,9 +158,13 @@ export const sideChatServer = (
     beforeThreadWatch,
     changes = Effect.void,
     deletes = () => Effect.void,
+    forks = () => Effect.void,
+    lists = Effect.void,
+    inherited = [],
   }: Answers = {},
 ) =>
   Effect.gen(function* () {
+    const scope = yield* Effect.scope
     const connected = yield* SubscriptionRef.make(true)
     const details = yield* SubscriptionRef.make(threads)
     const received: Array<SideRequest> = []
@@ -233,6 +254,26 @@ export const sideChatServer = (
 
             return Effect.andThen(changes, applied)
           },
+          GetInheritedConversation: () => Effect.succeed(inherited),
+          ForkThread: (request) =>
+            Effect.gen(function* () {
+              received.push({ _tag: 'Fork', request })
+
+              yield* lists.pipe(
+                Effect.andThen(
+                  SubscriptionRef.update(details, (current) =>
+                    current.some(({ id }) => id === request.id)
+                      ? current
+                      : [...current, forkedDetail(request)],
+                  ),
+                ),
+                Effect.forkIn(scope),
+              )
+
+              yield* forks(request)
+
+              return request.id
+            }),
           DeleteSideChat: ({ id }) => {
             received.push({ _tag: 'Delete', id })
 

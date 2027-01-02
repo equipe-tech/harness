@@ -48,7 +48,7 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'trigger'
           AND name IN ('trim_storage_events', 'reset_worktree_revision', 'reset_branch_revision', 'forget_worktree_revision', 'rename_branch_revision', 'forget_project_directory')) = 6
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'agent_thread_starts')
-        AND (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('side_access', 'side_finished_at', 'inherited_from', 'inherited_through')) = 4
+        AND (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('side_access', 'side_finished_at', 'inherited_from', 'inherited_through', 'fork_title')) = 5
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'threads_inherited_from')
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name IN ('threads_origin_input', 'threads_coordinator', 'threads_project_cwd_archived', 'threads_group', 'threads_position')) = 5
     `.pipe(Effect.flatMap((rows) => (rows.length > 0 ? roomsReady(sql) : Effect.succeed(false))))

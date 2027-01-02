@@ -4,10 +4,10 @@ import type { PlacementSide } from '@harness/contracts/thread-placement'
 import type { NewChat, ThreadAlertPreview, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 
-import type { MentionSources } from './app-commands.ts'
 import { inboxSheet, noTriage, triage } from './app-inbox-view.ts'
 import { liveSidebar, triageQueue } from './app-queries.ts'
 import { appSettingsMenu, appUsage, settingsSheet } from './app-settings.ts'
+import type { ChatSources } from './app-sheet.ts'
 import { isComposing, sheet } from './app-sheet.ts'
 import type { H, ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { groupingAvailable } from './app-sidebar-groups.ts'
@@ -200,7 +200,7 @@ export const content = (
   h: H & {
     readonly queries: { readonly recentThread: RecentThread; readonly inboxPreviews: Previews }
   },
-  { workspace, thread, ...sources }: Queries & MentionSources,
+  { workspace, thread, ...sources }: Queries & ChatSources,
   state: AppModel,
   maximized: boolean,
 ) => {

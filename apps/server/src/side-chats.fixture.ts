@@ -29,6 +29,7 @@ import { threadArchiveLayer } from './thread-archive.ts'
 import { threadCreationLayer } from './thread-creation.ts'
 import { threadDeletionLayer } from './thread-deletion.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
+import { threadForksLayer } from './thread-forks.ts'
 import { residentThread } from './thread-lookup.ts'
 import { makeThreadRequests } from './thread-requests.ts'
 import { noMeterSources } from './workspace-meters.ts'
@@ -150,6 +151,7 @@ export const sideServer = Effect.fnUntraced(function* (
     archive: threadArchiveLayer(authority).pipe(Layer.provide(services)),
     deletion: threadDeletionLayer(authority).pipe(Layer.provide(services)),
     sideChats: sideChatsLayer(database, authority, providers).pipe(Layer.provide(services)),
+    forks: threadForksLayer(database).pipe(Layer.provide(services)),
   })
 
   const rpc = yield* workspaceClient(url)

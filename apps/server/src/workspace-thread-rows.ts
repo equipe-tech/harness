@@ -38,6 +38,7 @@ const SavedThread = Schema.Struct({
   readOnly: Schema.NullOr(Schema.BooleanFromBit),
   inheritedFrom: Schema.NullOr(ThreadId),
   inheritedThrough: Schema.NullOr(Schema.Natural),
+  forkTitle: Schema.NullOr(Schema.String),
 })
 
 const activityFields = {
@@ -109,7 +110,7 @@ const threadQueries = (
     ? sql`(SELECT text FROM (${firstAcceptedInput(sql, sql`t.id`)}))`
     : sql`NULL`
 
-  const title = sql`COALESCE(t.title, ${derivedTitle})`
+  const title = sql`COALESCE(t.title, ${derivedTitle}, ${columns.forkTitle})`
 
   const threadFields = sql`
     t.id, t.cwd, ${project} AS project, ${projectName} AS projectName, t.model, t.thinking, ${title} AS title,
@@ -188,6 +189,7 @@ const threadQueries = (
     execute: (ids) => sql`SELECT ${threadFields}, t.speed, t.account,
       ${columns.resume} AS resume, ${columns.readOnly} AS readOnly,
       ${columns.inheritedFrom} AS inheritedFrom, ${columns.inheritedThrough} AS inheritedThrough,
+      ${columns.forkTitle} AS forkTitle,
       t.system_prompt AS systemPrompt FROM threads t WHERE t.id IN ${sql.in(ids)}`,
   })
 

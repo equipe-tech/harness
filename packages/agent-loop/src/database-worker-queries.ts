@@ -35,6 +35,7 @@ type WorkspaceTables = {
   readonly waits: boolean
   readonly roomWatches: boolean
   readonly sideChats: boolean
+  readonly forks: boolean
 }
 
 type WorkspaceCache = {
@@ -104,7 +105,8 @@ const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
       UNION ALL SELECT 'journal' FROM pragma_table_info('workspace_change_cursor') state, pragma_table_info('workspace_changes') change
         WHERE state.name = 'epoch' AND change.name = 'sequence'
       UNION ALL SELECT 'background_waits.watch' FROM pragma_table_info('background_waits') WHERE name = 'watch'
-      UNION ALL SELECT 'side_chats' FROM pragma_table_info('threads') WHERE name = 'side_finished_at'`,
+      UNION ALL SELECT 'side_chats' FROM pragma_table_info('threads') WHERE name = 'side_finished_at'
+      UNION ALL SELECT 'forks' FROM pragma_table_info('threads') WHERE name = 'fork_title'`,
     )
     .all()
 
@@ -117,6 +119,7 @@ const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
     waits,
     roomWatches: waits && names.has('background_waits.watch'),
     sideChats: names.has('side_chats'),
+    forks: names.has('forks'),
     workspaceState:
       names.has('thread_workspace_state') &&
       workspaceStateTriggers.every((trigger) => names.has(trigger)),
@@ -133,20 +136,21 @@ const startsSql = `
 
 const stateColumnsSql = (events: boolean) =>
   events
-    ? `COALESCE(t.title, ws.derived_title) AS title,
+    ? `COALESCE(t.title, ws.derived_title, t.fork_title) AS title,
       ws.last_activity_at AS lastActivityAt, COALESCE(ws.settled_kind, 'Idle') AS settledKind,
       ws.completed_sequence AS completedSequence, ws.run_started_at AS runStartedAt,
       COALESCE(ws.last_sequence, 0) AS lifecycleSequence`
-    : `t.title AS title, NULL AS lastActivityAt, 'Idle' AS settledKind,
+    : `COALESCE(t.title, t.fork_title) AS title, NULL AS lastActivityAt, 'Idle' AS settledKind,
       NULL AS completedSequence, NULL AS runStartedAt, 0 AS lifecycleSequence`
 
 const project = 'COALESCE(t.project, t.cwd)'
 
-const buildThreadsSql = ({ events, waits, roomWatches, sideChats }: WorkspaceTables) => `
+const buildThreadsSql = ({ events, waits, roomWatches, sideChats, forks }: WorkspaceTables) => `
   WITH t AS MATERIALIZED (
     SELECT id, cwd, model, thinking, project, title, read_sequence, coordinator, archived_at,
       pinned_at, thread_group, lifecycle, position,
-      ${sideChats ? 'side_access, side_finished_at' : 'NULL AS side_access, NULL AS side_finished_at'}
+      ${sideChats ? 'side_access, side_finished_at' : 'NULL AS side_access, NULL AS side_finished_at'},
+      ${forks ? 'fork_title' : 'NULL AS fork_title'}
     FROM threads t
     WHERE NOT EXISTS (SELECT 1 FROM projects r WHERE r.path = ${project} AND r.removed_at IS NOT NULL)
       AND NOT EXISTS (SELECT 1 FROM thread_starts s WHERE s.id = t.id)

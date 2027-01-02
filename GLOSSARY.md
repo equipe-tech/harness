@@ -397,12 +397,16 @@ _Avoid_: Fork, subthread, aside
 The thread that a side chat was opened from. The catalog stores it as the coordinator of the side chat.
 _Avoid_: Main thread, source
 
+**Fork**:
+An ordinary thread that the user starts from a settled response of another thread. It inherits the history through that response and continues on its own. The thread it came from is its source.
+_Avoid_: Branch, copy, side chat
+
 **Fork point**:
-The last sequence in the history of the parent that a side chat inherits. It never changes.
+The last sequence in the history of another thread that a side chat or a fork inherits. It never changes.
 _Avoid_: Snapshot, cutoff
 
 **Inherited context**:
-The part of a model request that Harness projects from the history of the parent through the fork point. No event of the parent is copied.
+The part of a model request that Harness projects from the history of the parent or source through the fork point. No event of the parent is copied.
 
 **Worker role**:
 What a worker may do and how it should work, chosen by the `name` of a `delegate` call. `worker`, the default, has the work tools of an ordinary worker. `readonly` can only read, search, find files, and recall. Any other name is an agent definition. A worker keeps the role of its first task.

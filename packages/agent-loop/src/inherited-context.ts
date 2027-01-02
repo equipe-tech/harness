@@ -8,7 +8,7 @@ import type { InheritedHistory } from './parent-threads.ts'
 import { messageImages, projectRequestInput, withheldThrough } from './request-attachments.ts'
 import type { ModelImageInput } from './request-attachments.ts'
 import { requestSize } from './request-size.ts'
-import { openedThreadNote } from './side-chat-role.ts'
+import { inheritedThreadNote } from './side-chat-role.ts'
 import { contextMessages } from './thread-projections.ts'
 import type {
   HistoryEntry,
@@ -124,7 +124,7 @@ const projectInherited = (
     withholdImages || withheldThrough(events).cell > 0,
   )
 
-  return [...before, { _tag: 'RunNote', text: openedThreadNote(link) }, ...messages]
+  return [...before, { _tag: 'RunNote', text: inheritedThreadNote(link) }, ...messages]
 }
 
 const guidesRecall = (

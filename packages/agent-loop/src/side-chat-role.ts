@@ -57,12 +57,26 @@ export const sideChatNote = ({ from, through }: Inheritance, access: SideChatAcc
   ].join('\n\n')
 }
 
-export const openedThreadNote = ({ from, through }: Inheritance) => {
+const ownership =
+  'The conversation above belongs to that thread, with its compacted history and sequence numbers, and that thread continues on its own. Its tasks, workers, waits, questions, command sessions and queued messages belong to it.'
+
+const origins = {
+  forked: (parent: string) => [
+    '# Forked thread',
+    `The user forked this thread from a response in thread ${parent}. ${ownership}`,
+    'The fork kept the checkout as it is now, not as it was at that response, and that thread can still change it. Read a file again before you rely on what the conversation above says about it.',
+  ],
+  opened: (parent: string) => [
+    '# Opened from a side chat',
+    `The conversation below began as a side chat beside thread ${parent}. ${ownership}`,
+  ],
+}
+
+export const inheritedThreadNote = ({ from, through, forked }: Inheritance) => {
   const parent = JSON.stringify(threadReferenceId(from))
 
   return [
-    '# Opened from a side chat',
-    `The conversation below began as a side chat beside thread ${parent}. The conversation above belongs to that thread, with its compacted history and sequence numbers, and that thread continues on its own. Its tasks, workers, waits, questions, command sessions and queued messages belong to it.`,
+    ...origins[forked ? 'forked' : 'opened'](parent),
     [
       `Recall reads that thread through sequence ${through}, and only when you pass log.thread:`,
       readEvent(parent),

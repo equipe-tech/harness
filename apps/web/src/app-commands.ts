@@ -25,6 +25,7 @@ import { hostsSideChats, sideChatsOf } from './workspace/side-chats.ts'
 import { skillDrawer, slashDrawer } from './workspace/skill-mentions.ts'
 import type { SkillList } from './workspace/skill-mentions.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
+import { forkPending, hostsForks, latestForkTarget } from './workspace/thread-forks.ts'
 import { isArchived } from './workspace/thread-summary.ts'
 import { mentionDrawer } from './workspace/worker-mentions.ts'
 import type { NamedSources } from './workspace/worker-mentions.ts'
@@ -36,6 +37,7 @@ type ThreadCommandContext = {
   readonly archive: ArchiveChange
   readonly archived: boolean
   readonly asks: boolean
+  readonly forks: boolean
 }
 
 export type ThreadCommandMessage = Extract<
@@ -47,11 +49,18 @@ export type ThreadCommandMessage = Extract<
       | 'RequestedArchive'
       | 'StartedChat'
       | 'RequestedSideChat'
+      | 'RequestedFork'
   }
 >
 
 const askBeside = ({ asks, thread }: ThreadCommandContext) =>
   asks ? AppMessage.RequestedSideChat({ parent: thread.id }) : undefined
+
+const forkLatest = ({ forks, thread }: ThreadCommandContext) => {
+  const target = forks ? latestForkTarget(thread) : undefined
+
+  return target && AppMessage.RequestedFork({ thread: thread.id, ...target })
+}
 
 export const threadCommands: ReadonlyArray<
   ComposerCommand<ThreadCommandContext, ThreadCommandMessage>
@@ -90,6 +99,7 @@ export const threadCommands: ReadonlyArray<
   },
   { name: 'btw', description: 'Ask in a side chat', run: askBeside },
   { name: 'side', description: 'Ask in a side chat', run: askBeside },
+  { name: 'fork', description: 'Fork from the last response', run: forkLatest },
 ]
 
 const leadsMessage = (draft: ThreadDraft | undefined) =>
@@ -97,7 +107,7 @@ const leadsMessage = (draft: ThreadDraft | undefined) =>
 
 export const threadCommandContext = (
   thread: ThreadDetail,
-  model: Pick<AppModel, 'stops' | 'archives' | 'drafts'>,
+  model: Pick<AppModel, 'stops' | 'archives' | 'drafts' | 'forks'>,
   summary: ThreadSummary = thread,
   connected = false,
 ): ThreadCommandContext => ({
@@ -109,6 +119,10 @@ export const threadCommandContext = (
     connected &&
     hostsSideChats(summary, model.archives[thread.id]) &&
     leadsMessage(model.drafts[thread.id]),
+  forks:
+    connected &&
+    hostsForks(summary, model.archives[thread.id]) &&
+    !forkPending(model.forks[thread.id]),
 })
 
 export type MentionSources = { readonly files: FileSearch; readonly skills: SkillList }

@@ -2,7 +2,15 @@ import { Schema } from 'effect'
 
 import type { DrawerRow } from './components/ComposerDrawer.ts'
 
-export const CommandName = Schema.Literals(['model', 'stop', 'archive', 'new', 'btw', 'side'])
+export const CommandName = Schema.Literals([
+  'model',
+  'stop',
+  'archive',
+  'new',
+  'btw',
+  'side',
+  'fork',
+])
 
 export type CommandName = typeof CommandName.Type
 

@@ -18,6 +18,7 @@ import {
 import { composerThread, openThread } from './app-sheet.ts'
 import { requestedSideChat } from './app-side-chat-name.ts'
 import { AppMessage, startupRetry } from './app-state.ts'
+import { requestedFork } from './app-thread-forks.ts'
 import {
   advancedThread,
   archiveAdvance,
@@ -396,6 +397,8 @@ const commandStep = ($: AppUpdate, message: ThreadCommandMessage) => {
       return startedChat($, message)
     case 'RequestedSideChat':
       return requestedSideChat($, message)
+    case 'RequestedFork':
+      return requestedFork($, message)
   }
 }
 

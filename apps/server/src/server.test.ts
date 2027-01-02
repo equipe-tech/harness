@@ -396,6 +396,7 @@ test('reads saved thread history with its unread message and without tool output
       role: 'Assistant',
       text: 'The dossier is ready.',
       sentAt: null,
+      forkable: true,
     },
     {
       _tag: 'Work',

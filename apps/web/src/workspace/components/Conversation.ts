@@ -1,24 +1,22 @@
 import { ThreadId } from '@harness/contracts/ids'
 import type { InputId } from '@harness/contracts/ids'
 import { attachmentWithholdingNotice } from '@harness/contracts/input-attachment'
+import type { InheritedConversation } from '@harness/contracts/thread-fork'
 import type { ThreadDetail, ThreadSummary, TimelineEntry } from '@harness/contracts/workspace-rpc'
 import { Effect, Schedule, Schema, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { icon } from '#components/Icon'
-
 import type { WorkDisplay } from '../../settings/preferences.ts'
-import { commandOutcome } from '../background-commands.ts'
 import { conversationPages, pageEntries, visibleStep } from '../conversation-pages.ts'
 import type { ConversationEntry } from '../conversation-pages.ts'
-import { limitPause, quotaPaused } from '../quota-pause.ts'
+import { quotaPaused } from '../quota-pause.ts'
 import { retryWait, runActivity, runActivityMark } from '../run-activity.ts'
 import { recordedStop, runStopText, unrecordedStopText } from '../run-stop.ts'
 import { markThreadRead, viewedThreadRead } from '../thread-read.ts'
 import { hasOpenRun, isRunning, isWorker, waitText } from '../thread-summary.ts'
 import { TimelineSelection, trackTimelinePosition } from '../timeline-position.ts'
-import { continuationText, isUserMessage, replySlots } from '../turns.ts'
+import { isUserMessage, replySlots } from '../turns.ts'
 import type { Message } from '../turns.ts'
 import { pendingBubble } from '../workspace-notice.ts'
 import { zenTailNotice } from '../zen-timeline.ts'
@@ -26,11 +24,13 @@ import { agentMessage } from './AgentMessage.ts'
 import { answerCard } from './AnswerCard.ts'
 import { assistantMessage, replyOrigin } from './AssistantMessage.ts'
 import { CodeWraps } from './CodeBlock.ts'
+import type { ForkControl } from './ForkButton.ts'
 import { HistoryWindow } from './HistoryWindow.ts'
+import { inheritedConversation } from './InheritedConversation.ts'
 import { messageTime } from './MessageTime.ts'
-import { ModelContinued } from './ModelContinued.ts'
 import { roomPostsRow } from './RoomPostsRow.ts'
 import { foldedThrough, RunFoldPause, runFoldRow, RunFolds, shownFolds } from './RunFold.ts'
+import { backgroundMessage, runContinueView } from './RunLines.ts'
 import { runStopView, unrecordedStopView } from './RunStop.ts'
 import type { StopRetry } from './RunStop.ts'
 import { streamingReply } from './StreamingReply.ts'
@@ -87,6 +87,7 @@ type Workers = ReadonlyArray<ThreadSummary>
 type Participants<M> = {
   readonly workers: Workers
   readonly links: ThreadLinks<M> | undefined
+  readonly fork?: ForkControl<M> | undefined
 }
 
 const noWorkers: Workers = []
@@ -103,6 +104,26 @@ const queuedDelivery = (entry: Message, thread: ThreadDetail): QueuedDelivery | 
   return isRunning(thread) ? 'Unread' : (thread.quotaResume?.schedule?.resetsAt ?? null)
 }
 
+const assistantView = <M>(
+  h: Html.H<M>,
+  entry: Message,
+  thread: ThreadDetail,
+  { links, fork }: Participants<M>,
+  sentAt: number | null,
+) =>
+  h.lazy(
+    assistantMessage<M>,
+    entry,
+    thread.id,
+    sentAt,
+    replySlots(thread.timeline).saved.get(entry.sequence) ?? entry.sequence,
+    replyOrigin(thread),
+    links?.pick,
+    fork?.requested,
+    fork?.from,
+    fork?.busy,
+  )
+
 const messageView = <M>(
   h: Html.H<M>,
   entry: Message | Extract<TimelineEntry, { _tag: 'ThreadRequest' | 'ThreadNotice' }>,
@@ -117,17 +138,7 @@ const messageView = <M>(
   }
 
   if (entry.role === 'Assistant') {
-    const slot = replySlots(thread.timeline).saved.get(entry.sequence) ?? entry.sequence
-
-    return h.lazy(
-      assistantMessage<M>,
-      entry,
-      thread.id,
-      sentAt,
-      slot,
-      replyOrigin(thread),
-      participants.links?.pick,
-    )
+    return assistantView(h, entry, thread, participants, sentAt)
   }
 
   const mentionsWorker = entry.mentions?.some(({ target }) => target._tag === 'Worker')
@@ -142,40 +153,6 @@ const messageView = <M>(
     participants.links?.pick,
   )
 }
-
-const runContinueView = <M>(
-  h: Html.H<M>,
-  entry: Extract<ConversationEntry, { _tag: 'RunContinued' }>,
-  timeline: ThreadDetail['timeline'],
-) => {
-  const { at, model, sequence } = entry
-  const previous = timeline[timeline.findIndex((candidate) => candidate.sequence === sequence) - 1]
-  const line = h.p.key(String(sequence)).class('run-continue')
-
-  if (at === undefined || !limitPause(previous)) {
-    return line.children(continuationText(entry))
-  }
-
-  return line.children(
-    model === undefined
-      ? ['Resumed at ', messageTime(h, at)]
-      : ModelContinued(h, { key: `continued-${sequence}`, props: { model, at } }),
-  )
-}
-
-const backgroundMessage = <M>(
-  h: Html.H<M>,
-  entry: Extract<TimelineEntry, { _tag: 'BackgroundFinished' }>,
-) =>
-  h.p
-    .key(String(entry.sequence))
-    .class('background-finished')
-    .attrs({
-      role: 'note',
-      'aria-label': 'Background command',
-      'data-failed': entry.status === 'error' ? '' : undefined,
-    })
-    .children(icon(h, 'terminal'), `${entry.name} · ${commandOutcome(entry)}`)
 
 const entryView = <M>(
   h: Html.H<M>,
@@ -366,13 +343,33 @@ const contentView = <M>(
   reply: ReturnType<typeof streamingReply<M>> | undefined,
   { first, history, latest, start }: Pages,
   empty: string,
+  inherited: InheritedConversation | undefined,
 ) => {
   const content = h.div.class('timeline-content')
   const notice = display === 'Zen' ? zenTailNotice(thread) : undefined
   const stopped = unrecordedStopText(thread)
 
+  const before = inheritedConversation(
+    h,
+    thread,
+    inherited,
+    display,
+    participants.links,
+    (source, pages) =>
+      h.div
+        .key('rows')
+        .class('turn')
+        .children(
+          [pages.history, pages.latest].flatMap(({ items }) =>
+            items.flatMap(({ rows }) =>
+              entriesView(h, source, participants, rows, pages.first, display, undefined),
+            ),
+          ),
+        ),
+  )
+
   if (pending === undefined && (notice ?? stopped) === undefined && emptyThread(thread)) {
-    return content.children(h.p.class('workspace-notice').children(empty))
+    return content.children(before ?? h.p.class('workspace-notice').children(empty))
   }
 
   const activity = tailView(h, thread, display, notice, stopped, retry, reply)
@@ -385,6 +382,7 @@ const contentView = <M>(
       .class('visually-hidden')
       .attr('aria-live', 'assertive')
       .children(failureAnnouncement(thread, stopped)),
+    before,
     pageList(h, thread, participants, display, history, first, 'History', retry),
     start === undefined
       ? tail
@@ -427,6 +425,8 @@ export const conversation = <M>(
     label = 'Conversation timeline',
     summary,
     links,
+    fork,
+    inherited,
     pending,
     retry,
     retained = false,
@@ -435,6 +435,8 @@ export const conversation = <M>(
     readonly label?: string
     readonly summary?: ThreadSummary | undefined
     readonly links?: ThreadLinks<M>
+    readonly fork?: ForkControl<M> | undefined
+    readonly inherited?: InheritedConversation | undefined
     readonly pending?: Pending | undefined
     readonly retry?: StopRetry<M> | undefined
     readonly retained?: boolean
@@ -452,13 +454,14 @@ export const conversation = <M>(
       const content = contentView(
         h,
         thread,
-        { workers, links },
+        { workers, links, fork },
         workDisplay,
         pending,
         retry,
         reply,
         pages,
         empty,
+        inherited,
       )
 
       const request = markRead ? viewedThreadRead(thread, summary) : undefined

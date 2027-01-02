@@ -53,7 +53,12 @@ import { emptyRevision } from './workspace-thread-revision.ts'
 import type { ThreadRevision } from './workspace-thread-revision.ts'
 import { workspaceThreadRows } from './workspace-thread-rows.ts'
 import { sessionSettings, threadSessionReader } from './workspace-thread-session.ts'
-import { startingSummary, threadStartup, toSummary } from './workspace-thread-summary.ts'
+import {
+  rowInheritance,
+  startingSummary,
+  threadStartup,
+  toSummary,
+} from './workspace-thread-summary.ts'
 import type { ThreadRow } from './workspace-thread-summary.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
@@ -269,6 +274,7 @@ const makeReader = Effect.fnUntraced(function* (
           ...resumeDetail(row, history, live, result.resumes),
           sequence,
           ...settings(row),
+          ...rowInheritance(row),
           cwd: row.cwd,
           ...timeline(history),
           ...workers(history),

@@ -106,7 +106,7 @@ const requestConfiguration = ({
   thinking,
   speed,
   systemPrompt,
-  ...(sideChat && inherited && { cacheThread: inherited.from }),
+  ...(inherited && (sideChat || inherited.forked) && { cacheThread: inherited.from }),
 })
 
 const loadParent = (

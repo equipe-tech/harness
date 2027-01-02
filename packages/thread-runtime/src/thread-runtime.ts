@@ -48,6 +48,7 @@ import { onFindError, onUpdateError, ThreadCatalogError } from './thread-catalog
 import { migrateThreadCatalog } from './thread-catalog-schema.ts'
 import { storedThreadDeletions } from './thread-deletions.ts'
 import type { ThreadDeletions } from './thread-deletions.ts'
+import { storedThreadForks } from './thread-forks.ts'
 import { storedThreadOrganization } from './thread-organization.ts'
 import type { ThreadOrganization } from './thread-organization.ts'
 import { storedThreadPlacement } from './thread-placement.ts'
@@ -115,6 +116,7 @@ export class ThreadCatalog extends Context.Service<
     readonly memory: ReturnType<typeof storedMemory>
     readonly archives: ThreadArchives
     readonly sideChats: SideChats
+    readonly forks: ReturnType<typeof storedThreadForks>
     readonly starts: ReturnType<typeof storedThreadStarts>
     readonly storage: ReturnType<typeof storedThreadStorage>
     readonly branches: ThreadBranches
@@ -224,6 +226,7 @@ const makeThreadCatalog = Effect.fnUntraced(function* (filename: string, residen
   const storage = storedThreadStorage(sql)
   const archives = storedThreadArchives(sql)
   const sideChats = storedSideChats(sql)
+  const forks = storedThreadForks(sql)
   const deletions = storedThreadDeletions(sql, output.purge)
 
   return ThreadCatalog.of({
@@ -299,6 +302,7 @@ const makeThreadCatalog = Effect.fnUntraced(function* (filename: string, residen
         change(archives.commitRestore(saved, remember, activate)),
     },
     branches,
+    forks: { create: (request) => change(forks.create(request), request.id) },
     sideChats: {
       ...sideChats,
       create: (request) => change(sideChats.create(request), request.id),
