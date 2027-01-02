@@ -271,6 +271,10 @@ _Avoid_: Turn fold, round, work block
 **Input attachment**:
 An image supplied with a user message. Its name and digest remain in thread history even if a request does not send the bytes.
 
+**Image markup**:
+The strokes, arrows and text labels that the user draws on an image in the composer before sending. Saving makes them part of a new image that replaces the attachment.
+_Avoid_: Annotation, edit layer
+
 **Mention**:
 A typed reference inside user input, stored as a range over the exact text. The text in the range is the label that the model reads, and the browser shows the range as a chip. Text that only looks like a reference is not a mention, although a written `[[thread:ID]]` or `[[group:ID]]` grants the same access as a mention of that thread or group.
 _Avoid_: Tag, marker, token

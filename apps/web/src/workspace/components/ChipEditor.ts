@@ -15,12 +15,13 @@ import { attachComposerFocus } from '../composer-focus.ts'
 import { Caret } from '../composer-trigger.ts'
 import { attachComposerWrap } from '../composer-wrap.ts'
 import { fileName } from '../file-mentions.ts'
-import { insertedImages, renewedChip, unchippedCount } from '../image-chips.ts'
+import { insertedImages, unchippedCount } from '../image-chips.ts'
 import { savedGroup } from '../mention-catalog.ts'
 import type { MentionScope } from '../mention-catalog.ts'
 import { ChipTarget, MessageDraft, sameMessage } from '../message-draft.ts'
 import { attachReferenceDrag, droppedReference } from '../reference-drag.ts'
 import { copiedText, pastedEdit } from '../reference-text.ts'
+import { imageReplacements } from '../replaced-images.ts'
 import type { FieldDrawer } from './ComposerDrawer.ts'
 import { groupMarkElement } from './GroupMark.ts'
 import { mentionChipClass, mentionThumbnailClass, referenceKinds } from './MentionChip.ts'
@@ -148,6 +149,7 @@ export const ChipEditor = Mount.makeStream(
       : Stream.callback<FieldChange>((queue) => {
           let extra = unchipped ?? 0
           let editable = !readOnly
+          const replacements = imageReplacements(value)
           const zone = node.closest<HTMLElement>(`[${imageDropZone}]`) ?? node
 
           const publish = (detail: FieldChange) => {
@@ -173,7 +175,7 @@ export const ChipEditor = Mount.makeStream(
                     pasted: (message, at, text) => pastedEdit(message, at, text, node.mentionScope),
                     tooLong: 'TextTooLong',
                     copied: ({ text, mentions }) => copiedText(text, mentions),
-                    renewed: renewedChip,
+                    renewed: replacements.renewed,
                     changed: (message, caret, rejected) =>
                       publish({ _tag: 'Edited', message, caret, rejected }),
                     moved: (caret) => publish({ _tag: 'Moved', caret }),
@@ -227,6 +229,8 @@ export const ChipEditor = Mount.makeStream(
             yield* Stream.runForEach(changes, (next) =>
               Effect.sync(() => {
                 extra = next.unchipped ?? 0
+
+                replacements.received(next.value)
 
                 editable = !next.readOnly
 

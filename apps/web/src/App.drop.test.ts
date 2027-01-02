@@ -52,7 +52,10 @@ test('uploads a second heading drop while the first is pending and removes its t
   await page.evaluate("document.dispatchEvent(new Event('finish-upload'))")
 
   expect(
-    await waitFor(page, "document.querySelectorAll('.composer-image button').length === 2"),
+    await waitFor(
+      page,
+      `document.querySelectorAll('.composer-image [aria-label^="Remove"]').length === 2`,
+    ),
   ).toBe(true)
 
   expect(await page.evaluate(images)).toEqual(['first.png', 'second.png'])
