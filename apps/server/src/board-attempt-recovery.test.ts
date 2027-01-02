@@ -97,9 +97,18 @@ test('a cancelled peer needs exact consent, then a new run can reclaim only with
         reason: 'Changed',
       })
 
-      const { receipt: again } = yield* asSource(
+      const invite = asSource(
         board.invitePeer(plan('again'), { member: target, revision: 7 }, true),
       )
+
+      expect(yield* Effect.flip(invite)).toMatchObject({ reason: 'Stopped' })
+
+      yield* store.appendBatch(target, [
+        ...startedInput(InputId.make('dm'), RunId.make('dm')),
+        ended(RunId.make('dm')),
+      ])
+
+      const { receipt: again } = yield* invite
 
       const next = { ...review('again'), runId: RunId.make('again') }
 

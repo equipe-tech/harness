@@ -79,3 +79,6 @@ export const startedTests = (runId: RunId, sessionId: number, name = 'Tests'): T
     lastLine: '',
   },
 })
+
+export const withdrawn = (request: InputId) =>
+  ({ _tag: 'ThreadRequestClosed', request, status: 'cancelled' }) as const

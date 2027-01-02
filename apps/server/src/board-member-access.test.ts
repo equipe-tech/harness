@@ -3,8 +3,9 @@ import { expect, test } from 'bun:test'
 import { BoardReceipt } from '@harness/contracts/board'
 import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
-import { Effect, Schema } from 'effect'
+import { Deferred, Effect, Schema } from 'effect'
 
+import { hold } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { answer, approved, ask, proposal, repeat } from './board-consent.fixture.ts'
 import { turn } from './board-expansion.fixture.ts'
 import { deliveryRoom } from './room-delivery.fixture.ts'
@@ -33,8 +34,12 @@ const finish: Turn = (request) => {
   })(request)
 }
 
-const team = Effect.fnUntraced(function* (lead: ReadonlyArray<Turn>, member: ReadonlyArray<Turn>) {
-  const room = yield* deliveryRoom
+const team = Effect.fnUntraced(function* (
+  lead: ReadonlyArray<Turn>,
+  member: ReadonlyArray<Turn>,
+  existing?: Effect.Success<typeof deliveryRoom>,
+) {
+  const room = existing ?? (yield* deliveryRoom)
 
   const provider = conversation(
     new Map([
@@ -174,3 +179,52 @@ test.each([{}, { task: true }])(
       }),
     ),
 )
+
+test('a colleague cannot wake a member that the user stopped, by invitation or by message', () =>
+  run(
+    Effect.gen(function* () {
+      const working = yield* Deferred.make<void>()
+      const room = yield* deliveryRoom
+      const { source, target } = room
+
+      const { server, write, store } = yield* team(
+        [
+          reply('Planned.'),
+          turn('invite_peer', 'reinvite', { revision: 2, member: target }),
+          turn('message_thread', 'send', { thread: target, text: 'Go on.' }),
+          reply('You stopped it.'),
+        ],
+        [() => hold(working)],
+        room,
+      )
+
+      const { execution } = server
+
+      yield* runsEnded(server, source, 1)
+
+      yield* write('dm')
+
+      yield* Deferred.await(working)
+
+      yield* execution.stop(target)
+
+      yield* execution.submit({
+        id: source,
+        inputId: InputId.make('again'),
+        text: 'Ask for help.',
+      })
+
+      yield* runsEnded(server, source, 2)
+
+      const last = yield* Effect.fromNullishOr(server.provider.requests.at(-1))
+
+      for (const id of ['reinvite', 'send']) {
+        expect(resultOf(last, id)?.outcome).toMatchObject({
+          _tag: 'Failed',
+          message: expect.stringContaining('The user stopped this member.'),
+        })
+      }
+
+      expect(tagged(yield* store.read(target), 'InputQueued')).toHaveLength(1)
+    }),
+  ))

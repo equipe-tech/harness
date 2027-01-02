@@ -180,6 +180,37 @@ test('only the exact saved team question of the open run counts as an approval',
   expect(plan(question, approval, ...input('replacement', {}, RunId.make('new')))).toBeUndefined()
 })
 
+test('a refusal reaches later runs until the user writes, unlike an approval', () => {
+  const later = RunId.make('later')
+
+  const refusal = {
+    ...approval,
+    text: 'Share with the group?\nChosen: "Keep it unchanged"',
+    reply: { _tag: 'Answered', answers: [{ choices: ['Keep it unchanged'] }] },
+  } as const
+
+  const woken = (answer: ThreadEventData, ...events: ReadonlyArray<ThreadEventData>) =>
+    planningOrigin(
+      sequenced([
+        ...input('plan'),
+        question,
+        answer,
+        { _tag: 'RunEnded', runId },
+        ...events,
+        ...input('outcome', granted, later),
+      ]),
+      coordinator,
+      later,
+    )?.decisions.map(({ action }) => action)
+
+  const asked = { ...refusal, toolCallId: ToolCallId.make('ask'), teamQuestionSequence: 9 }
+
+  expect(woken(refusal)).toEqual(['Declined'])
+  expect(woken(refusal, asked)).toEqual(['Declined'])
+  expect(woken(refusal, ...input('more', {}, RunId.make('next')))).toEqual([])
+  expect(woken(approval)).toEqual([])
+})
+
 test('a pause and a message that waits in it leave the run of the user on the Board', () => {
   const pause = { _tag: 'RunPaused', runId, reason: 'InvalidRequest', message: 'Offline.' } as const
   const origin = { kind: 'User', inputId: 'plan', directed: true, mayCoordinate: true }

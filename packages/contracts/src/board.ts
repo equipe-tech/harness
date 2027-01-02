@@ -284,6 +284,7 @@ export class BoardError extends Schema.TaggedError<BoardError>()('BoardError', {
     'Uncertain',
     'HasDependents',
     'GuaranteeActive',
+    'Stopped',
   ]),
   work: Schema.optionalKey(Schema.Array(Schema.String)),
 }) {}

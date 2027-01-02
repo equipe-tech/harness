@@ -76,7 +76,7 @@ const pauseCases = {
 }
 
 test.each(['acceptance', 'checkout', 'submission'] as const)(
-  'a failed %s is acknowledged once and cannot replay after the issuer stops',
+  'a failed %s is acknowledged once and cannot replay after the withdrawal',
   (stage) =>
     run(
       Effect.gen(function* () {
@@ -89,9 +89,7 @@ test.each(['acceptance', 'checkout', 'submission'] as const)(
           resume,
           released,
           submit,
-          store,
-          source,
-          identity,
+          withdraw,
           paused,
         } = yield* pauseCases[stage]
 
@@ -99,9 +97,7 @@ test.each(['acceptance', 'checkout', 'submission'] as const)(
 
         expect(yield* released).toEqual(paused)
 
-        yield* execution.cancel(source, identity.runId)
-
-        expect((yield* store.read(source)).at(-1)?._tag).toBe('RunCancelled')
+        yield* withdraw
 
         expect(yield* submit).toBe(inputId)
 
@@ -297,13 +293,13 @@ test.each(['acceptance', 'checkout', 'submission'] as const)(
     ),
 )
 
-test('a private message after a failed acceptance joins the paused run even if the issuer stopped', () =>
+test('a private message after a failed acceptance joins the paused run even after the withdrawal', () =>
   run(
     Effect.gen(function* () {
-      const { execution, target, provider, debit, cancel, released } = yield* failed
+      const { execution, target, provider, debit, withdraw, released } = yield* failed
       const inputId = InputId.make('private')
 
-      yield* cancel
+      yield* withdraw
 
       yield* execution.submit({ id: target, inputId, text: 'New direction' })
 

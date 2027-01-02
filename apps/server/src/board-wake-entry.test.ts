@@ -87,7 +87,7 @@ const entryRace = Effect.fnUntraced(function* (
   const sql = Context.get(yield* Layer.build(threadDatabaseWriter(database)), SqlClient.SqlClient)
   const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
 
-  const { execution, provider, turns, resume, debit } = yield* recovery(Effect.void, {
+  const { execution, provider, turns, resume, withdraw, debit } = yield* recovery(Effect.void, {
     ...room,
     sql,
     store,
@@ -104,9 +104,13 @@ const entryRace = Effect.fnUntraced(function* (
 
   yield* reached
 
-  const stopping = yield* Effect.forkScoped(execution.cancel(source, identity.runId))
+  const stopping = yield* Effect.forkScoped(
+    full ? execution.cancel(source, identity.runId) : withdraw,
+  )
 
-  yield* pollUntil(store.read(source), (events) => events.at(-1)?._tag === 'RunCancelled')
+  yield* pollUntil(store.read(source), (events) =>
+    ['RunCancelled', 'ThreadRequestClosed'].includes(events.at(-1)?._tag ?? ''),
+  )
 
   expect(provider.requests).toEqual([])
   expect(turns).toEqual([])
@@ -129,7 +133,7 @@ test.each([
   { worker: false, full: true, debits: 2 },
   { worker: true, full: true, debits: 2 },
 ])(
-  'stop after writer commit precedes lazy provider entry (worker=$worker, Full=$full)',
+  'a stop or a withdrawal after writer commit precedes lazy provider entry (worker=$worker, Full=$full)',
   ({ worker, full, debits }) =>
     run(
       Effect.gen(function* () {
@@ -314,14 +318,14 @@ test('a private DM during deferred provider entry joins the paid run before its 
   ))
 
 test.each([
-  { full: false, note: true, stage: 'accepted', debits: 1, intervention: 'cancel' },
+  { full: false, note: true, stage: 'accepted', debits: 1, intervention: 'withdraw' },
   { full: true, note: true, stage: 'accepted', debits: 2, intervention: 'cancel' },
-  { full: false, note: true, stage: 'retry', debits: 1, intervention: 'cancel' },
+  { full: false, note: true, stage: 'retry', debits: 1, intervention: 'withdraw' },
   { full: true, note: true, stage: 'retry', debits: 2, intervention: 'cancel' },
   { full: false, note: true, stage: 'retry', debits: 1, intervention: 'disable' },
   { full: false, note: true, stage: 'partial', debits: 1, intervention: 'disable' },
   { full: true, note: false, stage: 'partial', debits: 2, intervention: 'cancel' },
-  { full: false, note: false, stage: 'partial', debits: 1, intervention: 'cancel' },
+  { full: false, note: false, stage: 'partial', debits: 1, intervention: 'withdraw' },
   { full: false, note: false, stage: 'interrupted retry', debits: 1, intervention: 'disable' },
   { full: false, note: true, stage: 'partial', debits: 1, intervention: 'response end' },
 ] as const)(
@@ -331,7 +335,7 @@ test.each([
       Effect.gen(function* () {
         const { pause, reached, release } = yield* barrier
         const room = yield* restartWake(full, note, stage, pause)
-        const { runId, provider, turns, debit, cancel, released } = room
+        const { runId, provider, turns, debit, cancel, withdraw, released } = room
 
         yield* reached
 
@@ -350,7 +354,7 @@ test.each([
 
           yield* room.allow(true)
         } else {
-          yield* cancel
+          yield* intervention === 'withdraw' ? withdraw : cancel
         }
 
         yield* release
@@ -408,21 +412,19 @@ test('a private DM joins the paid run of a recovered partial', () =>
   ))
 
 test.each([
-  { stopIssuer: false, requests: 2, entries: ['started'] },
-  { stopIssuer: true, requests: 1, entries: [] },
+  { gone: false, requests: 2, entries: ['started'] },
+  { gone: true, requests: 1, entries: [] },
 ])(
-  'a transport retry rechecks the consumed signal (stopped=$stopIssuer)',
-  ({ stopIssuer, requests, entries }) =>
+  'a transport retry rechecks the consumed signal (withdrawn=$gone)',
+  ({ gone, requests, entries }) =>
     run(
       Effect.gen(function* () {
         const { pause, reached, release } = yield* barrier
         let attempts = 0
         const gate = Effect.suspend(() => (++attempts === 2 ? pause : Effect.void))
 
-        const { store, target, provider, turns, debit, cancel, resume, released } = yield* recovery(
-          gate,
-          undefined,
-          () =>
+        const { store, target, provider, turns, debit, withdraw, resume, released } =
+          yield* recovery(gate, undefined, () =>
             Stream.fail(
               new ProviderError({
                 reason: 'TransportFailed',
@@ -430,7 +432,7 @@ test.each([
                 retryAfter: Duration.zero,
               }),
             ),
-        )
+          )
 
         yield* resume
 
@@ -439,8 +441,8 @@ test.each([
         expect(tagged(yield* store.read(target), 'ResponseRetryScheduled')).toHaveLength(1)
         expect(provider.requests).toHaveLength(1)
 
-        if (stopIssuer) {
-          yield* cancel
+        if (gone) {
+          yield* withdraw
         }
 
         yield* release

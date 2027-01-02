@@ -41,6 +41,8 @@ const messages = {
     'Other tasks depend on this one. Pass replacedBy with the task IDs that they need instead, or [] to free them.',
   GuaranteeActive:
     'This Board already has an active guarantee. Deliver it, or ask the user to change or end it with Criteria.',
+  Stopped:
+    'The user stopped this member. Only a message of the user starts it again. Continue without it, or tell the user what you need from it.',
   Unavailable: 'Board access failed. Check the current plan before retrying a change.',
 } satisfies Record<BoardError['reason'], string>
 

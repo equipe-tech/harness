@@ -207,9 +207,10 @@ type TeamDecision = {
 }
 
 const matchesQuestion = (
-  { toolCallId, questions }: PendingQuestion,
-  { toolCallId: answered, reply, text }: Answer,
+  { runId, toolCallId, questions }: PendingQuestion,
+  { runId: answering, toolCallId: answered, reply, text }: Answer,
 ) =>
+  runId === answering &&
   toolCallId === answered &&
   reply !== undefined &&
   teamQuestionAction(questions, true) === 'Confirm' &&
@@ -247,20 +248,29 @@ const acceptsMessage = (events: ReadonlyArray<ThreadEvent>, event: ThreadEvent) 
 
 const teamDecisions = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
   const asked = new Map<number, PendingQuestion>()
-  let decisions: Array<TeamDecision> = []
+  let decided: Array<TeamDecision & { readonly runId: RunId }> = []
 
-  for (const event of events.filter((entry) => 'runId' in entry && entry.runId === runId)) {
-    if (event._tag === 'QuestionAsked') {
+  for (const event of events) {
+    if (event._tag === 'QuestionAsked' && event.team) {
       asked.set(event.sequence, event)
     } else if (event._tag === 'QuestionAnswered') {
-      decisions.push(...teamDecision(asked.get(event.teamQuestionSequence ?? 0), event))
-    } else if (acceptsMessage(events, event)) {
-      decisions = decisions.filter(({ action }) => action === 'Approved')
+      const decisions = teamDecision(asked.get(event.teamQuestionSequence ?? 0), event)
+
+      decided.push(...decisions.map((decision) => ({ ...decision, runId: event.runId })))
+    } else if (decided.length && acceptsMessage(events, event)) {
+      decided = decided.filter(({ action }) => action === 'Approved')
     }
   }
 
-  return decisions
+  return decided.flatMap(({ runId: run, ...decision }) =>
+    run === runId || decision.action !== 'Approved' ? [decision] : [],
+  )
 }
+
+export const refusedProposal = (
+  decisions: ReadonlyArray<TeamDecision>,
+  tag: BoardProposal['_tag'],
+) => latestDecision(decisions, tag)?.action === 'Declined'
 
 export const latestDecision = <Tag extends BoardProposal['_tag']>(
   decisions: ReadonlyArray<TeamDecision>,

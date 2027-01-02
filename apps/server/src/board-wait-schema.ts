@@ -65,19 +65,13 @@ const boardWaitSchema = [
           ('ItemCompleted','QuestionAsked','QuestionAnswered','ResponseRetryScheduled'))
         OR (state<>'Waiting' AND json_extract(NEW.payload,'$._tag')='InputAccepted'));
   END`,
-  `CREATE TRIGGER IF NOT EXISTS board_wait_source_stopped AFTER INSERT ON thread_events
-  WHEN CASE WHEN json_valid(NEW.payload) THEN json_extract(NEW.payload,'$._tag')
-    IN ('RunCancelled','ProviderAccountChanged','ThreadRequestClosed') END
+  `CREATE TRIGGER IF NOT EXISTS board_wait_withdrawn AFTER INSERT ON thread_events
+  WHEN CASE WHEN json_valid(NEW.payload) THEN
+    json_extract(NEW.payload,'$._tag')='ThreadRequestClosed' END
   BEGIN
     UPDATE board_waits SET state='Cancelled'
-    WHERE settled=0 AND request IN (
-      SELECT i.input_id FROM board_invitations i JOIN board_dispatches d USING(input_id)
-      JOIN thread_events e ON e.thread_id=i.source AND e.sequence=d.source_sequence
-      WHERE i.source=NEW.thread_id AND d.source_sequence<NEW.sequence
-        AND CASE json_extract(NEW.payload,'$._tag')
-          WHEN 'ThreadRequestClosed' THEN i.input_id=json_extract(NEW.payload,'$.request')
-          WHEN 'RunCancelled' THEN json_extract(e.payload,'$.runId')=json_extract(NEW.payload,'$.runId')
-          ELSE 1 END
+    WHERE settled=0 AND request=json_extract(NEW.payload,'$.request') AND EXISTS (
+      SELECT 1 FROM board_invitations WHERE input_id=board_waits.request AND source=NEW.thread_id
     );
   END`,
   `CREATE TRIGGER IF NOT EXISTS board_wait_exit AFTER INSERT ON thread_events

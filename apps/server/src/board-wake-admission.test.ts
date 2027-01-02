@@ -8,8 +8,8 @@ import { scriptedProvider, stop } from '../../../packages/agent-loop/src/agent-l
 import { sequenced } from '../../../packages/agent-loop/src/thread-events.test-utils.ts'
 import { accepted, deliveryFixture, queued } from './agent-delivery.fixture.ts'
 import { waitingForAgent } from './agent-delivery.ts'
-import { reviewer } from './board-dispatch.fixture.ts'
-import { charged, readyPeer } from './board-wake-dispatch.fixture.ts'
+import { dispatched, reviewer } from './board-dispatch.fixture.ts'
+import { charged, parkReady, readyPeer } from './board-wake-dispatch.fixture.ts'
 import { makeInterruptedRuns } from './interrupted-runs.ts'
 import {
   appendEvents,
@@ -21,7 +21,7 @@ import {
 } from './scenario.test-utils.ts'
 import { planningServer } from './team-board.fixture.ts'
 import { ended } from './thread-requests.events.fixture.ts'
-import { runsEnded } from './thread-requests.fixture.ts'
+import { completed, runsEnded } from './thread-requests.fixture.ts'
 
 const { runId } = accepted
 const toolCallId = ToolCallId.make('listen')
@@ -129,45 +129,64 @@ test('a restart answers the DM that was saved before a coordination disable revo
     }),
   ))
 
-test('a restart answers the DM that an invited peer received while a signal was still pending', () =>
-  run(
-    Effect.gen(function* () {
-      const { source, target, store, identity, database, directory } = yield* readyPeer
-      const inputId = InputId.make('dm')
+const waitingPeer = Effect.gen(function* () {
+  const room = yield* dispatched
+  const identity = { threadId: room.target, runId: reviewer, toolCallId }
 
-      yield* store.append(source, ended(identity.runId))
+  yield* room.store.appendBatch(room.target, [room.receipt, room.accepted])
 
-      yield* store.append(target, {
-        _tag: 'InputQueued',
-        inputId,
-        text: 'Change plans.',
-        delivery: 'Interrupt',
-        attachments: [],
-        mentions: [],
-      })
+  yield* room.asTarget(parkReady(room, identity))
 
-      const runs = yield* makeInterruptedRuns(database, () => false)
+  return room
+})
 
-      const server = yield* planningServer({ id: target, database, directory }, [
-        reply('Private reply.'),
-      ])
+test.each([
+  { stage: 'no signal', room: waitingPeer, notice: 'interrupted' },
+  { stage: 'a pending signal', room: readyPeer, notice: 'interrupted' },
+  { stage: 'a consumed signal', room: charged, notice: '"cause":"Ready"' },
+])(
+  'a restart answers once the DM that an invited peer received while its wait had $stage',
+  ({ room, notice }) =>
+    run(
+      Effect.gen(function* () {
+        const { source, target, store, identity, database, directory } = yield* room
+        const inputId = InputId.make('dm')
 
-      yield* runs.resume(server.execution)
+        yield* store.append(source, ended(identity.runId))
 
-      const history = yield* runsEnded(server, target, 1)
+        yield* store.append(target, {
+          _tag: 'InputQueued',
+          inputId,
+          text: 'Change plans.',
+          delivery: 'Interrupt',
+          attachments: [],
+          mentions: [],
+        })
 
-      expect(
-        tagged(history, 'InputAccepted').filter((event) => event.inputId === inputId),
-      ).toMatchObject([{ runId: reviewer }])
+        const runs = yield* makeInterruptedRuns(database, () => false)
 
-      expect(server.provider.requests).toHaveLength(1)
+        const server = yield* planningServer({ id: target, database, directory }, [
+          reply('Private reply.'),
+        ])
 
-      expect(server.provider.requestAt(0).messages.at(-1)).toMatchObject({
-        _tag: 'UserMessage',
-        text: 'Change plans.',
-      })
-    }),
-  ))
+        yield* runs.resume(server.execution)
+
+        const history = yield* runsEnded(server, target, 1)
+
+        expect(
+          tagged(history, 'InputAccepted').filter((event) => event.inputId === inputId),
+        ).toMatchObject([{ runId: reviewer }])
+
+        expect(server.provider.requests).toHaveLength(1)
+        expect(completed(server.provider.requestAt(0), 'listen')).toContain(notice)
+
+        expect(server.provider.requestAt(0).messages.at(-1)).toMatchObject({
+          _tag: 'UserMessage',
+          text: 'Change plans.',
+        })
+      }),
+    ),
+)
 
 test('accepted invitation recovery cannot replay an unread Board wake', () =>
   run(

@@ -13,7 +13,7 @@ import { dispatched, reviewer } from './board-dispatch.fixture.ts'
 import { makeInterruptedRuns } from './interrupted-runs.ts'
 import { pollUntil } from './scenario.test-utils.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
-import { userStops } from './thread-requests.events.fixture.ts'
+import { userStops, withdrawn } from './thread-requests.events.fixture.ts'
 import { makeThreadRequests } from './thread-requests.ts'
 
 const toolCallId = ToolCallId.make('listen')
@@ -133,9 +133,10 @@ export const recovery = Effect.fnUntraced(function* (
   const resume = execution.resumeAgent(target, wake)
   const submit = execution.submit({ id: target, inputId, text: '', continuation: true })
   const cancel = store.append(source, userStops(identity.runId))
+  const withdraw = store.append(source, withdrawn(room.receipt.inputId))
   const debit = sql`SELECT count(*) FROM room_wakes WHERE id<0`.values
 
-  return { ...room, execution, provider, turns, resume, submit, released, cancel, debit }
+  return { ...room, execution, provider, turns, resume, submit, released, cancel, withdraw, debit }
 })
 
 export const fullWake = Effect.fnUntraced(function* (room: Effect.Success<typeof charged>) {

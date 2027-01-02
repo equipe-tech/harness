@@ -361,7 +361,7 @@ export const teamCallStages = ({
   finishEarlier,
   refuse,
 }: TeamCalls): ReadonlyArray<readonly [string, CallStage]> => {
-  const { request, run, stop, notice, executeCall, refuseProposal } = phase
+  const { request, run, stop, notice, executeCall, refusedProposals } = phase
   const { threadId, runId } = request
 
   const propose = Effect.fnUntraced(function* (item: StagedCall) {
@@ -445,7 +445,7 @@ export const teamCallStages = ({
   const blocked: CallStage = ({ toolCallId }) => refuse(toolCallId, unavailable)
 
   return [openTeamName, startPeersName, ...boardCalls].flatMap((name) => {
-    if (isTeamProposal(name) && refuseProposal) {
+    if (refusedProposals?.includes(name)) {
       return [[name, blocked] as const]
     }
 

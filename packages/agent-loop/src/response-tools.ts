@@ -6,14 +6,14 @@ import type { CodeModeCells } from './code-mode-cells.ts'
 import { codeModeCatalog, codeModeTools, loopCatalog } from './code-mode-tools.ts'
 import type { LoopCatalog } from './code-mode-tools.ts'
 import type { ModelCapability, ModelSettings } from './model-provider.ts'
-import { coordinationScope, latestDecision, planningOrigin } from './run-authority.ts'
-import type { CoordinationScope, PlanningOrigin } from './run-authority.ts'
+import { coordinationScope, planningOrigin, refusedProposal } from './run-authority.ts'
+import type { CoordinationScope } from './run-authority.ts'
 import type { Run } from './run-response.ts'
 import { sideChatRefusal } from './side-chat-role.ts'
 import { pendingInterrupt } from './thread-control.ts'
 import type { ThreadControl } from './thread-control.ts'
 import {
-  isTeamProposal,
+  openTeamName,
   reachesBoard,
   startPeersName,
   ThreadCoordination,
@@ -23,6 +23,11 @@ import type { ThreadStore } from './thread-store.ts'
 import type { ToolOutputSpill } from './tool-output.ts'
 import { makeToolPipeline } from './tool-pipeline.ts'
 import { ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
+
+const teamProposals = [
+  [openTeamName, 'Open'],
+  [startPeersName, 'Peers'],
+] as const
 
 type RequestOwner = {
   readonly threadId: ThreadId
@@ -94,10 +99,11 @@ export const responseTools = Effect.fnUntraced(function* (
     Notices: extend(coordination, 'Notices'),
   }
 
-  const permittedTools = (current: typeof standard, origin: PlanningOrigin) =>
-    latestDecision(origin.decisions, 'Peers')?.action === 'Declined'
-      ? { ...current, tools: current.tools.filter(({ name }) => name !== startPeersName) }
-      : current
+  const withoutProposals = (current: typeof standard, refusedProposals: ReadonlyArray<string>) => ({
+    ...current,
+    tools: current.tools.filter(({ name }) => !refusedProposals.includes(name)),
+    refusedProposals,
+  })
 
   const select = Effect.fnUntraced(function* (
     threadId: ThreadId,
@@ -127,16 +133,17 @@ export const responseTools = Effect.fnUntraced(function* (
     const origin = planningOrigin(owner.events, owner.threadId, owner.runId)
 
     if (origin) {
-      return permittedTools(catalog[access], origin)
+      return withoutProposals(
+        catalog[access],
+        teamProposals.flatMap(([name, tag]) =>
+          refusedProposal(origin.decisions, tag) ? [name] : [],
+        ),
+      )
     }
 
     const ordinary = access === 'Requests' ? catalog.Requests : catalog.Room
 
-    return {
-      ...ordinary,
-      tools: ordinary.tools.filter(({ name }) => !isTeamProposal(name)),
-      refuseProposal: scope === 'Full',
-    }
+    return withoutProposals(ordinary, scope === 'Full' ? teamProposals.map(([name]) => name) : [])
   })
 
   return {

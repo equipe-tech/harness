@@ -29,6 +29,7 @@ type Candidate = {
 
 const batch = () => ({
   threads: new Set<ThreadId>(),
+  owners: new Set<ThreadId>(),
   issuers: new Set<ThreadId>(),
   rooms: new Set<RoomId>(),
   objectives: new Set<ObjectiveId>(),
@@ -45,10 +46,12 @@ export const makeBoardChanges = () => {
   const recheck = (change: BoardChange) => {
     if (change === 'Retired') {
       pending.retired = true
-    } else if ('issuer' in change) {
-      pending.issuers.add(change.issuer)
+    } else if ('owner' in change) {
+      pending.owners.add(change.owner)
     } else if ('thread' in change) {
       pending.threads.add(change.thread)
+
+      pending.owners.add(change.thread)
 
       if (change.invitations) {
         pending.issuers.add(change.thread)
@@ -82,16 +85,19 @@ const affectedWaits = (sql: SqlClient.SqlClient, affected: Batch | undefined) =>
     return { terminal: sql`1`, signals: sql`1` }
   }
 
-  const { threads, issuers, rooms, objectives, retired } = affected
+  const { threads, owners, issuers, rooms, objectives, retired } = affected
   const waits: Array<Statement.Fragment> = []
 
   if (threads.size) {
     waits.push(
       sql`SELECT operation FROM board_waits WHERE settled=0 AND thread_id IN ${sql.in([...threads])}`,
-      sql`SELECT operation FROM board_waits WHERE state='Waiting' AND objective IN (
-        SELECT objective FROM board_tasks WHERE owner IN ${sql.in([...threads])}
-      )`,
     )
+  }
+
+  if (owners.size) {
+    waits.push(sql`SELECT operation FROM board_waits WHERE state='Waiting' AND objective IN (
+      SELECT objective FROM board_tasks WHERE owner IN ${sql.in([...owners])}
+    )`)
   }
 
   if (rooms.size) {
@@ -120,18 +126,12 @@ const affectedWaits = (sql: SqlClient.SqlClient, affected: Batch | undefined) =>
   return { terminal: scope(), signals }
 }
 
-const followups = (
-  reader: SqlClient.SqlClient,
-  scope: Statement.Fragment,
-  startup: boolean,
-) => reader<Candidate>`
+const followups = (reader: SqlClient.SqlClient, scope: Statement.Fragment) => reader<Candidate>`
   SELECT w.thread_id AS threadId,w.run_id AS runId,w.tool_call_id AS toolCallId,w.operation,w.state
   FROM board_waits w JOIN threads t ON t.id=w.thread_id
-  WHERE w.settled=0 AND t.coordinator IS NULL AND ${scope} AND (w.state<>'Waiting' OR (
-    ${startup} AND EXISTS (
-      SELECT 1 FROM thread_events q WHERE q.thread_id=w.thread_id AND q.sequence>w.sequence
-        AND json_extract(q.payload,'$._tag')='InputQueued'
-    )
+  WHERE w.settled=0 AND t.coordinator IS NULL AND ${scope} AND (w.state<>'Waiting' OR EXISTS (
+    SELECT 1 FROM thread_events q WHERE q.thread_id=w.thread_id AND q.sequence>w.sequence
+      AND json_extract(q.payload,'$._tag')='InputQueued'
   ))
 `
 
@@ -274,14 +274,14 @@ const wakeForStoppedOwners = Effect.fnUntraced(function* (
   writer: SqlClient.SqlClient,
   affected: Batch | undefined,
 ) {
-  if (affected && !affected.threads.size) {
+  if (affected && !affected.owners.size) {
     return
   }
 
   const waiting = yield* reader<{ readonly objective: ObjectiveId }>`
     SELECT DISTINCT s.objective FROM board_stopped_tasks s
     JOIN board_waits w ON w.objective=s.objective AND w.state='Waiting' AND w.until<>'Review'
-    WHERE ${affected ? reader`s.owner IN ${reader.in([...affected.threads])}` : reader`1`}
+    WHERE ${affected ? reader`s.owner IN ${reader.in([...affected.owners])}` : reader`1`}
       AND NOT EXISTS (
         SELECT 1 FROM board_signal_causes c WHERE c.task=s.task AND c.kind='Stop'
           AND c.occurrence=s.sequence AND c.active=1
@@ -319,8 +319,10 @@ export const startBoardWakes = Effect.fnUntraced(function* (
   yield* changes.onBoardChange((change) => {
     if (change === 'Retired' || !('released' in change)) {
       changed.recheck(change)
-    } else if (released.delete(change.released) || enabled) {
+    } else if (released.delete(change.released)) {
       changed.recheck({ thread: change.released })
+    } else if (enabled) {
+      changed.recheck({ owner: change.released })
     }
   })
 
@@ -335,16 +337,14 @@ export const startBoardWakes = Effect.fnUntraced(function* (
       return busy()
     }
 
-    if (state) {
-      const events = yield* store.read(threadId)
+    const events = yield* store.read(threadId)
 
-      if (projectThreadRun(events).runId !== runId) {
-        return
-      }
+    if (projectThreadRun(events).runId !== runId) {
+      return
+    }
 
-      if (queuedMessages(events).length) {
-        return yield* execution.continueRun(threadId)
-      }
+    if (queuedMessages(events).length) {
+      return yield* execution.continueRun(threadId)
     }
 
     if (state === 'Cancelled') {
@@ -443,7 +443,7 @@ export const startBoardWakes = Effect.fnUntraced(function* (
     }
 
     const scope = affectedWaits(reader, affected)
-    const terminal = yield* followups(reader, scope.terminal, affected === undefined)
+    const terminal = yield* followups(reader, scope.terminal)
 
     const signals =
       enabled && scope.signals ? yield* pendingBoardSignals(reader, scope.signals) : []

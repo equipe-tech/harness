@@ -55,11 +55,9 @@ const startRow = Effect.fnUntraced(function* (sql: Sql, { source, intent }: Star
       AND t.read_only=0 AND i.retired=0
       AND NOT EXISTS (SELECT 1 FROM thread_starts WHERE id=t.id)
       AND NOT EXISTS (
-        SELECT 1 FROM thread_events e WHERE e.thread_id=i.source AND e.sequence>d.source_sequence AND (
-          json_extract(e.payload,'$._tag')='ProviderAccountChanged'
-          OR (json_extract(e.payload,'$._tag')='RunCancelled' AND json_extract(e.payload,'$.runId')=c.run_id)
-          OR (json_extract(e.payload,'$._tag')='ThreadRequestClosed' AND json_extract(e.payload,'$.request')=i.input_id)
-        )
+        SELECT 1 FROM thread_events e WHERE e.thread_id=i.source AND e.sequence>d.source_sequence
+          AND json_extract(e.payload,'$._tag')='ThreadRequestClosed'
+          AND json_extract(e.payload,'$.request')=i.input_id
       )
   `
 

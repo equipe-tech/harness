@@ -13,7 +13,7 @@ import { charged, inputId, parkReady } from './board-wake-dispatch.fixture.ts'
 import { Rooms } from './rooms.ts'
 import { pollUntil, run } from './scenario.test-utils.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
-import { userStops } from './thread-requests.events.fixture.ts'
+import { withdrawn } from './thread-requests.events.fixture.ts'
 import { makeThreadRequests } from './thread-requests.ts'
 
 const claimedWait = Effect.fnUntraced(function* (scope: 'Full' | 'Notices') {
@@ -151,10 +151,9 @@ test.each(['Full', 'Notices'] as const)(
 test('denying a paid Continue after acceptance still suspends the invited claim', () =>
   run(
     Effect.gen(function* () {
-      const { source, store, identity, provider, runId, state, finish } =
-        yield* preparing('Notices')
+      const { source, store, receipt, provider, runId, state, finish } = yield* preparing('Notices')
 
-      yield* store.append(source, userStops(identity.runId))
+      yield* store.append(source, withdrawn(receipt.inputId))
 
       const events = yield* finish
 

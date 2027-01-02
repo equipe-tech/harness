@@ -1,4 +1,4 @@
-import { latestDecision } from '@harness/agent-loop/run-authority'
+import { latestDecision, refusedProposal } from '@harness/agent-loop/run-authority'
 import { BoardExpansion, boardLimits } from '@harness/contracts/board'
 import type { BoardAudience, BoardStart } from '@harness/contracts/board'
 import type { ToolCallId } from '@harness/contracts/ids'
@@ -156,6 +156,10 @@ const startBatch = Effect.fnUntraced(function* (
   audience: BoardAudience,
   prepared: BoardExpansion,
 ) {
+  if (refusedProposal(actor.decisions, 'Peers')) {
+    return yield* boardFailure('Denied')
+  }
+
   const { slots } = yield* accessBoard(sql, actor)
   const expansion = yield* preparedExpansion(command, audience, prepared)
   const needed = slots < expansion.placements.length
@@ -165,9 +169,7 @@ const startBatch = Effect.fnUntraced(function* (
     return { expansion, receipt: yield* reserve(sql, actor, toolCallId, expansion, approval) }
   }
 
-  return latestDecision(actor.decisions, 'Peers')?.action === 'Declined'
-    ? yield* boardFailure('Denied')
-    : yield* proposeTeam(sql, actor, { _tag: 'Peers', audience }, { expansion })
+  return yield* proposeTeam(sql, actor, { _tag: 'Peers', audience }, { expansion })
 })
 
 const prepareBatch = Effect.fnUntraced(function* (

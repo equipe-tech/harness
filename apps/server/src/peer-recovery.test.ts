@@ -77,21 +77,24 @@ test.each(changes)('a change to $name does not hold back a saved start', ({ chan
   ),
 )
 
-const withdrawals = [
-  {
-    name: 'the user stops the run that asked for it',
-    saved: Effect.flatMap(approvedStart(), (team) => saveStart(team, userStops)),
-  },
-  {
-    name: 'the agent that asked for it leaves the group',
-    saved: reserveStart().pipe(Effect.tap(leaveGroup)),
-  },
-]
-
-test.each(withdrawals)('a saved start is withdrawn when $name', ({ saved }) =>
+test('a saved start still happens when the user stops the agent that asked for it', () =>
   run(
     Effect.gen(function* () {
-      const team = yield* saved
+      const team = yield* saveStart(yield* approvedStart(), userStops)
+      const { origin, peer } = yield* recoveredStart(team)
+
+      expect(tagged(origin, 'ThreadRequestClosed')).toMatchObject([
+        { request: team.request, status: 'completed' },
+      ])
+
+      expect(tagged(peer, 'RunEnded')).toHaveLength(1)
+    }),
+  ))
+
+test('a saved start is withdrawn when the agent that asked for it leaves the group', () =>
+  run(
+    Effect.gen(function* () {
+      const team = yield* reserveStart().pipe(Effect.tap(leaveGroup))
       const { sql, request } = team
       const { origin, peer, provider } = yield* recoveredStart(team)
 
@@ -108,8 +111,7 @@ test.each(withdrawals)('a saved start is withdrawn when $name', ({ saved }) =>
 
       expect(yield* sql`SELECT count(*) FROM agent_thread_starts`.values).toEqual([[0]])
     }),
-  ),
-)
+  ))
 
 test('recovery reuses the private reservation without forwarding the DM or inheriting Full', () =>
   run(

@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test'
 
+import { InputId } from '@harness/contracts/ids'
+import { replyText } from '@harness/contracts/question'
 import { Effect, Stream } from 'effect'
 
 import { responseEnded, toolCall } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
@@ -41,6 +43,63 @@ test('a reader that joined after the question needs the user to approve again', 
 
       expect(current.questions[0]?.preview).toContain(`| ID "${reader}"`)
       expect(yield* sql`SELECT id FROM board_objectives`).toEqual([])
+    }),
+  ))
+
+test('a refused opening stays refused when another thread joins the group', () =>
+  timed(
+    Effect.gen(function* () {
+      const team = yield* directedBoard
+      const { board, store, database, policy, project, group, plan, asSource, source, sql } = team
+      const open = (id: string) => asSource(board.openTeam(plan(id), {}))
+      const asked = yield* open('open')
+
+      if (asked._tag !== 'Confirm') {
+        return yield* Effect.die('Expected a question')
+      }
+
+      const { runId, toolCallId } = plan('open')
+      const questions = [asked.question]
+      const reply = { _tag: 'Dismissed' } as const
+
+      const { sequence } = yield* store.append(source, {
+        _tag: 'QuestionAsked',
+        runId,
+        toolCallId,
+        questions,
+        team: asked.proposal,
+      })
+
+      yield* store.append(source, {
+        _tag: 'QuestionAnswered',
+        runId,
+        toolCallId,
+        inputId: InputId.make('refusal'),
+        teamQuestionSequence: sequence,
+        text: replyText(questions, reply),
+        reply,
+      })
+
+      const reader = yield* createThread(database, project)
+
+      yield* policy.group({ action: 'add', project, group, expectedGroup: null, threads: [reader] })
+
+      expect(yield* Effect.flip(open('again'))).toMatchObject({ reason: 'Denied' })
+      expect(yield* sql`SELECT room FROM team_boards`).toEqual([])
+
+      yield* store.appendBatch(source, [
+        {
+          _tag: 'InputQueued',
+          inputId: InputId.make('more'),
+          text: 'Go on.',
+          delivery: 'Interrupt',
+          attachments: [],
+          mentions: [],
+        },
+        { _tag: 'InputAccepted', inputId: InputId.make('more'), runId },
+      ])
+
+      expect(yield* open('new')).toMatchObject({ _tag: 'Confirm' })
     }),
   ))
 

@@ -158,39 +158,66 @@ const dm = (inputId: InputId, text: string) =>
   }) as const
 
 test.each(['busy', 'idle'])(
-  'stopping the %s issuing run suspends the invited claim and closes the parked peer',
+  'stopping the %s agent that invited a peer stops only that agent, and its task wakes the peer',
   (stage) =>
     run(
       Effect.gen(function* () {
         const room = yield* deliveryRoom
 
-        const server = yield* waitingForHelp(
+        const server = yield* park(
           room,
-          stage === 'idle'
-            ? turn('wait_board', 'origin-wait', { until: 'Help' })
-            : () => Stream.never,
+          [
+            create('Build', 1),
+            claim(2),
+            create('Review', 3),
+            invite(room, 4),
+            stage === 'idle'
+              ? turn('wait_board', 'origin-wait', { until: 'Help' })
+              : () => Stream.never,
+          ],
+          [
+            claim(5),
+            turn('wait_board', 'listen', { until: 'Help' }),
+            turn('board', 'read', {}),
+            reply('I see that it stopped.'),
+          ],
         )
+
+        const { execution, store, sourceRun, wait } = server
 
         if (stage === 'idle') {
           yield* pollUntil(
-            server.store.read(room.source),
+            store.read(room.source),
             (history) =>
               tagged(history, 'ToolCallStarted').at(-1)?.toolCallId === 'origin-wait' &&
-              !server.execution.agentBusy(room.source),
+              !execution.agentBusy(room.source),
           )
         }
-
-        const { execution, store, sourceRun } = server
 
         expect(tagged(yield* store.read(room.source), 'RunEnded')).toEqual([])
 
         yield* execution.cancel(room.source, sourceRun)
 
-        expect(tagged(yield* store.read(room.source), 'RunCancelled')).toMatchObject([
-          { runId: sourceRun },
+        const events = yield* runsEnded(server, room.target, 1)
+
+        expect(tagged(events, 'RunCancelled')).toEqual([])
+        expect(tagged(events, 'InputAccepted')).toHaveLength(1)
+        expect(yield* held(room)).toEqual([{ state: 'Consumed', task: 'Claimed' }])
+
+        const last = yield* Effect.fromNullishOr(server.peerTurns().at(-1))
+
+        expect(last.runId).toBe(wait.runId)
+        expect(completed(last, 'listen')).toContain('"cause":"Stop"')
+
+        expect(snapshot(completed(last, 'read')).tasks).toMatchObject([
+          { title: 'Build', state: { _tag: 'Suspended', member: room.source } },
+          { title: 'Review', state: { _tag: 'Claimed', member: room.target } },
         ])
 
-        yield* closedWithoutWake(room, server)
+        const stopped = yield* store.read(room.source)
+
+        expect(tagged(stopped, 'RunCancelled')).toMatchObject([{ runId: sourceRun }])
+        expect(tagged(stopped, 'InputAccepted')).toHaveLength(1)
       }),
     ),
 )

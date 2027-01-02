@@ -66,7 +66,7 @@ const openSolo = (board: Board, identity: ToolCallIdentity) =>
       : Effect.die('Expected a Board without a question'),
   )
 
-const ready = Effect.fnUntraced(function* (fixture: Room, source: ThreadId) {
+const ready = Effect.fnUntraced(function* (fixture: Room, source: ThreadId, signalled = true) {
   const { sql } = fixture
   const session = yield* startBoard({ ...fixture, source })
   const { plan, asSource, board } = session
@@ -77,7 +77,7 @@ const ready = Effect.fnUntraced(function* (fixture: Room, source: ThreadId) {
       : openSolo(board, plan('open')),
   )
 
-  yield* asSource(
+  const create = asSource(
     board.mutate(plan('create'), {
       objective,
       revision: 1,
@@ -87,12 +87,21 @@ const ready = Effect.fnUntraced(function* (fixture: Room, source: ThreadId) {
 
   const wait = plan('listen')
 
+  if (signalled) {
+    yield* create
+  }
+
   yield* asSource(park(fixture, board, wait))
 
   const [pending] = yield* sql<{ room: RoomId; groupId: string }>`
-    SELECT s.room,b.group_id AS groupId FROM board_pending_signals s
-    JOIN team_boards b USING(room) WHERE s.thread_id=${source}
+    SELECT b.room,b.group_id AS groupId FROM board_waits w
+    JOIN board_objectives o ON o.id=w.objective JOIN team_boards b USING(room)
+    WHERE w.thread_id=${source}
   `
+
+  expect(yield* sql`SELECT 1 FROM board_pending_signals WHERE thread_id=${source}`).toHaveLength(
+    signalled ? 1 : 0,
+  )
 
   return {
     ...wait,
@@ -189,14 +198,14 @@ test.each(['parked', 'charged', 'interrupted', 'paused'])(
     ),
 )
 
-test.each(['parked', 'charged', 'interrupted'])(
+test.each(['unsignalled', 'parked', 'charged', 'interrupted'])(
   'a restart delivers the DM that was saved for a %s run',
   (stage) =>
     run(
       Effect.gen(function* () {
         const fixture = yield* deliveryRoom
         const { database, source } = fixture
-        const wait = yield* ready(fixture, source)
+        const wait = yield* ready(fixture, source, stage !== 'unsignalled')
 
         yield* queueDraft(fixture, wait, stage)
 
@@ -220,9 +229,9 @@ test('a revoked wait does not cancel the run that answered a DM and asks the use
         ),
       )
 
-      const { target, store, database, directory, execution, cancel, released } = room
+      const { target, store, database, directory, execution, withdraw, released } = room
 
-      yield* cancel
+      yield* withdraw
 
       yield* execution.submit({ id: target, inputId: draft.inputId, text: draft.text })
 

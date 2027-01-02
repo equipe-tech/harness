@@ -140,7 +140,13 @@ const setup = Effect.fnUntraced(function* (
   const store = yield* makeQuotaResumeStore(database)
   const timers = yield* FiberMap.make<string>()
   const inTurn = yield* makeThreadTurns
-  const changed = (id: ThreadId) => Effect.sync(() => execution.changes.publish(id, 'Interactive'))
+
+  const changed = (id: ThreadId) =>
+    Effect.sync(() => {
+      execution.changes.publish(id, 'Interactive')
+
+      execution.changes.recheckBoard({ owner: id })
+    })
 
   const validate = (job: ResumeJob) =>
     currentPause(database, execution.stored, sources, job).pipe(

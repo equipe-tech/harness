@@ -18,6 +18,7 @@ import {
   BoardWait,
 } from '@harness/contracts/board'
 import type { BoardExpansion, BoardReceipt } from '@harness/contracts/board'
+import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer, Schema } from 'effect'
@@ -25,7 +26,7 @@ import { SqlClient } from 'effect/sql'
 
 import { guardBoardRun } from './board-access.ts'
 import { recoverTask } from './board-attempt-recovery.ts'
-import { dispatchPeer, savedDispatch } from './board-dispatch.ts'
+import { checkMemberStopped, dispatchPeer, savedDispatch } from './board-dispatch.ts'
 import { boardWriterFailure, makeBoardExecution } from './board-execution.ts'
 import type { BoardExecution } from './board-execution.ts'
 import { expandBoard } from './board-expansion.ts'
@@ -332,6 +333,8 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
     openTeam,
     planning,
     invitePeer,
+    checkMemberStopped: (member: ThreadId) =>
+      checkMemberStopped(sql, member).pipe(Effect.mapError(translate)),
     recoverAttempt: (identity: ToolCallIdentity, command: BoardRecover) =>
       confirmed(identity, BoardRecover, command, (actor, input) =>
         recoverTask(sql, activity, actor, input),

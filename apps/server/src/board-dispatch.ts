@@ -1,6 +1,11 @@
 import { eventWriter } from '@harness/agent-loop/event-writer'
 import type { ThreadRequest } from '@harness/agent-loop/thread-requests'
-import { deliverySettlement, readHistoryRows, receiptEvent } from '@harness/agent-loop/thread-store'
+import {
+  deliverySettlement,
+  readHistoryRows,
+  receiptEvent,
+  lifecycleEvent,
+} from '@harness/agent-loop/thread-store'
 import type { SavedRow } from '@harness/agent-loop/thread-store'
 import { BoardError } from '@harness/contracts/board'
 import type { BoardReceipt, ObjectiveId } from '@harness/contracts/board'
@@ -15,6 +20,30 @@ import { advanceBoard } from './board-journal.ts'
 
 export const invitationText =
   'You are invited to work on the shared Board of this group. Read it with board. Share only deliberate findings or tasks. Your reply stays private.'
+
+export const checkMemberStopped = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  member: ThreadId,
+) {
+  const [stopped] = yield* sql`
+    SELECT 1 FROM thread_events stop
+    JOIN room_members m ON m.thread_id = stop.thread_id JOIN team_boards b ON b.room = m.room
+    WHERE stop.thread_id = ${member} AND ${lifecycleEvent(sql, sql`stop.payload`)}
+      AND json_extract(stop.payload, '$._tag') = 'RunCancelled'
+      AND json_type(stop.payload, '$.source') IS NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM thread_events q WHERE q.thread_id = stop.thread_id AND q.sequence > stop.sequence
+          AND ${receiptEvent(sql, sql`q.payload`)} AND json_extract(q.payload, '$._tag') = 'InputQueued'
+          AND json_type(q.payload, '$.origin') IS NULL AND json_type(q.payload, '$.background') IS NULL
+          AND json_type(q.payload, '$.continuation') IS NULL
+      )
+    LIMIT 1
+  `
+
+  if (stopped) {
+    return yield* new BoardError({ reason: 'Stopped' })
+  }
+})
 
 type PeerDispatch = {
   readonly receipt: BoardReceipt & { readonly inputId: InputId }
@@ -100,6 +129,8 @@ export const dispatchPeer = Effect.fnUntraced(function* (
   if (!actor.mayCoordinate || !eligible) {
     return yield* new BoardError({ reason: 'Denied' })
   }
+
+  yield* checkMemberStopped(sql, member)
 
   if (!capacity) {
     return yield* new BoardError({ reason: 'Limit' })

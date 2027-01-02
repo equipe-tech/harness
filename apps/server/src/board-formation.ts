@@ -1,4 +1,4 @@
-import { latestDecision } from '@harness/agent-loop/run-authority'
+import { latestDecision, refusedProposal } from '@harness/agent-loop/run-authority'
 import { BoardError, boardLimits } from '@harness/contracts/board'
 import type { BoardAudience, BoardOpening, BoardProposal } from '@harness/contracts/board'
 import { Effect } from 'effect'
@@ -32,20 +32,18 @@ const guaranteed = Effect.fnUntraced(function* (
   return yield* recordBoardChange(sql, actor, command, receipt)
 })
 
-const openingDecision = (
+const approvedOpening = (
   { decisions }: BoardExecution,
   audience: BoardAudience,
   criteria: string | undefined,
 ) => {
   const decision = latestDecision(decisions, 'Open')
 
-  if (!decision || !coversAudience(decision.proposal.audience, audience)) {
-    return
-  }
-
-  return decision.action === 'Declined' || decision.proposal.criteria === criteria
-    ? decision.action
-    : undefined
+  return (
+    decision?.action === 'Approved' &&
+    decision.proposal.criteria === criteria &&
+    coversAudience(decision.proposal.audience, audience)
+  )
 }
 
 const newBoard = Effect.fnUntraced(function* (
@@ -53,7 +51,9 @@ const newBoard = Effect.fnUntraced(function* (
   actor: BoardExecution,
   { criteria }: BoardOpening,
 ) {
-  if (!actor.mayCoordinate || (criteria !== undefined && !actor.directed)) {
+  const allowed = actor.mayCoordinate && (criteria === undefined || actor.directed)
+
+  if (!allowed || refusedProposal(actor.decisions, 'Open')) {
     return yield* new BoardError({ reason: 'Denied' })
   }
 
@@ -63,13 +63,7 @@ const newBoard = Effect.fnUntraced(function* (
     return yield* openBoard(sql, actor.threadId, null, 0)
   }
 
-  const decision = openingDecision(actor, audience, criteria)
-
-  if (decision === 'Declined') {
-    return yield* new BoardError({ reason: 'Denied' })
-  }
-
-  if (decision === 'Approved') {
+  if (approvedOpening(actor, audience, criteria)) {
     return yield* openBoard(sql, actor.threadId, audience, boardLimits.starts)
   }
 

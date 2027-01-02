@@ -137,6 +137,10 @@ const makeSubmissions = (
         return receipt(prior)
       }
 
+      if (board && !('create' in event)) {
+        yield* board.checkMemberStopped(event.target).pipe(Effect.mapError(planningFailure))
+      }
+
       yield* checkLimits(history, event.runId, capacity(source, project))
 
       return yield* Effect.uninterruptible(

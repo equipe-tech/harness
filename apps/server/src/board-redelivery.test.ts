@@ -201,8 +201,6 @@ test('a matching private input ID remains private and cannot turn into an invita
   ))
 
 test.each([
-  { reason: 'source account', admitted: 0, withdrawn: 1 },
-  { reason: 'source stop', admitted: 0, withdrawn: 1 },
   { reason: 'recipient stop', admitted: 0, withdrawn: 1 },
   { reason: 'retirement', admitted: 0, withdrawn: 1 },
   { reason: 'disabled coordination', admitted: 0, withdrawn: 1 },
@@ -211,7 +209,7 @@ test.each([
   run(
     Effect.gen(function* () {
       const room = yield* dispatched
-      const { target, source, identity, receipt, accepted, store, sql, allow } = room
+      const { target, receipt, accepted, store, sql, allow } = room
 
       yield* store.append(target, receipt)
 
@@ -222,14 +220,6 @@ test.each([
           break
         case 'disabled coordination':
           yield* allow(false)
-
-          break
-        case 'source account':
-          yield* store.append(source, { _tag: 'ProviderAccountChanged', runId: identity.runId })
-
-          break
-        case 'source stop':
-          yield* store.append(source, userStops(identity.runId))
 
           break
         case 'recipient stop':
@@ -250,6 +240,31 @@ test.each([
       expect(tagged(events, 'ThreadRequestClosed')).toMatchObject([{ status: 'unavailable' }])
       expect(tagged(peer, 'InputAccepted')).toHaveLength(admitted)
       expect(tagged(peer, 'InputWithdrawn')).toHaveLength(withdrawn)
+    }),
+  ),
+)
+
+test.each([
+  { reason: 'the user stops the agent that invited it', end: userStops },
+  {
+    reason: 'that agent changes its account',
+    end: (runId: RunId) => ({ _tag: 'ProviderAccountChanged', runId }) as const,
+  },
+])('recovery delivers a saved peer after $reason', ({ end }) =>
+  run(
+    Effect.gen(function* () {
+      const room = yield* dispatched
+      const { target, source, identity, receipt, store } = room
+
+      yield* store.append(target, receipt)
+
+      yield* store.append(source, end(identity.runId))
+
+      const { events, peer } = yield* recover(room)
+
+      expect(tagged(events, 'ThreadRequestClosed')).toMatchObject([{ status: 'completed' }])
+      expect(tagged(peer, 'InputAccepted')).toHaveLength(1)
+      expect(tagged(peer, 'InputWithdrawn')).toEqual([])
     }),
   ),
 )

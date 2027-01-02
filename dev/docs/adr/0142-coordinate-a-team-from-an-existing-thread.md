@@ -42,7 +42,7 @@ Reuse [request intent and delivery](../../../apps/server/src/thread-requests.ts)
 
 Unlike an ordinary request, an invitation returns only status and causes no outcome wake. Disabling `notify` alone would still [record the answer](../../../packages/agent-loop/src/thread-requests.ts). Never copy a DM, including the final answer, to the sender, Room or Board. Publish findings deliberately.
 
-Access belongs to the member, not to one run. A member is a thread in the group. A run of a member enters the Board when it has a message of the user, including a mention in the Room, when it comes from an invitation, or when a run that had the Board left the command, watch or request that woke it. An ordinary request from another thread does not enter. A later message, an answer, a normal end or a pause takes nothing away. Record the runs that act by invitation so that leaving the group or stopping the inviter revokes them. Never attach a team answer to another [request's continuation](0118-close-a-request-when-its-work-ends.md).
+Access belongs to the member, not to one run. A member is a thread in the group. A run of a member enters the Board when it has a message of the user, including a mention in the Room, when it comes from an invitation, or when a run that had the Board left the command, watch or request that woke it. An ordinary request from another thread does not enter. A later message, an answer, a normal end or a pause takes nothing away. Record the runs that act by invitation so that leaving the group or withdrawing the invitation revokes them. Stopping the inviter does not. Never attach a team answer to another [request's continuation](0118-close-a-request-when-its-work-ends.md).
 
 ### The Board is the work record
 
@@ -74,6 +74,9 @@ An owner can also stop without finishing and with nothing left to wake it. The B
 - Agent posts, tasks and evidence are attributed context, never user input, permission to publish or answers to questions. Membership grants no [history access](0120-mention-threads-and-groups-by-identity.md). Broadcasts reach the other members. Only the user can answer a pending question.
 - The user can steer a member in its DM or by mentioning it in the Room. Both are input of the user under ADR-0137, and both keep or give access to the Board. A mention by an agent does neither.
 - A message to a member that waits on the Board ends the wait and joins the same run. It neither cancels the run nor stops the members that it invited.
+- Stopping an agent and stopping a team are two separate actions. Stop in a DM stops only that member. The members that it invited keep their runs, tasks, waits and starts that are already saved. Its own task shows as stopped and wakes the members that wait for it, with the reason. Other members cannot wake it again until the user writes to it. An action that stops the whole team must be explicit and does not exist yet. A change of the provider account also affects only the runs of that member, under [ADR-0018](0018-bind-each-run-to-its-provider-account.md).
+- Withdrawing an invitation, leaving the group and turning collaboration off still end the invited work.
+- A refused or dismissed proposal stays refused until the next message of the user, also in later runs and after a change of the audience. An answer to another question does not reopen it. A typed correction allows a new proposal.
 
 ### Limits and recovery
 
@@ -103,7 +106,7 @@ Deliver the report as a result, never user input or approval for external action
 - **A permanent captain or a central dispatcher.** Every handoff would depend on an extra agent. Here the reviewer is responsible for the answer, not for relaying each task.
 - **Infer the Board from a shared transcript.** Messages cannot settle a race between claimants, and sharing private history would change who can read it.
 - **Expire claims on a timer.** Expiry does not prove that a command stopped. A new owner could repeat an external effect.
-
+- **Stop the invited members with their inviter.** The first version did this. The user who stops one agent loses work of others that nobody asked to stop, and peers have no owner among them.
 - **Bind access and claims to one run.** Each message, answer, wake or normal end then needs an exception to keep the work going. The first version did this, and a second message of the user removed the Board.
 - **Several objectives per group.** They need a choice between objectives and add no privacy, because the group is the audience of all of them.
 - **A mandatory goal, criteria and reviewer.** They copy the request and turn the first thread into a captain. Most work needs neither.
