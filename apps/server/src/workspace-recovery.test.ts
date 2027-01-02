@@ -15,7 +15,9 @@ import {
 } from '@harness/thread-runtime/thread-runtime'
 import { Effect, FileSystem, Stream } from 'effect'
 
+import { imageUpload } from '../../../packages/agent-loop/src/attachment.fixture.ts'
 import { run } from './scenario.test-utils.ts'
+import { threadAttachments } from './thread-attachments.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { workspaceFrames } from './workspace-stream.ts'
 import { makeWorkspaceFeed } from './workspace-watch.ts'
@@ -252,6 +254,46 @@ test('a restarted reader confirms an unchanged list and consolidates offline edi
           expect(recovered?.workspace).toEqual(actual)
           expect(recovered?.workspace.threads[0]).toBe(held?.workspace.threads[0])
           expect((yield* watch(header(delta))).sync?._tag).toBe('Synchronized')
+        }),
+      )
+    }),
+  ))
+
+test('the first upload keeps the cursor of a disconnected client valid and replays a later edit once', () =>
+  run(
+    Effect.gen(function* () {
+      const { file, initial } = yield* fixture
+      const fs = yield* FileSystem.FileSystem
+      using external = new Database(file)
+
+      yield* withDatabase(
+        file,
+        Effect.gen(function* () {
+          const watch = yield* subscribe
+
+          yield* threadAttachments(file, fs).uploadAttachment(imageUpload)
+
+          expect(external.query('SELECT name FROM attachment_uploads').values()).toEqual([
+            [imageUpload.name],
+          ])
+
+          for (const attempt of ['first', 'second']) {
+            const same = yield* watch(header(initial))
+
+            expect([attempt, same.sync?._tag, same.threads]).toEqual([attempt, 'Synchronized', []])
+          }
+
+          external.run("UPDATE threads SET title = 'Edited' WHERE id = 'two'")
+
+          const edit = yield* watch(header(initial))
+
+          expect(edit.sync?._tag).toBe('Delta')
+          expect(edit.threads.map(({ id, title }) => [id, title])).toEqual([['two', 'Edited']])
+          expect((yield* watch(header(edit))).sync?._tag).toBe('Synchronized')
+
+          external.exec('CREATE TABLE unknown_change (id INTEGER PRIMARY KEY)')
+
+          expect((yield* watch(header(edit))).sync?._tag).toBe('Snapshot')
         }),
       )
     }),

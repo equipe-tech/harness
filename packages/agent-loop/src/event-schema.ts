@@ -2,6 +2,7 @@ import { Context, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 import type { Statement } from 'effect/sql'
 
+import { installAttachmentUploads, uploadTableNameTaken } from './attachment-schema.ts'
 import { backgroundWaitsReady, installBackgroundWaits } from './background-waits.ts'
 import { cellStorageReady, installCellStorage } from './cell-persistence.ts'
 import { RequestPolicy } from './database-pool.ts'
@@ -206,6 +207,8 @@ const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
       if (server) {
         yield* installProjectionRevisions(sql)
 
+        yield* installAttachmentUploads(sql)
+
         return yield* installWorkspaceJournal(sql)
       }
 
@@ -245,7 +248,11 @@ const inspectEvents = (
   reader
     .withTransaction(
       Effect.gen(function* () {
-        if ((yield* needsEventMigration(reader)) || !(yield* projectionRevisionsReady(reader))) {
+        if (
+          (yield* needsEventMigration(reader)) ||
+          !(yield* projectionRevisionsReady(reader)) ||
+          !(yield* uploadTableNameTaken(reader))
+        ) {
           return undefined
         }
 
