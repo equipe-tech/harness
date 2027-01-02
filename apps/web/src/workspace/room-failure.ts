@@ -22,6 +22,14 @@ const changeFailed = 'Could not change the room. Try again.'
 export const collaborationOff =
   '"Let agents work with other threads" is off, so nobody can post here.'
 
+export const tooLong = 'Shorten the post to 2,000 characters.'
+export const tooManyMentions = 'Mention up to 8 members.'
+
+export const leftGroupText = (names: ReadonlyArray<string>) =>
+  names.length === 1
+    ? `${names[0]} left the group. Remove the mention to post.`
+    : `${names.join(', ')} left the group. Remove their mentions to post.`
+
 const shared: Partial<Record<Reason, string>> = {
   CollaborationOff: collaborationOff,
   ServerOutdated: 'The Harness server is older than this page. Update it, then try again.',
@@ -37,8 +45,8 @@ const change: Partial<Record<Reason, string>> = {
 
 const post: Partial<Record<Reason, string>> = {
   ...shared,
-  TooLong: 'Shorten the post to 2,000 characters.',
-  TooManyMentions: 'Mention up to 8 members.',
+  TooLong: tooLong,
+  TooManyMentions: tooManyMentions,
   Unavailable: unconfirmed,
   Busy: unconfirmed,
 }
@@ -62,11 +70,7 @@ export const roomPostFailureText = (
   }
 
   if (failure._tag === 'RoomError' && failure.reason === 'NotMember' && failure.threads?.length) {
-    const names = failure.threads.map(title)
-
-    return names.length === 1
-      ? `${names[0]} left the group. Remove the mention to post.`
-      : `${names.join(', ')} left the group. Remove their mentions to post.`
+    return leftGroupText(failure.threads.map(title))
   }
 
   return failure.reason === 'Off'
