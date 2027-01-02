@@ -1,8 +1,9 @@
 import { readHeldWaits } from '@harness/agent-loop/background-waits'
+import { requestClosed } from '@harness/agent-loop/coordination-append'
 import { eventWriter } from '@harness/agent-loop/event-writer'
 import { startsQueuedInput } from '@harness/agent-loop/outcome-wakes'
 import { serverDatabase } from '@harness/agent-loop/thread-database'
-import { deliverySettlement, receiptEvent, requestedEvent } from '@harness/agent-loop/thread-store'
+import { receiptEvent, requestedEvent } from '@harness/agent-loop/thread-store'
 import type { ObjectiveId } from '@harness/contracts/board'
 import type { GroupThreads, ProjectGroups } from '@harness/contracts/coordination'
 import type { InputId, RoomId, ThreadId } from '@harness/contracts/ids'
@@ -83,12 +84,7 @@ const unsentRequests = (sql: Sql, room: RoomId) => sql<{
         AND ${receiptEvent(sql)}
         AND json_extract(payload, '$.inputId') = json_extract(e.payload, '$.request')
     )
-    AND NOT EXISTS (
-      SELECT 1 FROM thread_events WHERE thread_id = e.thread_id AND sequence > e.sequence
-        AND ${deliverySettlement(sql)}
-        AND json_extract(payload, '$._tag') = 'ThreadRequestClosed'
-        AND json_extract(payload, '$.request') = json_extract(e.payload, '$.request')
-    )
+    AND NOT ${sql.literal(requestClosed('e.thread_id', 'e.sequence', "json_extract(e.payload, '$.request')"))}
 `
 
 const deleteBoard = Effect.fnUntraced(function* (sql: Sql, room: RoomId) {

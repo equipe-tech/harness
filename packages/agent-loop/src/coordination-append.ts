@@ -201,12 +201,14 @@ const validReceipt = `
       AND (operation.run IS NOT NULL OR ${ownedWaits("json_extract(q.payload,'$.background')", 'operation.input')})
     END`
 
-export const invitationClosed = `EXISTS (
+export const requestClosed = (source: string, sequence: string, request: string) => `EXISTS (
   SELECT 1 FROM thread_events
-  WHERE thread_id = i.source AND sequence > i.source_sequence AND ${settledDelivery}
+  WHERE thread_id = ${source} AND sequence > ${sequence} AND ${settledDelivery}
     AND json_extract(payload, '$._tag') = 'ThreadRequestClosed'
-    AND json_extract(payload, '$.request') = i.input_id
+    AND json_extract(payload, '$.request') = ${request}
 )`
+
+export const invitationClosed = requestClosed('i.source', 'i.source_sequence', 'i.input_id')
 
 const invitationAccessSql = `${coordinationAccessSql}
   AND EXISTS (
