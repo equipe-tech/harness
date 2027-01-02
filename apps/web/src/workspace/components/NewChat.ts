@@ -169,7 +169,7 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
   const data = $.queries.newChat
   const loaded = $.queries.checkout
 
-  if (!AsyncResult.isSuccess(data) || sendBlocked($.model)) {
+  if (!AsyncResult.isSuccess(data) || sendBlocked($.model) || $.props.stashing) {
     return $.model
   }
 
@@ -232,7 +232,8 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
   const chosen = newChatModel(data, model)
   const settings = modelSettings(data, chosen)
 
-  const { images, area, overlay } = chatImages(h, model, settings.imageInput)
+  const stashing = h.props.stashing === true
+  const { images, area, overlay } = chatImages(h, model, settings.imageInput && !stashing)
   const { files, skills, workspace } = h.queries
   const mentionScope = newChatMentionScope(workspace, project, h.props)
   const drawer = newChatDrawer(model, files, skills, h.props.skillsInSlashMenu, mentionScope)
@@ -243,7 +244,9 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
       drawer,
       label: 'New chat',
       live: true,
-      notice: composerNotice(model, h.props.saveFailed, h.queries.checkout, issue),
+      above: h.slots.stashBadge,
+      tray: h.slots.stashTray,
+      notice: composerNotice(model, h.props, h.queries.checkout, issue),
       submit,
       raised: [
         composerImages(h, images),
@@ -253,7 +256,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
           chipEditor(h, {
             message: model.message,
             placeholder: 'Ask anything · @ mentions · / commands · $ skills',
-            readOnly: model.sending,
+            readOnly: model.sending || stashing,
             edit: (message, caret, rejected) =>
               NewChatMessage.EditedDraft({ message, caret, rejected }),
             moved: (caret) => NewChatMessage.MovedCaret({ caret }),
@@ -264,11 +267,12 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
             mentionScope,
             historyScope: editScope(project, model),
             autofocusKey: 'new-chat',
+            keys: { stash: (repeated) => NewChatMessage.PressedStash({ repeated }) },
           }),
           [
             sendButton(h, {
               sending: model.sending,
-              disabled: !ready || sendBlocked(model),
+              disabled: !ready || stashing || sendBlocked(model),
             }),
           ],
         ),
@@ -304,6 +308,7 @@ const updateChat = NewChatDef.update({
   HighlightedDrawerRow: highlightedDrawerRow,
   ClosedDrawer: closedDrawer,
   UpdatedMentionTime: ($, { now }) => $.evolve({ now }),
+  PressedStash: ($, { repeated }) => $.emit(NewChatEvents.RequestedStash({ repeated })),
   EnteredDraft: ($, { newInputId, shown }) =>
     enteredChoice($, shown) ?? submittedDraft($, NewChatMessage.SubmittedDraft({ newInputId })),
   RanCommand: ranCommand,

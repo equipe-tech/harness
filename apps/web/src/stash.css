@@ -1,0 +1,30 @@
+.stash-count {
+  color: var(--ink-text-faint);
+}
+.stash-count[data-stashed] {
+  animation: stash-pulse 1400ms step-start;
+}
+@keyframes stash-pulse {
+  from,
+  85.7% {
+    color: var(--ink-text);
+  }
+}
+.stash-tray:focus {
+  outline: 0;
+}
+.stash-row > .thread-title {
+  flex: 1;
+  text-align: start;
+}
+.stash-images {
+  display: flex;
+  flex: none;
+  gap: var(--space-0-5);
+}
+.stash-images > img {
+  width: var(--space-4);
+  height: var(--space-4);
+  border-radius: var(--rounded-xs);
+  object-fit: cover;
+}

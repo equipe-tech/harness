@@ -67,6 +67,7 @@ import {
   sidebarViewMessages,
 } from './workspace/sidebar-views.ts'
 import { StartingChat } from './workspace/starting-chat.ts'
+import { emptyStash, stashMessages, StashPanel } from './workspace/stash-panel.ts'
 import { emptyTerminalPanel, terminalMessages, TerminalPanel } from './workspace/terminal-panel.ts'
 import { HeldUnread, ThreadChange } from './workspace/thread-changes.ts'
 import { PendingMessage, ThreadDraft } from './workspace/thread-draft.ts'
@@ -88,6 +89,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ...terminalMessages,
   ...sideChatMessages,
   ...roomMessages,
+  ...stashMessages,
   PickedThread: { id: ThreadId, from: Schema.optionalKey(ThreadId) },
   HoveredThread: { id: Schema.NullOr(ThreadId) },
   LeftThreadRow: { id: ThreadId },
@@ -322,6 +324,7 @@ export const AppModel = Schema.Struct({
   heldUnread: Schema.NullOr(HeldUnread),
   draggingFiles: Schema.NullOr(ThreadId),
   drafts: Schema.Record(Schema.String, ThreadDraft),
+  stash: StashPanel,
   unsavedDrafts: Schema.Array(ThreadId),
   savingEditors: Schema.Natural,
   failedEditorSaves: Schema.Array(ThreadId),
@@ -443,6 +446,7 @@ export const initialModel = (
   heldUnread: null,
   draggingFiles: null,
   drafts,
+  stash: emptyStash,
   unsavedDrafts: [],
   savingEditors: 0,
   failedEditorSaves: [],

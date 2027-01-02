@@ -13,6 +13,7 @@ import { AppMessage } from './app-state.ts'
 import { closedTrigger } from './workspace/composer-trigger.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
 import { asksBeside, sideQuestion } from './workspace/side-command.ts'
+import { isStashBusy, StashOwner } from './workspace/stash-panel.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { focusedSideChat } from './workspace/worker-panel.ts'
@@ -66,7 +67,9 @@ const opensBeside = ({ model }: AppUpdate, id: ThreadId) => {
 }
 
 const submitted = AppDef.update('SubmittedDraft', ($, message) => {
-  if (opensBeside($, message.id)) {
+  const owner = StashOwner.Thread({ id: message.id })
+
+  if (opensBeside($, message.id) || isStashBusy($.model.stash, owner)) {
     return $.model
   }
 

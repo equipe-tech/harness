@@ -11,11 +11,14 @@ export const listenForFocus = (node: HTMLElement, focus: () => void) => {
   return () => node.removeEventListener(composerFocusRequest, focus)
 }
 
+export const requestFieldFocus = (field: HTMLElement) =>
+  field.dispatchEvent(new Event(composerFocusRequest))
+
 export const FocusComposer = Command.make('FocusComposer', {}, () =>
   Renderer.Refs.use((refs) => refs.lookup(ComposerField)).pipe(
     Effect.map((field) => {
       if (Option.isSome(field)) {
-        field.value.dispatchEvent(new Event(composerFocusRequest))
+        requestFieldFocus(field.value)
       }
 
       return Component.noop

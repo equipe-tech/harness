@@ -20,13 +20,14 @@ export const NewChatEvents = UiSchema.TaggedEnum({
     starting: StartingChat,
   },
   FailedSubmission: { inputId: InputId },
+  RequestedStash: { repeated: Schema.Boolean },
   ChangedDraft: { draft: Schema.NullOr(NewChatDraft) },
   Created: { id: ThreadId, pending: PendingMessage },
 })
 
 export const NewChatDef = Html.component({
   name: 'NewChat',
-  slots: ['header', 'recovery'],
+  slots: ['header', 'recovery', 'stashBadge', 'stashTray'],
   props: Schema.Struct({
     project: Schema.NullOr(Schema.String),
     draft: Schema.optionalKey(Schema.NullOr(NewChatDraft)),
@@ -37,6 +38,8 @@ export const NewChatDef = Html.component({
     checkoutDefaults: CheckoutDefaults,
     leaving: Schema.optionalKey(Schema.Array(ThreadId)),
     threads: Schema.optionalKey(Schema.Array(ThreadSummary)),
+    stashing: Schema.optionalKey(Schema.Boolean),
+    stashNotice: Schema.optionalKey(Schema.String),
   }),
   model: NewChatModel,
   message: NewChatMessage,

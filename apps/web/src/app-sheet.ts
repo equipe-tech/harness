@@ -15,6 +15,7 @@ import { questionArea } from './app-question.ts'
 import { retainedEditor } from './app-retained-thread.ts'
 import { sheetHeader } from './app-sheet-header.ts'
 import { threadStartup } from './app-startup.ts'
+import { stashSlots } from './app-stash-view.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { stopRetry } from './app-stop-retry.ts'
@@ -38,6 +39,7 @@ import type { PartialThread } from './workspace/services/thread-frames.ts'
 import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
 import { hostsSideChats } from './workspace/side-chats.ts'
 import { openedInput, sendingInput, startupBranch } from './workspace/starting-chat.ts'
+import { isStashBusy, StashOwner } from './workspace/stash-panel.ts'
 import { acceptsImages, blankDraft, pendingMessage } from './workspace/thread-draft.ts'
 import { isSideChat, isWorker } from './workspace/thread-summary.ts'
 import { turnQuestions } from './workspace/turn-questions.ts'
@@ -90,6 +92,7 @@ const composerSlots = (
   state: AppModel,
   workers: ReadonlyArray<ThreadSummary>,
   live: boolean,
+  stash?: ReturnType<typeof stashSlots>,
 ) => {
   const { pullRequest, badge, commands, tray } = activitySlots(h, thread, workers, state, live)
 
@@ -98,7 +101,10 @@ const composerSlots = (
     props: { progress: visibleProgress(thread, state.preferences.workDisplay) },
   })
 
-  return { above: h.div.class('composer-pills').children(jump, pullRequest, badge, commands), tray }
+  return {
+    above: h.div.class('composer-pills').children(jump, pullRequest, badge, commands, stash?.badge),
+    tray: stash?.tray ?? tray,
+  }
 }
 
 const turnNavigator = (
@@ -161,8 +167,10 @@ export const imageControls = (
   }
 
   const draft = state.drafts[thread.id] ?? blankDraft
-  const saving = state.settingsSaves[thread.id]?.saving === true
   const { id } = thread
+
+  const saving =
+    state.settingsSaves[id]?.saving === true || isStashBusy(state.stash, StashOwner.Thread({ id }))
 
   return {
     images: draft.images,
@@ -188,9 +196,12 @@ const threadArea = (
   next: string | undefined,
 ) => {
   const live = !retained && isLive(workspace)
-  const slots = composerSlots(h, data, state, mentions.workers, live)
-
   const question = pendingQuestion(data)
+
+  const stash =
+    question === undefined ? stashSlots(h, state, StashOwner.Thread({ id: data.id })) : undefined
+
+  const slots = composerSlots(h, data, state, mentions.workers, live, stash)
 
   if (question !== undefined) {
     return questionArea(h, data, summary, question, live, state, slots, next)
