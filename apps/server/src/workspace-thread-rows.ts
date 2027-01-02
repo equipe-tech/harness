@@ -1,8 +1,5 @@
-import {
-  lifecycleEvent,
-  readSavedHistory,
-  workspaceWaitSequences,
-} from '@harness/agent-loop/thread-store'
+import { runEvent } from '@harness/agent-loop/thread-event-filters'
+import { readSavedHistory, workspaceWaitSequences } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { RecordedAt, StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import type { ThreadAlertPreviewKey } from '@harness/contracts/workspace-rpc'
@@ -68,7 +65,7 @@ export const latestRunRows = (
   waitIndex = true,
 ) => {
   const tag = sql`CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') END`
-  const lifecycle = lifecycleEvent(sql)
+  const lifecycle = runEvent(sql)
 
   const latest = sql`
     SELECT sequence FROM ${lifecycleTable} WHERE thread_id = ${id} AND ${lifecycle}

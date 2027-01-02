@@ -1,7 +1,7 @@
 import { ModelProvider, selectModelSettings } from '@harness/agent-loop/model-provider'
 import type { ModelSettings } from '@harness/agent-loop/model-provider'
+import { runEvent } from '@harness/agent-loop/thread-event-filters'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
-import { lifecycleEvent } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import { ThreadSettings } from '@harness/contracts/thread-settings'
@@ -96,7 +96,7 @@ export const storedThreadSettings = (sql: SqlClient.SqlClient) => {
     }),
     execute: (id) => sql`
       SELECT sequence, payload AS data FROM thread_events
-      WHERE thread_id = ${id} AND ${lifecycleEvent(sql)}
+      WHERE thread_id = ${id} AND ${runEvent(sql)}
       ORDER BY sequence DESC LIMIT 1
     `,
   })
@@ -108,7 +108,7 @@ export const storedThreadSettings = (sql: SqlClient.SqlClient) => {
       SELECT DISTINCT cwd FROM threads t
       WHERE archived_at IS NULL AND (
         SELECT json_extract(payload, '$._tag') FROM thread_events
-        WHERE thread_id = t.id AND ${lifecycleEvent(sql)}
+        WHERE thread_id = t.id AND ${runEvent(sql)}
         ORDER BY sequence DESC LIMIT 1
       ) NOT IN ('RunEnded', 'RunCancelled')
     `,

@@ -105,7 +105,8 @@ export class ThreadExecution extends Context.Service<
         reopen: Parameters<typeof submitReply>[3],
       ) => ReturnType<typeof submitReply>
       readonly cancel: (id: ThreadId, target: RunTarget) => Effect.Effect<void, WorkspaceError>
-      readonly stop: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
+      readonly stop: ReturnType<typeof makeThreadStop>['stop']
+      readonly stopMember: ReturnType<typeof makeThreadStop>['stopMember']
       readonly setQuotaResume: (request: SetQuotaResume) => Effect.Effect<void, WorkspaceError>
       readonly continueWithModel: (
         request: ContinueWithModel,
@@ -328,7 +329,7 @@ export const threadExecutionLayer = <E>(
 
       const submit = makeSubmission(database, stored, attempts, schedule)
 
-      const { cancelRun, cancelInput, withdrawInput, cancelAgent, queueNotice } =
+      const { stopMember, cancelRun, cancelInput, withdrawInput, cancelAgent, queueNotice } =
         makeThreadCancellation({
           database,
           read: catalog.read,
@@ -469,9 +470,10 @@ export const threadExecutionLayer = <E>(
           ),
         cancel: (id, runId) => cancel(tasks.cancel(id, runId)),
         inTurn: yield* makeThreadTurns,
-        stop: makeThreadStop({
+        ...makeThreadStop({
           catalog,
           authority,
+          stopMember,
           isRunning: (id) => attempts.has(id),
           cancel: (id, runId) => cancel(tasks.cancel(id, runId)),
         }),

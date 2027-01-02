@@ -14,7 +14,7 @@ import { conversationPages, pageEntries, visibleStep } from '../conversation-pag
 import type { ConversationEntry } from '../conversation-pages.ts'
 import { limitPause, quotaPaused } from '../quota-pause.ts'
 import { retryWait, runActivity, runActivityMark } from '../run-activity.ts'
-import { recordedStop, runStopText, unrecordedStopText } from '../run-stop.ts'
+import { recordedStop, runStopText, stoppedWithoutRun, unrecordedStopText } from '../run-stop.ts'
 import { markThreadRead, viewedThreadRead } from '../thread-read.ts'
 import { hasOpenRun, isRunning, isWorker, waitText } from '../thread-summary.ts'
 import { TimelineSelection, trackTimelinePosition } from '../timeline-position.ts'
@@ -201,6 +201,11 @@ const entryView = <M>(
         .children(attachmentWithholdingNotice(entry.names))
     case 'RunStopped':
       return runStopView(h, entry, retry)
+    case 'ThreadStopped':
+      return h.p
+        .key(String(entry.sequence))
+        .class('workspace-notice')
+        .children('You stopped this thread.')
     case 'BackgroundFinished':
       return backgroundMessage(h, entry)
     case 'RunContinued':
@@ -319,7 +324,12 @@ const missingCancellation = <M>(
   thread: ThreadDetail,
   retry: StopRetry<M> | undefined,
 ) => {
-  if (thread.status !== 'Idle' || thread.stopSequence === undefined || recordedStop(thread)) {
+  if (
+    thread.status !== 'Idle' ||
+    thread.stopSequence === undefined ||
+    stoppedWithoutRun(thread) ||
+    recordedStop(thread)
+  ) {
     return undefined
   }
 

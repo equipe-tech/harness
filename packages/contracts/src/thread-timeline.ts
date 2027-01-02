@@ -132,6 +132,7 @@ export const TimelineEntry = Schema.TaggedUnion({
     reason: Schema.optionalKey(RunFailure.fields.reason),
     at: Schema.optionalKey(Schema.Natural),
   },
+  ThreadStopped: { sequence: ThreadSequence, at: Schema.optionalKey(Schema.Natural) },
   BackgroundFinished: {
     sequence: ThreadSequence,
     name: BackgroundCommand.fields.name,

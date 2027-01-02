@@ -70,6 +70,22 @@ test('saves one rule at a time, keeps the saved global rules and ignores old pro
     }),
   ))
 
+test('a stop after the end of a run leaves the thread to the inactivity rule', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { store, finished, open } = yield* fixture
+      const id = yield* finished()
+
+      yield* store.append(id, { _tag: 'RunCancelled', runId, afterEnd: true })
+
+      const { policies } = yield* open(id)
+
+      yield* policies.update(age)
+
+      expect(yield* policies.sweep()).toEqual([id])
+    }),
+  ))
+
 test('protects pinned, opted-out, unseen, queued and unavailable threads independently', () =>
   scenario(
     Effect.gen(function* () {

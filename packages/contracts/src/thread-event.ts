@@ -369,6 +369,7 @@ export const ThreadEventData = Schema.Union([
     runId: RunId,
     source: Schema.optionalKey(ThreadId),
     cause: Schema.optionalKey(Schema.Literal('BoardWait')),
+    afterEnd: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.TaggedStruct('RunEnded', {
     runId: RunId,

@@ -26,9 +26,13 @@ export const retainedSessions = (events: ReadonlyArray<ThreadEvent>): RetainedSe
 }
 
 const cancellationNote = (
-  { cause }: Extract<ThreadEvent, { _tag: 'RunCancelled' }>,
+  { cause, afterEnd }: Extract<ThreadEvent, { _tag: 'RunCancelled' }>,
   sessions: ReadonlyArray<number>,
 ) => {
+  if (afterEnd) {
+    return 'The user stopped this thread while no run was open. Nothing wakes it until the user writes or continues.'
+  }
+
   const reason = cause
     ? 'Harness ended the run because its Board wait could not continue.'
     : 'The user cancelled the run.'

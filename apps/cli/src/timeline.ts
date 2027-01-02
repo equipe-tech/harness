@@ -111,7 +111,7 @@ const eventLine = (now: () => number) =>
       InstructionsLoaded: ({ files }) =>
         `Loaded instructions: ${files.map(({ path }) => terminalInline(path)).join(', ')}.`,
       RunPaused: () => undefined,
-      RunCancelled: () => 'Run cancelled.',
+      RunCancelled: ({ afterEnd }) => (afterEnd ? 'You stopped this thread.' : 'Run cancelled.'),
       RunEnded: () => undefined,
     }),
   )

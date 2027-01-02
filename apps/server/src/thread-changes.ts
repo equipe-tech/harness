@@ -16,7 +16,14 @@ export type BoardChange =
 
 type BoardNotification = BoardChange | { readonly released: ThreadId }
 
-type Change = ThreadChange | 'Resume' | 'Recheck'
+export type BoardViewChange =
+  | BoardChange
+  | { readonly departed: ThreadId }
+  | { readonly edited: ThreadId }
+
+type WorkspaceChange = 'Interactive' | 'Resume' | 'Channels'
+
+type Change = ThreadChange | WorkspaceChange | 'Recheck'
 
 export type PendingChanges = ReadonlySet<Change>
 
@@ -160,8 +167,19 @@ export const makeThreadChanges = (
 
   const reviewDeliveries = new Map<ThreadId, Effect.Effect<void>>()
   const boardListeners = new Set<(change: BoardNotification) => void>()
+  const boardViews = new Set<(change: BoardViewChange) => void>()
+
+  const publishBoard = (change: BoardViewChange) => {
+    for (const listener of boardViews) {
+      listener(change)
+    }
+  }
 
   const recheckBoard = (change: BoardNotification) => {
+    publishBoard(
+      change !== 'Retired' && 'released' in change ? { thread: change.released } : change,
+    )
+
     for (const listener of boardListeners) {
       listener(change)
     }
@@ -184,6 +202,10 @@ export const makeThreadChanges = (
       recheckBoard({ released: id })
     }
 
+    if (change === 'Interactive') {
+      publishBoard({ edited: id })
+    }
+
     if (change !== 'Text' && change !== 'Branch') {
       for (const [inbox, accepts] of workspaceWatchers) {
         if (accepts(id, change)) {
@@ -193,7 +215,7 @@ export const makeThreadChanges = (
     }
   }
 
-  const publishWorkspace = (change: 'Interactive' | 'Resume' = 'Interactive') => {
+  const publishWorkspace = (change: WorkspaceChange = 'Interactive') => {
     for (const inbox of workspaceWatchers.keys()) {
       inbox.wake(change)
     }
@@ -201,6 +223,12 @@ export const makeThreadChanges = (
 
   return {
     publish,
+    publishBoard,
+    onBoardView: (listener: (change: BoardViewChange) => void) =>
+      Effect.acquireRelease(
+        Effect.sync(() => boardViews.add(listener)),
+        () => Effect.sync(() => boardViews.delete(listener)),
+      ),
     recheckBoard,
     deliverBeforeRelease: (id: ThreadId, deliver: Effect.Effect<void>) => {
       reviewDeliveries.set(id, deliver)

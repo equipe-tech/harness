@@ -264,6 +264,10 @@ const followWait = (
     return takenOver
   }
 
+  if (event._tag === 'RunCancelled' && event.afterEnd) {
+    return lostWait(request, state)
+  }
+
   if (event._tag === 'RunEnded' && event.waits) {
     return remainingWaits(state, request, event, runs)
   }

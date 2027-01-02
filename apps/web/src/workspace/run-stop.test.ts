@@ -17,3 +17,19 @@ test('reports an unobserved run only when the current turn lacks a stop notice',
     }),
   ).toBeUndefined()
 })
+
+test('a failed run keeps its own notice when the user stops the thread with a message queued', () => {
+  const queued = { _tag: 'Message', role: 'User', sentAt: null, queued: true } as const
+
+  expect(
+    unrecordedStopText({
+      status: 'Failed',
+      stopSequence: 9,
+      timeline: [
+        { _tag: 'RunStopped', sequence: 7, cause: 'Failed' },
+        { _tag: 'ThreadStopped', sequence: 9 },
+        { ...queued, sequence: 8, text: 'Continue.' },
+      ],
+    }),
+  ).toBeUndefined()
+})

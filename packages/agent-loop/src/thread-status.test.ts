@@ -4,6 +4,7 @@ import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 
+import { followHistory } from './history-lineage.ts'
 import { projectStopSequence, projectThreadRun, projectThreadStatus } from './thread-status.ts'
 
 const runId = RunId.make('original-run')
@@ -80,6 +81,8 @@ const next = event(9, 800, {
 })
 
 const cancelled = event(7, 600, { _tag: 'RunCancelled', runId })
+
+const stoppedAfterEnd = event(9, 800, { _tag: 'RunCancelled', runId, afterEnd: true })
 
 const waitingAlert = { kind: 'Waiting', sequence: 4, count: 1 } as const
 const endedAlert = { kind: 'Done', sequence: 7 } as const
@@ -229,6 +232,22 @@ test('the wake dispatcher can admit a wait after a provider pause', () => {
   expect(projectThreadRun([accepted, paused, parked])).toEqual({ runId, lastRunId: runId })
 })
 
+test.each([
+  ['a successful', ended, { lastRunId: runId, completedSequence: 7 }],
+  ['a failed', failed, { lastRunId: runId, failure }],
+] as const)(
+  'a stop after %s end keeps the result in live and saved history',
+  (_, end, expected) => {
+    const stop = event(8, 700, { _tag: 'RunCancelled', runId, afterEnd: true })
+    const live = [accepted, end, stop]
+
+    followHistory(undefined, live)
+
+    expect(projectThreadRun([accepted, end, stop])).toEqual(expected)
+    expect(projectThreadRun(live)).toEqual(expected)
+  },
+)
+
 test.each(cases)('%s', (_name, history, readSequence, live, expected) => {
   expect(projectThreadStatus(history, readSequence, live)).toEqual(expected)
 })
@@ -270,6 +289,24 @@ const stopCases: ReadonlyArray<StopCase> = [
     [accepted, cancelled, queued],
     { status: 'Idle' },
     {},
+  ],
+  [
+    'a thread that stopped after a successful end can continue from the stop',
+    [accepted, ended, stoppedAfterEnd],
+    { status: 'Done' },
+    { stopSequence: 9 },
+  ],
+  [
+    'a failed end keeps its own place after a stop',
+    [accepted, failed, stoppedAfterEnd],
+    { status: 'Failed', failure },
+    { stopSequence: 7 },
+  ],
+  [
+    'a stop releases the input that was queued before it',
+    [accepted, failed, queued, stoppedAfterEnd],
+    { status: 'Failed', failure },
+    { stopSequence: 9 },
   ],
   [
     'an unconfirmed run activity cannot continue',

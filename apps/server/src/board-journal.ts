@@ -6,7 +6,7 @@ import type { SqlClient } from 'effect/sql'
 import { accessBoard, activeGuarantee } from './board-access.ts'
 import type { BoardExecution } from './board-execution.ts'
 import { refreshBoardSignals } from './board-signals.ts'
-import { changeBoardTask, heldAttempt } from './board-tasks.ts'
+import { changeBoardTask, heldAttempt, isFinished } from './board-tasks.ts'
 
 type Sql = SqlClient.SqlClient
 
@@ -127,11 +127,13 @@ export const storeTasks = Effect.fnUntraced(function* (
     const started = held && !before.some((prior) => heldAttempt(prior)?.attempt === held.attempt)
 
     yield* sql`
-      INSERT INTO board_tasks(id, objective, position, body, owner, since)
+      INSERT INTO board_tasks(id, objective, position, body, owner, since, finished)
       VALUES (${task.id}, ${objective}, ${before.length}, ${JSON.stringify(task)},
-        ${held?.member ?? null}, ${started ? sequence : null})
+        ${held?.member ?? null}, ${started ? sequence : null}, ${isFinished(task) ? revision : null})
       ON CONFLICT(id) DO UPDATE SET body = excluded.body, owner = excluded.owner,
-        since = CASE WHEN excluded.owner IS NULL THEN NULL ELSE COALESCE(excluded.since, since) END
+        since = CASE WHEN excluded.owner IS NULL THEN NULL ELSE COALESCE(excluded.since, since) END,
+        finished = CASE WHEN excluded.finished IS NULL THEN NULL
+          ELSE COALESCE(finished, excluded.finished) END
     `
 
     after.set(task.id, task)

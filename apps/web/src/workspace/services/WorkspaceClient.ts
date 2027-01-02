@@ -22,6 +22,7 @@ import { RpcClient, RpcSerialization } from 'effect/rpc'
 
 import { latestFirst } from '../thread-summary.ts'
 import { BackgroundWatch } from './BackgroundWatch.ts'
+import { boardWatch } from './BoardWatch.ts'
 import { GitHubStreams } from './GitHubStreams.ts'
 import { pullRequestWatch } from './PullRequestWatch.ts'
 import { roomWatch } from './RoomWatch.ts'
@@ -437,6 +438,7 @@ export const workspaceWatches = (
       log: (id, commandId) =>
         open((client, headers) => client.WatchBackgroundLog({ id, commandId }, { headers })),
     }),
+    boardWatch(open, watchRetry, unknownRequest),
     conversationWatches(open),
     pullRequestWatch(open, watchRetry, unknownRequest),
     roomWatch(open, watchRetry, unknownRequest),

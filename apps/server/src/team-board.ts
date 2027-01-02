@@ -220,7 +220,13 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
     transaction(
       identity,
       Effect.fnUntraced(function* (actor) {
-        return yield* formBoard(sql, actor, yield* decoded(BoardOpening, opening))
+        const result = yield* formBoard(sql, actor, yield* decoded(BoardOpening, opening))
+
+        if (result._tag === 'Opened') {
+          yield* announce(result.receipt)
+        }
+
+        return result
       }),
     )
 

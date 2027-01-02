@@ -30,7 +30,7 @@ const runLifecycleTagSet = new Set<string>(runLifecycleTags)
 type RunLifecycleEvent = Extract<ThreadEvent, { _tag: (typeof runLifecycleTags)[number] }>
 
 const isRunLifecycleEvent = (event: ThreadEvent): event is RunLifecycleEvent =>
-  runLifecycleTagSet.has(event._tag)
+  runLifecycleTagSet.has(event._tag) && !(event._tag === 'RunCancelled' && event.afterEnd)
 
 const latestRunEvent = (events: ReadonlyArray<ThreadEvent>) => {
   const last = events.findLast(isRunLifecycleEvent)
@@ -216,24 +216,29 @@ const failedStatus = (
   }
 }
 
+const queuedAfter = (events: ReadonlyArray<ThreadEvent>, sequence: number) =>
+  events.some((event) => event._tag === 'InputQueued' && !event.origin && event.sequence > sequence)
+
+const threadStop = (events: ReadonlyArray<ThreadEvent>) => {
+  const last = events.findLast(({ _tag }) => runLifecycleTagSet.has(_tag))
+
+  return last?._tag === 'RunCancelled' && last.afterEnd ? last : undefined
+}
+
 export const projectStopSequence = (
   events: ReadonlyArray<ThreadEvent>,
   status: Pick<ThreadStatus, 'status' | 'failure'>,
 ): Pick<ThreadDetail, 'stopSequence'> => {
   const last = latestRunEvent(events)
+  const cancelled = last?._tag === 'RunCancelled' && status.status !== 'Running'
 
-  if (
-    last === undefined ||
-    events.some(
-      (event) => event._tag === 'InputQueued' && !event.origin && event.sequence > last.sequence,
-    )
-  ) {
-    return {}
+  if (last && (cancelled || continuableStatus(status)) && !queuedAfter(events, last.sequence)) {
+    return { stopSequence: last.sequence }
   }
 
-  const cancelled = last._tag === 'RunCancelled' && status.status !== 'Running'
+  const stop = threadStop(events)
 
-  return cancelled || continuableStatus(status) ? { stopSequence: last.sequence } : {}
+  return stop && !queuedAfter(events, stop.sequence) ? { stopSequence: stop.sequence } : {}
 }
 
 export const settledThreadStatus = (

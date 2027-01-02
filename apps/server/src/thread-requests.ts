@@ -41,6 +41,7 @@ import { makeRequestTracker } from './request-reconciliation.ts'
 import type { RequestTracker } from './request-reconciliation.ts'
 import { Rooms } from './rooms.ts'
 import { makeTeamBoard } from './team-board.ts'
+import { makeTeamStop, TeamStop } from './team-stop.ts'
 import { ThreadArchive } from './thread-archive.ts'
 import { storedThread } from './thread-attempt.ts'
 import { ThreadCreation } from './thread-creation.ts'
@@ -287,6 +288,7 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
 ) {
   const policy = makeCoordination(database)
   const changes = makeBoardChanges()
+  let publishBoard: ThreadExecution['Service']['changes']['publishBoard'] | undefined
 
   const ready = yield* Deferred.make<{
     readonly handoff: (id: ThreadId, deliveryId: string | undefined) => void
@@ -299,7 +301,12 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
   const board = yield* makeTeamBoard(
     database,
     authority,
-    (change) => Effect.sync(() => changes.recheck(change)),
+    (change) =>
+      Effect.sync(() => {
+        changes.recheck(change)
+
+        publishBoard?.(change)
+      }),
     (thread) => Effect.flatMap(Deferred.await(ready), ({ commandIds }) => commandIds(thread)),
   )
 
@@ -380,7 +387,7 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
   })
 
   const connect = Effect.fnUntraced(function* (
-    layer: ReturnType<typeof Rooms.layer> = Rooms.layer(database, authority),
+    layer: ReturnType<typeof Rooms.layer> = Rooms.layer(database, authority, teamPlanning),
   ) {
     const execution = yield* ThreadExecution
 
@@ -392,6 +399,8 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
     } = yield* ThreadCreation
 
     const rooms = Context.get(yield* Layer.build(layer), Rooms)
+
+    publishBoard = execution.changes.publishBoard
 
     const services = {
       ...execution,
@@ -446,7 +455,7 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
 
     yield* startBoardWakes(reader, writer, execution, changes, teamPlanning, store, deliver)
 
-    return rooms
+    return { rooms, teamStop: teamPlanning ? yield* makeTeamStop(writer, execution) : TeamStop.off }
   })
 
   return { service, connect, board }

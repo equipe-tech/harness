@@ -56,6 +56,13 @@ const latestStop = Function.memoize((timeline: ThreadDetail['timeline']) => ({
   turn: latestTurn(timeline),
 }))
 
+export const stoppedWithoutRun = ({
+  timeline,
+  stopSequence,
+}: Pick<ThreadDetail, 'timeline' | 'stopSequence'>) =>
+  stopSequence !== undefined &&
+  timeline.some((entry) => entry._tag === 'ThreadStopped' && entry.sequence === stopSequence)
+
 export const recordedStop = (thread: StoppedThread) => {
   const { stop, turn } = latestStop(thread.timeline)
 
@@ -64,9 +71,10 @@ export const recordedStop = (thread: StoppedThread) => {
   }
 
   const matches =
-    thread.stopSequence === undefined
+    stoppedWithoutRun(thread) ||
+    (thread.stopSequence === undefined
       ? stop.sequence >= turn
-      : stop.sequence === thread.stopSequence
+      : stop.sequence === thread.stopSequence)
 
   return matches ? stop : undefined
 }

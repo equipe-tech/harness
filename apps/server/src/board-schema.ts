@@ -55,9 +55,14 @@ const tables = [
     body TEXT NOT NULL CHECK (json_valid(body)),
     owner TEXT,
     since INTEGER,
+    finished INTEGER,
     UNIQUE (objective, position),
     UNIQUE (owner, objective)
   ) STRICT, WITHOUT ROWID`,
+  `CREATE INDEX IF NOT EXISTS board_task_open ON board_tasks(objective, position)
+    WHERE finished IS NULL`,
+  `CREATE INDEX IF NOT EXISTS board_task_finished ON board_tasks(objective, finished)
+    WHERE finished IS NOT NULL`,
   `CREATE TABLE IF NOT EXISTS board_operations (
     id TEXT PRIMARY KEY NOT NULL,
     actor TEXT NOT NULL,

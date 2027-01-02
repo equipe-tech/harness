@@ -156,6 +156,8 @@ export const threadArchiveLayer = (
 
             yield* catalog.archives.archive(id, at, identity, { ...condition, members })
 
+            execution.changes.publishBoard({ departed: id })
+
             return true
           }).pipe(Effect.catchTag('ThreadMembersChanged', () => Effect.succeed(false)))
 

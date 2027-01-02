@@ -1,6 +1,15 @@
 import { Schema } from 'effect'
 import { Rpc } from 'effect/rpc'
 
+import {
+  BoardChannel,
+  BoardFrame,
+  BoardTarget,
+  FinishedTasks,
+  ReadFinishedTasks,
+  StoppedTeam,
+  StopTeam,
+} from './board-view.ts'
 import { ThreadGroup } from './coordination.ts'
 import { RoomId, ThreadId } from './ids.ts'
 import { SubmittedMention } from './mention.ts'
@@ -71,6 +80,10 @@ const target = { project: Schema.NonEmptyString, group: ThreadGroup.fields.id }
 export const RoomSummary = Schema.Struct(target)
 
 export type RoomSummary = typeof RoomSummary.Type
+
+export const RoomChannel = Schema.Struct({ ...target, board: Schema.optionalKey(BoardChannel) })
+
+export type RoomChannel = typeof RoomChannel.Type
 
 export const RoomPage = Schema.Struct({
   room: RoomId,
@@ -154,9 +167,21 @@ export const roomRpcs = [
   Rpc.make('ReadRoomPosts', { payload: ReadRoomPosts, success: RoomPage, error: RoomFailure }),
   Rpc.make('PostToRoom', { payload: PostToRoom, success: RoomPost, error: RoomFailure }),
   Rpc.make('ChangeRoom', { payload: ChangeRoom, error: RoomFailure }),
+  Rpc.make('ReadFinishedTasks', {
+    payload: ReadFinishedTasks,
+    success: FinishedTasks,
+    error: RoomFailure,
+  }),
+  Rpc.make('StopTeam', { payload: StopTeam, success: StoppedTeam, error: RoomFailure }),
 ]
 
 export const roomLiveRpcs = [
+  Rpc.make('WatchBoard', {
+    payload: BoardTarget,
+    success: BoardFrame,
+    error: WorkspaceError,
+    stream: true,
+  }),
   Rpc.make('WatchRoom', {
     payload: target,
     success: RoomFrame,

@@ -36,6 +36,7 @@ import { Rooms } from './rooms.ts'
 import { ServerStatusReader } from './server-status.ts'
 import { showsSideChats, sideChatHandlers } from './side-chat-handlers.ts'
 import { SideChats } from './side-chats.ts'
+import { TeamStop } from './team-stop.ts'
 import { terminalHandlers, terminalWatches } from './terminal-handlers.ts'
 import { ThreadArchive } from './thread-archive.ts'
 import { ThreadCreation } from './thread-creation.ts'
@@ -149,7 +150,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           GetMemory: ({ project }) => memory.read(project),
           ...terminalHandlers(execution.terminals),
           ...sideChatHandlers(sideChats, creation.ensureReady),
-          ...roomHandlers(rooms),
+          ...roomHandlers(rooms, yield* TeamStop),
           ChangeThreadLifecycle: lifecycle.change,
           GetThreadRules: () => lifecycle.get,
           UpdateThreadRule: ({ change }) =>

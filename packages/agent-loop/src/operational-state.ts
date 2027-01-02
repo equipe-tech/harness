@@ -233,7 +233,9 @@ const recordRunBoundary = (draft: Draft, drafts: LazyDrafts, event: ThreadEvent,
   }
 
   if (event._tag === 'RunCancelled') {
-    draft.threadRun = { lastRunId: event.runId }
+    if (!event.afterEnd) {
+      draft.threadRun = { lastRunId: event.runId }
+    }
 
     getCells(drafts).advance(event)
 

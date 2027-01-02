@@ -134,6 +134,10 @@ export const requestPlacement = (
       changes.publish(source, 'Interactive')
 
       changes.publish(target, 'Interactive')
+
+      if (delivery.intent.invitation) {
+        changes.publishBoard({ objective: delivery.intent.invitation })
+      }
     }
 
     return yield* policy.access(source, target)

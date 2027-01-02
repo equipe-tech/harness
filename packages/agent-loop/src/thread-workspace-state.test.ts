@@ -15,6 +15,9 @@ import { workspaceCatalogTables } from './workspace-catalog.fixture.ts'
 import { open, withCatalog } from './workspace-change-journal.fixture.ts'
 import { installWorkspaceJournal } from './workspace-change-journal.ts'
 
+const definitionsSql = `SELECT sql FROM sqlite_schema WHERE type = 'trigger'
+  AND name GLOB 'thread_workspace_state_*' ORDER BY name`
+
 const firstRow = (snapshot: WorkspaceSnapshotData | null) => {
   const row = snapshot?.rows[0]
 
@@ -163,89 +166,142 @@ test('workspace state projection tracks backfill, live appends, external writes,
   expect(observed.openTasks).toEqual([])
 })
 
-test('reopening compatible workspace triggers keeps the resume cursor and tracks new events', () =>
-  withCatalog((filename) =>
-    Effect.gen(function* () {
-      const previous = yield* Effect.gen(function* () {
-        const database = yield* serverDatabase(filename)
+test.each([
+  ['Previous', '54337b7ba1e25f23a69a4046ce485321ef4e66d958d01d5c4cb7232d77d8c815'],
+  ['Released', '1bbb72f5c3d9d991d75c777e7454bae5ed59a885e9ad7c8e866f92830c769c81'],
+] as const)(
+  'a database with %s triggers gets the current ones and keeps its state',
+  (version, hash) =>
+    withCatalog((filename) =>
+      Effect.gen(function* () {
+        const previous = yield* Effect.gen(function* () {
+          const database = yield* serverDatabase(filename)
 
-        if (!database) {
-          return yield* Effect.die('Missing server database')
-        }
+          if (!database) {
+            return yield* Effect.die('Missing server database')
+          }
 
-        const sql = database.writer.sql
+          const sql = database.writer.sql
 
-        for (const name of workspaceStateTriggers) {
-          yield* sql`DROP TRIGGER ${sql(name)}`
-        }
+          for (const name of workspaceStateTriggers) {
+            yield* sql`DROP TRIGGER ${sql(name)}`
+          }
 
-        for (const statement of workspaceTriggerStatements(sql, 'Previous')) {
-          yield* statement
-        }
+          for (const statement of workspaceTriggerStatements(sql, version)) {
+            yield* statement
+          }
 
-        yield* sql`CREATE INDEX thread_events_activity_time ON thread_events (thread_id, sequence, recorded_at)`
+          yield* sql`CREATE INDEX thread_events_activity_time ON thread_events (thread_id, sequence, recorded_at)`
 
-        yield* installWorkspaceJournal(sql)
+          yield* installWorkspaceJournal(sql)
 
-        yield* sql`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES ('live', 1, '{"_tag":"InputQueued","inputId":"a","text":"First"}', 10)`
+          yield* sql`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES ('live', 1, '{"_tag":"InputQueued","inputId":"a","text":"First"}', 10)`
 
-        const [cursor] =
-          yield* sql<WorkspaceCheckpoint>`SELECT epoch, (SELECT max(sequence) FROM workspace_changes) AS sequence FROM workspace_change_cursor`
+          yield* sql`UPDATE thread_workspace_state SET last_activity_at = 7 WHERE thread_id = 'live'`
 
-        return cursor ?? (yield* Effect.die('Missing workspace cursor'))
-      }).pipe(
-        Effect.provide(ThreadStore.sqlite(filename)),
-        Effect.provide(threadDatabaseWorkers(filename)),
-      )
+          expect(
+            Bun.SHA256.hash(
+              (yield* sql.unsafe<{ sql: string }>(definitionsSql)).map((row) => row.sql).join('\n'),
+              'hex',
+            ),
+          ).toBe(hash)
 
-      yield* open(filename, (read, db) =>
-        Effect.gen(function* () {
-          expect(yield* read(previous)).toEqual({ cursor: previous, changes: [] })
+          const [cursor] =
+            yield* sql<WorkspaceCheckpoint>`SELECT epoch, (SELECT max(sequence) FROM workspace_changes) AS sequence FROM workspace_change_cursor`
 
-          const definitions = db
-            .query(`SELECT sql FROM sqlite_schema WHERE type = 'trigger'
-            AND name GLOB 'thread_workspace_state_*'
-            ORDER BY name`)
-            .values()
-            .flat()
-            .join('\n')
+          return cursor ?? (yield* Effect.die('Missing workspace cursor'))
+        }).pipe(
+          Effect.provide(ThreadStore.sqlite(filename)),
+          Effect.provide(threadDatabaseWorkers(filename)),
+        )
 
-          expect(Bun.SHA256.hash(definitions, 'hex')).toBe(
-            '54337b7ba1e25f23a69a4046ce485321ef4e66d958d01d5c4cb7232d77d8c815',
-          )
+        yield* open(filename, (read, db) =>
+          Effect.gen(function* () {
+            expect(
+              Bun.SHA256.hash(db.query(definitionsSql).values().flat().join('\n'), 'hex'),
+            ).toBe('9f37e3bd21a09c4a721b34db482c3ac238ea5e828c71b3a06ad439fcc07b66c9')
 
-          const state = db.query(`
+            expect(
+              db.query('SELECT last_activity_at FROM thread_workspace_state').values(),
+            ).toEqual([[7]])
+
+            const updated = (yield* read())?.cursor
+
+            const state = db.query(`
           SELECT derived_title, settled_kind, completed_sequence, run_started_at
           FROM thread_workspace_state WHERE thread_id = 'live'
         `)
 
-          db.exec(`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES
+            db.exec(`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES
           ('live', 2, '{"_tag":"InputAccepted","inputId":"a","runId":"one"}', 20),
           ('live', 3, '{"_tag":"InputAccepted","runId":"one"}', 30),
           ('live', 4, '{"_tag":"RunEnded","runId":"one"}', 40)`)
 
-          expect(state.values()).toEqual([['First', 'Active', null, 20]])
+            expect(state.values()).toEqual([['First', 'Active', null, 20]])
 
-          const tasks = db.query('SELECT thread_id FROM thread_open_task_runs')
+            const tasks = db.query('SELECT thread_id FROM thread_open_task_runs')
 
-          db.exec(`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES
+            db.exec(`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES
           ('live', 5, '{"_tag":"InputQueued","inputId":"b","text":"Second"}', 50),
           ('live', 6, '{"_tag":"InputAccepted","inputId":"b","runId":"two"}', 60),
           ('live', 7, '{"_tag":"TaskDelegated","runId":"two","toolCallId":"call","worker":"worker","task":"read"}', 63)`)
 
-          expect(tasks.values()).toEqual([['live']])
+            expect(tasks.values()).toEqual([['live']])
 
-          db.run(
-            `INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES ('live', 8, '{"_tag":"RunEnded","runId":"two"}', 70)`,
-          )
+            db.run(
+              `INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES ('live', 8, '{"_tag":"RunEnded","runId":"two"}', 70)`,
+            )
 
-          expect(tasks.values()).toEqual([])
-          expect(state.values()).toEqual([['First', 'Done', 8, 60]])
+            expect(tasks.values()).toEqual([])
+            expect(state.values()).toEqual([['First', 'Done', 8, 60]])
 
-          expect(yield* read(previous)).toEqual({
-            cursor: { epoch: previous.epoch, sequence: 8 },
-            changes: [{ kind: 'Thread', id: 'live' }],
-          })
+            expect(updated?.epoch).not.toBe(previous.epoch)
+
+            expect(yield* read(updated)).toMatchObject({
+              changes: [{ kind: 'Thread', id: 'live' }],
+            })
+
+            db.run(
+              `INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES ('live', 9, '{"_tag":"RunCancelled","runId":"two","afterEnd":true}', 80)`,
+            )
+
+            expect(state.values()).toEqual([['First', 'Done', 8, 60]])
+          }),
+        )
+      }),
+    ),
+)
+
+test('a result that an older version hid after a stop returns with the current triggers', () =>
+  withCatalog((filename) =>
+    Effect.gen(function* () {
+      const state =
+        'SELECT settled_kind, completed_sequence, last_sequence FROM thread_workspace_state'
+
+      yield* open(filename, (_, db) =>
+        Effect.gen(function* () {
+          const { writer } = yield* Effect.fromNullishOr(yield* serverDatabase(filename))
+
+          for (const name of workspaceStateTriggers) {
+            db.exec('DROP TRIGGER ' + name)
+          }
+
+          for (const statement of workspaceTriggerStatements(writer.sql, 'Released')) {
+            db.exec(statement.compile()[0])
+          }
+
+          db.exec(`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES
+            ('live', 1, '{"_tag":"InputAccepted","inputId":"a","runId":"one"}', 20),
+            ('live', 2, '{"_tag":"RunEnded","runId":"one"}', 30),
+            ('live', 3, '{"_tag":"RunCancelled","runId":"one","afterEnd":true}', 40)`)
+
+          expect(db.query(state).values()).toEqual([['Idle', null, 3]])
+        }).pipe(Effect.orDie),
+      )
+
+      yield* open(filename, (_, db) =>
+        Effect.sync(() => {
+          expect(db.query(state).values()).toEqual([['Done', 2, 3]])
         }),
       )
     }),

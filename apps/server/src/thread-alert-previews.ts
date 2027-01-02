@@ -1,5 +1,5 @@
 import { reviewBoardName } from '@harness/agent-loop/thread-coordination'
-import { lifecycleEvent } from '@harness/agent-loop/thread-store'
+import { runEvent } from '@harness/agent-loop/thread-event-filters'
 import { ThreadAlertPreview, ThreadAlertPreviewKeys } from '@harness/contracts/workspace-rpc'
 import type { SqlClient, Statement } from 'effect/sql'
 import { SqlSchema } from 'effect/sql'
@@ -124,7 +124,7 @@ export const threadAlertPreviews = (
         )
         AND NOT EXISTS (
           SELECT 1 FROM ${lifecycleTable}
-          WHERE thread_id = t.id AND sequence > cause.sequence AND ${lifecycleEvent(sql)}
+          WHERE thread_id = t.id AND sequence > cause.sequence AND ${runEvent(sql)}
             AND (requested.kind = 'Done' OR NOT json_valid(payload)
               OR json_extract(payload, '$.runId') IS NOT json_extract(cause.payload, '$.runId')
               OR json_extract(payload, '$._tag') IN ('RunEnded', 'RunCancelled', 'QuestionAnswered', 'QuestionAsked'))

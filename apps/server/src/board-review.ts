@@ -17,8 +17,13 @@ import { jsonDigest } from './json-digest.ts'
 
 type Sql = SqlClient.SqlClient
 
-const reviewState = (
-  { criteria, reviewer, generation, sealed }: TeamBoard,
+export const reviewState = (
+  {
+    criteria,
+    reviewer,
+    generation,
+    sealed,
+  }: Pick<TeamBoard, 'criteria' | 'reviewer' | 'generation' | 'sealed'>,
   reviewed: BoardTaskId | undefined,
 ) => {
   if (criteria === null || generation === null) {

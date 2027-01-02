@@ -3,6 +3,7 @@ import { quotedText } from '@harness/contracts/quoted-text'
 import { requestFailureText } from '@harness/contracts/request-failure'
 import { sideChatsHeader } from '@harness/contracts/side-chat'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
+import { threadStopsHeader } from '@harness/contracts/thread-requests-header'
 import {
   boardReviewHeader,
   roomPostsHeader,
@@ -67,6 +68,17 @@ const withoutRoomPosts = (entry: TimelineEntry): TimelineEntry => {
     sentAt: posts.at(-1)?.postedAt ?? null,
   }
 }
+
+const withoutThreadStop = (entry: TimelineEntry): TimelineEntry =>
+  entry._tag === 'ThreadStopped'
+    ? {
+        _tag: 'Message',
+        sequence: entry.sequence,
+        role: 'Assistant',
+        text: 'You stopped this thread.',
+        sentAt: entry.at ?? null,
+      }
+    : entry
 
 const legacyEntry = (entry: TimelineEntry): TimelineEntry => {
   if (entry._tag === 'ThreadRequest') {
@@ -152,6 +164,11 @@ const beforeNotices = translation(withoutNotice, ({ _tag }) => noticeEvents.has(
 
 const beforeRoomPosts = translation(withoutRoomPosts, ({ _tag }) => _tag === 'RoomPostsRead')
 
+const beforeThreadStops = translation(
+  withoutThreadStop,
+  (event) => event._tag === 'RunCancelled' && event.afterEnd === true,
+)
+
 const beforeReview = translation(
   (entry) => entry,
   (event) =>
@@ -177,6 +194,7 @@ const translations = [
   [threadRequestsHeader, beforeRequests],
   [sideChatsHeader, beforeSideChats],
   [roomPostsHeader, beforeRoomPosts],
+  [threadStopsHeader, beforeThreadStops],
 ] as const
 
 export const olderClient = (
