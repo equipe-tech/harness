@@ -93,7 +93,7 @@ const lostMenu = ({ rooms: { menu }, sidebarNow }: AppModel, { room }: RoomQueri
   const same = page?._tag === 'Opened' && page.room === menu.room
 
   return (
-    !(same && (menu.name === 'Room' || roomPause(page, sidebarNow)?.paused)) &&
+    !(same && (menu.name !== 'Paused' || roomPause(page, sidebarNow)?.paused)) &&
     Subscription.make('room-lost-menu', [menu.name, menu.room], () =>
       Stream.make(AppMessage.ChangedRoomMenu({ menu: null })),
     )

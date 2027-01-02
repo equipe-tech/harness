@@ -10,6 +10,7 @@ import {
   RoomPostId,
   RoomSummary,
 } from '@harness/contracts/room'
+import { TeamLimitPercent } from '@harness/contracts/team-limit'
 import { Schema } from 'effect'
 
 import { FileRejections } from './attachment-draft.ts'
@@ -43,6 +44,7 @@ export const roomMessages = {
   SettledStops: {},
   MissedRoomOpener: { id: ThreadId },
   RequestedRoomOn: { key },
+  PickedTeamLimit: { key, room: RoomId, percent: Schema.NullOr(TeamLimitPercent) },
   PickedRoomBudget: { key, room: RoomId, hours: Schema.NullOr(RoomHours) },
   RequestedRoomOff: { key, room: RoomId },
   ClosedRoomOff: {},
@@ -104,6 +106,7 @@ export const roomMessages = {
   ToggledRoomMembers: {},
   ToggledRoomFinished: {},
   ChangedRoomMenu: { menu: RoomPanel.fields.menu },
+  ChangedLimitSubmenu: { room: RoomId, open: Schema.Boolean },
   SubmittedRoomAnswer: { key, ...answer, inputId: InputId },
   SettledRoomAnswer: { key, ...answer, accepted: Schema.Boolean },
   LostRoomAnswer: answer,

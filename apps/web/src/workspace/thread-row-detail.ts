@@ -29,9 +29,11 @@ const waitingDetail = ({ alert }: ThreadSummary) =>
     : 'Waiting for you'
 
 const failedDetail = ({ alert }: ThreadSummary) =>
-  alert?.kind === 'Failed'
-    ? `${alert.paused ? 'Paused' : 'Failed'} · ${Str.noCase(alert.reason)}`
-    : 'Failed'
+  alert?.kind === 'Failed' && alert.teamLimit
+    ? `Paused · team limit of ${alert.teamLimit.percent}% reached`
+    : alert?.kind === 'Failed'
+      ? `${alert.paused ? 'Paused' : 'Failed'} · ${Str.noCase(alert.reason)}`
+      : 'Failed'
 
 export const lastActive = ({ lastActivityAt }: ThreadSummary, now: number | null) =>
   lastActivityAt === null || now === null ? undefined : activityAge(lastActivityAt, now)

@@ -195,14 +195,29 @@ export const choiceMenu = <M>(
               submenu.mounted &&
                 submenu.positioner(h.div.class('menu-positioner')).children(
                   submenu.popup(h.div.class('menu', menuClass)).children(
-                    nested.choices.map((option) =>
-                      submenu
-                        .item({
-                          element: itemElement(h, option).key(option.value),
-                          value: option.value,
-                        })
-                        .children(itemContent(h, option)),
-                    ),
+                    choiceGroups(nested.choices).flatMap((entries) => {
+                      const items = entries.map((option) =>
+                        submenu
+                          .item({
+                            element: itemElement(h, option).key(option.value),
+                            value: option.value,
+                          })
+                          .children(itemContent(h, option)),
+                      )
+
+                      const { group } = entries[0]
+
+                      return group === undefined
+                        ? items
+                        : submenu
+                            .group({ element: h.div.key('group-' + group), group })
+                            .children(
+                              submenu
+                                .groupLabel({ element: h.div.class('menu-group-label'), group })
+                                .children(group),
+                              items,
+                            )
+                    }),
                   ),
                 ),
             ),

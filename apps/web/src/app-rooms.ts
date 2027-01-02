@@ -158,14 +158,35 @@ const pickedBudget = AppDef.update('PickedRoomBudget', ($, { key, room, hours })
   )
 })
 
+const pickedLimit = AppDef.update('PickedTeamLimit', ($, { key, room, percent }) => {
+  const { room: watched } = $.queries
+  const page = AsyncResult.isSuccess(watched) ? watched.value : undefined
+
+  return page?._tag === 'Opened' && page.room === room
+    ? changeRoom($, key, RoomAction.cases.SetLimit.make({ room, percent }))
+    : $.model
+})
+
+const settings = new Set<RoomAction['_tag'] | undefined>(['SetBudget', 'SetLimit'])
+
 const changedMenu = AppDef.update('ChangedRoomMenu', ($, { menu }) => {
   const { rooms } = $.model
   const target = onScreenRoom($.model)
   const key = target && roomKey(target)
   const change = key === null ? undefined : rooms.changes[key]
-  const clear = menu && key && change?.action._tag === 'SetBudget' && change.error !== null
+  const clear = menu && key && settings.has(change?.action._tag) && change?.error !== null
 
   return $.evolve({ rooms: { ...(clear ? withoutChange(rooms, key) : rooms), menu } })
+})
+
+const changedLimitSubmenu = AppDef.update('ChangedLimitSubmenu', ($, { room, open }) => {
+  const { rooms } = $.model
+  const { menu } = rooms
+  const from = open ? 'Room' : 'RoomLimit'
+
+  return menu?.room === room && menu.name === from
+    ? $.evolve({ rooms: { ...rooms, menu: { room, name: open ? 'RoomLimit' : 'Room' } } })
+    : $.model
 })
 
 const requestedOff = AppDef.update('RequestedRoomOff', ($, { key, room }) => {
@@ -271,6 +292,8 @@ export const roomPanelUpdates = {
   ),
   RequestedRoomOff: requestedOff,
   PickedRoomBudget: pickedBudget,
+  PickedTeamLimit: pickedLimit,
+  ChangedLimitSubmenu: changedLimitSubmenu,
   ClosedRoomOff: closedOff,
   ConfirmedRoomOff: confirmedOff,
   SettledRoomChange: settled,

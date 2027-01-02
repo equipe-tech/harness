@@ -252,3 +252,30 @@
   cursor: not-allowed;
   opacity: 0.5;
 }
+
+.team-limit {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.team-limit:not(:has(> :not(.visually-hidden))) {
+  display: none;
+}
+
+.team-limit-pause {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  color: var(--ink-text);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+
+.team-limit-pause p {
+  flex: 1 1 180px;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}

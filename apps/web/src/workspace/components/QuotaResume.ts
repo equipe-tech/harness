@@ -1,6 +1,7 @@
 import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ProviderUsage } from '@harness/contracts/provider-account'
+import { TeamLimitPause } from '@harness/contracts/team-limit'
 import {
   ContinueWithModel,
   matchingQuota,
@@ -54,6 +55,7 @@ const QuotaResumeProps = Schema.Struct({
   speed: ThreadDetail.fields.speed,
   account: Schema.NonEmptyString,
   schedule: Schema.optionalKey(ResumeSchedule),
+  teamLimit: Schema.optionalKey(TeamLimitPause),
   now: Schema.NullOr(Schema.Number),
   blocked: Schema.Boolean,
   retry: Schema.Boolean,
@@ -111,6 +113,12 @@ const resetTime = (props: typeof QuotaResumeProps.Type, usage: Usage) => {
     return props.schedule.resetsAt
   }
 
+  if (props.teamLimit) {
+    const { resetsAt } = props.teamLimit
+
+    return props.now !== null && resetsAt > props.now ? resetsAt : undefined
+  }
+
   const quota = currentQuota(props, usage)
 
   if (quota === undefined) {
@@ -130,6 +138,25 @@ const moment = (resetsAt: number, now: number | null) => quotaMoment(resetsAt, n
 
 const scheduledState = (resetsAt: number, now: number | null) =>
   now !== null && resetsAt <= now ? 'Waiting for quota' : `Resumes ${moment(resetsAt, now)}`
+
+const limitTitle = ({ provider, teamLimit }: typeof QuotaResumeProps.Type) =>
+  teamLimit
+    ? `Team limit of ${teamLimit.percent}% reached`
+    : `${usageLimitOwner[provider]} usage limit reached`
+
+const continueAction = <M>(
+  h: Html.H<M>,
+  props: typeof QuotaResumeProps.Type,
+  usage: Usage,
+  pending: boolean,
+) =>
+  props.teamLimit &&
+  resetTime(props, usage) !== undefined &&
+  h.button
+    .class(buttonClass({ variant: 'secondary', size: 'xs' }))
+    .attr('type', 'submit')
+    .disabled(pending || !props.retry)
+    .children('Continue')
 
 const pauseAction = <M>(
   h: Html.H<M>,
@@ -248,9 +275,7 @@ export const QuotaResumeNoDeps = Html.component({
           .class('quota-limit-header')
           .children(
             providerIcon(h, provider),
-            h.span
-              .class('quota-limit-title truncate')
-              .children(`${usageLimitOwner[provider]} usage limit reached`),
+            h.span.class('quota-limit-title truncate').children(limitTitle(h.props)),
             now !== null &&
               windows.length > 0 &&
               quotaWindows(h, windows, now, resets, (open) =>
@@ -261,6 +286,7 @@ export const QuotaResumeNoDeps = Html.component({
               : stateBadge(h, 'Paused', false),
           ),
         h.div.class('quota-limit-actions').children(
+          continueAction(h, h.props, h.queries.usage, pending),
           h.button
             .class(buttonClass({ variant: 'secondary', size: 'xs' }))
             .attr('type', 'button')

@@ -8,6 +8,7 @@ import { ReturnFocus } from '#components/ReturnFocus'
 import type { RoomPart, RoomView } from '../../app-room-view.ts'
 import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
+import { channelBoard } from '../channel-attention.ts'
 import { roomPause, roomPauseTime } from '../room-budget.ts'
 import { changeableRoom } from '../room-changes.ts'
 import { roomBudgetFailureText } from '../room-failure.ts'
@@ -43,6 +44,44 @@ const pauseChoices = (key: string, room: RoomId, pause: Pause, disabled: boolean
     disabled,
     message: AppMessage.PickedRoomBudget({ key, room, hours }),
   }))
+}
+
+const limitPercents = [50, 60, 70, 80, 90, 95]
+
+const limitChoices = (
+  { workspace, target, state, key }: RoomView,
+  room: RoomId,
+  disabled: boolean,
+): Choices => {
+  const board = channelBoard(workspace.rooms, target)
+
+  if (board?.room !== room) {
+    return []
+  }
+
+  const current = board.limit?.percent ?? null
+  const label = current === null ? 'Pause at plan limit' : `Pause at ${current}% of plan limit`
+
+  const choice = (percent: number | null) => ({
+    value: `limit-${percent ?? 'off'}`,
+    group: 'Use of your whole account',
+    label: percent === null ? 'Off' : `${percent}% used`,
+    ...(percent === current && { icon: 'check' as const }),
+    disabled,
+    message: AppMessage.PickedTeamLimit({ key, room, percent }),
+  })
+
+  return [
+    {
+      value: 'PlanLimit',
+      label,
+      submenu: {
+        open: state.rooms.menu?.room === room && state.rooms.menu.name === 'RoomLimit',
+        changed: (open) => AppMessage.ChangedLimitSubmenu({ room, open }),
+        choices: [null, ...limitPercents].map(choice),
+      },
+    },
+  ]
 }
 
 const headerPhrase = (pause: Pause, pending: boolean, now: number | null) => {
@@ -84,15 +123,27 @@ const pausedNote = (h: H, pause: NonNullable<Pause>, trigger: RoomPart, alert: R
     )
 }
 
+const settingError = (
+  change: RoomView['state']['rooms']['changes'][string] | undefined,
+  room: RoomId | undefined,
+  budgeted: boolean,
+) => {
+  if (!change) {
+    return undefined
+  }
+
+  const { action, error } = change
+  const setting = action._tag === 'SetLimit' || (budgeted && action._tag === 'SetBudget')
+
+  return setting && action.room === room ? error : undefined
+}
+
 const pauseState = ({ queries, state, key }: RoomView) => {
   const watched = AsyncResult.isSuccess(queries.room) ? queries.room.value : undefined
   const page = watched?._tag === 'Opened' ? watched : undefined
   const pause = roomPause(page, state.sidebarNow)
-  const change = state.rooms.changes[key]
 
-  const current = pause && change?.action._tag === 'SetBudget' && change.action.room === page?.room
-
-  return { page, pause, error: current ? change.error : undefined }
+  return { page, pause, error: settingError(state.rooms.changes[key], page?.room, !!pause) }
 }
 
 const openedMenu = ({ rooms: { menu } }: RoomView['state'], room: RoomId) =>
@@ -122,12 +173,13 @@ export const roomPauseControls = (h: H, view: RoomView, name: string | undefined
   const menu = choiceMenu(h, {
     ...common,
     key: 'room-options',
-    open: opened === 'Room',
+    open: opened === 'Room' || opened === 'RoomLimit',
     label: `Room options for ${name}`,
     look: buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }),
     content: icon(h, 'more'),
     choices: choiceSections([
       choices,
+      limitChoices(view, room, disabled),
       [
         {
           value: 'TurnOff',

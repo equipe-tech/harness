@@ -75,7 +75,7 @@ const RoomChange = Schema.Struct({
 })
 
 const RoomMenu = Schema.Struct({
-  name: Schema.Literals(['Room', 'Paused']),
+  name: Schema.Literals(['Room', 'RoomLimit', 'Paused']),
   room: RoomId,
 })
 

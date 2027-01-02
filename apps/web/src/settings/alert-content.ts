@@ -25,7 +25,11 @@ const failureLabel = (failure: Failure) => {
   return failure.paused ? 'Run paused' : 'Run failed'
 }
 
-const failureDetail = ({ reason }: Failure, provider: AlertContent['provider']) => {
+const failureDetail = ({ reason, teamLimit }: Failure, provider: AlertContent['provider']) => {
+  if (teamLimit) {
+    return `${provider} reached the team limit of ${teamLimit.percent}%.`
+  }
+
   switch (reason) {
     case 'RunActivityUnavailable':
       return undefined

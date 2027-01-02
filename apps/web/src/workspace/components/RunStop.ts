@@ -29,7 +29,13 @@ const stoppedText = <M>(h: Html.H<M>, entry: RunStopped) => {
   const pause = limitPause(entry)
 
   return pause
-    ? ['Paused at ', messageTime(h, pause.at), ' · Usage limit reached']
+    ? [
+        'Paused at ',
+        messageTime(h, pause.at),
+        pause.teamLimit === undefined
+          ? ' · Usage limit reached'
+          : ` · Team limit of ${pause.teamLimit}% reached`,
+      ]
     : runStopText(entry)
 }
 

@@ -13,6 +13,7 @@ import { channelBoard } from '../channel-attention.ts'
 import { counted } from '../count-label.ts'
 import { teamStopNotice, teamWorks } from '../team-stop.ts'
 import { roomGlance } from './RoomMembers.ts'
+import { TeamLimit } from './TeamLimit.ts'
 
 const openMember = (h: H, { id, title }: ThreadSummary) =>
   h.button
@@ -151,6 +152,23 @@ const runningCommands = (h: H, { members, queries }: RoomView): RoomPart => {
   )
 }
 
+const teamLimit = (h: H, { workspace, target, members, state, reconnecting, key }: RoomView) => {
+  const limit = channelBoard(workspace.rooms, target)?.limit
+
+  return (
+    limit &&
+    TeamLimit(h, {
+      key: `team-limit-${key}`,
+      props: {
+        limit,
+        members: members.map(({ id, provider }) => ({ id, provider })),
+        now: state.sidebarNow,
+        blocked: reconnecting || workspace.preview,
+      },
+    })
+  )
+}
+
 type HeaderParts = {
   readonly title: RoomPart
   readonly phrase?: string | undefined
@@ -173,6 +191,7 @@ export const channelHeader = (
       teamStopStatus(h, view),
       runningCommands(h, view),
       channelAttention(h, view),
+      teamLimit(h, view),
       alert,
     )
 }

@@ -1,4 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
+import { TeamLimitPause } from '@harness/contracts/team-limit'
 import { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import type { Workspace } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
@@ -22,6 +23,7 @@ const ObservedStatus = Schema.Struct({
   alert: ThreadSummary.fields.alert,
   status: ThreadSummary.fields.status,
   activity: ThreadSummary.fields.lastActivityAt,
+  limit: Schema.optionalKey(TeamLimitPause),
 })
 
 type ObservedStatus = typeof ObservedStatus.Type
@@ -51,12 +53,28 @@ export const observedThreads = ({ threads }: Workspace): ReadonlyArray<ObservedT
 export const observedThreadsKey = (threads: ReadonlyArray<ObservedThread>) =>
   `thread-statuses-${threads.map(({ id, status, activity, archived, hidden, alert }) => `${id}:${status}:${activity}:${archived}:${hidden}:${alert === null ? 'none' : alert?.sequence}`).join(',')}`
 
+const teamLimit = ({ alert }: ObservedStatus) =>
+  alert?.kind === 'Failed' ? alert.teamLimit : undefined
+
+const resetDrift = 5 * 60_000
+
+const sameLimit = (seen: TeamLimitPause, { account, window, resetsAt }: TeamLimitPause) =>
+  seen.account === account &&
+  seen.window === window &&
+  Math.abs(seen.resetsAt - resetsAt) < resetDrift
+
 export const threadStatuses = (
   threads: ReadonlyArray<ObservedThread>,
   previous: ThreadStatuses | null,
 ): ThreadStatuses => ({
   ...previous,
-  ...Object.fromEntries(threads.map(({ id, ...current }) => [id, current])),
+  ...Object.fromEntries(
+    threads.map(({ id, ...current }) => {
+      const limit = teamLimit(current) ?? previous?.[id]?.limit
+
+      return [id, { ...current, ...(limit && { limit }) }]
+    }),
+  ),
 })
 
 const unreadAgain = (previous: ObservedStatus | undefined, current: ObservedStatus) =>
@@ -112,12 +130,26 @@ export const threadAlerts = (
     return []
   }
 
+  const announced = Object.values(previous).flatMap(({ limit }) => limit ?? [])
+
   return threads.flatMap((row) => {
     const { id, archived } = row
     const alert = archived || row.hidden ? undefined : alertStatus(previous[id], row)
 
-    return alert !== undefined && allowsThreadAlert(alert, preferences)
-      ? [{ id, status: alert }]
-      : []
+    if (alert === undefined || !allowsThreadAlert(alert, preferences)) {
+      return []
+    }
+
+    const limit = teamLimit(row)
+
+    if (limit && announced.some((seen) => sameLimit(seen, limit))) {
+      return []
+    }
+
+    if (limit) {
+      announced.push(limit)
+    }
+
+    return [{ id, status: alert }]
   })
 }

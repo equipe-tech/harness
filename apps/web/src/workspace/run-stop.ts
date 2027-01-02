@@ -36,8 +36,13 @@ export const runStopReasons: Record<NonNullable<RunStopped['reason']>, string> =
   ThreadStoreFailed: 'Harness could not save the thread history.',
 }
 
-export const runStopText = ({ cause, reason }: RunStopped) =>
-  reason === undefined ? causes[cause] : `${causes[cause]} ${runStopReasons[reason]}`
+export const runStopText = ({ cause, reason, teamLimit }: RunStopped) => {
+  if (teamLimit !== undefined) {
+    return `${causes[cause]} The plan reached the team limit of ${teamLimit}%.`
+  }
+
+  return reason === undefined ? causes[cause] : `${causes[cause]} ${runStopReasons[reason]}`
+}
 
 type StoppedThread = Pick<
   ThreadDetail,
