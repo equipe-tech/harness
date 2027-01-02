@@ -30,6 +30,7 @@ import { pullRequestMergeDialog } from './app-environment.ts'
 import { inboxUpdates } from './app-inbox.ts'
 import { shellLayoutUpdates } from './app-layout.ts'
 import { ChangeThreadLifecycle, lifecycleUpdates } from './app-lifecycle.ts'
+import { messageQueueUpdates } from './app-message-queue.ts'
 import { content, navigation } from './app-navigation.ts'
 import { acceptedGroupChat } from './app-new-chat-drafts.ts'
 import { notificationUpdates } from './app-notifications.ts'
@@ -115,6 +116,7 @@ import { UploadImage } from './workspace/components/UploadImage.ts'
 import { shownThreadPrompt } from './workspace/deletion-prompts.ts'
 import { uploadedChipImage, withChipsOfImages } from './workspace/image-chips.ts'
 import { pullRequestLayers } from './workspace/pull-request-commands.ts'
+import { ChangeQueue, LoadQueuedImages } from './workspace/queue-commands.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { roomCommandLayer } from './workspace/room-commands.ts'
 import { idleStop } from './workspace/run-stop-state.ts'
@@ -219,6 +221,7 @@ export const AppNoDeps = AppDef.make({
           : $.evolve({ panelOpen: false }),
     ...savedDraftUpdates,
     ...enteredDraftUpdates,
+    ...messageQueueUpdates,
     ...sideChatUpdates,
     ...sideChatChangeUpdates,
     ...roomUpdates,
@@ -447,6 +450,8 @@ export const App = AppNoDeps.pipe(
       CreateThread.layer,
       SendThreadInput.layer,
       CancelThreadRun.layer,
+      ChangeQueue.layer,
+      LoadQueuedImages.layer,
       UploadImage.layer,
       ArchiveThread.layer,
       ChangeThreadLifecycle.layer,

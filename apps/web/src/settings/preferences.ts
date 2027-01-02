@@ -46,6 +46,10 @@ export type WorkDisplay = typeof WorkDisplay.Type
 
 const defaultWorkDisplay = 'Summary'
 
+export const FollowUp = Schema.Literals(['Interrupt', 'Queue'])
+
+const defaultFollowUp = 'Interrupt' as const
+
 export const Preferences = Schema.Struct({
   theme: Theme,
   accent: Accent,
@@ -72,6 +76,10 @@ export const Preferences = Schema.Struct({
   models: ModelPreferences.pipe(Schema.withDecodingDefaultKey(Effect.succeed(noModelPreferences))),
   skillsInSlashMenu: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
   escapeStopsRun: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  followUp: FollowUp.pipe(
+    Schema.catchDecoding(() => Effect.succeed(Option.some(defaultFollowUp))),
+    Schema.withDecodingDefaultKey(Effect.succeed(defaultFollowUp)),
+  ),
   startInNewWorktree: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
   startFromRemote: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   terminal: TerminalPreferences.pipe(
@@ -117,6 +125,7 @@ export const defaultPreferences: Preferences = {
   usage: defaultUsage,
   skillsInSlashMenu: true,
   escapeStopsRun: false,
+  followUp: defaultFollowUp,
   startInNewWorktree: true,
   startFromRemote: false,
   terminal: defaultTerminal,

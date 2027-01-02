@@ -5,6 +5,7 @@ import { InputId, NoticeId, ThreadId } from './ids.ts'
 import { AttachmentName, DeliveredAttachment, InputAttachment } from './input-attachment.ts'
 import { Mention } from './mention.ts'
 import { QuestionReply } from './question.ts'
+import { QueuePlace } from './queue-place.ts'
 import {
   RecordedAt,
   RetriedFailure,
@@ -106,6 +107,7 @@ export const TimelineEntry = Schema.TaggedUnion({
     mentions: Schema.optionalKey(Schema.Array(Mention)),
     sentAt: RecordedAt,
     queued: Schema.optionalKey(Schema.Literal(true)),
+    queue: Schema.optionalKey(QueuePlace),
     joined: Schema.optionalKey(Schema.Literal(true)),
   },
   Answer: {

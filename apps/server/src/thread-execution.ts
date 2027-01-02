@@ -47,6 +47,7 @@ import { makeDelegatedTasks } from './delegated-tasks.ts'
 import { makeExecutionCount } from './execution-count.ts'
 import { RunHolds } from './interrupted-runs.ts'
 import { makePausedRunHolds } from './paused-run-holds.ts'
+import { makeQueueChanges } from './queue-changes.ts'
 import { makeQuotaResumes } from './quota-resume.ts'
 import type { QuotaSources } from './quota-resume.ts'
 import { readOnlyExecution } from './read-only-execution.ts'
@@ -101,6 +102,7 @@ export class ThreadExecution extends Context.Service<
         options?: Pick<Submission, 'deferred'>,
       ) => Effect.Effect<InputId, WorkspaceError>
       readonly signalRead: (id: ThreadId) => Effect.Effect<void>
+      readonly changeQueue: ReturnType<typeof makeQueueChanges>
       readonly submitReply: (
         request: SubmitThreadInput,
         reopen: Parameters<typeof submitReply>[3],
@@ -324,7 +326,7 @@ export const threadExecutionLayer = <E>(
 
       const submit = makeSubmission(database, stored, attempts, schedule)
 
-      const { cancelRun, cancelInput, withdrawInput, cancelAgent, queueNotice } =
+      const { cancelRun, cancelInput, withdrawInput, cancelAgent, queueNotice, changeQueue } =
         makeThreadCancellation({
           database,
           read: catalog.read,
@@ -437,6 +439,14 @@ export const threadExecutionLayer = <E>(
           ),
         cancelAgent: (...args) => cancel(cancelWork(...args)),
         signalRead: (id) => Effect.suspend(() => owners.get(id)?.signalRead ?? tasks.wake),
+        changeQueue: makeQueueChanges({
+          fs,
+          home,
+          stored,
+          changeQueue: (id, request) => command(changeQueue(id, request, fs)),
+          holds: quotaResumes.holds,
+          resume,
+        }),
         queueNotice: (id, notice, guard) =>
           command(queueNotice(id, notice, guard, RcMap.get(ownerTurns, id))).pipe(
             Effect.tap(() => tasks.wake),

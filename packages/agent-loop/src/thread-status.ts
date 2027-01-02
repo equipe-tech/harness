@@ -6,6 +6,7 @@ import { HashMap, Option } from 'effect'
 import { operationalState } from './history-lineage.ts'
 import { runTasksOf } from './operational-state.ts'
 import type { ThreadRun } from './operational-state.ts'
+import { isQueuedMessage } from './queued-messages.ts'
 import { foldRunTasks, runTaskLists } from './run-tasks.ts'
 import type { OpenTask, WorkerCall } from './run-tasks.ts'
 import { pendingThreadWaits } from './thread-coordination.ts'
@@ -192,7 +193,11 @@ export const projectStopSequence = (
   if (
     last === undefined ||
     events.some(
-      (event) => event._tag === 'InputQueued' && !event.origin && event.sequence > last.sequence,
+      (event) =>
+        event._tag === 'InputQueued' &&
+        !event.origin &&
+        !isQueuedMessage(event) &&
+        event.sequence > last.sequence,
     )
   ) {
     return {}

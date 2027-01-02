@@ -1,3 +1,4 @@
+import { isQueuedMessage } from '@harness/agent-loop/queued-messages'
 import type { NoticeId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { TimelineEntry } from '@harness/contracts/workspace-rpc'
@@ -8,7 +9,7 @@ import { heldPause } from './quota-pause.ts'
 type Tagged<Tag extends ThreadEvent['_tag']> = Extract<ThreadEvent, { _tag: Tag }>
 
 const inputMessage = (
-  { inputId, text, attachments, mentions, origin }: Tagged<'InputQueued'>,
+  { inputId, text, attachments, mentions, origin, queue }: Tagged<'InputQueued'>,
   { sequence, recordedAt }: Tagged<'InputQueued' | 'InputAccepted'>,
 ): Extract<TimelineEntry, { _tag: 'Message' }> => {
   const message = { _tag: 'Message', sequence, inputId, text, sentAt: recordedAt } as const
@@ -20,6 +21,7 @@ const inputMessage = (
         role: 'User',
         ...(attachments.length > 0 && { attachments }),
         ...(mentions.length > 0 && { mentions }),
+        ...(queue && { queue }),
       }
 }
 
@@ -64,7 +66,10 @@ export const queuedEntries = (
 
   const messages = Array.from(inputs.values()).flatMap(
     ({ event, sentDuringRun }): ReadonlyArray<TimelineEntry> =>
-      event.origin || held.has(event.inputId) || (sentDuringRun && !event.continuation)
+      event.origin ||
+      isQueuedMessage(event) ||
+      held.has(event.inputId) ||
+      (sentDuringRun && !event.continuation)
         ? [{ ...inputMessage(event, event), queued: true }]
         : [],
   )

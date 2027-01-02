@@ -192,6 +192,7 @@ export const composerRow = <M, R = never>(
 type Send = {
   readonly sending: boolean
   readonly disabled: boolean
+  readonly saves?: boolean
 }
 
 type SubmitLook = {
@@ -221,8 +222,8 @@ const submitButton = <M>(
 export const sendButton = <M>(h: Html.H<M>, send: Send) =>
   submitButton(h, send, {
     look: 'send',
-    label: 'Send message',
-    busyLabel: 'Sending message',
+    label: send.saves ? 'Save queued message' : 'Send message',
+    busyLabel: send.saves ? 'Saving queued message' : 'Sending message',
     name: 'send',
   })
 
@@ -251,6 +252,7 @@ type Frame<M, R, S> = {
 
 type ComposerSlots<M, R = never> = {
   readonly above?: View.Content<M, R> | undefined
+  readonly queue?: View.Content<M, R> | undefined
   readonly tray?: View.Content<M, R> | undefined
 }
 
@@ -260,6 +262,7 @@ export const composerFrame = <M, R = never, S = never>(h: Html.H<M>, frame: Fram
     .attr('aria-label', frame.label)
     .children(
       frame.above,
+      frame.queue,
       frame.recovery,
       frame.notice &&
         h.p
@@ -296,6 +299,7 @@ type Controls<M> = {
   readonly retryCancellation: M | undefined
   readonly continuation: { readonly blocked: boolean } | undefined
   readonly sending: boolean
+  readonly saves: boolean
   readonly running: boolean
   readonly stopping: boolean
   readonly picker: ReadonlyArray<string> | null
@@ -305,7 +309,7 @@ type Controls<M> = {
   readonly drawer: Drawer<M> | undefined
   readonly modelMenu: boolean
   readonly changedModelMenu: (open: boolean) => M
-  readonly entered: () => M
+  readonly entered: (alternate: boolean) => M
   readonly submit: () => M
   readonly stop: (() => M) | undefined
   readonly keys: FieldKeys<M>
@@ -345,6 +349,10 @@ const draftActions = <M>(h: Html.H<M>, controls: Controls<M>) => {
 }
 
 const composerActions = <M>(h: Html.H<M>, controls: Controls<M>, limited: boolean) => {
+  if (controls.saves) {
+    return [sendButton(h, { sending: controls.sending, disabled: controls.blocked, saves: true })]
+  }
+
   if (controls.running) {
     const { sending, blocked, stopping, stop } = controls
 

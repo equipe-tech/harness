@@ -12,6 +12,7 @@ import { draftConnectionSubscription } from './app-draft-outbox.ts'
 import { escapeMessage, focusedChat } from './app-escape.ts'
 import { answeredSubscription, expiredPreview } from './app-inbox.ts'
 import { lifecycleNoticeSubscription } from './app-lifecycle.ts'
+import { queueExitSubscription } from './app-message-queue.ts'
 import { retiredAlerts, threadStatusSubscription } from './app-notifications.ts'
 import { pullRequestSubscriptions } from './app-pull-request-watch.ts'
 import { selectedId, startingThread, threadListed } from './app-queries.ts'
@@ -202,6 +203,8 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
   draftEchoSubscription(model, queries.thread),
   draftConnectionSubscription(model, { workspace: queries.workspace, thread: queries.sideChat }),
   draftEchoSubscription(model, queries.sideChat),
+  queueExitSubscription(model, queries.thread),
+  queueExitSubscription(model, queries.sideChat),
   ...sideChatSubscriptions({ model, props, queries }),
   ...roomSubscriptions(model, queries),
   ...archiveSubscriptions(model, queries.workspace),

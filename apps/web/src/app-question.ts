@@ -83,7 +83,7 @@ export const questionArea = (
   question: PendingQuestion,
   live: boolean,
   state: AppModel,
-  slots: { readonly above: Slot; readonly tray: Slot },
+  slots: { readonly above: Slot; readonly queue: Slot | undefined; readonly tray: Slot },
   next: string | undefined,
 ) => {
   const { id } = thread
@@ -111,6 +111,7 @@ export const questionArea = (
     .attr('aria-label', question.questions.length === 1 ? 'Question' : 'Questions')
     .children(
       slots.above,
+      slots.queue,
       slots.tray,
       notice !== undefined && h.p.class('composer-notice').attr('role', 'alert').children(notice),
       questionCard(h, state, question, {

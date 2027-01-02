@@ -1,10 +1,12 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import { hasInputContent } from '@harness/contracts/workspace-rpc'
+import { Struct } from 'effect'
 
 import { chatThread } from './app-chat-thread.ts'
 import { enteredDrawerRow, pickedMention, placedMention, ranCommand } from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
 import type { AppUpdate } from './app-definition.ts'
+import { savedQueueEdit } from './app-message-queue.ts'
 import { changedDraft, submittedDraft } from './app-saved-drafts.ts'
 import { openThread } from './app-sheet.ts'
 import { namedSideChat } from './app-side-chat-name.ts'
@@ -66,6 +68,10 @@ const opensBeside = ({ model }: AppUpdate, id: ThreadId) => {
 }
 
 const submitted = AppDef.update('SubmittedDraft', ($, message) => {
+  if ($.model.queues.edits[message.id]) {
+    return savedQueueEdit($, message)
+  }
+
   if (opensBeside($, message.id)) {
     return $.model
   }
@@ -75,11 +81,12 @@ const submitted = AppDef.update('SubmittedDraft', ($, message) => {
   return draft ? askedBeside($, message.id, draft) : submittedDraft($, message)
 })
 
-const enteredDraft = AppDef.update('EnteredDraft', ($, { id, newInputId, shown }) => {
+const enteredDraft = AppDef.update('EnteredDraft', ($, { shown, ...message }) => {
+  const { id } = message
   const entered = enteredDrawerRow($, id, shown)
 
   if (entered === undefined) {
-    return submitted($, AppMessage.SubmittedDraft({ id, newInputId }))
+    return submitted($, AppMessage.SubmittedDraft(Struct.omit(message, ['_tag'])))
   }
 
   if (entered === 'Wait') {

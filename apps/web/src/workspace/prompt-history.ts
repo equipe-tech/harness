@@ -21,7 +21,7 @@ type PromptRecall = typeof PromptRecall.Type
 
 type SentChip = Chip<ChipTarget | 'Image' | 'Gone' | 'Written'>
 
-const sentChip = (
+export const sentChip = (
   { start, end, target }: Mention,
   workers: ReadonlyArray<ThreadSummary>,
 ): ReadonlyArray<SentChip> => {

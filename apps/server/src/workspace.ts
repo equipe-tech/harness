@@ -1,5 +1,6 @@
 import { BunFileSystem } from '@effect/platform-bun'
 import { ReaderPriority } from '@harness/agent-loop/thread-database'
+import { isQueueHeld } from '@harness/agent-loop/thread-projections'
 import { projectStopSequence, projectThreadStatus } from '@harness/agent-loop/thread-status'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { AttachmentContent, AttachmentId } from '@harness/contracts/input-attachment'
@@ -39,6 +40,7 @@ import { savedContextMeter } from './saved-context-meter.ts'
 import { readSentAttachment } from './sent-attachment.ts'
 import { projectWorkers } from './thread-workers.ts'
 import { makeTimelineProjection } from './timeline-projection.ts'
+import { isWorkerRow } from './worker-row.ts'
 import { workspaceDatabase } from './workspace-database.ts'
 import { makeWorkspaceJournalReads } from './workspace-journal-reads.ts'
 import { metersFor, modelProvider, noMeterSources } from './workspace-meters.ts'
@@ -266,6 +268,7 @@ const makeReader = Effect.fnUntraced(function* (
           ...status,
           ...toSummary(sources, { ...row, lastActivityAt, lifecycleSequence: sequence }, status),
           ...projectStopSequence(history, status),
+          ...(!isWorkerRow(row) && { queueHeld: isQueueHeld(history) }),
           ...resumeDetail(row, history, live, result.resumes),
           sequence,
           ...settings(row),

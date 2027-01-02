@@ -85,7 +85,7 @@ test('parks one question, finishes sibling tools, and submits the answer once to
         ]),
       )
 
-      expect(yield* loop.submit(thread, 'green', 'FollowUp', inputId)).toBe(inputId)
+      expect(yield* loop.submit(thread, 'green', 'Interrupt', inputId)).toBe(inputId)
 
       const answered = yield* store.read(thread)
 

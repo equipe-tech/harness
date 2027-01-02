@@ -23,6 +23,7 @@ const readWaits = Effect.gen(function* () {
         SELECT 1 FROM thread_events queued INDEXED BY thread_events_input_receipt
         WHERE queued.thread_id = w.thread_id AND ${receiptEvent(sql)}
           AND json_extract(queued.payload, '$._tag') = 'InputQueued'
+          AND json_type(queued.payload, '$.queue') IS NULL
           AND NOT EXISTS (
             SELECT 1 FROM thread_events later
             WHERE later.thread_id = queued.thread_id AND later.sequence > queued.sequence

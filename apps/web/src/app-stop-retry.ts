@@ -15,8 +15,14 @@ import { blankDraft } from './workspace/thread-draft.ts'
 export const submitDraft = (id: ThreadId) => () =>
   AppMessage.SubmittedDraft({ id, newInputId: InputId.make(crypto.randomUUID()) })
 
-export const enterDraft = (id: ThreadId, shown: typeof ShownRow.Type | null) => () =>
-  AppMessage.EnteredDraft({ id, newInputId: InputId.make(crypto.randomUUID()), shown })
+export const enterDraft =
+  (id: ThreadId, shown: typeof ShownRow.Type | null) => (alternate: boolean) =>
+    AppMessage.EnteredDraft({
+      id,
+      newInputId: InputId.make(crypto.randomUUID()),
+      shown,
+      ...(alternate && { alternate }),
+    })
 
 export const stopRetry = (
   thread: ThreadDetail,

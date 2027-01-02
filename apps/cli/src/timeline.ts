@@ -65,7 +65,8 @@ const eventLine = (now: () => number) =>
     Match.tagsExhaustive({
       InputQueued: () => undefined,
       InputAccepted: () => 'Input accepted.',
-      InputWithdrawn: () => 'Input withdrawn.',
+      InputWithdrawn: ({ replacedBy }) =>
+        replacedBy === undefined ? 'Input withdrawn.' : undefined,
       ThreadRequested: () => undefined,
       ThreadNoticeQueued: () => undefined,
       ThreadNoticeRead: ({ source, text }) =>

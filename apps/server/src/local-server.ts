@@ -80,6 +80,7 @@ import { ThreadOrganization, threadOrganizationLayer } from './thread-organizati
 import { makeThreadRequests } from './thread-requests.ts'
 import { UsageHistory } from './usage-history.ts'
 import { transcriptFolders } from './usage-transcript-files.ts'
+import { resumeWaitingQueues } from './waiting-queues.ts'
 import { WorkerLimitStore } from './worker-limit-settings.ts'
 import { WorkspaceMaintenance } from './workspace-maintenance.ts'
 import { WorkspaceMemory } from './workspace-memory.ts'
@@ -384,7 +385,11 @@ const serve = Effect.fnUntraced(function* (
 
   yield* publish(database, { url: server.url, socket }, token)
 
-  yield* Effect.forkScoped(interrupted.resume(Context.get(runtime, ThreadExecution)))
+  const served = Context.get(runtime, ThreadExecution)
+
+  yield* Effect.forkScoped(
+    Effect.andThen(interrupted.resume(served), resumeWaitingQueues(database, served)),
+  )
 
   return { ...server, socket }
 })

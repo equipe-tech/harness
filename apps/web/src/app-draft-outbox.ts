@@ -261,7 +261,7 @@ const reconnectedDraft = AppDef.update('ReconnectedDraft', ($, { id, inputId }) 
 })
 
 export const deliveryTarget = ($: AppUpdate, draft: ThreadDraft, id: ThreadId) => {
-  if (!activeComposer($, id) || changingThread($.model, id)) {
+  if (!activeComposer($, id) || changingThread($.model, id) || $.model.queues.edits[id]) {
     return false
   }
 

@@ -18,6 +18,7 @@ import type { Caret } from './workspace/composer-trigger.ts'
 import type { MessageDraft } from './workspace/message-draft.ts'
 import { steppedPrompt } from './workspace/prompt-history.ts'
 import type { HistoryStep } from './workspace/prompt-history.ts'
+import { shownQueueNotice } from './workspace/queue-edit.ts'
 import { runContinuation } from './workspace/run-continuation.ts'
 import { composerNotice, outboxNotice } from './workspace/run-notice.ts'
 import { stopBlocksRun } from './workspace/run-stop-state.ts'
@@ -103,6 +104,7 @@ export const renderDraft = (
   const stopping = stopBlocksRun(stop, runId)
   const { recovery, notice } = composerNotice(thread, draft, stop, save.failure, archive.error)
   const drawer = threadDrawer(draft, context, mentionable, state.preferences.skillsInSlashMenu)
+  const draftNotice = outboxNotice(draft, state.manualNavigation) ?? notice
 
   return {
     message: draft.message,
@@ -115,12 +117,13 @@ export const renderDraft = (
       addAccount: AppMessage.PickedSettingsArea({ area: 'Providers' }),
     },
     sending: draft.sending,
+    saves: state.queues.edits[id] !== undefined,
     running: isRunning(thread),
     ...retryActions(thread, draft, save.saving, stopping),
     recovery,
     stopping,
     picker: state.preferences.models.picker,
-    notice: outboxNotice(draft, state.manualNavigation) ?? notice,
+    notice: shownQueueNotice(state.queues, id, draft, draftNotice),
     edit: (message: MessageDraft, caret: Caret, rejected: ReadonlyArray<FileRejection>) =>
       AppMessage.EditedDraft({ id, message, caret, rejected }),
     moved: (caret: Caret) => AppMessage.MovedCaret({ id, caret }),

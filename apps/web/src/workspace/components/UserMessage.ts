@@ -134,7 +134,7 @@ function* visibleParts(entry: Message, limit: number | undefined) {
   yield '…'
 }
 
-const userText = <M>(
+export const userText = <M>(
   h: Html.H<M>,
   thread: ThreadId,
   workers: Workers,

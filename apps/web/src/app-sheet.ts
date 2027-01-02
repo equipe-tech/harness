@@ -12,6 +12,7 @@ import type { ChatMentions } from './app-draft-controls.ts'
 import type { Triage } from './app-inbox-view.ts'
 import { newChat } from './app-new-chat.ts'
 import { questionArea } from './app-question.ts'
+import { queuedControl } from './app-queued-messages.ts'
 import { retainedEditor } from './app-retained-thread.ts'
 import { sheetHeader } from './app-sheet-header.ts'
 import { threadStartup } from './app-startup.ts'
@@ -33,6 +34,7 @@ import { JumpToQuestion } from './workspace/components/JumpToQuestion.ts'
 import { PassageAction } from './workspace/components/PassageAction.ts'
 import { memberRoom } from './workspace/components/RoomOpener.ts'
 import { TurnNavigator } from './workspace/components/TurnNavigator.ts'
+import { timelinePending, withoutQueuedMessages } from './workspace/queued-messages.ts'
 import { unrecordedStopText } from './workspace/run-stop.ts'
 import type { PartialThread } from './workspace/services/thread-frames.ts'
 import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
@@ -98,7 +100,11 @@ const composerSlots = (
     props: { progress: visibleProgress(thread, state.preferences.workDisplay) },
   })
 
-  return { above: h.div.class('composer-pills').children(jump, pullRequest, badge, commands), tray }
+  return {
+    above: h.div.class('composer-pills').children(jump, pullRequest, badge, commands),
+    queue: queuedControl(h, thread, state, workers, live),
+    tray,
+  }
 }
 
 const turnNavigator = (
@@ -294,20 +300,21 @@ export const chatView = (
 
   const links = threadLinks(workspace, state, data.id)
   const retained = thread.waiting
+  const shown = withoutQueuedMessages(data)
 
   return [
-    chatTimeline(h, data, {
+    chatTimeline(h, shown, {
       markRead,
       workers,
       display,
       links,
       summary,
       retained,
-      pending,
+      pending: timelinePending(selectedDraft(state), pending),
       retry,
     }),
-    !side && turnRail(h, data, display),
-    !data.incomplete && h.lazy(questionPill, data.timeline, data.id, display),
+    !side && turnRail(h, shown, display),
+    !data.incomplete && h.lazy(questionPill, shown.timeline, data.id, display),
     area.key('chat-area').onMount(InsetTimeline({ pending: pending?.inputId ?? null })),
   ]
 }
