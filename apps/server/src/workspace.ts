@@ -3,6 +3,7 @@ import { ReaderPriority } from '@harness/agent-loop/thread-database'
 import { projectStopSequence, projectThreadStatus } from '@harness/agent-loop/thread-status'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { AttachmentContent, AttachmentId } from '@harness/contracts/input-attachment'
+import type { MessageMatch, MessageSearch } from '@harness/contracts/message-search'
 import type { ProviderUsage } from '@harness/contracts/provider-account'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -37,6 +38,7 @@ import { resumeDetail } from './quota-resume-store.ts'
 import { savedTables } from './saved-columns.ts'
 import { savedContextMeter } from './saved-context-meter.ts'
 import { readSentAttachment } from './sent-attachment.ts'
+import { searchThreadMessages } from './thread-message-search.ts'
 import { projectWorkers } from './thread-workers.ts'
 import { makeTimelineProjection } from './timeline-projection.ts'
 import { workspaceDatabase } from './workspace-database.ts'
@@ -76,6 +78,9 @@ type WorkspaceSnapshots<R = never> = {
   readonly GetThreadAlertPreviews: (request: {
     readonly keys: ReadonlyArray<ThreadAlertPreviewKey>
   }) => Effect.Effect<ReadonlyArray<ThreadAlertPreview>, WorkspaceError, R>
+  readonly SearchMessages: (
+    request: MessageSearch,
+  ) => Effect.Effect<ReadonlyArray<MessageMatch>, WorkspaceError, R>
   readonly GetThreadAttachment: (request: {
     readonly id: ThreadId
     readonly attachmentId: AttachmentId
@@ -128,6 +133,7 @@ const emptyWorkspace: LocalReader = {
   GetThreadSession: () => Effect.fail(notFound()),
   revision: () => Effect.succeed(emptyRevision),
   GetThreadAlertPreviews: () => Effect.succeed([]),
+  SearchMessages: () => Effect.succeed([]),
   GetThreadAttachment: () => Effect.fail(notFound()),
 }
 
@@ -222,6 +228,8 @@ const makeReader = Effect.fnUntraced(function* (
     summarizeActive: summarizeIds,
     GetThreadSession: threadSessionReader(sources, threads),
     GetThreadAlertPreviews: ({ keys }) => threads.previews(keys),
+    SearchMessages: (request) =>
+      searchThreadMessages(request).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
     readThread: (id) =>
       Effect.gen(function* () {
         const result = yield* threads.find(id)
@@ -418,6 +426,7 @@ export const localWorkspace = (
       const readThread = (id: ThreadId) => read((reader) => reader.readThread(id))
       const sessionReads = yield* Semaphore.make(2)
       const detailReads = yield* Semaphore.make(2)
+      const searches = yield* Semaphore.make(1)
 
       return WorkspaceReader.of({
         ...(watch && { idleThread: watch.subscribe }),
@@ -444,6 +453,10 @@ export const localWorkspace = (
           sessionReads.withPermit(read((reader) => reader.GetThreadSession(request))),
         GetThreadAlertPreviews: (request) =>
           read((reader) => reader.GetThreadAlertPreviews(request)),
+        SearchMessages: (request) =>
+          searches
+            .withPermit(read((reader) => reader.SearchMessages(request)))
+            .pipe(Effect.provideService(ReaderPriority, 'Tasks')),
         GetThreadAttachment: (request) => read((reader) => reader.GetThreadAttachment(request)),
         MarkThreadRead: ({ id, sequence }) =>
           Effect.flatMap(ThreadCatalog, (threads) => threads.markRead(id, sequence)).pipe(

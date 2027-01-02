@@ -8,6 +8,7 @@ import type {
 import { Equal, Order } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 
+import { messageSearchQueries } from './app-message-queries.ts'
 import { checkoutArgs, detailArgs, filesArgs } from './app-pull-request-queries.ts'
 import { roomQueries } from './app-room-queries.ts'
 import type { AppScope, ThreadResult, WorkspaceResult } from './app-sheet.ts'
@@ -238,6 +239,7 @@ export const workspaceQueries = {
     query: GetInboxPreviews,
     args: (scope: AppScope) => previewArgs(scope),
   },
+  ...messageSearchQueries,
   files: {
     query: SearchFiles,
     dropPrevious: true as const,

@@ -221,8 +221,12 @@ _Avoid_: Background command, monitor
 The queue of unarchived active coordinators with a pending question, an unseen failure, or an unread result.
 
 **Command palette**:
-The dialog that finds threads, projects, commands and settings pages, and opens or runs the chosen one.
+The dialog that finds threads, messages, projects, commands and settings pages, and opens or runs the chosen one.
 _Avoid_: Sidebar search, quick switcher
+
+**Message match**:
+A thread found by the text of a user message or an assistant answer, shown in the command palette with an excerpt and its author.
+_Avoid_: Recall, which is the lookup an agent makes
 
 **Thread alert**:
 A notice that a coordinator finished a run, needs an answer, paused, or stopped with a failure. Dismissing the alert does not mark the thread as read.

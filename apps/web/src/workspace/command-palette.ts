@@ -5,6 +5,7 @@ import { Schema } from 'effect'
 
 import type { IconName } from '#components/Icon'
 
+import type { Excerpt } from './components/MessageExcerpt.ts'
 import type { FoldedText } from './palette-ranking.ts'
 
 export const CommandPalette = Schema.Struct({
@@ -47,10 +48,11 @@ export type PaletteEntry<M> = {
   readonly danger?: boolean
   readonly reveals?: 'Sidebar' | 'Thread'
   readonly thread?: ThreadSummary
+  readonly excerpt?: Excerpt
 }
 
 export type PaletteGroup<M> = {
-  readonly name: 'Threads' | 'Projects' | 'Commands' | 'Settings'
+  readonly name: 'Threads' | 'Projects' | 'Commands' | 'Settings' | 'Messages'
   readonly entries: ReadonlyArray<PaletteEntry<M>>
 }
 

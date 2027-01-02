@@ -33,6 +33,7 @@ import { JumpToQuestion } from './workspace/components/JumpToQuestion.ts'
 import { PassageAction } from './workspace/components/PassageAction.ts'
 import { memberRoom } from './workspace/components/RoomOpener.ts'
 import { TurnNavigator } from './workspace/components/TurnNavigator.ts'
+import { openedIn } from './workspace/opened-message.ts'
 import { unrecordedStopText } from './workspace/run-stop.ts'
 import type { PartialThread } from './workspace/services/thread-frames.ts'
 import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
@@ -305,6 +306,7 @@ export const chatView = (
       retained,
       pending,
       retry,
+      opened: openedIn(state.openedMessage, data),
     }),
     !side && turnRail(h, data, display),
     !data.incomplete && h.lazy(questionPill, data.timeline, data.id, display),

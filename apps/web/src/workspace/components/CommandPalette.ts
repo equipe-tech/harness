@@ -15,8 +15,12 @@ import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 import { highlightedEntry, paletteEntries } from '../command-palette.ts'
 import type { PaletteEntry, PaletteGroup, PaletteKey } from '../command-palette.ts'
 import { counted } from '../count-label.ts'
+import type { MessageSearchStatus } from '../palette-messages.ts'
 import { queryWords } from '../palette-ranking.ts'
 import { rowAge } from '../thread-row-time.ts'
+import { activityAge } from '../thread-summary.ts'
+import { messageExcerpt } from './MessageExcerpt.ts'
+import type { Excerpt } from './MessageExcerpt.ts'
 import { rowPullRequest } from './PullRequestMark.ts'
 import { highlightedTitle } from './TitleHighlight.ts'
 
@@ -29,6 +33,7 @@ type PaletteView<M> = {
   readonly groups: ReadonlyArray<PaletteGroup<M>>
   readonly now: number | null
   readonly badges: Badges
+  readonly messages: MessageSearchStatus
 }
 
 type PaletteActions<M> = {
@@ -86,6 +91,13 @@ const threadFacts = <M>(
   ]
 }
 
+const messageFacts = <M>(h: Html.H<M>, excerpt: Excerpt, now: number | null) => [
+  messageExcerpt(h, excerpt),
+  excerpt.sentAt !== null &&
+    now !== null &&
+    h.span.class('row-age').children(activityAge(excerpt.sentAt, now)),
+]
+
 const entryRow = <M>(
   h: Html.H<M>,
   entry: PaletteEntry<M>,
@@ -97,7 +109,7 @@ const entryRow = <M>(
   badge: PullRequestBadge | undefined,
   actions: PaletteActions<M>,
 ) => {
-  const { key, title, thread, hint, shortcut } = entry
+  const { key, title, thread, hint, shortcut, excerpt } = entry
 
   return h.div
     .key(key)
@@ -117,8 +129,8 @@ const entryRow = <M>(
       thread ? threadStatus(h, thread.status) : icon(h, entry.icon ?? 'circle'),
       h.span
         .class('palette-title truncate')
-        .children(highlightedTitle(h, title, queryWords(query))),
-      thread && threadFacts(h, thread, now, badge),
+        .children(excerpt ? title : highlightedTitle(h, title, queryWords(query))),
+      excerpt ? messageFacts(h, excerpt, now) : thread && threadFacts(h, thread, now, badge),
       hint !== undefined && h.span.class('palette-hint').children(hint),
       shortcut && h.span.class('keys').children(shortcut.map((cap) => keyCap(h, cap))),
     )
@@ -247,12 +259,18 @@ const pressedKey =
     }
   }
 
-const resultStatus = (query: string, count: number) => {
+const searchNotes = {
+  Settled: 'No matches.',
+  Searching: 'Searching messages…',
+  Failed: 'Could not search messages.',
+} as const
+
+const resultStatus = (query: string, count: number, messages: MessageSearchStatus) => {
   if (queryWords(query).length === 0) {
     return ''
   }
 
-  return count === 0 ? 'No matches' : counted(count, 'match', 'matches')
+  return count === 0 ? searchNotes[messages] : counted(count, 'match', 'matches')
 }
 
 export const commandPalette = <M>(
@@ -294,13 +312,19 @@ export const commandPalette = <M>(
             .on('keydown', pressedKey({ query, key: highlighted?.key ?? null }, actions), {
               preventDefault: true,
             }),
+          highlighted !== undefined &&
+            palette.messages !== 'Settled' &&
+            h.span.class('palette-hint').children(searchNotes[palette.messages]),
         ),
         h.span
           .class('visually-hidden')
           .attr('role', 'status')
-          .children(resultStatus(query, entries.length)),
+          .children(resultStatus(query, entries.length, palette.messages)),
         highlighted === undefined
-          ? h.p.class('palette-empty').attr('aria-hidden', 'true').children('No matches.')
+          ? h.p
+              .class('palette-empty')
+              .attr('aria-hidden', 'true')
+              .children(searchNotes[palette.messages])
           : paletteList(h, palette, active, entries.length, actions),
       ),
   })

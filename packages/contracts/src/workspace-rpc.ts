@@ -33,6 +33,7 @@ import {
 import { memoryRpcs } from './memory-rpc.ts'
 import { ListSkills, SearchFiles, SkillSummary } from './mention-sources.ts'
 import { MessageFile } from './message-file.ts'
+import { SearchMessages } from './message-search.ts'
 import { CreateProject, GitHubOrganizations, ProjectCreation } from './project-creation.ts'
 import { ProjectChoice } from './project-folders.ts'
 import { projectRpcs } from './project-rpc.ts'
@@ -312,6 +313,7 @@ export const WorkspaceRpc = RpcGroup.make(
   }).annotate(Rpc.ParseOptions, { onExcessProperty: 'error' }),
   DeleteBackgroundCommand,
   GetThreadAlertPreviews,
+  SearchMessages,
   Rpc.make('ReportWorkspaceRecovery', {
     payload: WorkspaceRecovery,
     error: WorkspaceError,

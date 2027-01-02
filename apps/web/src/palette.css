@@ -40,7 +40,8 @@
 .menu-item.palette-entry > .palette-title {
   flex: 1 1 0;
 }
-.palette-title mark {
+.palette-title mark,
+.palette-excerpt mark {
   border-radius: var(--rounded-xs);
   background: color-mix(in srgb, var(--ink-primary) 24%, transparent);
   color: var(--ink-text);
@@ -49,7 +50,22 @@
   flex: 0 1 auto;
   max-width: 35%;
 }
+.menu-item.palette-entry:has(> .palette-excerpt) > .palette-title {
+  flex: 0 1 auto;
+  max-width: 35%;
+}
+.menu-item.palette-entry > .palette-excerpt {
+  flex: 1 1 0;
+}
+.palette-author {
+  color: var(--ink-text);
+}
+::highlight(message-match) {
+  background-color: color-mix(in srgb, var(--ink-primary) 24%, transparent);
+  color: var(--ink-text);
+}
 .palette-place,
+.palette-excerpt,
 .palette-hint {
   color: var(--ink-text-muted);
   font-size: var(--type-mini-size);

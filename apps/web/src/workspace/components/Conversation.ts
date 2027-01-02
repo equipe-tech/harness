@@ -12,6 +12,7 @@ import type { WorkDisplay } from '../../settings/preferences.ts'
 import { commandOutcome } from '../background-commands.ts'
 import { conversationPages, pageEntries, visibleStep } from '../conversation-pages.ts'
 import type { ConversationEntry } from '../conversation-pages.ts'
+import type { OpenedMessage } from '../opened-message.ts'
 import { limitPause, quotaPaused } from '../quota-pause.ts'
 import { retryWait, runActivity, runActivityMark } from '../run-activity.ts'
 import { recordedStop, runStopText, unrecordedStopText } from '../run-stop.ts'
@@ -27,6 +28,7 @@ import { answerCard } from './AnswerCard.ts'
 import { assistantMessage, replyOrigin } from './AssistantMessage.ts'
 import { CodeWraps } from './CodeBlock.ts'
 import { HistoryWindow } from './HistoryWindow.ts'
+import { MessageReveal, openedRow } from './MessageReveal.ts'
 import { messageTime } from './MessageTime.ts'
 import { ModelContinued } from './ModelContinued.ts'
 import { roomPostsRow } from './RoomPostsRow.ts'
@@ -431,6 +433,7 @@ export const conversation = <M>(
     retry,
     retained = false,
     empty = 'No messages in this thread.',
+    opened,
   }: {
     readonly label?: string
     readonly summary?: ThreadSummary | undefined
@@ -439,6 +442,7 @@ export const conversation = <M>(
     readonly retry?: StopRetry<M> | undefined
     readonly retained?: boolean
     readonly empty?: string | undefined
+    readonly opened?: { readonly message: OpenedMessage | null; readonly showed: M } | undefined
   } = {},
 ) => {
   const reply = workDisplay === 'Zen' ? undefined : streamingReply(h, thread, links)
@@ -480,6 +484,16 @@ export const conversation = <M>(
         .children(
           WorkViews(h, { key: thread.id, view: () => blocks }),
           RunFoldPause(h, { key: `fold-pause-${thread.id}`, props: { through } }),
+          opened &&
+            MessageReveal(h, {
+              key: `reveal-${thread.id}`,
+              props: {
+                target: opened.message && openedRow(pages, opened.message),
+                ...shownFolds(pages),
+                display: workDisplay,
+              },
+              onEmit: { Showed: () => opened.showed },
+            }),
         )
     },
   })
