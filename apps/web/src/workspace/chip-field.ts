@@ -56,6 +56,7 @@ export const attachChipField = <T, R>(
   const choice = heldChoice()
   let flags = initialFlags
   let reported: FieldCaret | undefined
+  let repainted = false
 
   const observer = new MutationObserver(() => {
     if (!composing) {
@@ -69,6 +70,8 @@ export const attachChipField = <T, R>(
     surface.paint(value)
 
     surface.place(selection, reveal)
+
+    repainted = document.activeElement !== node
 
     observer.takeRecords()
   }
@@ -425,7 +428,19 @@ export const attachChipField = <T, R>(
 
   node.addEventListener('compositionend', onCompositionEnd, { signal })
 
-  node.addEventListener('focus', report, { signal })
+  node.addEventListener(
+    'focus',
+    () => {
+      if (repainted) {
+        repainted = false
+
+        surface.place(selection)
+      }
+
+      report()
+    },
+    { signal },
+  )
 
   node.addEventListener('blur', () => tell(null), { signal })
 

@@ -23,6 +23,7 @@ import { QuotaNotice } from './settings/quota-alerts.ts'
 import { SettingsArea } from './settings/settings-area.ts'
 import { ThreadStatuses } from './settings/thread-alerts.ts'
 import { UsageView } from './settings/usage-totals.ts'
+import { ImageKey } from './workspace/attachment-draft.ts'
 import { CommandRemoval, CommandSnapshot, CommandTarget } from './workspace/background-commands.ts'
 import type { CommandList } from './workspace/background-commands.ts'
 import { BulkRun, bulkThreadMessages } from './workspace/bulk-threads.ts'
@@ -321,6 +322,7 @@ export const AppModel = Schema.Struct({
   threadChangeSequence: Schema.Natural,
   heldUnread: Schema.NullOr(HeldUnread),
   draggingFiles: Schema.NullOr(ThreadId),
+  openedImage: Schema.NullOr(Schema.Struct({ id: ThreadId, key: ImageKey })),
   drafts: Schema.Record(Schema.String, ThreadDraft),
   unsavedDrafts: Schema.Array(ThreadId),
   savingEditors: Schema.Natural,
@@ -442,6 +444,7 @@ export const initialModel = (
   threadChangeSequence: 0,
   heldUnread: null,
   draggingFiles: null,
+  openedImage: null,
   drafts,
   unsavedDrafts: [],
   savingEditors: 0,

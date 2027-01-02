@@ -81,6 +81,7 @@ export type ImageControls<M> = {
   readonly accepting: boolean
   readonly add: (files: ReadonlyArray<File>) => M
   readonly remove: (key: ImageKey) => M
+  readonly open: (key: ImageKey) => M
   readonly draggedIn: M
 }
 
@@ -123,7 +124,17 @@ const imageThumbnail = <M>(h: Html.H<M>, image: DraftImage, controls: ImageContr
     .class('composer-image')
     .attr('aria-busy', `${image._tag === 'Uploading'}`)
     .children(
-      h.img.attrs({ alt: image.file.name }).onMount(PreviewImage({ file: image.file })),
+      h.button
+        .class('composer-image-open')
+        .attrs({
+          type: 'button',
+          'aria-haspopup': 'dialog',
+          ...namedHint(`Preview ${image.file.name}`),
+        })
+        .on('click', () => controls.open(image.key))
+        .children(
+          h.img.attrs({ alt: image.file.name }).onMount(PreviewImage({ file: image.file })),
+        ),
       image._tag === 'Uploading'
         ? h.span.class('composer-image-upload').children(threadStatus(h, 'Running'))
         : h.button

@@ -25,6 +25,7 @@ import {
 } from './app-composer.ts'
 import { AppDef, dispatchAppUpdates } from './app-definition.ts'
 import { desktopUpdateUpdates } from './app-desktop-update.ts'
+import { draftImageUpdates, draftImageViewer } from './app-draft-image.ts'
 import { enteredDraftUpdates } from './app-entered-draft.ts'
 import { pullRequestMergeDialog } from './app-environment.ts'
 import { inboxUpdates } from './app-inbox.ts'
@@ -261,6 +262,7 @@ export const AppNoDeps = AppDef.make({
           }),
         changedDraft($.model, id),
       ),
+    ...draftImageUpdates,
     DraggedFilesIn: ($, { id }) => $.evolve({ draggingFiles: id }),
     DraggedFilesOut: ($) => $.evolve({ draggingFiles: null }),
     RequestedStop: requestedStop,
@@ -402,6 +404,7 @@ export const AppNoDeps = AppDef.make({
         roomOffDialog(h, state, h.queries),
         roomLossDialog(h, state, workspace),
         appProjectDialog(h, model),
+        draftImageViewer(h, model),
         appPalette(h, { model, props: h.props, queries: h.queries }),
         model.preferences.inAppNotifications &&
           notificationToasts(

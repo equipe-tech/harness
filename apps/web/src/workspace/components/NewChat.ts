@@ -46,7 +46,7 @@ import {
 import { NewChatDef, NewChatEvents, shownProject } from '../new-chat-definition.ts'
 import type { NewChatUpdate } from '../new-chat-definition.ts'
 import { changedNewChatDraft, newChatDraft, startedDraft } from '../new-chat-draft.ts'
-import { chatImages, uploadImages } from '../new-chat-images.ts'
+import { chatImages, newChatImageViewer, uploadImages } from '../new-chat-images.ts'
 import {
   branchMenu,
   modelChoiceMenu,
@@ -74,6 +74,7 @@ import {
 import type { NewChatModel } from '../new-chat-state.ts'
 import { newChatSubmission } from '../new-chat-submission.ts'
 import { ProjectsTag } from '../projects-tag.ts'
+import { replacedImage } from '../replaced-images.ts'
 import { requireServerSupport, WorkspaceClient } from '../services/WorkspaceClient.ts'
 import { startingChat } from '../starting-chat.ts'
 import { submittedMessage } from '../thread-draft.ts'
@@ -286,6 +287,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
     }),
     h.slots.recovery,
     ...projectSources(h, model),
+    newChatImageViewer(h, model),
   )
 
   return area.children(h.slots.header, composer, overlay)
@@ -317,6 +319,10 @@ const updateChat = NewChatDef.update({
   FailedImage: ($, { key, reason }) =>
     $.evolve(withChipsOfImages(failedImage($.model, key, reason))),
   RemovedImage: ($, { key }) => $.evolve(withChipsOfImages(removedImage($.model, key))),
+  OpenedImage: ($, { key }) => $.evolve({ openedImage: key }),
+  ClosedImage: ($) => $.evolve({ openedImage: null }),
+  ReplacedImage: ($, { key, file, attachment }) =>
+    $.evolve(replacedImage($.model, key, file, attachment)),
   DraggedFilesIn: ($) => $.evolve({ draggingFiles: true }),
   DraggedFilesOut: ($) => $.evolve({ draggingFiles: false }),
   SubmittedDraft: submittedDraft,

@@ -171,6 +171,7 @@ export const imageControls = (
     accepting: acceptsImages(thread, draft, saving),
     add: (files) => AppMessage.AddedImages({ id, images: pickedImages(files) }),
     remove: (key) => AppMessage.RemovedImage({ id, key }),
+    open: (key) => AppMessage.OpenedImage({ id, key }),
     draggedIn: AppMessage.DraggedFilesIn({ id }),
   }
 }

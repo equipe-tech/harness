@@ -39,6 +39,7 @@ import { closedPanel, openedSideChat, returnedPanel } from './workspace/worker-p
 export type Queries = Pick<AppScope['queries'], 'workspace' | 'thread'>
 
 export const navigated = {
+  openedImage: null,
   arrival: null,
   manualNavigation: (current: number) => current + 1,
   creating: null,
@@ -48,6 +49,7 @@ export const navigated = {
 export const dropsDelayedAction = Command.interrupt(HtmlCommand.WaitForPaint)
 
 export const openedChat = (queries: Queries, project: string | undefined, restart = false) => ({
+  openedImage: null,
   arrival: null,
   composing: true,
   inboxOpen: false,

@@ -1,5 +1,5 @@
-import { Effect, Schema } from 'effect'
-import { Mount } from 'effect/ui'
+import { Effect, Schema, Stream } from 'effect'
+import { Component, Mount } from 'effect/ui'
 
 const showFile = (element: HTMLImageElement | HTMLMediaElement, file: Blob) =>
   Effect.callback<never>(() => {
@@ -13,7 +13,12 @@ const showFile = (element: HTMLImageElement | HTMLMediaElement, file: Blob) =>
 export const PreviewImage = Mount.make(
   'PreviewImage',
   { args: { file: Schema.instanceOf(Blob) } },
-  (image: HTMLImageElement, { file }) => showFile(image, file),
+  (image: HTMLImageElement, _initial, changes) =>
+    changes.pipe(
+      Stream.switchMap(({ file }) => Stream.fromEffect(showFile(image, file))),
+      Stream.runDrain,
+      Effect.as(Component.noop),
+    ),
 )
 
 export const PreviewMedia = Mount.make(

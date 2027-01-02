@@ -20,6 +20,7 @@ const images = document.body.hasAttribute('data-images')
       sending: false,
       add: () => Message.ChangedImages(),
       remove: () => Message.ChangedImages(),
+      open: () => Message.ChangedImages(),
       draggedIn: Message.ChangedImages(),
     }
   : undefined

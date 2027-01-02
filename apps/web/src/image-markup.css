@@ -1,0 +1,153 @@
+.composer-image-open {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  cursor: zoom-in;
+}
+.composer-image-open:focus-visible {
+  outline-offset: calc(-1 * var(--control-focus-width));
+}
+.dialog-viewport.draft-image-viewport {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.dialog.draft-image-dialog {
+  position: relative;
+  width: min(1080px, 100%);
+  height: min(84%, 900px);
+  overflow: hidden;
+}
+.draft-image-preview {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.draft-image-preview[data-covered] .zoom-tools,
+.draft-image-preview[data-covered]:has(+ .markup[data-measured]) {
+  visibility: hidden;
+}
+.draft-image-tools {
+  display: flex;
+  gap: var(--space-1);
+}
+.draft-image-unavailable {
+  color: var(--ink-text-muted);
+}
+.markup {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+.markup:not([data-measured]) > .markup-stage {
+  visibility: hidden;
+}
+.markup-toolbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border-block-end: var(--edge-hairline-width) solid var(--edge-default);
+}
+.markup-tools,
+.markup-colors {
+  display: flex;
+  align-items: center;
+}
+.markup-tools {
+  gap: var(--space-0-5);
+}
+.markup-tools > [aria-pressed='true'],
+.markup-color[aria-checked='true'] {
+  background: var(--state-selected);
+  color: var(--ink-text);
+}
+.markup-color {
+  display: grid;
+  place-items: center;
+  width: var(--control-height-xs);
+  height: var(--control-height-xs);
+  border-radius: var(--rounded-md);
+}
+.markup-color > svg {
+  width: var(--space-4);
+  height: var(--space-4);
+  border-radius: var(--rounded-full);
+  box-shadow: 0 0 0 var(--edge-hairline-width) var(--control-outline);
+  forced-color-adjust: none;
+}
+.markup-cancel {
+  margin-inline-start: auto;
+}
+.markup-failure {
+  flex: none;
+  padding: var(--space-2) var(--space-4);
+  color: var(--control-destructive-ink);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+  text-align: center;
+}
+.markup-stage {
+  container-type: size;
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-height: 0;
+}
+.markup-frame {
+  position: relative;
+  width: min(var(--natural, 100cqw), 100cqw, 100cqh * var(--ratio, 1));
+}
+.markup-frame > img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.markup-surface {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+.markup-surface[data-tool='Text'] {
+  cursor: text;
+}
+.markup-surface[data-tool='Erase'] {
+  cursor: pointer;
+}
+.markup-surface text {
+  paint-order: stroke;
+  white-space: pre;
+}
+.markup-label {
+  --label-width: 192px;
+  position: absolute;
+  inset-block-start: calc(var(--label-y, 0%) + var(--control-height-xs));
+  inset-inline-start: clamp(0px, var(--label-x, 0%), max(0px, 100% - var(--label-width)));
+  width: var(--label-width);
+  border-radius: var(--rounded-control-sm);
+  background: var(--surface-popover);
+}
+.markup-label[data-above] {
+  inset-block-start: max(0px, var(--label-y, 0%) - var(--control-height-md));
+}
+@media (width < 640px) {
+  .markup-tool-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .markup-tools > .button {
+    position: relative;
+  }
+}
