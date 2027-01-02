@@ -297,7 +297,8 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
     allowed: coordinationAccess(reader, teamPlanning),
     ...(planning && {
       openTeam: planning.openTeam,
-      recoverAttempt: planning.recoverAttempt,
+      recoverAttempt: (identity, command) =>
+        Effect.andThen(Deferred.await(ready), planning.recoverAttempt(identity, command)),
       changeCriteria: planning.changeCriteria,
       confirmBoardWake: confirmBoardWake(reader, writer, changes.recheck),
       reviewBoard: (identity, decision, end) =>
@@ -340,11 +341,15 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
         Effect.catchTag('ThreadStoreError', () => Effect.fail(unavailable())),
       ),
     execute: (identity, name, args) => {
-      if (name === boardName || name === planBoardName || name === workBoardName) {
-        return planning ? planning.execute(identity, name, args) : Effect.fail(unavailable())
-      }
+      const boardCall = name === boardName || name === planBoardName || name === workBoardName
 
-      return Effect.flatMap(Deferred.await(ready), ({ execute }) => execute(identity, name, args))
+      return Effect.flatMap(Deferred.await(ready), ({ execute }) => {
+        if (!boardCall) {
+          return execute(identity, name, args)
+        }
+
+        return planning ? planning.execute(identity, name, args) : Effect.fail(unavailable())
+      })
     },
   })
 
