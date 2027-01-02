@@ -8,6 +8,8 @@ const failures: Partial<Record<WorkspaceError['reason'], string>> = {
   NotFound: 'The project, checkout or thread no longer exists.',
   RemoteBranchMissing: 'The base branch is not on its remote.',
   RemoteMissing: 'The project no longer has the Git remote of the base branch.',
+  RepositoryUnavailable:
+    'Git could not read the repository. Check its folder and the GitHub login or SSH key of the server.',
   RemoteUnavailable: 'The base branch could not be fetched from its remote.',
   Unauthorized: 'Thread coordination is off or no longer allows this request.',
 }

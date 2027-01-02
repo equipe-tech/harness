@@ -4,8 +4,10 @@ import { join } from 'node:path'
 import { BunRuntime, BunServices } from '@effect/platform-bun'
 import { GitHubSegment } from '@harness/contracts/github-repositories'
 import { EnvironmentId, InputId, ThreadId } from '@harness/contracts/ids'
+import { serviceAvailability } from '@harness/server/service-availability'
 import { ByteSize, Console, Effect, Schema, Stream } from 'effect'
 
+import { nodeLinger } from '../src/node-availability.ts'
 import { discoverNode } from '../src/node-discovery.ts'
 import { prepareNode } from '../src/node-install.ts'
 import { manageNodes } from '../src/node-management.ts'
@@ -69,6 +71,28 @@ const executeProject = Effect.fnUntraced(function* (args: typeof projectCommand.
   }
 })
 
+const status = Effect.fnUntraced(function* (id: EnvironmentId) {
+  const { server, linger } = yield* Effect.all(
+    { server: nodes.connect(id, nodeStatus), linger: nodes.linger(id) },
+    { concurrency: 2 },
+  )
+
+  return { ...server, ...serviceAvailability(server, linger) }
+})
+
+const install = Effect.fnUntraced(function* (
+  route: Parameters<typeof prepareNode>[0],
+  manifest: string,
+) {
+  const result = yield* prepareNode(route, manifest)
+
+  const service = result.installed
+    ? ({ mode: 'Service', startup: 'Enabled' } as const)
+    : ({ mode: 'Unknown', startup: 'Unknown' } as const)
+
+  return { ...result, ...serviceAvailability(service, yield* nodeLinger(route)) }
+})
+
 const execute = Effect.fnUntraced(function* (args: typeof request.Type) {
   switch (args[0]) {
     case 'list':
@@ -76,14 +100,14 @@ const execute = Effect.fnUntraced(function* (args: typeof request.Type) {
     case 'probe':
       return (yield* discoverNode(yield* sshRoute(args[1]))).environment
     case 'install':
-      return yield* prepareNode(yield* sshRoute(args[1]), args[2])
+      return yield* install(yield* sshRoute(args[1]), args[2])
     case 'add':
       return yield* nodes.add(args[1], args[2])
     case 'refresh':
     case 'renew':
       return yield* nodes.update(args[1], args[0], args[2])
     case 'status':
-      return yield* nodes.connect(args[1], nodeStatus)
+      return yield* status(args[1])
     case 'connect':
       return yield* nodes.connect(args[1], watchNode)
     case 'remove':

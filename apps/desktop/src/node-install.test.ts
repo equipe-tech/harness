@@ -17,8 +17,7 @@ const artifact = {
 
 const remote =
   (
-    probe: number,
-    upload: number,
+    exits: Readonly<Record<'discovery' | 'preflight' | 'upload', number>>,
     record: string,
     calls: Array<string>,
     beforeUpload: Effect.Effect<void, PlatformError.PlatformError>,
@@ -30,26 +29,31 @@ const remote =
       }
 
       const incoming = command.options.stdin !== 'ignore'
+      const check = String(command.args.at(-1)).includes('node-info') ? 'discovery' : 'preflight'
+      const call = incoming ? 'upload' : check
 
-      calls.push(incoming ? 'upload' : 'discovery')
+      calls.push(call)
 
       const script = incoming ? 'cat > "$1"; exit "$2"' : 'exit "$2"'
 
       return Effect.andThen(
         incoming ? beforeUpload : Effect.void,
         spawner.spawn(
-          ChildProcess.make(
-            '/bin/sh',
-            ['-c', script, 'node', record, String(incoming ? upload : probe)],
-            {
-              stdin: command.options.stdin,
-            },
-          ),
+          ChildProcess.make('/bin/sh', ['-c', script, 'node', record, String(exits[call])], {
+            stdin: command.options.stdin,
+          }),
         ),
       )
     })
 
-const attempt = (probe: number, upload = 0, harness = 'abc', rg = 'hello', rebuild = false) =>
+const attempt = (
+  discovery: number,
+  upload = 0,
+  harness = 'abc',
+  rg = 'hello',
+  rebuild = false,
+  preflight = 0,
+) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const root = yield* fs.makeTempDirectoryScoped({ directory: '/tmp', prefix: 'install-' })
@@ -88,7 +92,7 @@ const attempt = (probe: number, upload = 0, harness = 'abc', rg = 'hello', rebui
     const error = yield* prepareNode(route, manifest).pipe(
       Effect.updateService(
         ChildProcessSpawner.ChildProcessSpawner,
-        remote(probe, upload, record, calls, rebuild ? replace : Effect.void),
+        remote({ discovery, preflight, upload }, record, calls, rebuild ? replace : Effect.void),
       ),
       Effect.flip,
     )
@@ -113,8 +117,27 @@ test.each([
   expect(await attempt(exit)).toEqual({ reason, calls: ['discovery'], received: undefined })
 })
 
+test.each([
+  [28, 'UserManager'],
+  [1, 'Unavailable'],
+  [255, 'Connection'],
+] as const)(
+  'a user manager check that exits with %i never opens an upload',
+  async (exit, reason) => {
+    expect(await attempt(20, 0, 'abc', 'hello', false, exit)).toEqual({
+      reason,
+      calls: ['discovery', 'preflight'],
+      received: undefined,
+    })
+  },
+)
+
 test('both native files must match their trusted digests before the first byte is sent', async () => {
-  const refused = { reason: 'Artifact' as const, calls: ['discovery'], received: undefined }
+  const refused = {
+    reason: 'Artifact' as const,
+    calls: ['discovery', 'preflight'],
+    received: undefined,
+  }
 
   expect(await attempt(20, 0, 'changed')).toEqual(refused)
 
@@ -126,11 +149,12 @@ test.each([
   [25, 'InstallFailed'],
   [26, 'Artifact'],
   [27, 'InstallUnconfirmed'],
+  [28, 'UserManager'],
   [255, 'InstallUnconfirmed'],
 ] as const)('a missing receipt or failed transfer (%i) is never retried', async (exit, reason) => {
   expect(await attempt(20, exit)).toEqual({
     reason,
-    calls: ['discovery', 'upload'],
+    calls: ['discovery', 'preflight', 'upload'],
     received: 'abchello',
   })
 })
@@ -138,7 +162,7 @@ test.each([
 test('the upload uses the verified bytes even if a build edits and replaces the source files', async () => {
   expect(await attempt(20, 26, 'abc', 'hello', true)).toEqual({
     reason: 'Artifact',
-    calls: ['discovery', 'upload'],
+    calls: ['discovery', 'preflight', 'upload'],
     received: 'abchello',
   })
 })

@@ -36,7 +36,7 @@ const remote = Effect.gen(function* () {
   yield* fs.writeFileString(route.knownHosts, '', { mode: 0o600 })
 
   const shell =
-    (corrupt = false) =>
+    (corrupt = false, managed: 'Always' | 'BeforeUpload' | 'Never' = 'Always') =>
     (spawner: ChildProcessSpawner.ChildProcessSpawner['Service']) =>
       ChildProcessSpawner.make((command) => {
         if (command._tag !== 'StandardCommand' || command.command !== '/usr/bin/ssh') {
@@ -51,6 +51,7 @@ const remote = Effect.gen(function* () {
         }
 
         const upload = Stream.isStream(input)
+        const userManager = upload ? managed === 'Always' : managed !== 'Never'
 
         const stdin =
           upload && corrupt
@@ -68,10 +69,7 @@ const remote = Effect.gen(function* () {
         return spawner.spawn(
           ChildProcess.make(
             '/bin/sh',
-            [
-              '-c',
-              upload && !corrupt ? script.replace(/^.*systemctl --user show.*$/mu, ':') : script,
-            ],
+            ['-c', userManager ? script.replace(/^.*systemctl --user show.*$/mu, ':') : script],
             {
               stdin,
               env: {
@@ -95,9 +93,9 @@ const remote = Effect.gen(function* () {
 
   const manifest = join(home, 'manifest.json')
 
-  const install = (corrupt: boolean) =>
+  const install = (corrupt: boolean, managed?: 'BeforeUpload' | 'Never') =>
     prepareNode(route, manifest).pipe(
-      Effect.updateService(ChildProcessSpawner.ChildProcessSpawner, shell(corrupt)),
+      Effect.updateService(ChildProcessSpawner.ChildProcessSpawner, shell(corrupt, managed)),
       Effect.flip,
     )
 
@@ -286,6 +284,21 @@ linux('a same-length corrupted rg upload cannot execute the staged CLI', async (
     }),
   )
 })
+
+linux.each(['Never', 'BeforeUpload'] as const)(
+  'user manager reachable: %s. Without it during provisioning, the node stores and runs nothing',
+  async (managed) => {
+    await scenario(
+      Effect.gen(function* () {
+        const { fs, root, marker, install } = yield* upload
+
+        expect((yield* install(false, managed)).reason).toBe('UserManager')
+        expect(yield* fs.exists(marker)).toBe(false)
+        expect(yield* fs.readDirectory(root)).toEqual([])
+      }),
+    )
+  },
+)
 
 linux('native provisioning receives the account path rather than the installer path', async () => {
   await scenario(

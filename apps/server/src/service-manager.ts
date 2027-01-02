@@ -6,6 +6,8 @@ import { Config, Data, Effect, Equivalence, FileSystem, Schema, Stream } from 'e
 import type { Duration } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
+import { parseLinger } from './service-availability.ts'
+
 export class ServiceError extends Data.TaggedError('ServiceError')<{ readonly message: string }> {}
 
 export const serviceChanged = () =>
@@ -244,6 +246,7 @@ export const userService = (
       stop: bootout,
       start: Effect.asVoid(invoke('/bin/launchctl', ['bootstrap', domain, file])),
       remove: removeFile(file),
+      linger: undefined,
     }
   }
 
@@ -294,6 +297,16 @@ export const userService = (
 
       yield* reload
     }),
+    linger: invoke(
+      '/usr/bin/loginctl',
+      ['show-user', String(uid), '--property=Linger', '--value'],
+      undefined,
+      '1 second',
+    ).pipe(
+      Effect.timeout('5 seconds'),
+      Effect.map(parseLinger),
+      Effect.orElseSucceed(() => parseLinger()),
+    ),
   }
 }
 
@@ -339,6 +352,12 @@ export const registration = (database: string, purpose: 'Manage' | 'InspectUpgra
     return userService(platform, home, uid, database, configHome)
   })
 
+export const serviceStartup = ({ enabled }: Pick<ReturnType<typeof userService>, 'enabled'>) =>
+  enabled.pipe(
+    Effect.map((state): ServerStatus['startup'] => (state ? 'Enabled' : 'Disabled')),
+    Effect.orElseSucceed((): ServerStatus['startup'] => 'Unknown'),
+  )
+
 export const serviceStatus = (database: string) =>
   Effect.gen(function* (): Effect.fn.Return<
     Pick<ServerStatus, 'pid' | 'startup'>,
@@ -361,10 +380,6 @@ export const serviceStatus = (database: string) =>
     }
 
     const current = yield* manager.inspect.pipe(Effect.orElseSucceed(() => undefined))
-    const enabled = yield* manager.enabled.pipe(Effect.orElseSucceed(() => undefined))
 
-    return {
-      pid: current?.pid ?? 0,
-      startup: enabled === undefined ? 'Unknown' : enabled ? 'Enabled' : 'Disabled',
-    }
+    return { pid: current?.pid ?? 0, startup: yield* serviceStartup(manager) }
   })

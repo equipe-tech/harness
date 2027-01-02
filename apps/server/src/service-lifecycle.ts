@@ -5,6 +5,7 @@ import { Config, Effect, Fiber, FileSystem, Option } from 'effect'
 
 import { localDatabase, readServerState, ServerNotRunning } from './local-connection.ts'
 import { desktopBuild, serverPort } from './local-server.ts'
+import { availabilityText } from './service-availability.ts'
 import { serviceChange } from './service-change.ts'
 import {
   provisionManager,
@@ -12,6 +13,7 @@ import {
   serviceChanged,
   ServiceError,
   serviceProgram,
+  serviceStartup,
 } from './service-manager.ts'
 import type { userService } from './service-manager.ts'
 import { provisionService } from './service-provision.ts'
@@ -267,9 +269,7 @@ export const manageService = Effect.fnUntraced(function* (
   if (action === 'status') {
     const current = yield* inspectService(database, manager, target?.socket)
 
-    return current.installed
-      ? serviceDescription(current, manager.file)
-      : yield* notInstalled(action)
+    return yield* current.installed ? installedStatus(manager, current) : notInstalled(action)
   }
 
   const { change, confirm } = serviceChange(database)
@@ -307,6 +307,23 @@ const serviceDescription = ({ owner, pid }: ServiceState, file: string) => {
 
   return `${status}\n${file}`
 }
+
+const installedStatus = Effect.fnUntraced(function* (manager: Manager, current: ServiceState) {
+  const description = serviceDescription(current, manager.file)
+
+  if (!manager.linger) {
+    return description
+  }
+
+  const mode = current.owner?.pid === current.pid ? 'Service' : 'Unknown'
+
+  const { startup, linger } = yield* Effect.all(
+    { startup: serviceStartup(manager), linger: manager.linger },
+    { concurrency: 2 },
+  )
+
+  return `${description}\n${availabilityText({ mode, startup }, linger)}`
+})
 
 const startService = Effect.fnUntraced(function* (
   action: 'install' | 'restart',

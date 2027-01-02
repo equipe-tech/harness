@@ -88,7 +88,7 @@ For a terminal installation, use the [linked CLI](#run-a-thread-in-your-terminal
 
 1. Wait for active runs to finish. Quit the desktop app if it started the server (Command-Q on macOS), or stop the foreground server with Ctrl-C.
 2. Run `harness service install` as your normal user. This starts the server now and registers it for future logins. On macOS it uses a launchd agent in your graphical session. On Linux it requires a systemd user manager. To keep the Linux service running after logout, ask your administrator about user lingering.
-3. Run `harness service status` to check the server address, process ID, and registration path. Open the desktop app, run a prompt, or use `harness open` to sign in from a browser. The service does not print pairing links to logs.
+3. Run `harness service status` to check the server address, process ID, and registration path. On Linux it also reports what to expect after logout and after a reboot, and what to change. `not verified` means that the host did not answer. Open the desktop app, run a prompt, or use `harness open` to sign in from a browser. The service does not print pairing links to logs.
 
 Use the same `HARNESS_DATABASE` for every command and client. Installation records the database, `HARNESS_PORT`, home directory, absolute entries in `PATH`, and the paths to the installing program. A native installation runs the executable directly. A linked CLI installation needs Bun and the checkout. The user manager supplies the rest of the environment. Make sure Git and any provider tools are on the path before installation. Each database needs its own available port.
 
