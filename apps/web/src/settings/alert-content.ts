@@ -27,7 +27,7 @@ const failureLabel = (failure: Failure) => {
 
 const failureDetail = ({ reason, teamLimit }: Failure, provider: AlertContent['provider']) => {
   if (teamLimit) {
-    return `${provider} reached the team limit of ${teamLimit.percent}%.`
+    return `Your ${provider} account reached the team limit of ${teamLimit.percent}%.`
   }
 
   switch (reason) {

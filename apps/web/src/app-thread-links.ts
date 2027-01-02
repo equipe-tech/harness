@@ -10,7 +10,7 @@ import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import type { ThreadLinks } from './workspace/components/ThreadLink.ts'
 import { deletingThread } from './workspace/thread-changes.ts'
-import { isArchived, isWorker } from './workspace/thread-summary.ts'
+import { isArchived, isWorker, pausedAtLimit, threadLabel } from './workspace/thread-summary.ts'
 
 type LinkState = Pick<AppModel, 'threadChanges' | 'archives'>
 
@@ -104,6 +104,7 @@ const projectTargets = (
             title,
             status,
             ...(boardWait && { boardWait }),
+            ...(pausedAtLimit(thread) && { label: threadLabel(thread) }),
             archived,
             reachable: live && !archived,
           },

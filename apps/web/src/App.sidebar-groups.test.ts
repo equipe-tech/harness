@@ -11,7 +11,7 @@ import { ChangeThreadLifecycle } from './app-lifecycle.ts'
 import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
-import { button } from './button-locator.fixture.ts'
+import { button, menuItem } from './button-locator.fixture.ts'
 import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
 import { sidebarDrag } from './workspace/components/SidebarDrag.ts'
 import { ArchiveThread } from './workspace/components/ThreadArchive.ts'
@@ -91,8 +91,6 @@ test('creates a group from the selected threads with the last name, icon and col
     )
 })
 
-const item = (name: string) => HtmlLocator.role('menuitem', { name })
-
 test('changes only the color of a saved icon, clears both, and keeps the draft after a refusal', () => {
   const original = { ...group, icon: 'package' as const }
   const rename = { project, group: group.id, action: 'rename', expectedName: 'Release' } as const
@@ -139,9 +137,9 @@ test('disables grouping controls while the workspace reconnects and restores the
   groupScene()
     .loaded('workspace', { ...workspace, reconnecting: true })
     .childEmit(Menu, 'group-options-["/service","release"]', opened)
-    .expect(item('New chat in group'))
+    .expect(menuItem('New chat in group'))
     .toHaveAttribute('aria-disabled', 'true')
-    .expect(item('Edit group name and icon…'))
+    .expect(menuItem('Edit group name and icon…'))
     .toHaveAttribute('aria-disabled', 'true')
     .expect(pick)
     .toBeDisabled()
@@ -152,19 +150,19 @@ test('disables grouping controls while the workspace reconnects and restores the
     .loaded('workspace', workspace)
     .expect(complete)
     .toBeDisabled(false)
-    .expect(item('New chat in group'))
+    .expect(menuItem('New chat in group'))
     .toHaveAttribute('aria-disabled', false)
     .expect(pick)
     .toBeDisabled(false)
     .childEmit(Menu, 'thread-menu-server', opened)
     .resolve(GetThreadLocation, { path: '/service', branch: 'main' })
     .childEmit(Menu, 'thread-menu-server-Group', opened)
-    .expect(item('Remove from group'))
+    .expect(menuItem('Remove from group'))
     .toHaveAttribute('aria-disabled', false)
     .loaded('workspace', { ...workspace, reconnecting: true })
-    .expect(item('Remove from group'))
+    .expect(menuItem('Remove from group'))
     .toHaveAttribute('aria-disabled', 'true')
-    .expect(item('Rename thread'))
+    .expect(menuItem('Rename thread'))
     .toHaveAttribute('aria-disabled', false)
 })
 
@@ -282,9 +280,9 @@ test('offers no new chat in a group whose only visible member never finished sta
   threadScene({ ...workspace, threads })(threadDetail(docs))
     .expectMount(blankEditor)
     .childEmit(Menu, groupMenu, opened)
-    .expect(item('Edit group name and icon…'))
+    .expect(menuItem('Edit group name and icon…'))
     .toExist()
-    .expect(item('New chat in group'))
+    .expect(menuItem('New chat in group'))
     .toBeAbsent()
 })
 

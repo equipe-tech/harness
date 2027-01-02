@@ -2,10 +2,10 @@ import type { PullRequestBadge } from '@harness/contracts/pull-request'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 import type { Html } from 'effect/ui/html'
 
-import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
+import { threadStatus } from '#components/ThreadStatus'
 
 import { arrivalAttributes, FocusArrival } from '../arrival-focus.ts'
-import { waitText } from '../thread-summary.ts'
+import { threadLabel, waitText } from '../thread-summary.ts'
 import { titlePullRequest } from './PullRequestMark.ts'
 
 type TitleBar<M> = {
@@ -43,7 +43,9 @@ export const threadTitleBar = <M>(h: Html.H<M>, bar: TitleBar<M>) => {
           threadStatus(h, shown.status),
           h.span
             .class('visually-hidden')
-            .children(waitText(shown) ?? threadStatusLabel[shown.status]),
+            .children(
+              waitText(shown) ?? threadLabel({ status: shown.status, alert: summary?.alert }),
+            ),
         ),
     h.div.class('title-text').children(heading(h, bar)),
     pullRequest && titlePullRequest(h, pullRequest.badge, pullRequest.opened),

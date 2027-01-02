@@ -7,8 +7,8 @@ import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
 import { channelBoard } from '../channel-attention.ts'
 import { foldRows } from '../finished-fold.ts'
-import { memberLabel, membersExpanded, roomMemberRows, roomWaitText } from '../room-members.ts'
-import { activityAge } from '../thread-summary.ts'
+import { membersExpanded, roomMemberRows, roomWaitText } from '../room-members.ts'
+import { activityAge, threadLabel } from '../thread-summary.ts'
 import { activityRow, finishedToggle } from './ActivityRow.ts'
 
 export const roomGlance = (
@@ -36,9 +36,9 @@ const memberRow = (
   selected: ThreadId | null,
   now: number | null,
 ) => {
-  const { id, title, lastActivityAt } = thread
+  const { id, title, lastActivityAt, alert } = thread
   const wait = status === 'Running' ? roomWaitText(thread) : undefined
-  const label = wait ?? memberLabel(thread, status)
+  const label = wait ?? threadLabel({ status, alert })
 
   const time =
     lastActivityAt === null || now === null

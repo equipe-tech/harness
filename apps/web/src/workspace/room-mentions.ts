@@ -2,8 +2,6 @@ import { namedMentionLabel } from '@harness/contracts/mention'
 import { roomLimits } from '@harness/contracts/room'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 
-import { threadStatusLabel } from '#components/ThreadStatus'
-
 import { AppMessage } from '../app-state.ts'
 import { openDrawer } from './components/ComposerDrawer.ts'
 import type { Drawer, DrawerContent } from './components/ComposerDrawer.ts'
@@ -12,6 +10,7 @@ import { ChipTarget } from './message-draft.ts'
 import { foldText } from './palette-ranking.ts'
 import { roomRecipients } from './room-draft.ts'
 import type { RoomDraft } from './room-panel.ts'
+import { threadLabel } from './thread-summary.ts'
 
 type Message = typeof AppMessage.Type
 
@@ -35,11 +34,11 @@ const rows = (
     groups: [
       {
         label: 'Members',
-        rows: ranked.map(({ member: { id, title, status } }) => ({
+        rows: ranked.map(({ member: { id, title, status, alert } }) => ({
           key: id,
           icon: 'thought',
           label: title,
-          description: threadStatusLabel[status],
+          description: threadLabel({ status, alert }),
           picked: AppMessage.PickedRoomMention({
             key,
             label: namedMentionLabel(title),

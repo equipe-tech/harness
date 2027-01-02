@@ -1,8 +1,7 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ProviderUsage } from '@harness/contracts/provider-account'
 import type { Quota } from '@harness/contracts/provider-quota'
-import { PausedMember } from '@harness/contracts/team-limit'
-import type { TeamLimit } from '@harness/contracts/team-limit'
+import type { PausedMember, TeamLimit } from '@harness/contracts/team-limit'
 import { matchingQuota, ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Array as Arr, Order, Schema } from 'effect'
 
@@ -44,35 +43,57 @@ const accountLabel = (
   return label ? `${provider} (${label})` : provider
 }
 
-export const PausedGroup = Schema.Struct({
-  key: Schema.String,
-  text: Schema.String,
-  resetsAt: PausedMember.fields.resetsAt,
-  members: Schema.Array(PausedMember),
-})
+export type PausedGroup = {
+  readonly key: string
+  readonly text: string
+  readonly action: 'Schedule' | 'Cancel' | undefined
+  readonly moment: string | undefined
+  readonly members: ReadonlyArray<PausedMember>
+}
 
-export type PausedGroup = typeof PausedGroup.Type
+const momentAfter = (at: number, now: number | null) =>
+  now !== null && at > now ? quotaMoment(at, now) : undefined
+
+const resumeText = (scheduled: boolean, moment: string | undefined) => {
+  if (moment === undefined) {
+    return scheduled ? ' Waiting for quota.' : ''
+  }
+
+  return ` ${scheduled ? 'Resumes' : 'Resets'} ${moment}.`
+}
 
 export const pausedGroups = ({ limit, members, usage, now }: Team): ReadonlyArray<PausedGroup> => {
-  const groups = Arr.groupBy(limit.paused, ({ thread, account, window }) =>
-    JSON.stringify([providerOf(members, thread), account, window]),
+  const groups = Arr.groupBy(limit.paused, ({ thread, account, window, percent, schedule }) =>
+    JSON.stringify([
+      providerOf(members, thread),
+      account,
+      window,
+      percent,
+      schedule !== undefined,
+      schedule && momentAfter(schedule.resetsAt, now),
+    ]),
   )
 
-  return Object.entries(groups).map(([key, paused]) => {
-    const [{ thread, account, window, percent }] = paused
+  return Object.values(groups).map((paused) => {
+    const [{ thread, stopSequence, account, window, percent, schedule }] = paused
     const provider = providerOf(members, thread)
     const name = provider ? accountLabel(usage, { provider, account }) : 'plan'
-    const resetsAt = Math.max(...paused.map((member) => member.resetsAt))
-    const resets = now !== null && resetsAt > now ? ` Resets ${quotaMoment(resetsAt, now)}.` : ''
+    const scheduled = schedule !== undefined
+    const resetsAt = schedule?.resetsAt ?? Math.max(...paused.map((member) => member.resetsAt))
+    const moment = momentAfter(resetsAt, now)
 
     return {
-      key,
-      resetsAt,
+      key: `${thread}:${stopSequence}`,
+      action: scheduled ? 'Cancel' : moment === undefined ? undefined : 'Schedule',
+      moment,
       members: paused,
-      text: `${counted(paused.length, 'agent')} paused at ${percent}% of the ${name} ${quotaLimitName(window)} limit.${resets}`,
+      text: `${counted(paused.length, 'agent')} paused at ${percent}% of the ${name} ${quotaLimitName(window)} limit.${resumeText(scheduled, moment)}`,
     }
   })
 }
+
+const windowKey = (provider: Account['provider'], account: string, window: Quota['window']) =>
+  JSON.stringify([provider, account, window])
 
 const byUse = Order.mapInput(Order.Number, ({ usedPercent }: Quota) => -usedPercent)
 
@@ -81,15 +102,22 @@ const accountNotice = (
   usage: ProviderUsage,
   target: Account,
   now: number,
+  paused: ReadonlySet<string>,
 ) => {
+  const { provider, account } = target
   const name = accountLabel(usage, target)
-  const { windows, exhausted } = matchingQuota(usage, target, now, percent - warningMargin)
+  const listed = usage.accounts.find((entry) => entry.provider === provider && entry.id === account)
 
-  if (!windows?.length) {
-    return `${name} reports no plan limit, so its agents do not pause.`
+  if (listed?.windows?.length === 0) {
+    return `${name} has not reported a plan limit, so its agents do not pause.`
   }
 
-  const [highest] = exhausted.toSorted(byUse)
+  const latest = Math.max(now, ...(listed?.windows ?? []).map(({ observedAt }) => observedAt))
+  const { exhausted } = matchingQuota(usage, target, latest, percent - warningMargin)
+
+  const [highest] = exhausted
+    .filter(({ window }) => !paused.has(windowKey(provider, account, window)))
+    .toSorted(byUse)
 
   if (!highest) {
     return undefined
@@ -108,14 +136,20 @@ export const limitNotices = ({ limit, members, usage, now }: Team): ReadonlyArra
     return []
   }
 
-  const paused = new Set(limit.paused.map(({ account }) => account))
+  const paused = new Set(
+    limit.paused.flatMap(({ thread, account, window }) => {
+      const provider = providerOf(members, thread)
+
+      return provider ? [windowKey(provider, account, window)] : []
+    }),
+  )
 
   const notices = limit.members.flatMap(({ thread, account, model }) => {
     const provider = providerOf(members, thread)
 
-    return provider === undefined || account === undefined || paused.has(account)
+    return provider === undefined || account === undefined
       ? []
-      : [accountNotice(limit, usage, { provider, account, model }, now)]
+      : [accountNotice(limit, usage, { provider, account, model }, now, paused)]
   })
 
   return Array.from(new Set(notices)).filter((notice) => notice !== undefined)

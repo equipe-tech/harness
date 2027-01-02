@@ -11,6 +11,7 @@ import { Menu, MenuEvents } from 'effect/ui/kit'
 import { ReturnFocus } from '#components/ReturnFocus'
 
 import { issued } from './app-scene.test-utils.ts'
+import { button, menuItem } from './button-locator.fixture.ts'
 import {
   apiMember,
   emptyRoom,
@@ -23,7 +24,6 @@ import { releaseBoard } from './workspace/board-page.fixture.ts'
 import { ChangeRoom } from './workspace/room-commands.ts'
 
 const open = MenuEvents.RequestedOpen({ triggerId: null, reason: 'trigger-press' })
-const item = (name: string) => HtmlLocator.role('menuitem', { name })
 
 const team = (limit?: TeamLimit, threads: Workspace['threads'] = roomWorkspace.threads) =>
   threadSceneWithRoom()
@@ -43,7 +43,7 @@ const saved = (percent: number | null) =>
 test('the user sets the limit of a team in its room options and sees a refusal', () => {
   team()
     .childEmit(Menu, 'room-options', open)
-    .expect(item('Pause at plan limit'))
+    .expect(menuItem('Pause at plan limit'))
     .toExist()
     .childEmit(Menu, 'room-options-PlanLimit', open)
     .expect(HtmlLocator.role('group', { name: 'Use of your whole account' }))
@@ -58,7 +58,7 @@ test('the user sets the limit of a team in its room options and sees a refusal',
 test('the options name the current limit and turn it off', () => {
   team({ percent: 80, members: [], paused: [] })
     .childEmit(Menu, 'room-options', open)
-    .expect(item('Pause at 80% of plan limit'))
+    .expect(menuItem('Pause at 80% of plan limit'))
     .toExist()
     .childEmit(Menu, 'room-options-PlanLimit', open)
     .childEmit(Menu, 'room-options-PlanLimit', MenuEvents.Picked({ value: 'limit-off' }))
@@ -70,12 +70,12 @@ test('a group without a team has no plan limit to set', () => {
   threadSceneWithRoom()
     .loaded('room', emptyRoom)
     .childEmit(Menu, 'room-options', open)
-    .expect(item('Pause at plan limit'))
+    .expect(menuItem('Pause at plan limit'))
     .toBeAbsent()
 })
 
 test('the user can stop a team whose agents are all paused at the limit', () => {
-  const stop = HtmlLocator.role('button', { name: 'Stop team' })
+  const stop = button('Stop team')
 
   const pause = {
     thread: releaseBoard.member,
@@ -87,7 +87,15 @@ test('the user can stop a team whose agents are all paused at the limit', () => 
     resetsAt: 9000,
   }
 
-  const idle = [{ ...apiMember, status: 'Idle' as const }]
+  const alert = {
+    kind: 'Failed',
+    sequence: 4,
+    reason: 'UsageLimitReached',
+    paused: true,
+    teamLimit: { percent: 80, account: 'work', window: 300, resetsAt: 9000 },
+  } as const
+
+  const idle = [{ ...apiMember, status: 'Failed' as const, alert }]
 
   team({ percent: 80, members: [], paused: [pause] }, idle)
     .expect(stop)

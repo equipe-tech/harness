@@ -4036,6 +4036,7 @@ textarea:focus-visible {
   color: var(--status-waiting);
 }
 .quota-limit-actions {
+  flex-wrap: wrap;
   gap: var(--space-1);
 }
 .quota-limit-actions > .button-ghost {

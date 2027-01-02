@@ -53,8 +53,8 @@ export const observedThreads = ({ threads }: Workspace): ReadonlyArray<ObservedT
 export const observedThreadsKey = (threads: ReadonlyArray<ObservedThread>) =>
   `thread-statuses-${threads.map(({ id, status, activity, archived, hidden, alert }) => `${id}:${status}:${activity}:${archived}:${hidden}:${alert === null ? 'none' : alert?.sequence}`).join(',')}`
 
-const teamLimit = ({ alert }: ObservedStatus) =>
-  alert?.kind === 'Failed' ? alert.teamLimit : undefined
+const teamLimit = ({ alert, archived, hidden }: ObservedStatus) =>
+  alert?.kind === 'Failed' && !archived && !hidden ? alert.teamLimit : undefined
 
 const resetDrift = 5 * 60_000
 

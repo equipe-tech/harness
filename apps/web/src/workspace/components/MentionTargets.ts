@@ -41,7 +41,7 @@ export const threadMention = <M>(
       return threadAnchor(h, id, pick({ id, from }))
         .class(mentionChipClass)
         .attrs({
-          title: `${target.title} · ${threadStatusLabel[target.status]}`,
+          title: `${target.title} · ${target.label ?? threadStatusLabel[target.status]}`,
           'data-reference': 'conversation',
         })
         .children(threadStatus(h, target.status), h.span.children(label))

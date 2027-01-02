@@ -143,7 +143,10 @@ const pauseState = ({ queries, state, key }: RoomView) => {
   const page = watched?._tag === 'Opened' ? watched : undefined
   const pause = roomPause(page, state.sidebarNow)
 
-  return { page, pause, error: settingError(state.rooms.changes[key], page?.room, !!pause) }
+  const change = state.rooms.changes[key]
+  const error = settingError(change, page?.room, !!pause)
+
+  return { page, pause, error, continuing: error === null && change?.action._tag === 'SetBudget' }
 }
 
 const openedMenu = ({ rooms: { menu } }: RoomView['state'], room: RoomId) =>
@@ -151,7 +154,7 @@ const openedMenu = ({ rooms: { menu } }: RoomView['state'], room: RoomId) =>
 
 export const roomPauseControls = (h: H, view: RoomView, name: string | undefined) => {
   const { queries, state, key, workspace, reconnecting } = view
-  const { page, pause, error } = pauseState(view)
+  const { page, pause, error, continuing } = pauseState(view)
   const pending = error === null
   const phrase = headerPhrase(pause, pending, state.sidebarNow)
 
@@ -200,7 +203,7 @@ export const roomPauseControls = (h: H, view: RoomView, name: string | undefined
     return { phrase, menu, alert }
   }
 
-  const label = pending ? 'Continuing…' : 'Continue'
+  const label = continuing ? 'Continuing…' : 'Continue'
 
   const trigger = choiceMenu(h, {
     ...common,

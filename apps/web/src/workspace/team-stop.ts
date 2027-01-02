@@ -9,10 +9,14 @@ import { roomChangeFailureText } from './room-failure.ts'
 import { isRoomMember } from './room-members.ts'
 import { roomKey } from './room-panel.ts'
 import type { TeamStop } from './room-panel.ts'
-import { onlyWaits } from './thread-summary.ts'
+import { onlyWaits, pausedAtLimit } from './thread-summary.ts'
 
 const works = ({ status, starting }: ThreadSummary) =>
   status === 'Running' || status === 'Waiting' || starting === true
+
+const stoppable = (member: ThreadSummary) => works(member) || pausedAtLimit(member)
+
+export const canStopTeam = (members: ReadonlyArray<ThreadSummary>) => members.some(stoppable)
 
 export const teamWorks = (members: ReadonlyArray<ThreadSummary>) => members.some(works)
 
@@ -64,7 +68,7 @@ export const settledTeamStop = (
   stop: TeamStop,
   threads: Workspace['threads'],
 ): TeamStop => {
-  const working = threads.filter(works)
+  const working = threads.filter(stoppable)
   const ids = new Set(working.map(({ id }) => id))
   const unconfirmed = stop.unconfirmed.filter((id) => ids.has(id))
 
@@ -88,7 +92,7 @@ export const staleMemberStops = (stops: AppModel['stops'], threads: Workspace['t
   )
 
   return failed.flatMap(([id]) =>
-    threads.some((thread) => thread.id === id && works(thread)) ? [] : [id],
+    threads.some((thread) => thread.id === id && stoppable(thread)) ? [] : [id],
   )
 }
 

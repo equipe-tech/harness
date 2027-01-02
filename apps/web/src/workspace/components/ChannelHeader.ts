@@ -11,7 +11,7 @@ import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
 import { channelBoard } from '../channel-attention.ts'
 import { counted } from '../count-label.ts'
-import { teamStopNotice, teamWorks } from '../team-stop.ts'
+import { canStopTeam, teamStopNotice } from '../team-stop.ts'
 import { roomGlance } from './RoomMembers.ts'
 import { TeamLimit } from './TeamLimit.ts'
 
@@ -66,14 +66,12 @@ const channelAttention = (h: H, { workspace, target, members, state }: RoomView)
 }
 
 const heldStop = ({ workspace, target, state, key, members }: RoomView) => {
-  const { room, limit } = channelBoard(workspace.rooms, target) ?? {}
+  const room = channelBoard(workspace.rooms, target)?.room
   const held = state.rooms.teamStops[key]
   const stop = held?.room === room ? held : undefined
   const sending = stop?.sending === true
 
-  const active = teamWorks(members) || (limit !== undefined && limit.paused.length > 0)
-
-  return { room, stop, sending, active, notice: stop && !sending && teamStopNotice(stop, members) }
+  return { room, stop, sending, notice: stop && !sending && teamStopNotice(stop, members) }
 }
 
 const stopTeam = (h: H, { key, reconnecting }: RoomView, label: string, busy: boolean) =>
@@ -89,12 +87,12 @@ const stopTeam = (h: H, { key, reconnecting }: RoomView, label: string, busy: bo
     .on('click', () => (reconnecting ? undefined : AppMessage.RequestedTeamStop({ key })))
 
 const teamStopButton = (h: H, view: RoomView): RoomPart => {
-  const { room, sending, active, notice } = heldStop(view)
+  const { room, sending, notice } = heldStop(view)
 
   return (
     room !== undefined &&
     !notice &&
-    (sending || active) &&
+    (sending || canStopTeam(view.members)) &&
     stopTeam(h, view, 'Stop team', sending).children(sending ? 'Stopping…' : 'Stop team')
   )
 }

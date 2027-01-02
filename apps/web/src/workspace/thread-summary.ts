@@ -1,5 +1,7 @@
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 
+import { threadStatusLabel } from '#components/ThreadStatus'
+
 import type { ArchiveChange } from './components/ThreadArchive.ts'
 
 type Placed = Pick<ThreadSummary, 'coordinator' | 'sideChat'>
@@ -26,6 +28,16 @@ export const keepsRunOpen = (thread: ThreadSummary) =>
 
 export const onlyWaits = ({ status, waitingFor, boardWait }: ThreadSummary) =>
   status === 'Running' && (waitingFor !== undefined || boardWait !== undefined)
+
+type Labeled = Pick<ThreadSummary, 'status'> & {
+  readonly alert?: ThreadSummary['alert'] | undefined
+}
+
+export const pausedAtLimit = ({ status, alert }: Labeled) =>
+  status === 'Failed' && alert?.kind === 'Failed' && alert.teamLimit !== undefined
+
+export const threadLabel = (thread: Labeled) =>
+  pausedAtLimit(thread) ? 'Paused' : threadStatusLabel[thread.status]
 
 export const waitText = ({
   waitingFor,

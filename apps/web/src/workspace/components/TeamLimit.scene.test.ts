@@ -65,7 +65,8 @@ const ofCodex = HtmlLocator.role('group', { name: /^2 agents paused at 80% of th
 const ofClaude = HtmlLocator.role('group', { name: /^1 agent paused at 80% of the Claude 5-hour/u })
 const resume = HtmlLocator.role('button', { name: 'Continue' })
 const schedule = HtmlLocator.role('button', { name: /^Resume / })
-const cancel = HtmlLocator.role('button', { name: /^Don’t resume / })
+const cancel = HtmlLocator.role('button', { name: /^Don’t resume/ })
+const alert = HtmlLocator.role('alert')
 
 test.each([
   [69, ''],
@@ -82,7 +83,7 @@ test('an account without a window says that its agents do not pause, and another
   scene()
     .loaded('usage', usage([], [windowAt(5), windowAt(99, 'seven_day_sonnet')]))
     .expect(team)
-    .toHaveText('Codex reports no plan limit, so its agents do not pause.')
+    .toHaveText('Codex has not reported a plan limit, so its agents do not pause.')
 })
 
 test('Continue and Resume act on every agent of the paused account and on no other', () => {
@@ -101,12 +102,12 @@ test('Continue and Resume act on every agent of the paused account and on no oth
     .expectExact(ChangePauses.make({ action: 'Continue', members: codex }))
     .expect(Locator.inside(ofCodex, resume))
     .toHaveAttribute('aria-busy', 'true')
-    .resolve(ChangePauses, 1)
-    .expect(HtmlLocator.role('alert'))
-    .toHaveText('Could not change 1 agent. Try again.')
+    .resolve(ChangePauses, ['["web",4,null]'])
+    .expect(alert)
+    .toHaveText('Could not continue 1 agent. Try again.')
     .click(Locator.inside(ofClaude, schedule))
     .expectExact(ChangePauses.make({ action: 'Schedule', members: [claude] }))
-    .resolve(ChangePauses, 0)
+    .resolve(ChangePauses, [])
 })
 
 test('a scheduled resume can be cancelled, and a passed reset leaves only Continue', () => {
@@ -117,10 +118,65 @@ test('a scheduled resume can be cancelled, and a passed reset leaves only Contin
     .keepPending('usage')
     .click(cancel)
     .expectExact(ChangePauses.make({ action: 'Cancel', members: [saved] }))
-    .resolve(ChangePauses, 0)
+    .resolve(ChangePauses, [])
     .props({ ...props, now: 9000, limit: { ...limit, paused: [paused(api)] } })
     .expect(schedule)
     .toBeAbsent()
     .expect(resume)
     .toExist()
+})
+
+test('a failure stays with its agent while the others continue and while another account changes', () => {
+  const codex = [paused(api), paused(web)]
+  const claude = paused(review, { account: 'max', window: 'five_hour' })
+  const ofWeb = HtmlLocator.role('group', { name: /^1 agent paused at 80% of the Codex/u })
+
+  scene({ paused: [...codex, claude] })
+    .mounted(ofCodex, ReturnFocus)
+    .mounted(ofClaude, ReturnFocus)
+    .keepPending('usage')
+    .click(Locator.inside(ofCodex, resume))
+    .resolve(ChangePauses, ['["web",4,null]'])
+    .expect(Locator.inside(ofCodex, resume))
+    .toHaveAttribute('aria-disabled', 'true')
+    .props({ ...props, limit: { ...limit, paused: [paused(web)] } })
+    .mounted(ofWeb, ReturnFocus)
+    .expect(Locator.inside(ofWeb, alert))
+    .toHaveText('Could not continue 1 agent. Try again.')
+    .expect(resume)
+    .toHaveAttribute('aria-disabled', 'false')
+})
+
+test('each row states the share and the time that are true for its agents', () => {
+  const day = 86_400_000
+
+  scene({
+    paused: [
+      paused(api),
+      paused(web, { percent: 70 }),
+      paused(review, { account: 'max', schedule: { token: 'saved', resetsAt: 5 * day } }),
+    ],
+  })
+    .keepPending('usage')
+    .expect(HtmlLocator.role('group', { name: /^1 agent paused at 80% .* Resets at /u }))
+    .toExist()
+    .expect(HtmlLocator.role('group', { name: /^1 agent paused at 70% .* Resets at /u }))
+    .toExist()
+    .expect(HtmlLocator.role('group', { name: /^1 agent paused at 80% .* Resumes (?!at)/u }))
+    .toExist()
+})
+
+test('a reading that is missing, expired or ahead of the clock of the browser makes no false claim', () => {
+  const missing = { accounts: usage([]).accounts.map((entry) => ({ ...entry, windows: null })) }
+
+  scene()
+    .loaded('usage', missing)
+    .expect(team)
+    .toHaveText('')
+    .loaded('usage', usage([{ ...windowAt(90), resetsAt: 999 }]))
+    .expect(team)
+    .toHaveText('')
+    .loaded('usage', usage([{ ...windowAt(72), observedAt: 1500 }]))
+    .expect(team)
+    .toHaveText(/^Codex 5-hour limit: 72% used/u)
 })

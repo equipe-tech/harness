@@ -10,13 +10,14 @@ import { dialogFrame } from '#components/DialogFrame'
 import { icon } from '#components/Icon'
 import { OptionWindow } from '#components/OptionWindow'
 import { styleLength } from '#components/StyleLength'
-import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
+import { threadStatus } from '#components/ThreadStatus'
 
 import { highlightedEntry, paletteEntries } from '../command-palette.ts'
 import type { PaletteEntry, PaletteGroup, PaletteKey } from '../command-palette.ts'
 import { counted } from '../count-label.ts'
 import { queryWords } from '../palette-ranking.ts'
 import { rowAge } from '../thread-row-time.ts'
+import { threadLabel } from '../thread-summary.ts'
 import { rowPullRequest } from './PullRequestMark.ts'
 import { highlightedTitle } from './TitleHighlight.ts'
 
@@ -79,7 +80,7 @@ const threadFacts = <M>(
 
   return [
     h.span.class('palette-place truncate').children(place),
-    h.span.class('visually-hidden').children(threadStatusLabel[thread.status]),
+    h.span.class('visually-hidden').children(threadLabel(thread)),
     state !== null && h.span.class('palette-hint').children(state),
     badge && rowPullRequest(h, badge),
     age !== null && h.span.class('row-age').children(age),

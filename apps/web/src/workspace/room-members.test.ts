@@ -4,8 +4,8 @@ import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 
 import { idleArchiveChange } from './components/ThreadArchive.ts'
-import { memberLabel, roomMemberRows, roomMembers, roomWaitText } from './room-members.ts'
-import { waitText } from './thread-summary.ts'
+import { roomMemberRows, roomMembers, roomWaitText } from './room-members.ts'
+import { threadLabel, waitText } from './thread-summary.ts'
 
 const room = { project: '/project', group: 'group' }
 
@@ -143,6 +143,6 @@ test('a member paused at the team limit never reads as failed, before or after t
 
   const paused = member('paused', { status: 'Failed', alert })
 
-  expect(memberLabel(paused, 'Failed')).toBe('Paused')
+  expect(threadLabel(paused)).toBe('Paused')
   expect(roomMemberRows([{ ...paused, unseenFailure: false }]).glance).toBe('1 paused')
 })

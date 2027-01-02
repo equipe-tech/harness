@@ -254,13 +254,23 @@
 }
 
 .team-limit {
+  position: relative;
   display: grid;
   gap: var(--space-1);
   min-width: 0;
+  max-height: 30dvh;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 .team-limit:not(:has(> :not(.visually-hidden))) {
-  display: none;
+  position: absolute;
+}
+
+@media (pointer: coarse) {
+  .team-limit-actions .button {
+    min-height: 44px;
+  }
 }
 
 .team-limit-pause {

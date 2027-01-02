@@ -144,14 +144,8 @@ const limitTitle = ({ provider, teamLimit }: typeof QuotaResumeProps.Type) =>
     ? `Team limit of ${teamLimit.percent}%`
     : `${usageLimitOwner[provider]} usage limit reached`
 
-const continueAction = <M>(
-  h: Html.H<M>,
-  props: typeof QuotaResumeProps.Type,
-  usage: Usage,
-  pending: boolean,
-) =>
+const continueAction = <M>(h: Html.H<M>, props: typeof QuotaResumeProps.Type, pending: boolean) =>
   props.teamLimit &&
-  resetTime(props, usage) !== undefined &&
   h.button
     .class(buttonClass({ variant: 'secondary', size: 'xs' }))
     .attr('type', 'submit')
@@ -178,6 +172,7 @@ const pauseAction = <M>(
   }
 
   return (
+    !props.teamLimit &&
     AsyncResult.isSuccess(usage) &&
     ghost
       .attr('type', 'submit')
@@ -286,7 +281,7 @@ export const QuotaResumeNoDeps = Html.component({
               : stateBadge(h, 'Paused', false),
           ),
         h.div.class('quota-limit-actions').children(
-          continueAction(h, h.props, h.queries.usage, pending),
+          continueAction(h, h.props, pending),
           h.button
             .class(buttonClass({ variant: 'secondary', size: 'xs' }))
             .attr('type', 'button')

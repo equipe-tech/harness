@@ -1,6 +1,6 @@
 import { InputId } from '@harness/contracts/ids'
 import { PausedMember, TeamLimit as Limit } from '@harness/contracts/team-limit'
-import { Effect, Layer, Schema } from 'effect'
+import { Effect, Layer, Option, Record, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -9,7 +9,6 @@ import { buttonClass } from '#components/Button'
 import { ReturnFocus } from '#components/ReturnFocus'
 
 import { GetProviderUsage } from '../../queries/GetProviderUsage.ts'
-import { quotaMoment } from '../../settings/quota-window.ts'
 import { counted } from '../count-label.ts'
 import { WorkspaceClient } from '../services/WorkspaceClient.ts'
 import { LimitedMembers, limitNotices, pausedGroups } from '../team-limit.ts'
@@ -53,9 +52,12 @@ const changePause = (
   }
 }
 
+const pauseKey = ({ thread, stopSequence, schedule }: PausedMember) =>
+  JSON.stringify([thread, stopSequence, schedule?.token])
+
 export class ChangePauses extends Command.Service<ChangePauses>()('workspace/ChangePauses', {
   args: { action: Action, members: Schema.Array(PausedMember) },
-  success: Schema.Natural,
+  success: Schema.Array(Schema.String),
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
@@ -66,10 +68,10 @@ export class ChangePauses extends Command.Service<ChangePauses>()('workspace/Cha
             members,
             (member) =>
               changePause(client, member, action).pipe(
-                Effect.match({ onFailure: () => 1, onSuccess: () => 0 }),
+                Effect.match({ onFailure: () => [pauseKey(member)], onSuccess: () => [] }),
               ),
             { concurrency: 8 },
-          ).pipe(Effect.map((failures) => failures.reduce((sum, failure) => sum + failure, 0))),
+          ).pipe(Effect.map((failed) => failed.flat())),
     ),
   )
 }
@@ -81,77 +83,115 @@ const Props = Schema.Struct({
   blocked: Schema.Boolean,
 })
 
-const Pending = Schema.Struct({ group: Schema.String, action: Action })
+const Changes = Schema.Record(
+  Schema.String,
+  Schema.Struct({ action: Action, failed: Schema.Boolean }),
+)
 
 const Message = UiSchema.TaggedEnum({
   ChangedPauses: {},
-  Clicked: { group: Schema.String, action: Action, members: Schema.Array(PausedMember) },
-  Settled: { failed: Schema.Natural },
+  Clicked: { action: Action, members: Schema.Array(PausedMember) },
+  Failed: { pauses: Schema.Array(Schema.String) },
 })
 
-const pauseKey = ({ limit }: typeof Props.Type) =>
-  JSON.stringify(
-    limit.paused.map(({ thread, stopSequence, schedule }) => [
-      thread,
-      stopSequence,
-      schedule?.token,
-    ]),
-  )
+const pauseKeys = ({ limit }: typeof Props.Type) => limit.paused.map(pauseKey)
 
-const scheduled = ({ members }: PausedGroup) => members.every(({ schedule }) => schedule)
+const groupChanges = (changes: typeof Changes.Type, { members }: Pick<PausedGroup, 'members'>) =>
+  members.flatMap((member) => changes[pauseKey(member)] ?? [])
 
-const resumeLabel = (group: PausedGroup, now: number | null) => {
-  const moment = quotaMoment(group.resetsAt, now ?? group.resetsAt)
+const failureText = (changes: ReturnType<typeof groupChanges>) => {
+  const failed = changes.filter((change) => change.failed)
+  const agents = counted(failed.length, 'agent')
 
-  return scheduled(group) ? `Don’t resume ${moment}` : `Resume ${moment}`
+  if (!failed[0]) {
+    return undefined
+  }
+
+  return failed[0].action === 'Continue'
+    ? `Could not continue ${agents}. Try again.`
+    : `Could not change the resume of ${agents}. Try again.`
 }
 
 export const TeamLimitNoDeps = Html.component({
   name: 'TeamLimit',
   props: Props,
-  model: Schema.Struct({ pending: Schema.NullOr(Pending), failed: Schema.Natural }),
+  model: Schema.Struct({ changes: Changes }),
   message: Message,
   queries: { usage: { query: GetProviderUsage, args: () => ({}) } },
 }).make({
-  init: () => ({ pending: null, failed: 0 }),
+  init: () => ({ changes: {} }),
   onPropsChange: (props, previous) =>
-    pauseKey(props) === pauseKey(previous) ? undefined : Message.ChangedPauses(),
+    pauseKeys(props).join() === pauseKeys(previous).join() ? undefined : Message.ChangedPauses(),
   update: {
-    ChangedPauses: ($) => $.evolve({ pending: null, failed: 0 }),
-    Clicked: ($, { group, action, members }) =>
-      $.model.pending || $.props.blocked
-        ? $.model
-        : $.evolve({ pending: { group, action }, failed: 0 }).run(
-            ChangePauses.make({ action, members }).pipe(
-              Command.map((failed) => (failed > 0 ? Message.Settled({ failed }) : Component.noop)),
-            ),
+    ChangedPauses: ($) => {
+      const current = new Set(pauseKeys($.props))
+
+      return $.evolve({ changes: Record.filter((_, key) => current.has(key)) })
+    },
+    Clicked: ($, { action, members }) => {
+      const { changes } = $.model
+
+      if ($.props.blocked || groupChanges(changes, { members }).some(({ failed }) => !failed)) {
+        return $.model
+      }
+
+      const started = Record.fromIterableWith(members, (member) => [
+        pauseKey(member),
+        { action, failed: false },
+      ])
+
+      return $.evolve({ changes: { ...changes, ...started } }).run(
+        ChangePauses.make({ action, members }).pipe(
+          Command.map((pauses) =>
+            pauses.length > 0 ? Message.Failed({ pauses }) : Component.noop,
           ),
-    Settled: ($, { failed }) => $.evolve({ pending: null, failed }),
+        ),
+      )
+    },
+    Failed: ($, { pauses }) =>
+      $.evolve({
+        changes: Record.map((change, key) =>
+          pauses.includes(key) ? { ...change, failed: true } : change,
+        ),
+      }),
   },
-  view: (h, { pending, failed }) => {
+  view: (h, { changes }) => {
     const { limit, members, now, blocked } = h.props
     const { usage: result } = h.queries
-    const usage = AsyncResult.isSuccess(result) ? result.value : undefined
+    const usage = Option.getOrUndefined(AsyncResult.value(result))
     const team = { limit, members, usage, now }
     const groups = pausedGroups(team)
 
-    const action = (group: PausedGroup, name: typeof Action.Type, label: string) =>
-      h.button
+    const action = (group: PausedGroup, name: typeof Action.Type, label: string) => {
+      const pending = groupChanges(changes, group).filter(({ failed }) => !failed)
+
+      return h.button
         .key(name === 'Continue' ? name : 'Resume')
         .class(buttonClass({ variant: 'secondary', size: 'xs' }), 'room-action')
         .attrs({
           type: 'button',
-          'aria-busy': `${pending?.group === group.key && pending.action === name}`,
-          'aria-disabled': `${pending !== null || blocked}`,
+          'aria-busy': `${pending.some((change) => change.action === name)}`,
+          'aria-disabled': `${pending.length > 0 || blocked}`,
         })
-        .on('click', () =>
-          Message.Clicked({ group: group.key, action: name, members: group.members }),
-        )
+        .on('click', () => Message.Clicked({ action: name, members: group.members }))
         .children(label)
+    }
 
     const resumes = (group: PausedGroup) =>
-      (now === null || group.resetsAt > now) &&
-      action(group, scheduled(group) ? 'Cancel' : 'Schedule', resumeLabel(group, now))
+      group.action &&
+      action(
+        group,
+        group.action,
+        [group.action === 'Cancel' ? 'Don’t resume' : 'Resume', group.moment]
+          .filter(Boolean)
+          .join(' '),
+      )
+
+    const failure = (group: PausedGroup) => {
+      const text = failureText(groupChanges(changes, group))
+
+      return text && h.p.class('room-line').attr('role', 'alert').children(text)
+    }
 
     return h.div
       .class('team-limit')
@@ -173,13 +213,9 @@ export const TeamLimitNoDeps = Html.component({
               h.div
                 .class('team-limit-actions')
                 .children(action(group, 'Continue', 'Continue'), resumes(group)),
+              failure(group),
             ),
         ),
-        failed > 0 &&
-          h.p
-            .class('room-line')
-            .attr('role', 'alert')
-            .children(`Could not change ${counted(failed, 'agent')}. Try again.`),
       )
   },
 })

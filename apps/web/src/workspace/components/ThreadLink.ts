@@ -17,6 +17,7 @@ const ThreadTargetsProps = Schema.Struct({
       title: Schema.String,
       status: ThreadSummary.fields.status,
       boardWait: ThreadSummary.fields.boardWait,
+      label: Schema.optionalKey(Schema.String),
       archived: Schema.Boolean,
       reachable: Schema.Boolean,
     }),
@@ -111,7 +112,7 @@ export const threadChip = <M, R = never>(
       return threadAnchor(h, id, pick({ id, from }))
         .class('reference-chip thread-chip')
         .attrs({
-          title: `${target.title} · ${threadStatusLabel[target.status]}`,
+          title: `${target.title} · ${target.label ?? threadStatusLabel[target.status]}`,
           'data-reference': 'conversation',
         })
         .children(threadStatus(h, target.status), h.span.class('truncate').children(content))

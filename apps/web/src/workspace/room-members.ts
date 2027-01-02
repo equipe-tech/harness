@@ -3,12 +3,17 @@ import type { RoomSummary } from '@harness/contracts/room'
 import type { ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
 import { Array as Arr, Function } from 'effect'
 
-import { threadStatusLabel } from '#components/ThreadStatus'
-
 import type { AppModel } from '../app-state.ts'
 import type { ArchiveChange } from './components/ThreadArchive.ts'
 import { counted } from './count-label.ts'
-import { hasParent, isArchived, latestFirst, onlyWaits, waitText } from './thread-summary.ts'
+import {
+  hasParent,
+  isArchived,
+  latestFirst,
+  onlyWaits,
+  pausedAtLimit,
+  waitText,
+} from './thread-summary.ts'
 
 export const isRoomMember = (
   thread: ThreadSummary,
@@ -55,12 +60,6 @@ export const roomWaitText = (thread: ThreadSummary) => {
     ? `Listening · ${waitText({ waitingFor: others })}`
     : 'Listening'
 }
-
-const pausedAtLimit = ({ status, alert }: ThreadSummary) =>
-  status === 'Failed' && alert?.kind === 'Failed' && alert.teamLimit !== undefined
-
-export const memberLabel = (thread: ThreadSummary, status: ThreadSummary['status']) =>
-  pausedAtLimit(thread) ? 'Paused' : threadStatusLabel[status]
 
 const memberStatus = (thread: ThreadSummary) => {
   const { status, starting, unseenFailure } = thread

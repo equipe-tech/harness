@@ -9,7 +9,7 @@ import { buttonClass } from '#components/Button'
 import { describedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
-import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
+import { threadStatus } from '#components/ThreadStatus'
 
 import { reasonLabel } from '../channel-attention.ts'
 import { counted } from '../count-label.ts'
@@ -21,7 +21,7 @@ import { attentionQueue } from '../sidebar-order.ts'
 import type { projectGroups } from '../sidebar-order.ts'
 import { selectableThread } from '../sidebar-selection.ts'
 import { threadReadRequest } from '../thread-read.ts'
-import { canMarkUnread, isLifecycleHidden } from '../thread-summary.ts'
+import { canMarkUnread, isLifecycleHidden, threadLabel } from '../thread-summary.ts'
 import { choiceMenu } from './ChoiceMenu.ts'
 import type { Choice } from './ChoiceMenu.ts'
 import { groupMark } from './GroupMark.ts'
@@ -165,10 +165,11 @@ const channelTarget = <M>(
 const memberTarget = <M>(
   h: Html.H<M>,
   { name }: Section,
-  { id, title, status }: ThreadSummary,
+  member: ThreadSummary,
   { pick }: IndicatorActions<M>,
 ) => {
-  const label = status === 'Done' ? 'Unread' : threadStatusLabel[status]
+  const { id, title, status } = member
+  const label = status === 'Done' ? 'Unread' : threadLabel(member)
 
   return {
     button: h.button.on('click', pick(id)),
