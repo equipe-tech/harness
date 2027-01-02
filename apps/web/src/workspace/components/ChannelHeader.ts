@@ -12,6 +12,7 @@ import { AppMessage } from '../../app-state.ts'
 import { channelBoard } from '../channel-attention.ts'
 import { counted } from '../count-label.ts'
 import { teamStopNotice, teamWorks } from '../team-stop.ts'
+import { roomGlance } from './RoomMembers.ts'
 
 const openMember = (h: H, { id, title }: ThreadSummary) =>
   h.button
@@ -30,7 +31,7 @@ const reasonText = (reason: BoardAttention['reason'], owner: ThreadSummary | und
     : 'A task stopped and its owner left. Ask a member to take over.'
 }
 
-export const channelAttention = (h: H, { workspace, target, members, state }: RoomView) => {
+const channelAttention = (h: H, { workspace, target, members, state }: RoomView) => {
   const shown = (channelBoard(workspace.rooms, target)?.attention ?? []).filter(
     ({ reason }) => reason === 'Reviewer' || state.workerPanel.view === 'Room',
   )
@@ -81,7 +82,7 @@ const stopTeam = (h: H, { key, reconnecting }: RoomView, label: string, busy: bo
     .onMount(ReturnFocus({ container: '.room-header', target: 'h2' }))
     .on('click', AppMessage.RequestedTeamStop({ key }))
 
-export const teamStopButton = (h: H, view: RoomView): RoomPart => {
+const teamStopButton = (h: H, view: RoomView): RoomPart => {
   const { room, sending, notice } = heldStop(view)
 
   return (
@@ -92,7 +93,7 @@ export const teamStopButton = (h: H, view: RoomView): RoomPart => {
   )
 }
 
-export const teamStopStatus = (h: H, view: RoomView): RoomPart => {
+const teamStopStatus = (h: H, view: RoomView): RoomPart => {
   const { room, stop, sending, notice } = heldStop(view)
   const settled = sending ? 'Stopping the team' : stop && stop.stopped !== 'No' && 'Team stopped'
 
@@ -108,7 +109,7 @@ export const teamStopStatus = (h: H, view: RoomView): RoomPart => {
   )
 }
 
-export const runningCommands = (h: H, { members, queries }: RoomView): RoomPart => {
+const runningCommands = (h: H, { members, queries }: RoomView): RoomPart => {
   const result = queries.runningCommands
 
   const found = AsyncResult.isSuccess(result)
@@ -145,4 +146,30 @@ export const runningCommands = (h: H, { members, queries }: RoomView): RoomPart 
         ),
       )
   )
+}
+
+type HeaderParts = {
+  readonly title: RoomPart
+  readonly phrase?: string | undefined
+  readonly menu?: RoomPart
+  readonly alert?: RoomPart
+}
+
+export const channelHeader = (
+  h: H,
+  view: RoomView,
+  { title, phrase, menu, alert }: HeaderParts,
+) => {
+  const glance = roomGlance(h, view, phrase)
+
+  return h.header
+    .class('room-header')
+    .children(
+      h.div.class('room-headline').children(title ?? glance, teamStopButton(h, view), menu),
+      title && glance,
+      teamStopStatus(h, view),
+      runningCommands(h, view),
+      channelAttention(h, view),
+      alert,
+    )
 }

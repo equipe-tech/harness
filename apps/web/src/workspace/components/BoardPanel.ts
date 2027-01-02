@@ -7,14 +7,8 @@ import { boardState } from '../board-state.ts'
 import type { BoardView } from '../board-state.ts'
 import { isReconnecting } from '../workspace-connection.ts'
 import { boardBody } from './BoardBody.ts'
-import {
-  channelAttention,
-  runningCommands,
-  teamStopButton,
-  teamStopStatus,
-} from './ChannelHeader.ts'
+import { channelHeader } from './ChannelHeader.ts'
 import { panelFrame } from './PanelFrame.ts'
-import { roomGlance } from './RoomMembers.ts'
 import { channelTitle, missingGroup } from './RoomPanel.ts'
 
 const boardView = ({
@@ -44,7 +38,7 @@ const boardView = ({
   }
 }
 
-const boardContent = (h: H, view: RoomView, title: RoomPart): RoomPart => {
+const boardContent = (h: H, view: RoomView): RoomPart => {
   const { key, members, queries } = view
 
   const content = h.div
@@ -62,33 +56,20 @@ const boardContent = (h: H, view: RoomView, title: RoomPart): RoomPart => {
   const reconnecting =
     view.reconnecting || (board?.state._tag === 'Opened' && board.state.page.reconnecting === true)
 
-  const shown = { ...view, reconnecting }
-
   return content.children(
-    h.header
-      .class('room-header')
-      .children(
-        h.div.class('room-headline').children(title, teamStopButton(h, shown)),
-        roomGlance(h, shown),
-        teamStopStatus(h, shown),
-        runningCommands(h, view),
-        channelAttention(h, view),
-      ),
+    channelHeader(h, { ...view, reconnecting }, { title: channelTitle(h, view) }),
     board
       ? boardBody(h, board)
       : h.p.class('room-message').children('This group has no board right now.'),
   )
 }
 
-export const boardPanel = (h: H, view: RoomView, tabs: RoomPart): RoomPart => {
-  const title = channelTitle(h, view)
-
-  return panelFrame(
+export const boardPanel = (h: H, view: RoomView, tabs: RoomPart): RoomPart =>
+  panelFrame(
     h,
     { panel: view.state.workerPanel },
     workerActions,
     'Board',
-    tabs ?? title,
-    boardContent(h, view, tabs ? title : undefined),
+    tabs,
+    boardContent(h, view),
   )
-}
