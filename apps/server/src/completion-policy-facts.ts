@@ -1,5 +1,5 @@
 import { holdsThread } from '@harness/agent-loop/background-waits'
-import { runEvent } from '@harness/agent-loop/thread-store'
+import { runEvent } from '@harness/agent-loop/thread-event-filters'
 import { ThreadId } from '@harness/contracts/ids'
 import { activePullRequest, PullRequest } from '@harness/contracts/pull-request'
 import { ThreadLifecycle } from '@harness/contracts/thread-lifecycle'

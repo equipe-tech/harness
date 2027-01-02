@@ -46,6 +46,7 @@
     "./thread-recall": "./src/thread-recall.ts",
     "./thread-requests": "./src/thread-requests.ts",
     "./thread-status": "./src/thread-status.ts",
+    "./thread-event-filters": "./src/thread-event-filters.ts",
     "./thread-store": "./src/thread-store.ts",
     "./thread-start-group": "./src/thread-start-group.ts",
     "./tool-output": "./src/tool-output.ts",

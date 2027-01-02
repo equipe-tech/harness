@@ -1,7 +1,7 @@
 import { ModelProvider, selectModelSettings } from '@harness/agent-loop/model-provider'
 import type { ModelSettings } from '@harness/agent-loop/model-provider'
+import { runEvent } from '@harness/agent-loop/thread-event-filters'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
-import { runEvent } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import { ThreadSettings } from '@harness/contracts/thread-settings'

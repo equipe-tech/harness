@@ -1,5 +1,5 @@
 import { reviewBoardName } from '@harness/agent-loop/thread-coordination'
-import { runEvent } from '@harness/agent-loop/thread-store'
+import { runEvent } from '@harness/agent-loop/thread-event-filters'
 import { ThreadAlertPreview, ThreadAlertPreviewKeys } from '@harness/contracts/workspace-rpc'
 import type { SqlClient, Statement } from 'effect/sql'
 import { SqlSchema } from 'effect/sql'

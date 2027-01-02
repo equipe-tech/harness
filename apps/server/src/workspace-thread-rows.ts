@@ -1,8 +1,5 @@
-import {
-  runEvent,
-  readSavedHistory,
-  workspaceWaitSequences,
-} from '@harness/agent-loop/thread-store'
+import { runEvent } from '@harness/agent-loop/thread-event-filters'
+import { readSavedHistory, workspaceWaitSequences } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { RecordedAt, StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import type { ThreadAlertPreviewKey } from '@harness/contracts/workspace-rpc'
