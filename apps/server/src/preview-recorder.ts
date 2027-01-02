@@ -1,6 +1,6 @@
 import type { BackgroundCommand } from '@harness/contracts/background-command'
 import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import type { InputAttachment } from '@harness/contracts/input-attachment'
+import type { ImageAttachment, InputAttachment } from '@harness/contracts/input-attachment'
 import type { Mention } from '@harness/contracts/mention'
 import { legacyQuestion, replyText } from '@harness/contracts/question'
 import type { Question, QuestionReply } from '@harness/contracts/question'
@@ -182,7 +182,7 @@ export const record = (name: string, startedAt: number) => {
 
       return recorder
     },
-    show: (images: ReadonlyArray<InputAttachment>) => {
+    show: (images: ReadonlyArray<ImageAttachment>) => {
       add({
         _tag: 'ToolCallFinished',
         runId,

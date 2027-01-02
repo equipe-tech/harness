@@ -46,6 +46,7 @@ const models = [
     provider: 'Codex',
     imageInput: true,
     imageRequestByteLimit: 2 * attachmentSizeLimit,
+    documentPageLimit: 100,
     thinkingLevels: ['off'],
     speeds: ['standard'],
     contextWindow: 200_000,

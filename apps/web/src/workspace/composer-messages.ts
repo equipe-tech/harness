@@ -33,7 +33,7 @@ export const composerMessages = {
     clicked: Schema.optionalKey(Schema.Literal(true)),
   },
   ChangedModelMenu: { id: ThreadId, open: Schema.Boolean },
-  AddedImages: { id: ThreadId, images: PickedImages },
+  AddedImages: { id: ThreadId, images: PickedImages, rejected: FileRejections },
   UploadedImage: { id: ThreadId, key: ImageKey, attachment: InputAttachment },
   FailedImage: { id: ThreadId, key: ImageKey, reason: WorkspaceError.fields.reason },
   RemovedImage: { id: ThreadId, key: ImageKey },

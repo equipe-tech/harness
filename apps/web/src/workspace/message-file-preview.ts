@@ -29,7 +29,7 @@ const rasterTypes = new Set([
   'image/vnd.microsoft.icon',
 ])
 
-const preview = (
+export const filePreview = (
   name: string,
   type: string,
   bytes: Uint8Array<ArrayBuffer>,
@@ -75,6 +75,6 @@ export const decodeMessageFile = ({
   const type = mediaType.split(';', 1)[0]?.trim().toLowerCase() ?? ''
 
   return Result.isSuccess(bytes)
-    ? Effect.succeed({ ...preview(name, type, new Uint8Array(bytes.success)), canReveal })
+    ? Effect.succeed({ ...filePreview(name, type, new Uint8Array(bytes.success)), canReveal })
     : Effect.fail(new WorkspaceError({ reason: 'InvalidInput' }))
 }

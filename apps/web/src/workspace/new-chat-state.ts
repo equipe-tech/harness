@@ -65,7 +65,7 @@ export const NewChatMessage = UiSchema.TaggedEnum({
     target: ChipTarget,
     clicked: Schema.optionalKey(Schema.Literal(true)),
   },
-  AddedImages: { images: PickedImages },
+  AddedImages: { images: PickedImages, rejected: FileRejections },
   UploadedImage: { key: ImageKey, attachment: InputAttachment },
   FailedImage: { key: ImageKey, reason: Reason },
   RemovedImage: { key: ImageKey },

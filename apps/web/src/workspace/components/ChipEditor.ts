@@ -5,8 +5,10 @@ import { Html } from 'effect/ui/html'
 
 import { iconElement, providerIconElement } from '#components/Icon'
 
-import type { DraftImage, FileRejection } from '../attachment-draft.ts'
-import { FileRejections } from '../attachment-draft.ts'
+import type { DraftImage, FileRejection, PickedImage } from '../attachment-draft.ts'
+import { FileRejections, PickedImages } from '../attachment-draft.ts'
+import { attachIntake } from '../attachment-intake.ts'
+import type { AttachmentSupport } from '../attachment-intake.ts'
 import type { ChipNodes } from '../chip-field-surface.ts'
 import { attachChipField } from '../chip-field.ts'
 import { listenForFocus } from '../composer-field.ts'
@@ -30,6 +32,7 @@ const ShownMessage = Schema.declare(Schema.is(MessageDraft), {
 })
 
 interface MessageField extends HTMLElement {
+  attachmentSupport?: AttachmentSupport | null | undefined
   mentionScope?: MentionScope | undefined
 }
 
@@ -96,6 +99,7 @@ const chipNodes = (field: MessageField): ChipNodes<ChipTarget> => ({
 const FieldChange = Schema.TaggedUnion({
   Edited: { message: ShownMessage, caret: Caret, rejected: FileRejections },
   Moved: { caret: Caret },
+  Attached: { picked: PickedImages, rejected: FileRejections },
 })
 
 export type FieldChange = typeof FieldChange.Type
@@ -159,6 +163,17 @@ export const ChipEditor = Mount.makeStream(
           }
 
           return Effect.gen(function* () {
+            const intake = yield* Effect.acquireRelease(
+              Effect.sync(() =>
+                attachIntake(
+                  node,
+                  () => (editable ? (node.attachmentSupport ?? undefined) : undefined),
+                  (added) => publish({ _tag: 'Attached', ...added }),
+                ),
+              ),
+              (attached) => Effect.sync(attached.detach),
+            )
+
             const field = yield* Effect.acquireRelease(
               Effect.sync(() =>
                 attachChipField<ChipTarget, FileRejection>(
@@ -170,6 +185,7 @@ export const ChipEditor = Mount.makeStream(
                     same: sameMessage,
                     chips: chipNodes(node),
                     fileEdit: (message, at, files) => insertedImages(message, at, files, extra),
+                    intake,
                     pasted: (message, at, text) => pastedEdit(message, at, text, node.mentionScope),
                     tooLong: 'TextTooLong',
                     copied: ({ text, mentions }) => copiedText(text, mentions),
@@ -257,6 +273,11 @@ export type FieldKeys<M> = {
 
 export type ComposerFocus = { readonly owns: boolean; readonly claims: boolean }
 
+export type FieldAttachments<M> = {
+  readonly support: AttachmentSupport
+  readonly add: (picked: ReadonlyArray<PickedImage>, rejected: ReadonlyArray<FileRejection>) => M
+}
+
 type Field<M> = {
   readonly message: MessageDraft
   readonly placeholder: string
@@ -267,6 +288,7 @@ type Field<M> = {
   readonly moved: ((caret: Caret) => M) | undefined
   readonly entered: (() => M) | undefined
   readonly images: ReadonlyArray<DraftImage> | undefined
+  readonly attachments?: FieldAttachments<M> | undefined
   readonly drawer: FieldDrawer<M> | undefined
   readonly keys?: FieldKeys<M>
   readonly mentionScope?: MentionScope | undefined
@@ -278,10 +300,16 @@ type Field<M> = {
   readonly ref?: typeof ComposerField
 }
 
-const changeMessage = <M>(field: Field<M>, change: FieldChange) =>
-  change._tag === 'Edited'
-    ? field.edit?.(change.message, change.caret, change.rejected ?? [])
-    : field.moved?.(change.caret)
+const changeMessage = <M>(field: Field<M>, change: FieldChange) => {
+  switch (change._tag) {
+    case 'Edited':
+      return field.edit?.(change.message, change.caret, change.rejected ?? [])
+    case 'Moved':
+      return field.moved?.(change.caret)
+    case 'Attached':
+      return field.attachments?.add(change.picked, change.rejected ?? [])
+  }
+}
 
 const isPlain = ({ shift, alt, ctrl, meta, repeat }: Html.KeyPayload) =>
   !shift && !alt && !ctrl && !meta && !repeat
@@ -339,6 +367,7 @@ export const chipEditor = <M>(h: Html.H<M>, field: Field<M>) => {
       'aria-activedescendant': field.drawer?.active,
     })
     .prop('mentionScope', field.mentionScope)
+    .prop('attachmentSupport', field.attachments?.support)
     .on('field-change', (change) => changeMessage(field, change), { preventDefault: true })
     .on('keydown', (press) => (press.composing ? undefined : pressedKey(field, press)), {
       preventDefault: true,

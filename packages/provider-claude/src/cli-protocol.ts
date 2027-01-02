@@ -287,8 +287,19 @@ export type Text = {
   readonly cache_control?: CacheControl
 }
 
+export type DocumentBlock = {
+  readonly type: 'document'
+  readonly source: {
+    readonly type: 'base64'
+    readonly media_type: 'application/pdf'
+    readonly data: string
+  }
+  readonly cache_control?: CacheControl
+}
+
 export type UserContent =
   | Text
+  | DocumentBlock
   | {
       readonly type: 'image'
       readonly source: {

@@ -1,37 +1,49 @@
 import type { InputId } from '@harness/contracts/ids'
-import type { InputAttachment } from '@harness/contracts/input-attachment'
+import { isImageAttachment } from '@harness/contracts/input-attachment'
+import type { ImageAttachment, InputAttachment } from '@harness/contracts/input-attachment'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 
 import { appendContext, contextProjection } from './context-prefix.ts'
 import { jsonText } from './event-text.ts'
+import { fileNotes } from './file-notes.ts'
 import { operationalState } from './history-lineage.ts'
 import { appendNotes, withMentionNotes } from './mention-notes.ts'
+import { isDocument, selectDocuments } from './request-documents.ts'
 import type { HistoryEntry, ModelContext, ModelMessage } from './thread-projections.ts'
 
 export type ModelImageInput =
   | { readonly imageInput: false }
-  | { readonly imageInput: true; readonly imageRequestByteLimit: number }
+  | {
+      readonly imageInput: true
+      readonly imageRequestByteLimit: number
+      readonly documentPageLimit?: number
+    }
+
+const isInline = (attachment: InputAttachment) =>
+  isImageAttachment(attachment) || isDocument(attachment)
 
 export const projectAttachmentWithholdings = (events: ReadonlyArray<ThreadEvent>) => {
-  const pending = new Map<InputId, ReadonlyArray<string>>()
-  const accepted: Array<{ readonly sequence: number; readonly names: ReadonlyArray<string> }> = []
+  const pending = new Map<InputId, ReadonlyArray<InputAttachment>>()
+
+  const accepted: Array<{
+    readonly sequence: number
+    readonly attachments: ReadonlyArray<InputAttachment>
+  }> = []
+
   const cellImages: Array<string> = []
   const withheld = new Map<number, ReadonlyArray<string>>()
 
   for (const event of events) {
-    if (event._tag === 'InputQueued' && event.attachments.length > 0) {
-      pending.set(
-        event.inputId,
-        event.attachments.map(({ name }) => name),
-      )
+    if (event._tag === 'InputQueued' && event.attachments.some(isInline)) {
+      pending.set(event.inputId, event.attachments)
     }
 
     if (event._tag === 'InputAccepted') {
-      const names = pending.get(event.inputId)
+      const attachments = pending.get(event.inputId)
 
-      if (names) {
-        accepted.push({ sequence: event.sequence, names })
+      if (attachments) {
+        accepted.push({ sequence: event.sequence, attachments })
 
         pending.delete(event.inputId)
       }
@@ -45,7 +57,12 @@ export const projectAttachmentWithholdings = (events: ReadonlyArray<ThreadEvent>
       const last = accepted.findLastIndex(({ sequence }) => sequence <= event.through)
       const skipped = accepted.splice(0, last + 1)
 
-      const names = skipped.flatMap(({ names }) => names).concat(cellImages.splice(0))
+      const names = skipped
+        .flatMap(({ attachments }) =>
+          attachments.filter(event.documents ? isInline : isImageAttachment),
+        )
+        .map(({ name }) => name)
+        .concat(cellImages.splice(0))
 
       withheld.set(event.sequence, [...new Set(names)])
     }
@@ -114,13 +131,20 @@ const projectMessage = (entry: HistoryEntry): HistoryEntry => {
 
   const { message } = entry
 
-  if (!message.mentions.length && !message.text.includes('[[')) {
+  const files = fileNotes(message.attachments)
+
+  if (!files.length && !message.mentions.length && !message.text.includes('[[')) {
     return entry
   }
 
-  const text = withMentionNotes(message.text, message.mentions)
+  const text = appendNotes(withMentionNotes(message.text, message.mentions), files)
 
-  return text === message.text ? entry : { ...entry, message: { ...message, text } }
+  return text === message.text
+    ? entry
+    : {
+        ...entry,
+        message: { ...message, text, attachments: message.attachments.filter(isInline) },
+      }
 }
 
 const projectNotes = contextProjection(
@@ -134,13 +158,18 @@ const projectNotes = contextProjection(
 
 const hasImages = (entry: HistoryEntry) =>
   entry._tag === 'Message'
-    ? messageImages(entry.message).length > 0
+    ? messageImages(entry.message).some(isInline)
     : entry.results.some((result) => result.attachments?.length)
 
 const includesImages = contextProjection(
   ({ held, tail }) => held.some(hasImages) || tail.some(hasImages),
   (earlier, recent) => earlier || recent,
 )
+
+const documentBudget = (model: ModelImageInput) =>
+  model.imageInput && model.documentPageLimit !== undefined
+    ? { pages: model.documentPageLimit, bytes: model.imageRequestByteLimit }
+    : undefined
 
 export const projectRequestInput = (
   context: ModelContext,
@@ -154,13 +183,16 @@ export const projectRequestInput = (
   }
 
   let remaining = model.imageInput ? model.imageRequestByteLimit : 0
+  let used = 0
 
-  const select = (images: ReadonlyArray<InputAttachment>, withheld: boolean) => {
+  const select = (images: ReadonlyArray<ImageAttachment>, withheld: boolean) => {
     const omitted: Array<string> = []
 
     const attachments = images.toReversed().filter(({ name, size }) => {
       if (model.imageInput && !withheld && size <= remaining) {
         remaining -= size
+
+        used += size
 
         return true
       }
@@ -185,9 +217,19 @@ export const projectRequestInput = (
 
   const images = new Map<ModelMessage, ReturnType<typeof select>>()
 
-  for (const { message, withheld } of deliveries(annotated, through)) {
-    images.set(message, select(messageImages(message), withheld))
+  const delivered = deliveries(annotated, through)
+
+  for (const { message, withheld } of delivered) {
+    images.set(message, select(messageImages(message).filter(isImageAttachment), withheld))
   }
+
+  const documents = selectDocuments(
+    delivered.flatMap(({ message, withheld }) =>
+      withheld ? [] : messageImages(message).filter(isDocument).toReversed(),
+    ),
+    documentBudget(model),
+    used,
+  )
 
   const project = (entry: HistoryEntry): HistoryEntry => {
     if (entry._tag === 'Response') {
@@ -219,7 +261,9 @@ export const projectRequestInput = (
       return entry
     }
 
-    const { attachments, omitted } = selection
+    const { omitted } = selection
+    const sent = new Set<InputAttachment>([...selection.attachments, ...documents])
+    const attachments = message.attachments.filter((attachment) => sent.has(attachment))
 
     return {
       ...entry,

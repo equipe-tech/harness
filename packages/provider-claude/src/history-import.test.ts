@@ -156,6 +156,32 @@ test('imports images inside the tool result and omits them from unstructured rep
   expect(JSON.stringify(fallback)).not.toContain('encoded-bytes')
 })
 
+test('adds a PDF as a document after the text with its path, and only the path when it cannot be read', () => {
+  const pdf = {
+    ...imageAttachment,
+    name: 'report.pdf',
+    mediaType: 'application/pdf',
+    path: '/store/report.pdf',
+    pages: 2,
+  }
+
+  const message = { ...prompt, attachments: [pdf] }
+  const text = { type: 'text', text: prompt.text } as const
+
+  const content = (data: string) =>
+    structuredHistory([message], model, new Map(), '1h', () => data)?.last.content
+
+  expect(content('encoded-pdf')).toEqual([
+    text,
+    {
+      type: 'document',
+      source: { type: 'base64', media_type: 'application/pdf', data: 'encoded-pdf' },
+    },
+  ])
+
+  expect(content('')).toEqual([text])
+})
+
 test('a notice cannot add a turn to labeled history', () => {
   const notes = contextMessages(
     modelContext([

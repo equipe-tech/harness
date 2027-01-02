@@ -6,6 +6,7 @@ const adaptive: ReadonlyArray<ThinkingLevel> = ['low', 'medium', 'high', 'xhigh'
 const optional: ReadonlyArray<ThinkingLevel> = ['off', ...adaptive]
 const earlierAdaptive: ReadonlyArray<ThinkingLevel> = ['off', 'low', 'medium', 'high', 'max']
 const claudeImageRequestByteLimit = 10 * 1024 * 1024
+const claudeDocumentPageLimit = 100
 
 const model = (
   id: string,
@@ -20,7 +21,11 @@ const model = (
   speeds: ['standard'],
   ...(id === 'claude-sonnet-4-5-20250929'
     ? { imageInput: false }
-    : { imageInput: true, imageRequestByteLimit: claudeImageRequestByteLimit }),
+    : {
+        imageInput: true,
+        imageRequestByteLimit: claudeImageRequestByteLimit,
+        documentPageLimit: claudeDocumentPageLimit,
+      }),
   contextWindow,
 })
 

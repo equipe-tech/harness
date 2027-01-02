@@ -1,5 +1,4 @@
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
-import { ImageMediaType } from '@harness/contracts/input-attachment'
 import {
   hasInputContent,
   SubmitThreadInput,
@@ -12,12 +11,10 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
-import { namedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
-import { threadStatus } from '#components/ThreadStatus'
 
-import { attachmentIds, isFull, isUploading } from '../attachment-draft.ts'
+import { attachmentIds, isFull, isUploading, pickedImages } from '../attachment-draft.ts'
 import type { DraftImage, FileRejection, ImageKey } from '../attachment-draft.ts'
 import { ComposerField } from '../composer-field.ts'
 import type { Caret } from '../composer-trigger.ts'
@@ -36,12 +33,12 @@ import type { PickedSettings } from '../side-chat-messages.ts'
 import { isRunning, isSideChat } from '../thread-summary.ts'
 import { checkoutRecovery } from './CheckoutRecovery.ts'
 import { chipEditor, imageDropZone } from './ChipEditor.ts'
-import type { ComposerFocus, FieldKeys } from './ChipEditor.ts'
+import type { ComposerFocus, FieldAttachments, FieldKeys } from './ChipEditor.ts'
+import { composerImages } from './ComposerAttachments.ts'
 import { threadContext } from './ComposerContext.ts'
 import { composerDrawer, fieldDrawer } from './ComposerDrawer.ts'
 import type { Drawer } from './ComposerDrawer.ts'
 import { cancellationAction, pendingActions } from './PendingMessageActions.ts'
-import { PreviewImage } from './PreviewImage.ts'
 import { quotaResume } from './QuotaResume.ts'
 import type { QuotaControls } from './QuotaResume.ts'
 import { stopButton } from './StopButton.ts'
@@ -79,13 +76,22 @@ export type ImageControls<M> = {
   readonly uploadErrors: ReadonlyArray<WorkspaceError['reason'] | FileRejection>
   readonly sending: boolean
   readonly accepting: boolean
-  readonly add: (files: ReadonlyArray<File>) => M
+  readonly takesImages: boolean
+  readonly add: FieldAttachments<M>['add']
   readonly remove: (key: ImageKey) => M
   readonly draggedIn: M
 }
 
 export const acceptedImages = <M>(controls: ImageControls<M>) =>
-  controls.accepting ? controls.images : undefined
+  controls.accepting && controls.takesImages ? controls.images : undefined
+
+export const fieldAttachments = <M>(controls: ImageControls<M>) =>
+  controls.accepting
+    ? {
+        support: { count: controls.images.length, images: controls.takesImages },
+        add: controls.add,
+      }
+    : undefined
 
 const pickerKey = <M>(controls: ImageControls<M> | undefined) =>
   controls === undefined
@@ -104,7 +110,6 @@ const attachmentPicker = <M>(h: Html.H<M>, controls?: ImageControls<M>) =>
         .attrs({
           type: 'file',
           multiple: '',
-          accept: ImageMediaType.literals.join(','),
           'aria-label': 'Add attachment',
           title: '',
         })
@@ -114,32 +119,10 @@ const attachmentPicker = <M>(h: Html.H<M>, controls?: ImageControls<M>) =>
             isUploading(controls) ||
             isFull(controls),
         )
-        .on('change', ({ files }) => (files.length === 0 ? undefined : controls?.add(files))),
+        .on('change', ({ files }) =>
+          files.length === 0 ? undefined : controls?.add(pickedImages(files), []),
+        ),
     )
-
-const imageThumbnail = <M>(h: Html.H<M>, image: DraftImage, controls: ImageControls<M>) =>
-  h.li
-    .key(image.key)
-    .class('composer-image')
-    .attr('aria-busy', `${image._tag === 'Uploading'}`)
-    .children(
-      h.img.attrs({ alt: image.file.name }).onMount(PreviewImage({ file: image.file })),
-      image._tag === 'Uploading'
-        ? h.span.class('composer-image-upload').children(threadStatus(h, 'Running'))
-        : h.button
-            .class('composer-image-remove')
-            .attrs({ type: 'button', ...namedHint(`Remove ${image.file.name}`) })
-            .disabled(controls.sending)
-            .on('click', () => controls.remove(image.key))
-            .children(icon(h, 'close')),
-    )
-
-export const composerImages = <M>(h: Html.H<M>, controls: ImageControls<M>) =>
-  controls.images.length > 0 &&
-  h.ul
-    .class('composer-images')
-    .attr('aria-label', 'Attachments')
-    .children(controls.images.map((image) => imageThumbnail(h, image, controls)))
 
 type ImageDrop<M> = {
   readonly images: ImageControls<M> | undefined
@@ -151,7 +134,7 @@ const imageDropOverlay = <M>(h: Html.H<M>) =>
   h.div
     .class('image-drop')
     .attr('aria-hidden', 'true')
-    .children(h.div.class('image-drop-label').children(icon(h, 'plus'), 'Drop images to attach'))
+    .children(h.div.class('image-drop-label').children(icon(h, 'plus'), 'Drop files to attach'))
 
 export const imageDropArea = <M, R, Node extends HTMLElement, Tag extends 'main' | 'div'>(
   h: Html.H<M>,
@@ -441,6 +424,7 @@ const liveComposer = <M, R>(
           moved: controls.moved,
           entered: controls.entered,
           images: acceptedImages(controls.images),
+          attachments: fieldAttachments(controls.images),
           drawer: fieldDrawer(h, controls.drawer),
           keys: controls.keys,
           mentionScope: controls.mentionScope,

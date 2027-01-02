@@ -1,5 +1,5 @@
 import type { CellId, RunId, ToolCallId } from '@harness/contracts/ids'
-import type { InputAttachment } from '@harness/contracts/input-attachment'
+import type { ImageAttachment } from '@harness/contracts/input-attachment'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import type { Schema } from 'effect'
@@ -16,7 +16,7 @@ type NestedCall = {
 type CellPlan = {
   readonly calls: ReadonlyArray<NestedCall>
   readonly ending: 'Completed' | 'Failed' | 'Yielded' | 'Crashed'
-  readonly images?: ReadonlyArray<InputAttachment>
+  readonly images?: ReadonlyArray<ImageAttachment>
   readonly legacy?: boolean
 }
 

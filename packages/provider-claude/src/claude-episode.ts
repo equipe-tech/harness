@@ -22,6 +22,7 @@ import type {
   ControlRequest,
   PromptCacheTtl,
 } from './cli-protocol.ts'
+import { isDocumentRejection } from './document-input.ts'
 import { hasDifferentSigner, structuredHistory } from './history-import.ts'
 import type { ToolAliases } from './mcp-inband.ts'
 import { endResponse, readUsage, reduceEvent, startResponse } from './response-reducer.ts'
@@ -82,14 +83,27 @@ const isImageRejection = (result: CliResult, hasImages: boolean) =>
   result.terminal_reason === 'image_error' ||
   (hasImages && (result.api_error_status === 413 || result.api_error_type === 'request_too_large'))
 
-const resultFailure = (result: CliResult, hasImages: boolean) => {
+type SentMedia = { readonly images: boolean; readonly documents: boolean }
+
+const failureReason = (result: CliResult, sent: SentMedia) => {
   const details = [result.result, result.error, result.api_error, ...(result.errors ?? [])]
 
-  const reason = isImageRejection(result, hasImages)
-    ? 'ImageRejected'
-    : result.terminal_reason === 'prompt_too_long' || details.some(isContextOverflowText)
-      ? 'ContextOverflow'
-      : (apiErrorReasons.get(result.api_error ?? '') ?? statusReason(result.api_error_status))
+  if (isImageRejection(result, sent.images)) {
+    return 'ImageRejected'
+  }
+
+  if (result.terminal_reason === 'prompt_too_long' || details.some(isContextOverflowText)) {
+    return 'ContextOverflow'
+  }
+
+  const reason =
+    apiErrorReasons.get(result.api_error ?? '') ?? statusReason(result.api_error_status)
+
+  return sent.documents && isDocumentRejection(reason, details) ? 'ImageRejected' : reason
+}
+
+const resultFailure = (result: CliResult, sent: SentMedia) => {
+  const reason = failureReason(result, sent)
 
   const detail = result.result
     ?.split(/[\r\n\u0085\p{Zl}\p{Zp}]/u, 1)[0]
@@ -245,18 +259,16 @@ export const importHistory = Effect.fnUntraced(function* (
     yield* process.write(userLine(frame.content, true))
 
     if (
-      !(yield* confirmImport(
-        process,
-        exchange,
-        checkBilling,
-        frame.content.some(
+      !(yield* confirmImport(process, exchange, checkBilling, {
+        images: frame.content.some(
           (block) =>
             block.type === 'image' ||
             (block.type === 'tool_result' &&
               typeof block.content !== 'string' &&
               block.content.some(({ type }) => type === 'image')),
         ),
-      ))
+        documents: frame.content.some(({ type }) => type === 'document'),
+      }))
     ) {
       return { _tag: 'Rejected' } as const
     }
@@ -274,7 +286,7 @@ const confirmImport = Effect.fnUntraced(
     process: ClaudeProcess,
     exchange: ToolExchange,
     checkBilling: Effect.Effect<void, ProviderError>,
-    hasImages: boolean,
+    sent: SentMedia,
   ) {
     while (true) {
       const message = yield* process.read
@@ -283,8 +295,8 @@ const confirmImport = Effect.fnUntraced(
 
       switch (message.type) {
         case 'result':
-          if (!isSuccess(message) && isImageRejection(message, hasImages)) {
-            return yield* resultFailure(message, hasImages)
+          if (!isSuccess(message) && failureReason(message, sent) === 'ImageRejected') {
+            return yield* resultFailure(message, sent)
           }
 
           return isSuccess(message) && !message.result
@@ -308,7 +320,7 @@ export const streamEpisode = (
   dispatch: { readonly startedAt: bigint } | { readonly held: ToolExchange },
   checkBilling: Effect.Effect<void, ProviderError>,
   park: (items: ReadonlyArray<ResponseItem>, held: ToolExchange | undefined) => Effect.Effect<void>,
-  hasImages = false,
+  sent: SentMedia = { images: false, documents: false },
 ) => {
   let response = 'startedAt' in dispatch ? startResponse(dispatch.startedAt) : dispatch
   let candidate: ResponseEnd | undefined
@@ -418,7 +430,7 @@ export const streamEpisode = (
 
   const complete = (result: CliResult) => {
     if (!isSuccess(result)) {
-      return Effect.fail(resultFailure(result, hasImages))
+      return Effect.fail(resultFailure(result, sent))
     }
 
     if (malformedBlock) {

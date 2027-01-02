@@ -4,6 +4,7 @@ import type { SubmittedMention } from '@harness/contracts/mention'
 
 import {
   addedImages,
+  imageCount,
   ImageKey,
   imageRejection,
   pickedImages,
@@ -50,9 +51,11 @@ export const withChipsOfImages = <D extends ChipDraft>(draft: D): D => {
 }
 
 export const unchippedCount = (message: MessageDraft, images: ReadonlyArray<DraftImage> = []) =>
-  images.filter(
-    ({ key }) => !message.mentions.some(({ target }) => isImage(target) && target.key === key),
-  ).length
+  imageCount(
+    images.filter(
+      ({ key }) => !message.mentions.some(({ target }) => isImage(target) && target.key === key),
+    ),
+  )
 
 export const insertedImages = (
   message: MessageDraft,

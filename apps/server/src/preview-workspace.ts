@@ -14,7 +14,7 @@ import { previewBackground } from './preview-background.ts'
 import { previewCases } from './preview-cases.ts'
 import { previewDelegation } from './preview-delegation.ts'
 import { previewDossier, previewDossierHistory, previewDossierWorker } from './preview-dossier.ts'
-import { previewImageBytes } from './preview-images.ts'
+import { previewAttachmentBytes } from './preview-images.ts'
 import { previewAccounts } from './preview-project-folders.ts'
 import { pullRequestCases } from './preview-pull-request-cases.ts'
 import { withPreviewUsage } from './preview-recorder.ts'
@@ -293,7 +293,7 @@ export const previewWorkspace = Layer.succeed(WorkspaceReader, {
 
     return attachment === undefined
       ? Effect.fail(new WorkspaceError({ reason: 'NotFound' }))
-      : Effect.succeed({ attachment, bytes: previewImageBytes })
+      : Effect.succeed({ attachment, bytes: previewAttachmentBytes(attachment) })
   },
 })
 

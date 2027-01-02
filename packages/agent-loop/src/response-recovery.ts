@@ -4,6 +4,7 @@ import { Effect, Option } from 'effect'
 
 import { hasRequestImages } from './model-provider.ts'
 import type { ModelRequest, ProviderError } from './model-provider.ts'
+import { withheldDocuments } from './request-documents.ts'
 import { scheduleRetry } from './response-retry.ts'
 import type { AccountChoice } from './run-account.ts'
 import type { Run, Streaming } from './run-response.ts'
@@ -137,6 +138,7 @@ export const recoverResponse = (
           _tag: 'AttachmentsWithheld',
           runId: phase.run.id,
           through: accepted.sequence,
+          ...withheldDocuments(phase.request.messages),
         })
 
         return yield* openResponse(phase.run, [...history, withheld], [], {

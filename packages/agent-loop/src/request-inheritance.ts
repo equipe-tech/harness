@@ -15,7 +15,7 @@ import {
 import type { CompactionInput, EstimateInput } from './history-compaction.ts'
 import { latestInheritedCompaction } from './history-scan.ts'
 import { planInheritedCompaction } from './inherited-compaction.ts'
-import { imageBytes, inheritedContext, inheritedViews } from './inherited-context.ts'
+import { inheritedContext, inheritedViews, sentAttachments } from './inherited-context.ts'
 import type { InheritedCut } from './inherited-context.ts'
 import { coversInherited } from './inherited-history.ts'
 import { modelContext } from './model-context.ts'
@@ -34,14 +34,14 @@ const lastRun = ({ events }: InheritedHistory): ParentRun | undefined => {
   return lastRunId === undefined ? undefined : { runId: lastRunId, events }
 }
 
-const sentImageBytes = (
+const usedAttachments = (
   context: ModelContext,
   model: Parameters<typeof projectRequestInput>[1],
   events: ReadonlyArray<ThreadEvent>,
 ) => {
   const messages = contextMessages(projectRequestInput(context, model, withheldThrough(events)))
 
-  return hasRequestImages(messages) ? imageBytes(messages) : 0
+  return hasRequestImages(messages) ? sentAttachments(messages) : { bytes: 0, pages: 0 }
 }
 
 const requestModel = (capability: Option.Option<ModelCapability>) =>
@@ -75,7 +75,7 @@ export const makeRequestInheritance = (
       {
         history,
         cut,
-        usedImageBytes: sentImageBytes(context, model, events),
+        used: usedAttachments(context, model, events),
         withholdImages: withheldThrough(events).cell > 0,
       },
       note,

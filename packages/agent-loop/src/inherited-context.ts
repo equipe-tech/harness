@@ -7,6 +7,7 @@ import type { InheritedCompaction } from './operational-state.ts'
 import type { InheritedHistory } from './parent-threads.ts'
 import { messageImages, projectRequestInput, withheldThrough } from './request-attachments.ts'
 import type { ModelImageInput } from './request-attachments.ts'
+import { isDocument } from './request-documents.ts'
 import { requestSize } from './request-size.ts'
 import { openedThreadNote } from './side-chat-role.ts'
 import { contextMessages } from './thread-projections.ts'
@@ -82,15 +83,32 @@ export const inheritedContext = (
   }
 }
 
-export const imageBytes = (messages: Messages) =>
-  messages.reduce(
-    (total, message) => messageImages(message).reduce((sum, { size }) => sum + size, total),
-    0,
-  )
+type SentAttachments = { readonly bytes: number; readonly pages: number }
 
-const remainingImages = (model: ModelImageInput, used: number): ModelImageInput =>
+export const sentAttachments = (messages: Messages): SentAttachments => {
+  let bytes = 0
+  let pages = 0
+
+  for (const message of messages) {
+    for (const attachment of messageImages(message)) {
+      bytes += attachment.size
+
+      pages += isDocument(attachment) ? attachment.pages : 0
+    }
+  }
+
+  return { bytes, pages }
+}
+
+const remainingImages = (model: ModelImageInput, used: SentAttachments): ModelImageInput =>
   model.imageInput
-    ? { ...model, imageRequestByteLimit: Math.max(0, model.imageRequestByteLimit - used) }
+    ? {
+        ...model,
+        imageRequestByteLimit: Math.max(0, model.imageRequestByteLimit - used.bytes),
+        ...(model.documentPageLimit !== undefined && {
+          documentPageLimit: Math.max(0, model.documentPageLimit - used.pages),
+        }),
+      }
     : model
 
 const allWithheld = { input: Number.POSITIVE_INFINITY, cell: Number.POSITIVE_INFINITY }
@@ -120,7 +138,7 @@ const projectInherited = (
   const before = projectInherited(
     earlier,
     summarized,
-    remainingImages(model, imageBytes(messages)),
+    remainingImages(model, sentAttachments(messages)),
     withholdImages || withheldThrough(events).cell > 0,
   )
 
@@ -146,7 +164,7 @@ const guidesRecall = (
 type ViewSource = {
   readonly history: InheritedHistory | undefined
   readonly cut: InheritedCut | undefined
-  readonly usedImageBytes: number
+  readonly used: SentAttachments
   readonly withholdImages: boolean
 }
 
@@ -157,7 +175,8 @@ type HeldSource = Omit<ViewSource, 'history'> & {
 const sameSource = (left: HeldSource, right: ViewSource) =>
   left.history?.deref() === right.history &&
   left.cut === right.cut &&
-  left.usedImageBytes === right.usedImageBytes &&
+  left.used.bytes === right.used.bytes &&
+  left.used.pages === right.used.pages &&
   left.withholdImages === right.withholdImages
 
 type InheritedView = {
@@ -179,14 +198,9 @@ const withNote = ({ messages: inherited, guided }: Projection, note: string): In
 
 export const inheritedViews = (model: ModelImageInput) => {
   const project = (source: ViewSource): Projection => {
-    const { history, cut, usedImageBytes, withholdImages } = source
+    const { history, cut, used, withholdImages } = source
 
-    const messages = projectInherited(
-      history,
-      cut,
-      remainingImages(model, usedImageBytes),
-      withholdImages,
-    )
+    const messages = projectInherited(history, cut, remainingImages(model, used), withholdImages)
 
     return {
       source: { ...source, history: history && new WeakRef(history) },

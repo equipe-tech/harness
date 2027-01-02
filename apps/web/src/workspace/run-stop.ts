@@ -31,7 +31,7 @@ export const runStopReasons: Record<NonNullable<RunStopped['reason']>, string> =
   ContextOverflow: 'The thread no longer fits the model context.',
   InvalidResponse: 'The provider sent an invalid response.',
   AttachmentMissing: 'An attachment could not be read.',
-  ImageRejected: 'The provider rejected an image.',
+  ImageRejected: 'The provider rejected an attachment.',
   ThreadBusy: 'Another run already uses this thread.',
   ThreadStoreFailed: 'Harness could not save the thread history.',
 }

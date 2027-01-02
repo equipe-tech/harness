@@ -184,7 +184,6 @@ test('only previews and uploads validated files within the remaining attachment 
     withChart,
     caretAt(0),
     [
-      new File(['text'], 'notes.txt', { type: 'text/plain' }),
       new File([new Uint8Array(5_242_881)], 'huge.png', { type: 'image/png' }),
       picked('ok').file,
       picked('extra').file,
@@ -193,14 +192,14 @@ test('only previews and uploads validated files within the remaining attachment 
   )
 
   expect(edited.value.text).toBe('ok.png Compare chart.png now')
-  expect(rejected).toEqual(['InvalidAttachmentType', 'AttachmentTooLarge', 'TooManyAttachments'])
+  expect(rejected).toEqual(['ImageTooLarge', 'TooManyAttachments'])
 
   const result = editedChips(current, edited.value, rejected)
 
   expect(result.uploads.map(({ file }) => file.name)).toEqual(['ok.png'])
 
   expect(uploadFailureText(result.draft.uploadErrors)).toBe(
-    'Attach a PNG, JPEG, GIF, or WebP image. An image exceeds the attachment size limit. Remove an attachment before adding more images.',
+    'An image exceeds the 5 MB limit. Remove an image before adding more images.',
   )
 })
 

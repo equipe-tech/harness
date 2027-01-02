@@ -38,6 +38,7 @@ import { showsSideChats, sideChatHandlers } from './side-chat-handlers.ts'
 import { SideChats } from './side-chats.ts'
 import { terminalHandlers, terminalWatches } from './terminal-handlers.ts'
 import { ThreadArchive } from './thread-archive.ts'
+import { unsupportedUpload } from './thread-attachments.ts'
 import { ThreadCreation } from './thread-creation.ts'
 import { ThreadDeletion } from './thread-deletion.ts'
 import { ThreadExecution } from './thread-execution.ts'
@@ -220,7 +221,11 @@ export const workspaceHandlers = (live: boolean, port: number) =>
             : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
           UpdateThreadSettings: (request) =>
             execution.updateSettings(request).pipe(Effect.tap(changed(request.id))),
-          UploadAttachment: execution.uploadAttachment,
+          UploadAttachment: (input, { headers }) => {
+            const unsupported = unsupportedUpload(headers, input)
+
+            return unsupported ? Effect.fail(unsupported) : execution.uploadAttachment(input)
+          },
           GetThreadAttachment: reader.GetThreadAttachment,
           GetMessageFile: ({ id, path }) => organization.getMessageFile(id, path),
           RevealMessageFile: ({ id, path }) => organization.revealMessageFile(id, path),
@@ -421,7 +426,9 @@ export const workspaceHandlers = (live: boolean, port: number) =>
 
             const older = olderClient(headers)
 
-            return older ? Stream.filter(outputs, older.shows) : outputs
+            return older
+              ? outputs.pipe(Stream.filter(older.shows), Stream.map(older.output))
+              : outputs
           },
           AddAccount: ({ provider }) => accounts.add(provider),
           ConnectGitHub: () => github.connect,

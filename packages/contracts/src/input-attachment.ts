@@ -2,6 +2,9 @@ import { Effect, Schema } from 'effect'
 
 export const attachmentSizeLimit = 5 * 1024 * 1024
 export const attachmentCountLimit = 4
+export const fileSizeLimit = 20 * 1024 * 1024
+export const inputAttachmentLimit = 100
+export const fileAttachmentsHeader = 'x-harness-file-attachments'
 
 export const ImageMediaType = Schema.Literals([
   'image/png',
@@ -39,6 +42,27 @@ export const detectImageMediaType = (bytes: Uint8Array): ImageMediaType | undefi
   return undefined
 }
 
+const isImageMediaType = Schema.is(ImageMediaType)
+
+const unknownMediaType = 'application/octet-stream'
+
+const mediaTypeName = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/u
+
+export const storedMediaType = (declared: string, bytes: Uint8Array) => {
+  const type = declared.split(';', 1)[0]?.trim().toLowerCase() ?? ''
+  const detected = detectImageMediaType(bytes)
+
+  if (type === '') {
+    return detected ?? unknownMediaType
+  }
+
+  if (isImageMediaType(type)) {
+    return detected === type ? type : undefined
+  }
+
+  return type.length <= 100 && mediaTypeName.test(type) ? type : unknownMediaType
+}
+
 const Sha256 = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
 
 export const AttachmentId = Sha256.pipe(Schema.brand('AttachmentId'))
@@ -51,9 +75,9 @@ export const AttachmentName = Schema.NonEmptyString.check(
 )
 
 export const attachmentWithholdingNotice = (names: ReadonlyArray<string>) =>
-  `The provider rejected an image, so Harness skipped ${names.length > 0 ? names.map((name) => JSON.stringify(name)).join(', ') : 'the attached files'}.`
+  `The provider rejected an attachment, so Harness skipped ${names.length > 0 ? names.map((name) => JSON.stringify(name)).join(', ') : 'the attached files'}.`
 
-export const InputAttachment = Schema.Struct({
+export const ImageAttachment = Schema.Struct({
   id: AttachmentId,
   name: AttachmentName,
   mediaType: ImageMediaType,
@@ -61,10 +85,34 @@ export const InputAttachment = Schema.Struct({
   sha256: Sha256,
 })
 
+export type ImageAttachment = typeof ImageAttachment.Type
+
+export const FileAttachment = Schema.Struct({
+  ...ImageAttachment.fields,
+  mediaType: Schema.String.check(
+    Schema.isMaxLength(100),
+    Schema.isPattern(mediaTypeName),
+    Schema.makeFilter((type) => !isImageMediaType(type)),
+  ),
+  size: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: fileSizeLimit })),
+  path: Schema.NonEmptyString,
+  pages: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+})
+
+export type FileAttachment = typeof FileAttachment.Type
+
+export const InputAttachment = Schema.Union([ImageAttachment, FileAttachment])
+
 export type InputAttachment = typeof InputAttachment.Type
 
+export const isFileAttachment = (attachment: InputAttachment): attachment is FileAttachment =>
+  'path' in attachment
+
+export const isImageAttachment = (attachment: InputAttachment): attachment is ImageAttachment =>
+  !isFileAttachment(attachment)
+
 export const DeliveredAttachment = Schema.Struct({
-  ...InputAttachment.fields,
+  ...ImageAttachment.fields,
   sequence: Schema.optionalKey(Schema.Natural),
 })
 

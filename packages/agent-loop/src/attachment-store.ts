@@ -6,13 +6,21 @@ import { basename, dirname, join, parse } from 'node:path'
 import {
   AttachmentId,
   attachmentSizeLimit,
-  detectImageMediaType,
+  fileSizeLimit,
+  FileAttachment,
+  ImageAttachment,
+  storedMediaType,
+} from '@harness/contracts/input-attachment'
+import type {
+  AttachmentRejection,
+  AttachmentUpload,
   InputAttachment,
 } from '@harness/contracts/input-attachment'
-import type { AttachmentRejection, AttachmentUpload } from '@harness/contracts/input-attachment'
-import { Clock, Context, Data, Duration, Effect, FileSystem, Layer, Option } from 'effect'
+import { Clock, Context, Data, Duration, Effect, FileSystem, Layer, Option, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
+import { attachmentFileName } from './attachment-paths.ts'
+import { pdfPages } from './pdf-pages.ts'
 import { threadDatabaseWriter } from './thread-database.ts'
 
 export class AttachmentError extends Data.TaggedError('AttachmentError')<{
@@ -32,7 +40,7 @@ export class AttachmentStore extends Context.Service<
     readonly upload: (input: AttachmentUpload) => Effect.Effect<InputAttachment, AttachmentError>
     readonly saveCellImage: (
       input: AttachmentUpload,
-    ) => Effect.Effect<InputAttachment, AttachmentError>
+    ) => Effect.Effect<ImageAttachment, AttachmentError>
     readonly find: (id: AttachmentId) => Effect.Effect<InputAttachment, AttachmentError>
     readonly read: ReadAttachment
   }
@@ -146,17 +154,31 @@ const verifiedBytes = (path: string, size: number, digest: string) =>
     catch: missing,
   })
 
+const { id, name, mediaType, size, sha256: digest } = FileAttachment.fields
+
+const SavedFile = Schema.Struct({ id, name, mediaType, size, sha256: digest })
+
+const SavedAttachment = Schema.Union([ImageAttachment, SavedFile])
+
+type SavedAttachment = typeof SavedAttachment.Type
+
+const isImage = Schema.is(ImageAttachment)
+const isImageType = Schema.is(ImageAttachment.fields.mediaType)
+
 const attachmentDirectory = (filename: string) =>
   Effect.flatMap(FileSystem.FileSystem, (fs) => fs.realPath(filename)).pipe(
     Effect.map((database) => join(dirname(database), `${basename(database)}.attachments`)),
   )
 
-export const readSavedAttachment = (filename: string, { sha256: hash, size }: InputAttachment) =>
+export const readSavedAttachment = (filename: string, attachment: InputAttachment) =>
   attachmentDirectory(filename).pipe(
     Effect.mapError(unavailable),
     Effect.tap((directory) => ownedDirectory(directory, async () => undefined)),
-    Effect.flatMap((directory) => verifiedBytes(join(directory, hash), size, hash)),
+    Effect.flatMap((directory) => storedBytes(directory, attachment)),
   )
+
+const storedBytes = (directory: string, attachment: SavedAttachment) =>
+  verifiedBytes(join(directory, attachmentFileName(attachment)), attachment.size, attachment.sha256)
 
 const stagingLifetime = Duration.hours(1)
 
@@ -210,11 +232,28 @@ const storeLayer = (filename: string) =>
 
       const select = SqlSchema.findOneOption({
         Request: AttachmentId,
-        Result: InputAttachment,
+        Result: SavedAttachment,
         execute: (id) => sql`
           SELECT id, name, media_type AS mediaType, size, sha256
           FROM attachment_uploads WHERE id = ${id}
         `,
+      })
+
+      const located = Effect.fnUntraced(function* (attachment: SavedAttachment) {
+        if (isImage(attachment)) {
+          return attachment
+        }
+
+        const pages =
+          attachment.mediaType === 'application/pdf'
+            ? pdfPages(yield* storedBytes(directory, attachment))
+            : undefined
+
+        return {
+          ...attachment,
+          path: join(directory, attachmentFileName(attachment)),
+          ...(pages !== undefined && { pages }),
+        }
       })
 
       const find = (id: AttachmentId) =>
@@ -222,12 +261,12 @@ const storeLayer = (filename: string) =>
           Effect.andThen(select(id).pipe(Effect.mapError(unavailable))),
           Effect.flatMap((value) =>
             Option.isSome(value)
-              ? Effect.succeed(value.value)
+              ? located(value.value)
               : new AttachmentError({ reason: 'UnknownAttachment' }),
           ),
         )
 
-      const publish = (hash: string, bytes: Uint8Array) =>
+      const publish = (file: SavedAttachment, bytes: Uint8Array) =>
         Effect.gen(function* () {
           yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 })
 
@@ -235,17 +274,18 @@ const storeLayer = (filename: string) =>
 
           yield* sweep
 
-          const path = join(directory, hash)
-          const existing = yield* verifiedBytes(path, bytes.length, hash).pipe(Effect.option)
+          const path = join(directory, attachmentFileName(file))
+          const existing = yield* storedBytes(directory, file).pipe(Effect.option)
 
           if (Option.isSome(existing)) {
             return
           }
 
           const staging = yield* fs.makeTempDirectoryScoped({ directory, prefix: '.upload-' })
-          const temporary = join(staging, hash)
+          const temporary = join(staging, file.sha256)
+          const mode = isImage(file) ? 0o600 : 0o400
 
-          yield* fs.open(temporary, { flag: 'wx', mode: 0o600 }).pipe(
+          yield* fs.open(temporary, { flag: 'wx', mode }).pipe(
             Effect.flatMap((file) => file.writeAll(bytes).pipe(Effect.andThen(file.sync))),
             Effect.scoped,
           )
@@ -257,47 +297,57 @@ const storeLayer = (filename: string) =>
         origin: 'Input' | 'Cell',
         { name, mediaType: declared, bytes }: AttachmentUpload,
       ) {
-        if (bytes.length > attachmentSizeLimit) {
+        const mediaType = storedMediaType(declared, bytes)
+
+        const image = mediaType === undefined || isImageType(mediaType)
+
+        if (bytes.length > (image ? attachmentSizeLimit : fileSizeLimit)) {
           return yield* new AttachmentError({ reason: 'AttachmentTooLarge' })
         }
 
-        const mediaType = detectImageMediaType(bytes)
-
-        if (mediaType === undefined || (declared !== '' && declared !== mediaType)) {
+        if (mediaType === undefined || bytes.length === 0) {
           return yield* new AttachmentError({ reason: 'InvalidAttachmentType' })
         }
 
         const hash = sha256(bytes)
+        const identity = image ? [name, hash] : ['File', name, mediaType, hash]
+        const scope = origin === 'Input' ? identity : [origin, ...identity]
+        const id = AttachmentId.make(sha256(Buffer.from(JSON.stringify(scope))))
+        const fields = { id, sha256: hash, name, size: bytes.length }
+        const saved = image ? { ...fields, mediaType } : { ...fields, mediaType }
 
-        const identity = origin === 'Input' ? [name, hash] : [origin, name, hash]
+        yield* publish(saved, bytes)
 
-        const id = AttachmentId.make(sha256(Buffer.from(JSON.stringify(identity))))
+        return saved
+      })
 
-        yield* publish(hash, bytes)
+      const saveCellImage = Effect.fnUntraced(function* (input: AttachmentUpload) {
+        const saved = yield* save('Cell', input)
 
-        return { id, sha256: hash, name, mediaType, size: bytes.length }
+        return isImage(saved)
+          ? saved
+          : yield* new AttachmentError({ reason: 'InvalidAttachmentType' })
       })
 
       const upload = Effect.fnUntraced(function* (input: AttachmentUpload) {
-        const image = yield* save('Input', input)
+        const saved = yield* save('Input', input)
 
         yield* initializeUploads
 
         yield* sql`
           INSERT INTO attachment_uploads (id, sha256, name, media_type, size)
-          VALUES (${image.id}, ${image.sha256}, ${image.name}, ${image.mediaType}, ${image.size})
+          VALUES (${saved.id}, ${saved.sha256}, ${saved.name}, ${saved.mediaType}, ${saved.size})
           ON CONFLICT (id) DO NOTHING
         `.pipe(Effect.mapError(unavailable))
 
-        return image
+        return yield* located(saved)
       })
 
-      const read: ReadAttachment = ({ sha256: hash, size }) =>
-        verifiedBytes(join(directory, hash), size, hash)
+      const read: ReadAttachment = (attachment) => storedBytes(directory, attachment)
 
       return AttachmentStore.of({
         upload,
-        saveCellImage: (input) => save('Cell', input),
+        saveCellImage,
         find,
         read,
       })

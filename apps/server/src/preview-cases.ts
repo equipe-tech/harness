@@ -2,7 +2,7 @@ import type { Question } from '@harness/contracts/question'
 import type { RunFailure } from '@harness/contracts/thread-event'
 
 import { previewReferences } from './preview-github-items.ts'
-import { previewImage } from './preview-images.ts'
+import { previewFile, previewImage } from './preview-images.ts'
 import { exited, record, withPreviewUsage } from './preview-recorder.ts'
 import type { PreviewCase } from './preview-recorder.ts'
 import { visualCases } from './preview-visuals.ts'
@@ -349,7 +349,19 @@ export const previewCases = (now: number): ReadonlyArray<PreviewCase> => {
     .say('I see the bar at 0% on the reopened quote.')
     .end()
     .after(30)
-    .input('Compare it with the fixed screen.')
+    .input('Compare it with the fixed screen. The capture log and my notes are attached.', [
+      previewImage('reopen-fixed.png'),
+      previewFile(
+        'capture.log',
+        'text/plain',
+        '12:01:04 open /quotes/42/edit\n12:01:05 progress 0%\n12:01:09 saved step 3 of 5\n',
+      ),
+      previewFile(
+        'pasted-text.txt',
+        'text/plain',
+        'The bar must show the saved step after a quote is reopened.\n'.repeat(600),
+      ),
+    ])
     .after(2)
     .cell()
     .nested('exec_command', { cmd: 'bun run capture' }, exited(0))

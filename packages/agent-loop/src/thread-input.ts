@@ -1,6 +1,10 @@
 import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
-import { attachmentCountLimit } from '@harness/contracts/input-attachment'
+import {
+  attachmentCountLimit,
+  inputAttachmentLimit,
+  isImageAttachment,
+} from '@harness/contracts/input-attachment'
 import type { AttachmentId } from '@harness/contracts/input-attachment'
 import { mentionsFit, sameMentions } from '@harness/contracts/mention'
 import type { Mention, SubmittedMention } from '@harness/contracts/mention'
@@ -189,7 +193,7 @@ export const matchInput = (
   )
 }
 
-const validateInputAttachments = Effect.fnUntraced(function* (count: number, imageInput: boolean) {
+const validateImages = Effect.fnUntraced(function* (count: number, imageInput: boolean) {
   if (count > attachmentCountLimit) {
     return yield* new AttachmentError({ reason: 'TooManyAttachments' })
   }
@@ -204,17 +208,23 @@ const resolveInputAttachments = Effect.fnUntraced(function* (
   imageInput: boolean,
   store: AttachmentStore['Service'] | undefined,
 ) {
-  yield* validateInputAttachments(ids.length, imageInput)
-
   if (ids.length === 0) {
     return []
+  }
+
+  if (ids.length > inputAttachmentLimit) {
+    return yield* new AttachmentError({ reason: 'TooManyAttachments' })
   }
 
   if (!store) {
     return yield* new AttachmentError({ reason: 'AttachmentStoreUnavailable' })
   }
 
-  return yield* Effect.forEach(ids, store.find)
+  const attachments = yield* Effect.forEach(ids, store.find)
+
+  yield* validateImages(attachments.filter(isImageAttachment).length, imageInput)
+
+  return attachments
 })
 
 const commitAnswer = Effect.fnUntraced(function* (
@@ -315,7 +325,7 @@ const commitAgentInput = Effect.fnUntraced(function* (
     return yield* new AnswerRejected({ reason: 'InvalidAnswer' })
   }
 
-  yield* validateInputAttachments(attachmentIds.length, false)
+  yield* validateImages(attachmentIds.length, false)
 
   yield* appendInput(store, threadId, [
     {
