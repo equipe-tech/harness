@@ -1,14 +1,13 @@
 import { DesktopNodeState } from '@harness/contracts/desktop-nodes'
-import { ThreadId } from '@harness/contracts/ids'
+import { InputId, ThreadId } from '@harness/contracts/ids'
 import { ProjectChoice, ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
-const destination = {
-  id: Schema.NonEmptyString,
-  thread: Schema.optionalKey(ThreadId),
-  project: Schema.optionalKey(Schema.NonEmptyString),
-  newChat: Schema.optionalKey(Schema.Literal(true)),
-}
+import { environmentPlace, SendIssue } from './send-issue.ts'
+
+const destination = { id: Schema.NonEmptyString, ...environmentPlace }
+
+const sendIssues = Schema.Array(SendIssue)
 
 const EnvironmentEntry = Schema.Struct({
   ...DesktopNodeState.fields,
@@ -17,6 +16,8 @@ const EnvironmentEntry = Schema.Struct({
   threads: Schema.Array(ThreadSummary),
   projects: Schema.Array(ProjectChoice),
   stale: Schema.Boolean,
+  revoked: Schema.optionalKey(Schema.Literal(true)),
+  sends: Schema.optionalKey(sendIssues),
 })
 
 const repository = { repository: Schema.String }
@@ -40,8 +41,15 @@ export const environmentActions = {
   DismissedPreparation: {},
 }
 
+export const attentionEvents = {
+  ReportedSends: { sends: sendIssues },
+  RelayedAlert: { key: Schema.String, action: Schema.Literals(['Open', 'Dismiss']) },
+}
+
 export const environmentMessages = {
   ...environmentActions,
+  ObservedSends: { issues: sendIssues },
+  ConfirmedStart: { inputId: InputId, thread: ThreadId },
   RefreshedProjects: {},
   ReceivedEnvironments: {
     directory: Schema.NullOr(EnvironmentDirectory),

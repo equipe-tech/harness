@@ -17,6 +17,7 @@ import { UiSchema } from 'effect/ui'
 import { UpdateAction } from './desktop-update-status.ts'
 import { DesktopUpdate } from './desktop-updates.ts'
 import { ProjectSource } from './projects/project-sources.ts'
+import { initialSends, sendFields } from './settings/announce-send.ts'
 import { OpenAlert } from './settings/announce-thread.ts'
 import type { Preferences } from './settings/preferences.ts'
 import { QuotaNotice } from './settings/quota-alerts.ts'
@@ -154,7 +155,7 @@ export const AppMessage = UiSchema.TaggedEnum({
     revision: Schema.Natural,
     reason: WorkspaceError.fields.reason,
   },
-  FailedChatSubmission: { inputId: InputId },
+  FailedChatSubmission: { inputId: InputId, reason: WorkspaceError.fields.reason },
   DiscardedGroupDraft: {
     project: Schema.NonEmptyString,
     group: Schema.NonEmptyString,
@@ -289,6 +290,7 @@ export const AppModel = Schema.Struct({
   ...sidebarGroupFields,
   ...inboxFields,
   ...sidebarViewFields,
+  ...sendFields,
   sidebarNow: Schema.NullOr(Schema.Number),
   selected: Schema.NullOr(ThreadId),
   hoveredThread: Schema.NullOr(ThreadId),
@@ -414,6 +416,7 @@ export const initialModel = (
   ...initialSidebarViews,
   ...initialSidebarGroups,
   ...initialInbox,
+  ...initialSends,
   sidebarNow: null,
   selected: null,
   hoveredThread: null,

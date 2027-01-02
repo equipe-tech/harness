@@ -1,10 +1,10 @@
 import { DesktopCommand } from '@harness/contracts/desktop-nodes'
 import type { sideChatRpcs } from '@harness/contracts/side-chat'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import { Function, Schema } from 'effect'
+import { Array as Arr, Function, Schema } from 'effect'
 
 import type { EnvironmentDirectory } from './environment-directory.ts'
-import { sidebarLists, statusGroups } from './sidebar-order.ts'
+import { attentionQueue, sidebarLists, statusGroups } from './sidebar-order.ts'
 
 export type EnvironmentEntry = EnvironmentDirectory['entries'][number]
 
@@ -12,19 +12,19 @@ type Preparing = NonNullable<EnvironmentDirectory['preparing']>
 
 type Scope = { readonly environments: EnvironmentDirectory | null }
 
-const localId = 'local'
+export const localId = 'local'
 
-const previewThreads = 8
+export const previewThreads = 8
 const previewProjects = 6
 
 export const isRemote = ({ environments }: Scope) =>
   environments !== null && environments.active !== localId
 
-const activeEnvironment = ({ environments }: Scope) =>
+export const ownEnvironment = ({ environments }: Scope) =>
   environments?.entries.find(({ id }) => id === environments.active)
 
 export const remoteEnvironment = (scope: Scope) =>
-  isRemote(scope) ? activeEnvironment(scope) : undefined
+  isRemote(scope) ? ownEnvironment(scope) : undefined
 
 type SideChatCommand = (typeof sideChatRpcs)[number]['_tag']
 
@@ -45,6 +45,22 @@ export const disconnectedEnvironment = (scope: Scope) => {
     ? environment
     : undefined
 }
+
+export const isTrusted = ({
+  state,
+  reason,
+  revoked,
+}: Pick<EnvironmentEntry, 'state' | 'reason' | 'revoked'>) =>
+  !revoked && state !== 'Revalidate' && reason !== 'NotFound'
+
+export const trustsEnvironment = (scope: Scope) => {
+  const own = ownEnvironment(scope)
+
+  return own === undefined || isTrusted(own)
+}
+
+export const ownAttention = (scope: Scope, ...queue: Parameters<typeof attentionQueue>) =>
+  trustsEnvironment(scope) ? attentionQueue(...queue) : []
 
 export const isDisconnected = (scope: Scope) => disconnectedEnvironment(scope) !== undefined
 
@@ -197,8 +213,11 @@ type PreviewProject = {
   readonly threads: EnvironmentEntry['threads']
 }
 
-export const environmentPreview = Function.memoize(({ threads, projects }: EnvironmentEntry) => {
+export const environmentPreview = Function.memoize((entry: EnvironmentEntry) => {
+  const { threads, projects, sends = [] } = entry
   const { live } = sidebarLists({ threads, preview: false }, {})
+  const trusted = isTrusted(entry)
+  const attention = trusted ? attentionQueue(live) : []
 
   const recent = live.toSorted(
     (left, right) => (right.lastActivityAt ?? 0) - (left.lastActivityAt ?? 0),
@@ -225,8 +244,34 @@ export const environmentPreview = Function.memoize(({ threads, projects }: Envir
 
   return {
     live,
+    attention,
+    waiting: Arr.countBy(attention, ({ status }) => status === 'Waiting'),
+    sends: trusted ? sends : [],
     projects: [...listed, ...idle.slice(0, room).map((project) => ({ ...project, threads: [] }))],
     hiddenThreads: live.length - shown.length,
     hiddenProjects: Math.max(0, idle.length - room),
   }
 })
+
+export const otherAttention = ({ environments }: Scope) => {
+  let count = 0
+  let waiting = 0
+
+  for (const entry of environments?.entries ?? []) {
+    if (entry.id !== environments?.active) {
+      const preview = environmentPreview(entry)
+
+      count += preview.attention.length
+
+      waiting += preview.waiting
+    }
+  }
+
+  return { count, waiting }
+}
+
+export const needsUser = (entry: EnvironmentEntry) => {
+  const { attention, sends } = environmentPreview(entry)
+
+  return attention.length + sends.length > 0
+}

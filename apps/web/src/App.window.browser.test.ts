@@ -61,6 +61,36 @@ test('a registry refresh retires parked nodes after saving edits and can discove
   await until('document.querySelector("message-field")?.textContent === "Not lost on removal"')
 })
 
+test('a removed node whose draft cannot be saved leaves the list and keeps the note for its return', async () => {
+  const browser = await desktop('data-full-storage')
+
+  const { click, edit, shown, until, signal } = browser
+
+  await click('Review checkout')
+
+  await shown('Check the new checkout.')
+
+  await edit('Unsaved note')
+
+  await click(local)
+
+  await shown('Import them')
+
+  await signal('unregister')
+
+  await refresh(browser)
+
+  await until("!document.body.innerText.includes('Review checkout')")
+
+  await signal('register')
+
+  await refresh(browser)
+
+  await click('Review checkout')
+
+  await until('document.querySelector("message-field")?.textContent === "Unsaved note"')
+})
+
 test('removing the open node keeps its editor until the handoff, then remounts the last edit', async () => {
   const browser = await desktop()
 

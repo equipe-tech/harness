@@ -178,6 +178,23 @@ Effect.gen(function* () {
   const paired = document.body.hasAttribute('data-paired')
   const lifetime = paired ? pairedWindow() : new AbortController()
 
+  const memory = document.body.hasAttribute('data-full-storage')
+    ? Layer.effect(
+        KeyValueStore.KeyValueStore,
+        Effect.map(KeyValueStore.KeyValueStore, (store) => ({
+          ...store,
+          set: (key: string) =>
+            Effect.fail(
+              new KeyValueStore.KeyValueStoreError({
+                method: 'set',
+                key,
+                message: 'Storage is full',
+              }),
+            ),
+        })),
+      ).pipe(Layer.provide(KeyValueStore.layerMemory))
+    : KeyValueStore.layerMemory
+
   const services = Layer.mergeAll(
     client,
     workspaceWatches(
@@ -187,9 +204,7 @@ Effect.gen(function* () {
       { token: () => undefined, lock: () => undefined },
     ),
     RememberThread.toLayer(() => Effect.void),
-    'storage' in lifetime
-      ? KeyValueStore.layerStorage(() => lifetime.storage)
-      : KeyValueStore.layerMemory,
+    'storage' in lifetime ? KeyValueStore.layerStorage(() => lifetime.storage) : memory,
   )
 
   const desktop = document.body.hasAttribute('data-environments') || location.search === '?desktop'
@@ -199,6 +214,16 @@ Effect.gen(function* () {
     : BrowserHost.mountEffect(App, { selected: null, initialPreferences: defaultPreferences }, root)
 
   const context = yield* Layer.build(services)
+
+  if (document.body.hasAttribute('data-toasts')) {
+    yield* Effect.flatMap(KeyValueStore.KeyValueStore, (store) =>
+      store.set(
+        'harness/preferences',
+        JSON.stringify({ ...defaultPreferences, inAppNotifications: true }),
+      ),
+    ).pipe(Effect.provideContext(context))
+  }
+
   const mounted = yield* open.pipe(Effect.provideContext(context))
 
   if (paired) {

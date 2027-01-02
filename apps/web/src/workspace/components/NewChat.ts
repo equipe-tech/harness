@@ -351,7 +351,7 @@ const updateChat = NewChatDef.update({
   FailedCreate: ($, { inputId, reason }) =>
     $.model.submitted?.inputId === inputId
       ? $.evolve({ sending: false, error: reason }).emit(
-          NewChatEvents.FailedSubmission({ inputId }),
+          NewChatEvents.FailedSubmission({ inputId, reason }),
         )
       : $.model,
   RequestedOpenMenu: requestedOpenMenu,

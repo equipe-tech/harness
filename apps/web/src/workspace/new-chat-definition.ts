@@ -22,7 +22,7 @@ export const NewChatEvents = UiSchema.TaggedEnum({
     recover: Schema.optionalKey(Schema.Boolean),
   },
   ChangedDestination: {},
-  FailedSubmission: { inputId: InputId },
+  FailedSubmission: { inputId: InputId, reason: WorkspaceError.fields.reason },
   ChangedDraft: { draft: Schema.NullOr(NewChatDraft) },
   Created: { id: ThreadId, pending: PendingMessage },
 })

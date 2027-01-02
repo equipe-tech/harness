@@ -9,10 +9,15 @@ import type { AppEvents } from './app-definition.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { App } from './App.ts'
+import { arrive, attentionEvent, receiveAttention } from './desktop-attention.ts'
+import type { AttentionEvent } from './desktop-attention.ts'
 import { desktopDrafts } from './desktop-drafts.ts'
+import { environmentRoster } from './desktop-roster.ts'
+import { forwardSettings, windowEvent } from './desktop-window-settings.ts'
 import { loadPreferences } from './settings/preferences.ts'
 import { pageInView } from './settings/system-notifications.ts'
-import { windowActions, windowSnapshot } from './settings/window-settings.ts'
+import { windowSnapshot } from './settings/window-settings.ts'
+import { WindowToasts, windowToasts } from './settings/window-toasts.ts'
 import type { EnvironmentDirectory } from './workspace/environment-directory.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { loadGroupDrafts, loadNewChatDraft, loadSavedDrafts } from './workspace/saved-drafts.ts'
@@ -21,16 +26,11 @@ import type { desktopNodes } from './workspace/services/DesktopConnection.ts'
 import { EnvironmentProjection } from './workspace/services/EnvironmentProjection.ts'
 import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
 import { loadShellLayout } from './workspace/shell-layout.ts'
-import { ThreadHistory } from './workspace/thread-history.ts'
-import { threadOfUrl } from './workspace/thread-history.ts'
+import { ThreadHistory, threadOfUrl } from './workspace/thread-history.ts'
 
 type Nodes = NonNullable<ReturnType<typeof desktopNodes>>
 
 type Event = typeof AppEvents.Type
-
-type WindowEvent = Extract<Event, { _tag: keyof typeof windowActions }>
-
-const windowEvent = (event: Event): event is WindowEvent => event._tag in windowActions
 
 type Choice = Extract<Event, { _tag: 'ChoseEnvironment' }>
 
@@ -65,91 +65,53 @@ const restored = Effect.all({
 
 export const mountDesktop = (container: HTMLElement, nodes: Nodes, signal: AbortSignal) => {
   const drafts = desktopDrafts()
-  const entries = new Map<string, Entry>([[local, initial(local)]])
+  const toasts = Effect.runSync(windowToasts)
+  const roster = environmentRoster(initial(local))
+  const { entries } = roster
   const editors = new Map<string, Editor>()
   const scopes = new Map<EnvironmentId, Fiber.Fiber<never>>()
-  const removed = new Set<EnvironmentId>()
-  const verified = new Set<string>()
-  const live = new Set<string>()
   const preparing = new Map<string, NonNullable<EnvironmentDirectory['preparing']>>()
   let active = local
   let choice = 0
   let refresh = 0
 
-  const directory = (id: string): EnvironmentDirectory | null =>
-    entries.size > 1
-      ? {
-          active: id,
-          entries: Array.from(entries.values()),
-          preparing: preparing.get(id) ?? null,
-        }
-      : null
+  const directory = (id: string) => roster.directory(id, active, preparing.get(id) ?? null)
 
   const update = (id: string) => {
-    const parked = id !== active
-
     editors.get(id)?.root.send(
       AppMessage.ReceivedEnvironments({
         directory: directory(id),
-        parked,
-        focused: !parked && pageInView(),
+        parked: id !== active,
+        focused: pageInView(),
       }),
     )
   }
 
-  const state = ({ id, state, reason }: DesktopNodeState) => {
-    const entry = entries.get(id)
-
-    if (!entry) {
-      return
-    }
-
-    const fresh = state === 'Online'
-
-    if (fresh) {
-      live.add(id)
-    } else {
-      live.delete(id)
-    }
-
-    const { reason: _, ...previous } = entry
-
-    entries.set(id, {
-      ...previous,
-      state: fresh && entry.stale ? 'Reconnecting' : state,
-      ...(reason && { reason }),
-      stale: (!fresh && verified.has(id)) || entry.stale,
-    })
-
-    update(id)
-
-    if (active !== id) {
+  const updateActive = (changed: string) => {
+    if (active !== changed) {
       update(active)
+    }
+  }
+
+  const state = (next: DesktopNodeState) => {
+    if (roster.observe(next)) {
+      update(next.id)
+
+      updateActive(next.id)
     }
   }
 
   const projection = (id: string) => ({
     remote: nodeId(id) ? id : undefined,
-    workspace: ({ threads, reconnecting }: typeof WatchedWorkspace.Type) => {
-      const entry = entries.get(id)
+    workspace: (workspace: typeof WatchedWorkspace.Type) => {
+      const outcome = roster.confirm(id, workspace)
 
-      if (!entry || (reconnecting && entry.state !== 'Online') || (id !== local && !live.has(id))) {
-        return
-      }
-
-      verified.add(id)
-
-      const state = reconnecting ? 'Reconnecting' : 'Online'
-      const { reason: _, ...previous } = entry
-
-      entries.set(id, { ...previous, state, threads, stale: Boolean(reconnecting) })
-
-      if (entry.state !== state) {
+      if (outcome === 'Changed') {
         update(id)
       }
 
-      if (active !== id) {
-        update(active)
+      if (outcome !== 'Ignored') {
+        updateActive(id)
       }
     },
     projects: ({ host, projects }: NewChat) => {
@@ -163,16 +125,19 @@ export const mountDesktop = (container: HTMLElement, nodes: Nodes, signal: Abort
 
       entries.set(id, { ...entry, name, projects })
 
-      if (active !== id || name !== entry.name) {
-        update(active)
+      if (name !== entry.name) {
+        update(id)
       }
+
+      updateActive(id)
     },
   })
 
-  const choose = ({ id, project, thread, newChat }: Choice) => {
+  const choose = (place: Choice) => {
+    const { id } = place
     const editor = editors.get(id)
 
-    if (!editor || !entries.has(id)) {
+    if (!editor || !roster.serves(id)) {
       return
     }
 
@@ -185,7 +150,7 @@ export const mountDesktop = (container: HTMLElement, nodes: Nodes, signal: Abort
 
       update(previous)
 
-      if (nodeId(previous) && removed.has(previous)) {
+      if (nodeId(previous) && roster.isRemoved(previous)) {
         void retire(previous)
       }
 
@@ -194,11 +159,7 @@ export const mountDesktop = (container: HTMLElement, nodes: Nodes, signal: Abort
       update(id)
     }
 
-    if (thread) {
-      editor.root.send(AppMessage.PickedThread({ id: thread }))
-    } else if (newChat) {
-      editor.root.send(AppMessage.StartedChat(project ? { project } : {}))
-    }
+    arrive(editor.root, place)
   }
 
   const target = (id: string, repository: string) => {
@@ -259,28 +220,20 @@ export const mountDesktop = (container: HTMLElement, nodes: Nodes, signal: Abort
   }
 
   const connect = (id: string) => {
-    if (nodeId(id) && entries.has(id) && !removed.has(id)) {
+    if (nodeId(id) && roster.serves(id)) {
       void nodes.connect(id)
-    }
-  }
-
-  const forwardSettings = (event: WindowEvent) => {
-    if (event._tag !== 'ReceivedWindowSettings') {
-      editors.get(local)?.root.send(event)
-
-      return
-    }
-
-    for (const [key, target] of editors) {
-      if (key !== local) {
-        target.root.send(event)
-      }
     }
   }
 
   const editorOf = (id: string) => (signal.aborted ? undefined : editors.get(id))
 
-  const receive = (id: string, event: Event) => {
+  const attention = {
+    entries,
+    rootOf: (id: string) => (roster.serves(id) ? editorOf(id)?.root : undefined),
+    changed: updateActive,
+  }
+
+  const receiveEditor = (id: string, event: Exclude<Event, AttentionEvent>) => {
     const editor = editorOf(id)
 
     if (!editor) {
@@ -288,7 +241,7 @@ export const mountDesktop = (container: HTMLElement, nodes: Nodes, signal: Abort
     }
 
     if (windowEvent(event)) {
-      return forwardSettings(event)
+      return forwardSettings(editors, local, event)
     }
 
     switch (event._tag) {
@@ -323,6 +276,14 @@ export const mountDesktop = (container: HTMLElement, nodes: Nodes, signal: Abort
     }
   }
 
+  const receive = (id: string, event: Event) => {
+    if (attentionEvent(event)) {
+      receiveAttention(attention, id, event)
+    } else {
+      receiveEditor(id, event)
+    }
+  }
+
   const localDisplay = () => editors.get(local)?.root.model()
 
   const mountRoot = Effect.fnUntraced(function* (id: string) {
@@ -344,7 +305,7 @@ export const mountDesktop = (container: HTMLElement, nodes: Nodes, signal: Abort
         desktop: true,
         ...(yield* restored),
         selected: parked ? null : threadOfUrl(location.href),
-        initialFocus: !parked && pageInView(),
+        initialFocus: pageInView(),
         ...(display && { initialBackground: display.backgroundImage }),
         ...(directoryAtMount && { directory: directoryAtMount }),
         parked,
@@ -367,13 +328,16 @@ export const mountDesktop = (container: HTMLElement, nodes: Nodes, signal: Abort
   })
 
   const mount = (id: string) =>
-    mountRoot(id).pipe(Effect.provideService(EnvironmentProjection, projection(id)))
+    mountRoot(id).pipe(
+      Effect.provideService(EnvironmentProjection, projection(id)),
+      Effect.provideService(WindowToasts, toasts(id)),
+    )
 
   const open = (id: EnvironmentId) =>
     mount(id).pipe(
       Effect.andThen(() =>
         Effect.sync(() => {
-          if (entries.has(id) && !removed.has(id)) {
+          if (roster.serves(id)) {
             update(active)
 
             void nodes.connect(id)
@@ -395,7 +359,7 @@ export const mountDesktop = (container: HTMLElement, nodes: Nodes, signal: Abort
       return
     }
 
-    if (!removed.has(id) || active === id || scopes.get(id) !== scope) {
+    if (!roster.isRemoved(id) || active === id || scopes.get(id) !== scope) {
       return
     }
 
@@ -405,13 +369,7 @@ export const mountDesktop = (container: HTMLElement, nodes: Nodes, signal: Abort
 
     editors.delete(id)
 
-    entries.delete(id)
-
-    verified.delete(id)
-
-    live.delete(id)
-
-    removed.delete(id)
+    roster.forget(id)
 
     scopes.delete(id)
 
@@ -425,7 +383,7 @@ export const mountDesktop = (container: HTMLElement, nodes: Nodes, signal: Abort
   const removeMissing = (ids: ReadonlyArray<EnvironmentId>) => {
     for (const id of entries.keys()) {
       if (nodeId(id) && !ids.includes(id)) {
-        removed.add(id)
+        roster.remove(id)
 
         nodes.disconnect(id)
 
@@ -452,7 +410,7 @@ export const mountDesktop = (container: HTMLElement, nodes: Nodes, signal: Abort
     removeMissing(ids)
 
     for (const id of ids) {
-      removed.delete(id)
+      roster.restore(id)
 
       if (!entries.has(id)) {
         entries.set(id, initial(id))

@@ -28,6 +28,11 @@ type Actions<M> = {
   readonly markSeen: M | undefined
 }
 
+type Others<M> = {
+  readonly waiting: number
+  readonly sections: ReadonlyArray<View.Content<M, never>>
+}
+
 const overviewRow = <M>(
   h: Html.H<M>,
   thread: ThreadSummary,
@@ -65,8 +70,33 @@ const overviewRow = <M>(
     )
 }
 
-const summary = (queue: ReadonlyArray<ThreadSummary>) => {
-  const waiting = queue.filter(({ status }) => status === 'Waiting').length
+export const attentionSections = <M>(
+  h: Html.H<M>,
+  key: string,
+  overview: Overview,
+  picked: (id: ThreadId) => M,
+) =>
+  threadSections(h, {
+    key,
+    surface: 'Inbox',
+    kind: 'sections',
+    element: h.div.class('inbox-queue'),
+    sections: statusGroups(overview.queue).map(({ status, threads }) => ({
+      key: status,
+      element: h.section.attr('data-status', status),
+      heading: () =>
+        h.h2.children(
+          threadStatus(h, status),
+          inboxHeading(status),
+          h.span.class('inbox-count').children(String(threads.length)),
+        ),
+      threads,
+      row: (thread, position, count) => overviewRow(h, thread, overview, picked, position, count),
+    })),
+  })
+
+const summary = (queue: ReadonlyArray<ThreadSummary>, elsewhere: number) => {
+  const waiting = elsewhere + queue.filter(({ status }) => status === 'Waiting').length
 
   return waiting > 0 ? `${waiting} waiting for you` : ''
 }
@@ -77,6 +107,7 @@ export const inboxOverview = <M, R = never>(
   { picked, markSeen }: Actions<M>,
   toggles: View.Children<M, never>,
   notice?: View.Input<M, R>,
+  others: Others<M> = { waiting: 0, sections: [] },
 ) => {
   const { queue, arrived = false } = overview
   const heading = h.h1.attrs(arrivalAttributes(arrived)).children('Inbox')
@@ -88,7 +119,7 @@ export const inboxOverview = <M, R = never>(
         .class('title-text')
         .children(
           arrived ? heading.onMount(FocusArrival({ target: 'Heading' })) : heading,
-          h.span.class('title-where').children(summary(queue)),
+          h.span.class('title-where').children(summary(queue, others.waiting)),
         ),
       markSeen !== undefined &&
         h.button
@@ -97,29 +128,14 @@ export const inboxOverview = <M, R = never>(
           .on('click', markSeen)
           .children('Mark results as seen'),
     ),
-    h.div.class('inbox-overview').children(
-      notice,
-      queue.length === 0 && h.p.class('inbox-empty').children('All caught up.'),
-      queue.length > 0 &&
-        threadSections(h, {
-          key: 'inbox',
-          surface: 'Inbox',
-          kind: 'sections',
-          element: h.div.class('inbox-queue'),
-          sections: statusGroups(queue).map(({ status, threads }) => ({
-            key: status,
-            element: h.section.attr('data-status', status),
-            heading: () =>
-              h.h2.children(
-                threadStatus(h, status),
-                inboxHeading(status),
-                h.span.class('inbox-count').children(String(threads.length)),
-              ),
-            threads,
-            row: (thread, position, count) =>
-              overviewRow(h, thread, overview, picked, position, count),
-          })),
-        }),
-    ),
+    h.div
+      .class('inbox-overview')
+      .children(
+        notice,
+        queue.length + others.sections.length === 0 &&
+          h.p.class('inbox-empty').children('All caught up.'),
+        queue.length > 0 && attentionSections(h, 'inbox', overview, picked),
+        others.sections,
+      ),
   ]
 }

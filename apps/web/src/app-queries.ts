@@ -25,9 +25,12 @@ import { ListSkills } from './queries/ListSkills.ts'
 import { fileSearchDebounce, SearchFiles } from './queries/SearchFiles.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { shownPrompt } from './workspace/deletion-prompts.ts'
+import { ownAttention } from './workspace/environments.ts'
 import { fileQuery } from './workspace/file-mentions.ts'
+import type { WatchedThread } from './workspace/services/thread-frames.ts'
+import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
 import { unsentSide } from './workspace/side-start.ts'
-import { attentionQueue, sidebarLists } from './workspace/sidebar-order.ts'
+import { sidebarLists } from './workspace/sidebar-order.ts'
 import { listsSkills } from './workspace/skill-mentions.ts'
 import { changedWorkspace, deletingThread } from './workspace/thread-changes.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
@@ -309,7 +312,7 @@ export const triageQueue = ({ model, props, queries: { workspace, thread } }: Ap
   const selected = selectedId(workspace, model, props.selected) ?? null
   const shown = liveSidebar(workspace.value, thread, selected, model.threadChanges)
 
-  return attentionQueue(sidebarLists(shown, model.archives).live, model.keptResult)
+  return ownAttention(model, sidebarLists(shown, model.archives).live, model.keptResult)
 }
 
 const previewArgs = (scope: AppScope) => {
@@ -384,9 +387,22 @@ const liveActivity = (current: ThreadSummary, detail: ThreadDetail) => {
   }
 }
 
+type Listed = Workspace & Pick<typeof WatchedWorkspace.Type, 'listMark'>
+
+type Detailed = ThreadDetail & Pick<typeof WatchedThread.Type, 'detailMark'>
+
+const listedAfter = (
+  { listMark = 0 }: Listed,
+  row: ThreadSummary,
+  { detailMark, sequence }: Detailed,
+) =>
+  detailMark !== undefined &&
+  listMark >= detailMark &&
+  sequence <= (row.lifecycleSequence ?? sequence)
+
 export const liveWorkspace = (
-  workspace: Workspace,
-  thread: AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>,
+  workspace: Listed,
+  thread: AsyncResult.AsyncResult<Detailed, WorkspaceError>,
   selected: ThreadId | null,
 ): Workspace => {
   if (!AsyncResult.isSuccess(thread) || thread.value.id !== selected) {
@@ -396,7 +412,11 @@ export const liveWorkspace = (
   const { id } = thread.value
   const current = workspace.threads.find((entry) => entry.id === id)
 
-  if (current === undefined || newerActivity(current, thread.value)) {
+  if (
+    current === undefined ||
+    listedAfter(workspace, current, thread.value) ||
+    newerActivity(current, thread.value)
+  ) {
     return workspace
   }
 
@@ -413,8 +433,8 @@ export const liveWorkspace = (
 }
 
 export const liveSidebar = (
-  workspace: Workspace,
-  thread: AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>,
+  workspace: Listed,
+  thread: AsyncResult.AsyncResult<Detailed, WorkspaceError>,
   selected: ThreadId | null,
   changes: AppModel['threadChanges'],
 ) => changedWorkspace(liveWorkspace(workspace, thread, selected), changes)

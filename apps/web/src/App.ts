@@ -1,7 +1,6 @@
 import { Layer } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component } from 'effect/ui'
-import { Toaster } from 'effect/ui/kit'
 
 import { ControlTooltip } from '#components/ControlTooltip'
 import { brandMark } from '#components/Icon'
@@ -59,6 +58,7 @@ import { repositoryDialog } from './app-repository-dialog.ts'
 import { roomUpdates } from './app-room-updates.ts'
 import { roomDock, roomOffDialog } from './app-room-view.ts'
 import { changedDraft, savedDraftUpdates } from './app-saved-drafts.ts'
+import { sendUpdates } from './app-send-issues.ts'
 import {
   openedSettings,
   pickedSettingsArea,
@@ -96,6 +96,7 @@ import { SearchFiles } from './queries/SearchFiles.ts'
 import { WatchRoom } from './queries/WatchRoom.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { defaultPreferences } from './settings/preferences.ts'
+import { toasterLayer } from './settings/window-toasts.ts'
 import { addedImages, failedImage, removedImage } from './workspace/attachment-draft.ts'
 import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
 import { CancelThreadRun, SendThreadInput } from './workspace/components/Composer.ts'
@@ -183,8 +184,7 @@ export const AppNoDeps = AppDef.make({
     PickedSettingsProject: ($, { project }) => $.evolve({ settingsProject: project }),
     ...threadOrganizationUpdates,
     ...threadChangeUpdates,
-    FailedChatSubmission: ($, { inputId }) =>
-      $.model.creating === inputId ? $.evolve({ creating: null }) : $.model,
+    ...sendUpdates,
     CreatedThread: ($, event) =>
       $.combine(
         ($) => acceptedChat($, event),
@@ -421,7 +421,8 @@ export const AppNoDeps = AppDef.make({
         appProjectDialog(h, model),
         repositoryDialog(h, model),
         appPalette(h, { model, props: h.props, queries: h.queries }),
-        model.preferences.inAppNotifications &&
+        !model.parked &&
+          model.preferences.inAppNotifications &&
           notificationToasts(
             h,
             (key) => AppMessage.OpenedAlert({ key }),
@@ -484,7 +485,7 @@ export const App = AppNoDeps.pipe(
     ).pipe(
       Layer.provideMerge(TerminalInput.layer),
       Layer.provideMerge(WorkspaceClient.layer),
-      Layer.provideMerge(Toaster.layer),
+      Layer.provideMerge(toasterLayer),
     ),
   ),
 )

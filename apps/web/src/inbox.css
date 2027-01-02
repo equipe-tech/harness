@@ -49,6 +49,30 @@
   font-variant-numeric: tabular-nums;
 }
 
+.inbox-environment {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+:is(.inbox-queue, .inbox-environment) + .inbox-environment {
+  margin-block-start: var(--space-6);
+}
+
+.inbox-overview .inbox-environment-name {
+  color: var(--ink-text);
+}
+
+.inbox-environment-name > .icon {
+  flex: none;
+  color: var(--ink-text-muted);
+}
+
+.inbox-environment > .environment-notice {
+  padding-inline: var(--space-3);
+}
+
 .inbox-empty {
   margin: auto;
   color: var(--ink-text-muted);

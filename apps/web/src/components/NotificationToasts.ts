@@ -19,6 +19,8 @@ const notification = <M>(h: Html.H<M>, type: string | undefined) => {
       return { mark: icon(h, 'importFile'), action: 'Restart' }
     case 'update-warning':
       return { mark: icon(h, 'alert'), action: 'View update' }
+    case 'send':
+      return { mark: icon(h, 'alert'), action: 'Open draft' }
     default:
       return { mark: icon(h, 'alert'), action: undefined }
   }

@@ -170,7 +170,7 @@ test('a healthy list update separates a detail-only recovery from a later outage
 
       yield* Queue.offer(frames, null)
 
-      expect(yield* detail).toEqual([{ ...thread, sequence: 8, retrying: true }])
+      expect(yield* detail).toEqual([{ ...thread, sequence: 8, retrying: true, detailMark: 1 }])
 
       const [restored] = yield* afterWatchRetry(detail, Queue.offer(frames, thread))
 
@@ -196,7 +196,9 @@ test('a healthy list update separates a detail-only recovery from a later outage
 
       yield* Queue.offer(frames, null)
 
-      expect(yield* detail).toEqual([{ ...thread, streaming: 'Live', retrying: true }])
+      expect(yield* detail).toEqual([
+        { ...thread, streaming: 'Live', retrying: true, detailMark: 1 },
+      ])
 
       const [fresh] = yield* afterWatchRetry(detail, Queue.offer(frames, thread))
 
@@ -279,7 +281,7 @@ test('a patch from another base reconnects and shows the fresh detail instead of
 
     yield* Queue.offer(frames, patch(1))
 
-    expect(yield* detail).toEqual([{ ...next, timeline: [reply], retrying: true }])
+    expect(yield* detail).toEqual([{ ...next, timeline: [reply], retrying: true, detailMark: 1 }])
 
     const fresh = { ...thread, sequence: 3, timeline: [reply] }
     const [restored] = yield* afterWatchRetry(detail, Queue.offer(frames, fresh))
@@ -309,7 +311,7 @@ test('a replacement in parts publishes only the joined thread and a cut part rec
 
     yield* Queue.offer(frames, end)
 
-    expect(yield* detail).toEqual([{ ...replacement, retrying: true }])
+    expect(yield* detail).toEqual([{ ...replacement, retrying: true, detailMark: 1 }])
 
     const next = { ...thread, sequence: 5 }
 

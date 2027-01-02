@@ -21,6 +21,7 @@ import {
   draftSaveSubscription,
   roomSaveSubscription,
 } from './app-saved-drafts.ts'
+import { sendSubscriptions } from './app-send-issues.ts'
 import { quotaAlertSubscription, quotaObservationSubscription } from './app-settings.ts'
 import type { AppScope } from './app-sheet.ts'
 import { dockedCoordinator } from './app-shell.ts'
@@ -179,13 +180,21 @@ const visibleEchoes = (model: AppModel, { thread, sideChat }: AppScope['queries'
   sideChat !== undefined && draftEchoSubscription(model, sideChat),
 ]
 
+const windowFocus = [
+  HtmlSubscription.onWindow('focus', AppMessage.ChangedWindowFocus({ focused: true })),
+  HtmlSubscription.onWindow('blur', AppMessage.ChangedWindowFocus({ focused: false })),
+  HtmlSubscription.onVisibility((visible) => AppMessage.ChangedVisibility({ visible })),
+]
+
 export const appSubscriptions = AppDef.subscriptions(({ model, props, queries }) =>
   model.parked
     ? [
         draftSaveSubscription(model),
         roomSaveSubscription(model.rooms),
-        threadStatusSubscription(queries.workspace),
+        threadStatusSubscription(queries.workspace, model),
         ...retiredAlerts({ model, props, queries }),
+        ...windowFocus,
+        ...sendSubscriptions({ model, props, queries }),
         ...visibleEchoes(model, queries),
         ...queries.parkedReplies.map(
           ({ args, result }) =>
@@ -209,9 +218,7 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
         commandSubscription(commandThread({ model, props, queries }), model.commandAttempt),
         ...pullRequestSubscriptions({ model, props, queries }),
         ...terminalSubscriptions({ model, props, queries }),
-        HtmlSubscription.onWindow('focus', AppMessage.ChangedWindowFocus({ focused: true })),
-        HtmlSubscription.onWindow('blur', AppMessage.ChangedWindowFocus({ focused: false })),
-        HtmlSubscription.onVisibility((visible) => AppMessage.ChangedVisibility({ visible })),
+        ...windowFocus,
         model.pendingAttentionSaves === 0 &&
           Subscription.make(
             model.pendingPreferenceSaves === 0
@@ -221,8 +228,9 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
               AppMessage.SyncedNotifications({ notifications }),
             ),
           ),
-        threadStatusSubscription(queries.workspace),
+        threadStatusSubscription(queries.workspace, model),
         ...retiredAlerts({ model, props, queries }),
+        ...sendSubscriptions({ model, props, queries }),
         quotaObservationSubscription,
         quotaAlertSubscription(queries.workspace, model),
         !isRemote(model) && desktopUpdateSubscription(),

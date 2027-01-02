@@ -11,6 +11,7 @@ export const AlertContent = Schema.Struct({
   projectName: Schema.String,
   provider: ThreadSummary.fields.provider,
   level: NotificationContent,
+  environment: Schema.optionalKey(Schema.String),
 })
 
 type AlertContent = typeof AlertContent.Type
@@ -56,10 +57,10 @@ export const alertDetail = (
   return excerpt
 }
 
-const labelText = (value: string) => value.replaceAll(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim()
+export const labelText = (value: string) => value.replaceAll(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim()
 
 export const alertText = (content: AlertContent, excerpt: string | null) => {
-  const { alert, status, level, projectName, title } = content
+  const { alert, status, level, projectName, title, environment } = content
   const event = alert?.kind === 'Failed' ? failureLabel(alert) : labels[status]
   const type = tones[status]
 
@@ -68,7 +69,7 @@ export const alertText = (content: AlertContent, excerpt: string | null) => {
   }
 
   const context = level === 'Preview' ? alertDetail(content, excerpt) : undefined
-  const project = labelText(projectName)
+  const project = labelText(environment ? `${environment} · ${projectName}` : projectName)
 
   return {
     type,

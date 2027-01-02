@@ -7,9 +7,10 @@ import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { inboxReadPlan } from './workspace/bulk-threads.ts'
 import { environmentBanner } from './workspace/components/EnvironmentNotice.ts'
+import { environmentQueues } from './workspace/components/EnvironmentQueues.ts'
 import { inboxOverview } from './workspace/components/InboxOverview.ts'
 import { triageControls } from './workspace/components/TriageControls.ts'
-import { isDisconnected, outdatedMark } from './workspace/environments.ts'
+import { isDisconnected, otherAttention, outdatedMark } from './workspace/environments.ts'
 import { lifecycleHold } from './workspace/lifecycle-actions.ts'
 import { attentionTarget } from './workspace/sidebar-order.ts'
 
@@ -47,7 +48,8 @@ export const inboxSheet = (
         markSeen: plan && AppMessage.RequestedBulkThreads({ plan }),
       },
       sidebarToggles(h, state),
-      environmentBanner(h, state),
+      environmentBanner(h, state, false, 'renew-inbox'),
+      { waiting: otherAttention(state).waiting, sections: environmentQueues(h, state) },
     ),
   )
 }
