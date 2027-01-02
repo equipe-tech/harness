@@ -117,7 +117,7 @@ export const recovery = Effect.fnUntraced(function* (
     undefined,
     {
       ...service,
-      allowed: (thread, run) => service.allowed(thread, run).pipe(Effect.tap(() => prepare)),
+      allowed: (thread) => service.allowed(thread).pipe(Effect.tap(() => prepare)),
       resumeBoard: () => Effect.die('Never debit an already consumed result.'),
     },
   )

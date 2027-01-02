@@ -118,7 +118,7 @@ export const responseTools = Effect.fnUntraced(function* (
       return standard
     }
 
-    const access = yield* coordination.allowed(owner.threadId, owner.runId)
+    const access = yield* coordination.allowed(owner.threadId)
 
     if (!access) {
       return standard

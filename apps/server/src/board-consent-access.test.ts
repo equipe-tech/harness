@@ -115,8 +115,8 @@ test('turning off collaboration between consent admission and append refuses the
         const request = answer(source, pending, approved)
         const before = yield* server.store.read(source)
 
-        const allowed: typeof server.coordination.allowed = (thread, runId) =>
-          server.coordination.allowed(thread, runId).pipe(
+        const allowed: typeof server.coordination.allowed = (thread) =>
+          server.coordination.allowed(thread).pipe(
             Effect.tap((access) => {
               expect(access).toBe('Room')
 

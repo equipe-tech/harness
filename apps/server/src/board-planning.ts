@@ -120,7 +120,7 @@ const boardPage = (saved: BoardSnapshot, cursor: BoardPage['next']) => {
 
 export const coordinationAccess =
   (reader: SqlClient.SqlClient, planning: boolean): Coordination['allowed'] =>
-  (source, run) =>
+  (source) =>
     reader
       .unsafe<{ readonly access: CoordinationAccess }>(
         `SELECT CASE
@@ -129,19 +129,11 @@ export const coordinationAccess =
           SELECT CASE WHEN a.reviewer = m.thread_id AND ${activeGuaranteeSql}
             THEN 'Review' ELSE 'Board' END
           FROM room_members m JOIN team_boards b USING(room)
-          LEFT JOIN board_reviewers a ON a.objective = b.objective WHERE m.thread_id = ? AND NOT EXISTS (
-            SELECT 1 FROM board_runs r WHERE r.thread_id = m.thread_id AND r.run_id = ? AND r.revoked = 1
-          )
+          LEFT JOIN board_reviewers a ON a.objective = b.objective WHERE m.thread_id = ?
         ), 'Room')
         ELSE 'Room' END AS access
        WHERE EXISTS (${coordinationAccessSql})`,
-        [
-          source,
-          Number(planning),
-          source,
-          run,
-          ...coordinationBindings({ coordination: { source } }),
-        ],
+        [source, Number(planning), source, ...coordinationBindings({ coordination: { source } })],
       )
       .pipe(Effect.match({ onFailure: () => false, onSuccess: ([row]) => row?.access ?? false }))
 

@@ -90,7 +90,7 @@ export const boardCalls: ReadonlySet<string> = new Set([
 export class ThreadCoordination extends Context.Service<
   ThreadCoordination,
   {
-    readonly allowed: (thread: ThreadId, run: RunId) => Effect.Effect<false | CoordinationAccess>
+    readonly allowed: (thread: ThreadId) => Effect.Effect<false | CoordinationAccess>
     readonly canResumeInvitation?: InvitationAccess
     readonly confirmBoardWake?: (
       threadId: ThreadId,
@@ -146,7 +146,7 @@ const authorizedCoordination = Effect.fnUntraced(function* (
   identity: ToolCallIdentity,
   name: string,
 ) {
-  const access = service && (yield* service.allowed(identity.threadId, identity.runId))
+  const access = service && (yield* service.allowed(identity.threadId))
 
   if (
     !service ||
