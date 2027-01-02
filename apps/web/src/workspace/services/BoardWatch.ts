@@ -1,9 +1,9 @@
 import { BoardFrame } from '@harness/contracts/board-view'
 import type { BoardTarget } from '@harness/contracts/board-view'
-import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Context, Effect, Layer, Schema, Stream } from 'effect'
-import type { Schedule } from 'effect'
+import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Context, Layer, Schema, Stream } from 'effect'
 
+import { resumedWatch } from './resumed-watch.ts'
 import type { OpenWatch } from './WorkspaceClient.ts'
 
 const { Off, Opened } = BoardFrame.cases
@@ -24,53 +24,13 @@ export class BoardWatch extends Context.Service<
   (target: BoardTarget) => Stream.Stream<WatchedBoard, WorkspaceError>
 >()('web/BoardWatch') {}
 
-const lost = () => new WorkspaceError({ reason: 'Unavailable' })
-
 const answers = ({ room, task }: BoardTarget, page: OpenedBoard) =>
   page.room === room && page.detail?.id === task
 
-export const boardWatch = (
-  open: OpenWatch,
-  watchRetry: Schedule.Schedule<unknown, WorkspaceError>,
-  unknownRequest: (defect: unknown) => boolean,
-) =>
+export const boardWatch = (open: OpenWatch) =>
   Layer.succeed(BoardWatch, (target) =>
-    Stream.suspend(() => {
-      let held: OpenedBoard | undefined
-
-      return open((client, headers) =>
-        client.WatchBoard(target, { headers, streamBufferSize: 0 }),
-      ).pipe(
-        Stream.catchDefect((defect) =>
-          Stream.fail(
-            unknownRequest(defect) ? new WorkspaceError({ reason: 'ServerOutdated' }) : lost(),
-          ),
-        ),
-        Stream.mapEffect((frame) => {
-          if (frame._tag === 'Opened') {
-            if (!answers(target, frame)) {
-              return Effect.fail(lost())
-            }
-
-            held = frame
-          }
-
-          return Effect.succeed<WatchedBoard>(frame)
-        }),
-        Stream.concat(Stream.fail(lost())),
-        Stream.takeUntil(({ _tag }) => _tag === 'Off'),
-        Stream.catch((error) => {
-          const page = held
-
-          held = undefined
-
-          return error.reason === 'Unavailable' && page
-            ? Stream.succeed<WatchedBoard>({ ...page, reconnecting: true }).pipe(
-                Stream.concat(Stream.fail(error)),
-              )
-            : Stream.fail(error)
-        }),
-        Stream.retry(watchRetry),
-      )
-    }),
+    resumedWatch<BoardFrame, WatchedBoard>(
+      open((client, headers) => client.WatchBoard(target, { headers, streamBufferSize: 0 })),
+      (_, frame) => (frame._tag === 'Off' || answers(target, frame) ? frame : undefined),
+    ).pipe(Stream.takeUntil(({ _tag }) => _tag === 'Off')),
   )

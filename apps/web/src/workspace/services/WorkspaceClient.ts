@@ -16,7 +16,7 @@ import {
 } from '@harness/contracts/workspace-rpc'
 import { confirmWorkspaceFrame, workspaceResumeHeader } from '@harness/contracts/workspace-sync'
 import type { WorkspaceState } from '@harness/contracts/workspace-sync'
-import { Clock, Context, Duration, Effect, Layer, Redacted, Schedule, Schema, Stream } from 'effect'
+import { Clock, Context, Duration, Effect, Layer, Redacted, Schema, Stream } from 'effect'
 import { Headers } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 
@@ -25,6 +25,7 @@ import { BackgroundWatch } from './BackgroundWatch.ts'
 import { boardWatch } from './BoardWatch.ts'
 import { GitHubStreams } from './GitHubStreams.ts'
 import { pullRequestWatch } from './PullRequestWatch.ts'
+import { supportedWatch, unknownRequest, watchRetry } from './resumed-watch.ts'
 import { roomWatch } from './RoomWatch.ts'
 import { TerminalWatch } from './TerminalWatch.ts'
 import {
@@ -79,13 +80,6 @@ export const workspaceSocketProtocol = RpcClient.layerProtocolSocket({
   pingTimeout: workspacePingTimeout,
   onPingTimeout: Effect.flatten(WorkspacePingTimeout),
 }).pipe(Layer.provide(RpcSerialization.layerJson))
-
-const watchRetry = Schedule.min([
-  Schedule.exponential('400 millis'),
-  Schedule.spaced('5 seconds'),
-]).pipe(
-  Schedule.while(({ input }: { readonly input: WorkspaceError }) => input.reason === 'Unavailable'),
-)
 
 export const WatchedWorkspace = Schema.Struct({
   ...Workspace.fields,
@@ -260,9 +254,6 @@ export const workspaceCall = <Request, A, E extends { readonly _tag: string }, R
     (client) => (request: Request) => call(client)(request).pipe(Effect.mapError(workspaceFailure)),
   )
 
-const unknownRequest = (defect: unknown) =>
-  typeof defect === 'string' && defect.startsWith('Unknown request tag: ')
-
 export const requireServerSupport = <A, E extends { readonly _tag: string }, R, F = never>(
   request: Effect.Effect<A, E, R>,
   outdated: (defect: unknown) => boolean = () => false,
@@ -436,23 +427,16 @@ export const workspaceWatches = (
           Stream.retry(watchRetry),
         ),
       running: (threads) =>
-        open((client, headers) => client.WatchRunningCommands({ threads }, { headers })).pipe(
-          Stream.catchDefect((defect) =>
-            Stream.fail(
-              new WorkspaceError({
-                reason: unknownRequest(defect) ? 'ServerOutdated' : 'Unavailable',
-              }),
-            ),
-          ),
-          Stream.retry(watchRetry),
-        ),
+        supportedWatch(
+          open((client, headers) => client.WatchRunningCommands({ threads }, { headers })),
+        ).pipe(Stream.retry(watchRetry)),
       log: (id, commandId) =>
         open((client, headers) => client.WatchBackgroundLog({ id, commandId }, { headers })),
     }),
-    boardWatch(open, watchRetry, unknownRequest),
+    boardWatch(open),
     conversationWatches(open),
-    pullRequestWatch(open, watchRetry, unknownRequest),
-    roomWatch(open, watchRetry, unknownRequest),
+    pullRequestWatch(open),
+    roomWatch(open),
     Layer.succeed(TerminalWatch, {
       list: (id) =>
         open((client, headers) => client.WatchTerminals({ id }, { headers })).pipe(

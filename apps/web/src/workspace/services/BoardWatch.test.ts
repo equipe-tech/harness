@@ -8,6 +8,7 @@ import type { RpcMessage } from 'effect/rpc'
 import { TestClock } from 'effect/testing'
 
 import { requestProtocol } from '../../workspace-rpc.test-utils.ts'
+import { BackgroundWatch } from './BackgroundWatch.ts'
 import { BoardWatch } from './BoardWatch.ts'
 import { workspaceWatches } from './WorkspaceClient.ts'
 
@@ -98,7 +99,7 @@ const read = (target: BoardTarget) =>
 
 const run = <A, E>(
   { layer }: ReturnType<typeof boardServer>,
-  effect: Effect.Effect<A, E, BoardWatch>,
+  effect: Effect.Effect<A, E, BackgroundWatch | BoardWatch>,
 ) => effect.pipe(Effect.provide(layer), Effect.provide(TestClock.layer()), Effect.runPromise)
 
 test('nothing is requested until a reader starts, and only the exact target is sent', async () => {
@@ -189,6 +190,23 @@ test.each([
   expect(await run(server, read(scope))).toEqual({ frames: [page([task])], end })
 
   expect(server.requests).toHaveLength(1)
+})
+
+test('an older server refuses to count the running commands, and is asked once', async () => {
+  const server = boardServer({
+    frames: [],
+    exit: died('Unknown request tag: WatchRunningCommands'),
+  })
+
+  const { reason } = await run(
+    server,
+    Effect.flatMap(BackgroundWatch, ({ running }) =>
+      Effect.flip(Stream.runDrain(running([member]))),
+    ),
+  )
+
+  expect(reason).toBe('ServerOutdated')
+  expect(server.requests).toEqual([['WatchRunningCommands', { threads: [member] }]])
 })
 
 test.each([
