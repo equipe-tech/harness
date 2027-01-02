@@ -127,7 +127,6 @@ const deletion = Effect.gen(function* () {
       [source, 5],
     ])
 
-    expect(yield* sql`SELECT * FROM board_report_receipts`).toEqual([])
     expect(yield* sql`SELECT * FROM board_reports`).toEqual([])
   })
 
@@ -141,7 +140,10 @@ test('permanent reviewer deletion removes the delivered payload and receipt but 
 
       yield* deliver
 
-      expect(yield* sql`SELECT recipient FROM board_report_receipts`.values).toEqual([[source]])
+      expect(
+        yield* sql`SELECT reviewer FROM board_reports WHERE delivered_sequence > 0`.values,
+      ).toEqual([[source]])
+
       expect((yield* store.searchLog(source, { search: report }, files, all)).events).toEqual([])
 
       yield* remove

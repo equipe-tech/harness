@@ -73,10 +73,9 @@ const tables = [
   'CREATE INDEX IF NOT EXISTS board_operation_actor ON board_operations(actor, run_id)',
   `CREATE TABLE IF NOT EXISTS board_worker_withdrawals (
     thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-    run_id TEXT NOT NULL,
     worker TEXT NOT NULL,
     input_id TEXT NOT NULL,
-    PRIMARY KEY (thread_id, run_id, worker, input_id)
+    PRIMARY KEY (thread_id, worker, input_id)
   ) STRICT, WITHOUT ROWID`,
 ]
 

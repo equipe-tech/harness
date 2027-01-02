@@ -53,7 +53,7 @@ export const boardSignalSchema = [
     SELECT w.operation, w.objective, w.thread_id, w.run_id, w.tool_call_id, w.sequence,
       w.until, c.task, c.kind, c.actor, c.revision, c.occurrence
     FROM board_waits w JOIN board_signal_causes c ON c.objective=w.objective
-    WHERE w.state='Waiting' AND w.sequence>0 AND c.active=1 AND (w.task IS NULL OR w.task=c.task)
+    WHERE w.state='Waiting' AND c.active=1 AND (w.task IS NULL OR w.task=c.task)
       AND CASE w.until
         WHEN 'Ready' THEN c.kind='Ready' OR (w.task IS NOT NULL AND c.kind IN ('Complete','Cancel','Stop'))
         WHEN 'Help' THEN CASE WHEN w.task IS NULL THEN c.kind IN ('Block','Stop') AND c.actor<>w.thread_id

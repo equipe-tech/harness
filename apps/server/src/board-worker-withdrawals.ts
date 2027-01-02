@@ -7,7 +7,7 @@ import { projectRunTasks, projectThreadRun } from '@harness/agent-loop/thread-st
 import type { WorkerCall } from '@harness/agent-loop/thread-status'
 import { receiptEvent } from '@harness/agent-loop/thread-store'
 import type { ThreadStore } from '@harness/agent-loop/thread-store'
-import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -81,7 +81,6 @@ const cancelledQuestion = (events: ReadonlyArray<ThreadEvent>, task: InputId) =>
 
 const record = Effect.fnUntraced(function* (
   thread: ThreadId,
-  runId: RunId,
   candidates: ReadonlyArray<Candidate>,
   { startFailure }: Checkout,
   read: Read,
@@ -124,8 +123,8 @@ const record = Effect.fnUntraced(function* (
   }
 
   yield* sql`
-    INSERT INTO board_worker_withdrawals(thread_id, run_id, worker, input_id)
-    SELECT ${thread}, ${runId}, json_extract(call.value, '$.worker'), json_extract(call.value, '$.inputId')
+    INSERT INTO board_worker_withdrawals(thread_id, worker, input_id)
+    SELECT ${thread}, json_extract(call.value, '$.worker'), json_extract(call.value, '$.inputId')
     FROM json_each(${JSON.stringify(inputs)}) call
     WHERE NOT EXISTS (
       SELECT 1 FROM thread_events
@@ -156,7 +155,7 @@ export const makeWorkerWithdrawals = (
     })
 
     if (candidates.length > 0) {
-      yield* record(thread, runId, candidates, checkouts, read).pipe(
+      yield* record(thread, candidates, checkouts, read).pipe(
         Effect.provide(threadDatabaseWriter(database)),
       )
     }

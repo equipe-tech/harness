@@ -9,10 +9,7 @@ type Sql = SqlClient.SqlClient
 
 const undelivered = (sql: Sql, room: RoomId) => sql<{ readonly count: number }>`
   SELECT count(*) AS count FROM board_reports p JOIN team_boards b USING (objective)
-  WHERE b.room = ${room} AND NOT EXISTS (
-    SELECT 1 FROM board_report_receipts d
-    WHERE d.objective = p.objective AND d.revision = p.revision
-  )
+  WHERE b.room = ${room} AND p.delivered_sequence IS NULL
 `
 
 export const teamAudience = Effect.fnUntraced(function* (

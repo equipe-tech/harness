@@ -11,6 +11,7 @@ import type { TeamBoard } from './board-access.ts'
 import type { BoardExecution } from './board-execution.ts'
 import { retireReview } from './board-guarantee.ts'
 import { recordBoardChange, recordedBoardChange, savedBoardTasks } from './board-journal.ts'
+import { stoppedTasks } from './board-stopped-tasks.ts'
 import { readyBoardTasks, reviewedTask } from './board-tasks.ts'
 import { guardBoardCall } from './board-waits.ts'
 import { jsonDigest } from './json-digest.ts'
@@ -46,9 +47,7 @@ export const boardSnapshot = Effect.fnUntraced(function* (sql: Sql, actor: Board
     WHERE m.room=${board.room} ORDER BY t.id
   `
 
-  const stopped = yield* sql<{ readonly task: BoardTaskId }>`
-    SELECT task FROM board_stopped_tasks WHERE objective=${objective}
-  `
+  const stopped = yield* stoppedTasks(sql, [objective])
 
   return yield* Schema.decodeUnknownEffect(BoardSnapshot)({
     objective,
@@ -58,14 +57,14 @@ export const boardSnapshot = Effect.fnUntraced(function* (sql: Sql, actor: Board
     tasks,
     ...(review && { review }),
     ready: readyBoardTasks(tasks),
-    stopped: stopped.map(({ task }) => task),
+    stopped: [...stopped.keys()],
   })
 })
 
 const seal = Effect.fnUntraced(function* (
   sql: Sql,
   { threadId }: BoardExecution,
-  { objective, revision, generation }: TeamBoard,
+  { objective, revision }: TeamBoard,
   { assessment, report }: BoardReview,
 ) {
   if (!reviewedTask(yield* savedBoardTasks(sql, objective))) {
@@ -77,8 +76,8 @@ const seal = Effect.fnUntraced(function* (
   yield* retireReview(sql, objective)
 
   const [saved] = yield* sql<{ readonly deliveryId: string }>`
-    INSERT INTO board_reports(objective,revision,generation,reviewer,delivery_id,assessment,text)
-      VALUES(${objective},${revision},${generation},${threadId},${crypto.randomUUID()},${assessment},${report})
+    INSERT INTO board_reports(objective,revision,reviewer,delivery_id,assessment,text)
+      VALUES(${objective},${revision},${threadId},${crypto.randomUUID()},${assessment},${report})
       RETURNING delivery_id AS deliveryId
   `
 

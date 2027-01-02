@@ -182,9 +182,9 @@ const exercise = (again: boolean) =>
       expect(yield* sql`SELECT * FROM room_posts`).toEqual([])
       expect(yield* sql`SELECT sealed_revision FROM board_reviewers`.values).toEqual([[revision]])
 
-      expect(yield* sql`SELECT recipient,revision FROM board_report_receipts`.values).toEqual([
-        [source, revision],
-      ])
+      expect(
+        yield* sql`SELECT reviewer,revision FROM board_reports WHERE delivered_sequence > 0`.values,
+      ).toEqual([[source, revision]])
 
       expect(provider.requests.filter((request) => request.threadId === source)).toHaveLength(
         again ? 11 : 7,

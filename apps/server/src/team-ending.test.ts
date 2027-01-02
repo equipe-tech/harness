@@ -26,7 +26,6 @@ const boardTables = [
   'board_signals',
   'board_signal_causes',
   'board_reports',
-  'board_report_receipts',
   'board_refunded_rooms',
   'board_admissions',
   'rooms',

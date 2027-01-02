@@ -4,7 +4,7 @@ import {
   threadDatabaseWriter,
   WriterOperation,
 } from '@harness/agent-loop/thread-database'
-import { BoardError, BoardReport, BoardReview } from '@harness/contracts/board'
+import { BoardError, BoardReport } from '@harness/contracts/board'
 import type { ObjectiveId } from '@harness/contracts/board'
 import type { RoomId } from '@harness/contracts/ids'
 import { ThreadId } from '@harness/contracts/ids'
@@ -17,25 +17,15 @@ export const boardReportSchema: ReadonlyArray<string> = [
   `CREATE TABLE IF NOT EXISTS board_reports (
     objective TEXT NOT NULL REFERENCES board_reviewers(objective),
     revision INTEGER NOT NULL CHECK (revision > 0),
-    generation INTEGER NOT NULL CHECK (generation > 0),
     reviewer TEXT NOT NULL,
     delivery_id TEXT NOT NULL UNIQUE,
     assessment TEXT NOT NULL,
     text TEXT NOT NULL,
+    delivered_sequence INTEGER CHECK (delivered_sequence > 0),
     PRIMARY KEY (objective, revision)
-  ) STRICT, WITHOUT ROWID`,
-  `CREATE TABLE IF NOT EXISTS board_report_receipts (
-    objective TEXT NOT NULL,
-    revision INTEGER NOT NULL,
-    recipient TEXT NOT NULL,
-    delivery_id TEXT NOT NULL UNIQUE,
-    sequence INTEGER NOT NULL CHECK (sequence > 0),
-    PRIMARY KEY (objective, revision),
-    FOREIGN KEY (objective, revision) REFERENCES board_reports(objective, revision)
   ) STRICT, WITHOUT ROWID`,
   `CREATE TRIGGER IF NOT EXISTS board_report_delete AFTER DELETE ON threads
   BEGIN
-    DELETE FROM board_report_receipts WHERE recipient=OLD.id;
     DELETE FROM board_reports WHERE reviewer=OLD.id;
   END`,
 ]
@@ -47,8 +37,7 @@ const pending = (sql: SqlClient.SqlClient) => sql`
   JOIN room_members m ON m.room=r.id AND m.thread_id=p.reviewer
   JOIN threads t ON t.id=m.thread_id
   WHERE t.read_only=0 AND t.side_access IS NULL
-    AND NOT EXISTS (SELECT 1 FROM board_report_receipts d
-      WHERE d.objective=p.objective AND d.revision=p.revision)
+    AND p.delivered_sequence IS NULL
     AND NOT EXISTS (SELECT 1 FROM workspace_settings WHERE name='coordination' AND value='false')
     AND NOT EXISTS (SELECT 1 FROM projects WHERE path=r.project AND removed_at IS NOT NULL)
     AND NOT EXISTS (SELECT 1 FROM board_reservations WHERE thread_id=t.id)
@@ -94,8 +83,6 @@ const validReport = Schema.is(
   Schema.Struct({
     ...BoardReport.fields,
     recipient: ThreadId,
-    generation: Schema.Natural,
-    assessment: BoardReview.fields.assessment,
   }),
 )
 
@@ -116,8 +103,7 @@ export const makeBoardReports = Effect.fnUntraced(function* (
 
   const deliver = Effect.fnUntraced(function* (deliveryId: string, releasing?: ThreadId) {
     const [report] = yield* sql`
-      SELECT p.objective, p.revision, p.generation, p.delivery_id AS deliveryId,
-        p.assessment, p.text, p.reviewer AS recipient
+      SELECT p.objective, p.revision, p.delivery_id AS deliveryId, p.text, p.reviewer AS recipient
       ${pending(sql)} AND p.delivery_id=${deliveryId}
     `
 
@@ -146,9 +132,8 @@ export const makeBoardReports = Effect.fnUntraced(function* (
     })
 
     const [receipt] = yield* sql`
-      INSERT INTO board_report_receipts(objective, revision, recipient, delivery_id, sequence)
-      VALUES (${objective}, ${revision}, ${recipient}, ${deliveryId}, ${event.sequence})
-      RETURNING sequence
+      UPDATE board_reports SET delivered_sequence=${event.sequence}
+      WHERE delivery_id=${deliveryId} RETURNING delivered_sequence
     `
 
     if (!receipt) {

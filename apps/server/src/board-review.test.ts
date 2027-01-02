@@ -284,8 +284,6 @@ const retryReview = (trigger: string) =>
       expect(yield* reports).toEqual([])
       expect(yield* reviews).toEqual([])
 
-      expect(yield* sql`SELECT * FROM board_report_receipts`).toEqual([])
-
       yield* sql`DROP TRIGGER refuse_review`
 
       const deliveryId = yield* Effect.fromNullishOr(yield* decide())
