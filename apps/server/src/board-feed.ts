@@ -103,7 +103,7 @@ const openedRooms = (
 export const makeBoardFeed = Effect.fnUntraced(function* <E>(
   reader: Sql,
   changes: ThreadChanges,
-  observed: () => ReadonlyMap<RoomId, ObservedBoard>,
+  observed: Effect.Effect<ReadonlyMap<RoomId, ObservedBoard>>,
   refresh: (rooms: ReadonlySet<RoomId>) => Effect.Effect<void, E>,
 ) {
   const listeners = new Set<Listener>()
@@ -148,7 +148,7 @@ export const makeBoardFeed = Effect.fnUntraced(function* <E>(
     changedObjectives: ReadonlySet<ObjectiveId>,
     editedThreads: ReadonlySet<ThreadId>,
   ) {
-    const current = observed()
+    const current = yield* observed
 
     wake(
       new Set(

@@ -117,7 +117,12 @@ const makeRooms = Effect.fnUntraced(function* (
     )
 
   const boards = teamPlanning
-    ? yield* makeBoardFeed(reader, execution.changes, () => observed, currentChannels)
+    ? yield* makeBoardFeed(
+        reader,
+        execution.changes,
+        syncing.withPermit(Effect.sync(() => observed)),
+        currentChannels,
+      )
     : undefined
 
   const reload = Effect.gen(function* () {
@@ -131,8 +136,6 @@ const makeRooms = Effect.fnUntraced(function* (
     pending.closeUnsafe()
 
     observed = current.observed
-
-    boards?.wake()
 
     publish(current.rows)
   })

@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 
+import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { BoardReceipt } from '@harness/contracts/board'
 import type { BoardAction } from '@harness/contracts/board'
 import type { BoardTarget } from '@harness/contracts/board-view'
@@ -11,6 +12,7 @@ import { TestClock } from 'effect/testing'
 
 import { hold } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { turn } from './board-expansion.fixture.ts'
+import { holdRead } from './held-read.fixture.ts'
 import { timed } from './room-delivery.fixture.ts'
 import type { Rooms } from './rooms.ts'
 import { pollUntil, reply, run, threadProject } from './scenario.test-utils.ts'
@@ -393,6 +395,47 @@ test('the sidebar marks a stopped owner from the channel alone', () =>
       expect((yield* pull)[0].rooms?.[0]?.board?.attention).toEqual([
         { reason: 'Stopped', thread: source },
       ])
+    }),
+  ))
+
+test('the sidebar marks an owner that claims and stops while the channels reload', () =>
+  timed(
+    Effect.gen(function* () {
+      const team = yield* openedBoard
+      const { database, source } = team
+
+      yield* team.create('Import')
+
+      yield* Effect.gen(function* () {
+        const { rooms, execution } = yield* planningServer(team, [])
+
+        yield* team.claim
+
+        const reload = yield* holdRead('SELECT task, stop', rooms.refresh)
+
+        yield* team.finish
+
+        execution.changes.publishBoard({ thread: source })
+
+        yield* TestClock.adjust('300 millis')
+
+        yield* reload.release
+
+        yield* reload.result
+
+        yield* TestClock.adjust('300 millis')
+
+        yield* TestClock.withLive(
+          pollUntil(
+            Effect.sync(() => rooms.summaries[0]?.board?.attention),
+            (attention) => attention?.length === 1,
+          ).pipe(Effect.timeoutOption('2 seconds')),
+        )
+
+        expect(rooms.summaries[0]?.board?.attention).toEqual([
+          { reason: 'Stopped', thread: source },
+        ])
+      }).pipe(Effect.provide(threadDatabaseWorkers(database)))
     }),
   ))
 
