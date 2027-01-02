@@ -1,0 +1,55 @@
+:root {
+  --read-aloud-block: color-mix(in srgb, var(--status-progress) 14%, transparent);
+  --read-aloud-word: color-mix(in srgb, var(--status-progress) 42%, transparent);
+}
+::highlight(read-aloud-block) {
+  background-color: var(--read-aloud-block);
+}
+::highlight(read-aloud-word) {
+  background-color: var(--read-aloud-word);
+}
+::highlight(read-aloud-hover) {
+  text-decoration: underline 2px var(--read-aloud-word);
+}
+[data-read-aloud='word'] {
+  border-radius: var(--rounded-sm);
+  background-color: var(--read-aloud-word);
+}
+.read-aloud-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto var(--space-2);
+  padding: var(--space-1);
+  border-radius: var(--rounded-xl);
+  background: var(--surface-popover);
+  box-shadow:
+    0 0 0 var(--edge-hairline-width) var(--elevation-2-ring),
+    0 1px 2px var(--elevation-2-contact);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+.read-aloud-bar[hidden] {
+  display: none;
+}
+.read-aloud-status {
+  min-width: 0;
+  padding-inline: var(--space-1);
+}
+.read-aloud-failure {
+  padding-inline: var(--space-2) var(--space-1);
+}
+.read-aloud-speed {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.worker-panel:has(> .read-aloud-bar) > :is(.timeline, .read-aloud-bar) {
+  grid-row: -2 / -1;
+  grid-column: 1;
+}
+.worker-panel > .read-aloud-bar {
+  z-index: 1;
+  align-self: end;
+}

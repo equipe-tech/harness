@@ -5,6 +5,7 @@ import { AsyncResult } from 'effect/reactivity'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { ReadAloudBar } from '../../read-aloud/ReadAloudBar.ts'
 import type { WorkDisplay } from '../../settings/preferences.ts'
 import { commandGlyph, sameCommand, targetOf } from '../background-commands.ts'
 import type { CommandList, CommandTarget } from '../background-commands.ts'
@@ -211,9 +212,12 @@ const workerView = <M, R>(h: Html.H<M>, view: PanelView<M, R>, id: ThreadId) => 
   const { detail } = view
 
   return AsyncResult.isSuccess(detail) && detail.value.id === id
-    ? conversation(h, detail.value, view.markRead, [], view.workDisplay, {
-        label: 'Worker conversation',
-      })
+    ? [
+        conversation(h, detail.value, view.markRead, [], view.workDisplay, {
+          label: 'Worker conversation',
+        }),
+        ReadAloudBar(h, { key: `read-aloud-${id}`, props: { thread: id } }),
+      ]
     : workspaceNotice(h, view.workspace, detail, id)
 }
 

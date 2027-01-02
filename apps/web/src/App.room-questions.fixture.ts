@@ -21,6 +21,7 @@ import { roomSubscriptions } from './app-room-subscriptions.ts'
 import { chatView } from './app-sheet.ts'
 import { AppMessage, AppModel, initialModel } from './app-state.ts'
 import { App } from './App.ts'
+import { ReadAloudSpeaker } from './read-aloud/ReadAloudSpeaker.ts'
 import { post } from './room-post.fixture.ts'
 import { openPage, roomId } from './room-posts.fixture.ts'
 import { defaultPreferences } from './settings/preferences.ts'
@@ -325,7 +326,10 @@ export const runRoom = <A, E>(
 ) =>
   effect.pipe(
     Effect.scoped,
-    Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
+    Effect.provide([
+      ReadAloudSpeaker.layer,
+      TestHost.layer().pipe(Layer.provideMerge(TestClock.layer())),
+    ]),
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   )

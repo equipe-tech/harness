@@ -2,6 +2,7 @@ import { Effect, Equal, Option, Schema, Stream, Struct } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { Command } from 'effect/ui'
 
+import { defaultReadAloud, ReadAloudPreferences } from '../read-aloud/read-aloud-preferences.ts'
 import { Background, defaultBackground } from './background.ts'
 import type { CheckoutDefaults } from './checkout-defaults.ts'
 import { ModelPreferences, noModelPreferences } from './model-preferences.ts'
@@ -80,6 +81,10 @@ export const Preferences = Schema.Struct({
   ),
   workDisplay: WorkDisplay.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultWorkDisplay))),
   dithering: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
+  readAloud: ReadAloudPreferences.pipe(
+    Schema.catchDecoding(() => Effect.succeed(Option.some(defaultReadAloud))),
+    Schema.withDecodingDefaultKey(Effect.succeed(defaultReadAloud)),
+  ),
 })
 
 export type Preferences = typeof Preferences.Type
@@ -122,6 +127,7 @@ export const defaultPreferences: Preferences = {
   terminal: defaultTerminal,
   workDisplay: defaultWorkDisplay,
   dithering: true,
+  readAloud: defaultReadAloud,
 }
 
 export const checkoutDefaults = ({

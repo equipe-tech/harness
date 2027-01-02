@@ -3,6 +3,7 @@ import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import type { H } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import { ReadAloudBar } from './read-aloud/ReadAloudBar.ts'
 import { uploadFailureText } from './workspace/attachment-draft.ts'
 import { chipEditor } from './workspace/components/ChipEditor.ts'
 import { composerFrame, composerRow, sendButton } from './workspace/components/Composer.ts'
@@ -27,6 +28,7 @@ export const retainedEditor = (
     label: owner === 'Side' ? 'Side chat reply' : 'Reply',
     live: true,
     drawer: undefined,
+    above: ReadAloudBar(h, { key: `read-aloud-${id}`, props: { thread: id } }),
     notice: withLengthNotice(uploadFailureText(draft.uploadErrors), draft.message),
     submit: undefined,
     raised: [

@@ -11,6 +11,7 @@ import { App } from './App.ts'
 import { desktopDrafts } from './desktop-drafts.ts'
 import { pairBrowser } from './Pairing.ts'
 import { BrowserAccessSignal } from './queries/GetRecentThread.ts'
+import { browserSpeech, deviceSpeechLayer } from './read-aloud/speech-engine.ts'
 import { loadBackgroundImage } from './settings/background-image.ts'
 import { completionSoundLayer } from './settings/completion-sound.ts'
 import { applyTheme, loadPreferences } from './settings/preferences.ts'
@@ -158,6 +159,7 @@ if (container) {
     Effect.provide([
       http,
       completionSoundLayer(() => new Audio()),
+      deviceSpeechLayer(() => browserSpeech(window)),
       rememberThread,
       threadHistory,
       storage,

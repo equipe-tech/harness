@@ -12,6 +12,7 @@ import type { ChatMentions } from './app-draft-controls.ts'
 import type { Triage } from './app-inbox-view.ts'
 import { newChat } from './app-new-chat.ts'
 import { questionArea } from './app-question.ts'
+import type { ComposerServices } from './app-question.ts'
 import { retainedEditor } from './app-retained-thread.ts'
 import { sheetHeader } from './app-sheet-header.ts'
 import { threadStartup } from './app-startup.ts'
@@ -20,6 +21,7 @@ import type { AppModel } from './app-state.ts'
 import { stopRetry } from './app-stop-retry.ts'
 import { threadLinks } from './app-thread-links.ts'
 import { canAcknowledge } from './app-thread-read.ts'
+import { ReadAloudBar } from './read-aloud/ReadAloudBar.ts'
 import { backdrop, paintBackdrop } from './settings/components/Backdrop.ts'
 import type { Preferences } from './settings/preferences.ts'
 import { glassEnabled } from './settings/window-appearance.ts'
@@ -98,7 +100,13 @@ const composerSlots = (
     props: { progress: visibleProgress(thread, state.preferences.workDisplay) },
   })
 
-  return { above: h.div.class('composer-pills').children(jump, pullRequest, badge, commands), tray }
+  return {
+    above: [
+      h.div.class('composer-pills').children(jump, pullRequest, badge, commands),
+      ReadAloudBar(h, { key: `read-aloud-${thread.id}`, props: { thread: thread.id } }),
+    ],
+    tray,
+  }
 }
 
 const turnNavigator = (
@@ -202,7 +210,7 @@ const threadArea = (
 
   const controls = images && renderDraft(data, state, images, mentions, pending, summary, workspace)
 
-  return composer(h, data, controls, slots)
+  return composer<typeof AppMessage.Type, ComposerServices>(h, data, controls, slots)
 }
 
 const selectedDraft = ({ selected, drafts }: AppModel) =>

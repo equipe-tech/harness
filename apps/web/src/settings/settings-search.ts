@@ -55,6 +55,7 @@ const entries: Partial<Record<SettingsArea, ReadonlyArray<Entry>>> = {
     ['Composer style', 'composer-style', 'rounded squared soft input'],
     ['Show skills in slash menu', 'skills-in-slash-menu', 'command'],
     ['Esc stops the running agent', 'escape-stops-run', 'escape cancel interrupt keyboard'],
+    ['Read aloud', 'settings-read-aloud', 'voice speech listen speak tts speed audio'],
   ],
   Notifications: [
     ['In-app notifications', 'in-app-notifications', 'toast alert'],

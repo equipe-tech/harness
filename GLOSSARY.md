@@ -260,6 +260,10 @@ _Avoid_: Watch, which names the browser's thread view stream. Follow-up, which n
 One entry that a run adds to a thread, such as a message, a tool call, a tool result, or an approval request.
 _Avoid_: Event, block, part
 
+**Reading**:
+The playback of one finished response with a voice of the device. At most one exists in a browser page, and it ends when its thread leaves the screen.
+_Avoid_: Narration, dictation
+
 **Work block**:
 The steps of a run between two messages in the timeline: reasoning, tool calls, retries, compactions, and loaded directory instructions. It folds to a one-line summary when its run moves on.
 _Avoid_: Tool log, activity, turn
