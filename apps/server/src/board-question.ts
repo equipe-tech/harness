@@ -166,7 +166,7 @@ const peersQuestion = Effect.fnUntraced(function* (
     options: [
       {
         label: startTeamPeers,
-        description: `Allows ${agents(limit)} in total. Another one needs your approval again.`,
+        description: `Allows ${agents(limit)} from now on. Another one needs your approval again.`,
       },
       {
         label: 'Do not start them',
@@ -176,11 +176,7 @@ const peersQuestion = Effect.fnUntraced(function* (
     ],
     preview: previewOf(
       [
-        ...(later > 0
-          ? [
-              'Any agent of the group that works on your request can start the later ones, with other instructions, another model or another checkout than you see here.',
-            ]
-          : []),
+        'Your approval sets the number, not the details. Any agent of the group that works on your request can use it with other instructions, another model or another checkout than you see here.',
         'They read what is on the board and in the room now and what comes later. You cannot take back what they have read.',
         'Each agent is an independent thread. It gets the instructions below, not a copy of this conversation.',
         'Each agent adds to the usage of the account that serves it, and what it reads goes to the provider under that account. It can be any connected account of the provider of its model. Harness can skip or leave an account at its usage limit, even a preferred one.',

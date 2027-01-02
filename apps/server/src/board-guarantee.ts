@@ -84,7 +84,7 @@ export const startGuarantee = Effect.fnUntraced(function* (
     return saved[index]?.guaranteed ? [task] : []
   })
 
-  yield* storeTasks(sql, actor, receipt, before, changes)
+  yield* storeTasks(sql, actor, receipt, saved, changes)
 })
 
 export const applyGuarantee = Effect.fnUntraced(function* (

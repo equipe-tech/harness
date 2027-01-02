@@ -90,7 +90,7 @@ test('one choice covers every new agent, its first message, its access and the l
   expect(question.options).toMatchObject([
     {
       label: 'Start these peers',
-      description: 'Allows 8 new agents in total. Another one needs your approval again.',
+      description: 'Allows 8 new agents from now on. Another one needs your approval again.',
     },
     { label: 'Do not start them' },
   ])
@@ -148,8 +148,8 @@ test('a start that uses the whole limit of the user promises no later agent', ()
     'Start 1 new agent in the group "Import", and allow no more? They can read its whole board and room.',
   )
 
-  expect(question.options[0]?.description).toContain('Allows 1 new agent in total.')
-  expect(question.preview).not.toContain('can start the later ones')
+  expect(question.options[0]?.description).toContain('Allows 1 new agent from now on.')
+  expect(question.preview).toContain('Your approval sets the number, not the details.')
 })
 
 test('a long path and a long instruction keep their own line breaks', () => {

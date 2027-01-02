@@ -25,6 +25,7 @@ import { Context, Deferred, Effect, Layer, Schema, Semaphore, Schedule } from 'e
 import { SqlClient } from 'effect/sql'
 
 import type { NoticeDelivery } from './agent-delivery.ts'
+import { recordedMemberStop } from './board-member-stop.ts'
 import { boardPlanning, coordinationAccess, planningFailure } from './board-planning.ts'
 import { makeBoardReports } from './board-reports.ts'
 import { confirmBoardWake, makeBoardChanges, startBoardWakes } from './board-wakes.ts'
@@ -419,7 +420,12 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
 
     yield* startBoardWakes(reader, writer, execution, changes, teamPlanning, store, deliver)
 
-    return { rooms, teamStop: teamPlanning ? yield* makeTeamStop(writer, execution) : TeamStop.off }
+    return {
+      rooms,
+      teamStop: teamPlanning
+        ? yield* makeTeamStop(writer, recordedMemberStop(writer, execution))
+        : TeamStop.off,
+    }
   })
 
   return { service, connect, board }

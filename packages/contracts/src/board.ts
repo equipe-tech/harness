@@ -1,4 +1,4 @@
-import { Schema } from 'effect'
+import { Effect, Schema } from 'effect'
 
 import { RoomId, RunId, ThreadId } from './ids.ts'
 import { CreateThread } from './thread-input.ts'
@@ -101,7 +101,10 @@ const BoardRecovery = Schema.Struct({
 
 export const BoardProposal = Schema.TaggedUnion({
   Open: { audience: BoardAudience, criteria: Schema.optionalKey(summary) },
-  Peers: { audience: BoardAudience, limit: startLimit },
+  Peers: {
+    audience: BoardAudience,
+    limit: startLimit.pipe(Schema.withDecodingDefaultKey(Effect.succeed(boardLimits.starts))),
+  },
   Resume: {
     members: Schema.NonEmptyArray(Schema.Struct({ member: ThreadId, stoppedAt: Schema.Natural })),
   },

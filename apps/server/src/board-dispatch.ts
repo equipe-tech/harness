@@ -1,7 +1,7 @@
 import { eventWriter } from '@harness/agent-loop/event-writer'
+import { acceptedEvent } from '@harness/agent-loop/thread-event-filters'
 import type { ThreadRequest } from '@harness/agent-loop/thread-requests'
 import {
-  acceptedEvent,
   deliverySettlement,
   readHistoryRows,
   receiptEvent,
@@ -32,15 +32,11 @@ export const invitationText =
 export const resumedText =
   'The user stopped you and now lets you continue. Read the shared Board with board and check the real state of your work. If you hold a task, claim it again by ID to continue it. Your reply stays private.'
 
-const withdrawnSince = (sql: SqlClient.SqlClient) => sql`
-  SELECT MAX(intent.recorded_at) FROM board_invitations i JOIN board_dispatches d USING (input_id)
-  JOIN thread_events intent ON intent.thread_id = i.source AND intent.sequence = d.source_sequence
-  WHERE i.thread_id = stop.thread_id AND i.retired = 1 AND d.target_sequence >= stop.sequence
-`
-
 const userStop = (sql: SqlClient.SqlClient, member: ThreadId) =>
   sql<{ readonly stoppedAt: number }>`
-    SELECT MAX(COALESCE(stop.recorded_at, 0), COALESCE((${withdrawnSince(sql)}), 0)) AS stoppedAt
+    SELECT MAX(COALESCE(stop.recorded_at, 0), COALESCE((
+      SELECT stopped_at FROM board_stops WHERE thread_id = stop.thread_id
+    ), 0)) AS stoppedAt
     FROM thread_events stop
     JOIN room_members m ON m.thread_id = stop.thread_id JOIN team_boards b ON b.room = m.room
     WHERE stop.thread_id = ${member} AND ${lifecycleEvent(sql, sql`stop.payload`)}
@@ -183,6 +179,10 @@ export const invitePeers = Effect.fnUntraced(function* (
 
   yield* checkBoardBudget(sql, actor)
 
+  if (!capacity) {
+    return yield* new BoardError({ reason: 'Limit' })
+  }
+
   const eligible = yield* sql`
     SELECT 1 FROM room_members m JOIN threads t ON t.id = m.thread_id
     WHERE m.room = ${room} AND t.id IN ${sql.in(members)} AND t.id <> ${actor.threadId}
@@ -202,10 +202,6 @@ export const invitePeers = Effect.fnUntraced(function* (
     if (question) {
       return question
     }
-  }
-
-  if (!capacity) {
-    return yield* new BoardError({ reason: 'Limit' })
   }
 
   const receipt = yield* advanceBoard(sql, objective)
@@ -256,6 +252,9 @@ export const saveDispatch = Effect.fnUntraced(function* (
 })
 
 export const dispatchSchema = [
+  `CREATE TABLE IF NOT EXISTS board_stops (
+    thread_id TEXT PRIMARY KEY NOT NULL, stopped_at INTEGER NOT NULL
+  ) STRICT, WITHOUT ROWID`,
   `CREATE TABLE IF NOT EXISTS board_dispatches (
     input_id TEXT PRIMARY KEY NOT NULL REFERENCES board_invitations(input_id),
     source_sequence INTEGER NOT NULL, target_sequence INTEGER NOT NULL

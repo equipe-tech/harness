@@ -1,4 +1,5 @@
 import { latestDecision, refusedProposal } from '@harness/agent-loop/run-authority'
+import { deliverySettlement } from '@harness/agent-loop/thread-store'
 import { BoardExpansion, boardLimits } from '@harness/contracts/board'
 import type { BoardAudience, BoardStart } from '@harness/contracts/board'
 import type { ToolCallId } from '@harness/contracts/ids'
@@ -71,8 +72,14 @@ const startedBatch = Effect.fnUntraced(function* (
   peers: BoardStart['peers'],
 ) {
   const saved = yield* sql<{ readonly command: string }>`
-    SELECT command FROM board_operations WHERE actor=${threadId} AND run_id=${runId}
-      AND json_extract(command,'$[0]')='StartPeers'
+    SELECT command FROM board_operations o WHERE actor=${threadId} AND run_id=${runId}
+      AND json_extract(command,'$[0]')='StartPeers' AND EXISTS (
+        SELECT 1 FROM board_peer_starts p WHERE p.operation=o.id AND (p.state='Joined' OR NOT EXISTS (
+          SELECT 1 FROM thread_events WHERE thread_id=o.actor AND ${deliverySettlement(sql)}
+            AND json_extract(payload,'$._tag')='ThreadRequestClosed'
+            AND json_extract(payload,'$.request')=p.input_id
+        ))
+      )
   `
 
   const batches = yield* Effect.forEach(saved, ({ command }) => savedExpansion(command))

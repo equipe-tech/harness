@@ -2,16 +2,19 @@ import { expect, test } from 'bun:test'
 
 import { BoardReceipt } from '@harness/contracts/board'
 import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Schema } from 'effect'
+import { Deferred, Effect, Schema, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
 
 import { hold } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { answer, pendingQuestion } from './board-consent.fixture.ts'
 import { resumedText } from './board-dispatch.ts'
 import { turn } from './board-expansion.fixture.ts'
+import { recordedMemberStop } from './board-member-stop.ts'
 import { timed } from './room-delivery.fixture.ts'
-import { pollUntil, reply, run, startedInput, tagged } from './scenario.test-utils.ts'
+import { pollUntil, reply, resultOf, run, startedInput, tagged } from './scenario.test-utils.ts'
 import { approveProposal, reservedBoard } from './team-board.fixture.ts'
 import { openedTeam } from './team-stop.fixture.ts'
+import { makeThreadChanges } from './thread-changes.ts'
 import { ended, userStops } from './thread-requests.events.fixture.ts'
 import { completed } from './thread-requests.fixture.ts'
 import type { Turn } from './thread-requests.fixture.ts'
@@ -105,6 +108,79 @@ test('without a message of the user after the stop there is no question', () =>
       const { invite } = yield* stoppedMember(500)
 
       expect(yield* Effect.flip(invite('ask'))).toMatchObject({ reason: 'Stopped' })
+    }),
+  ))
+
+test('a stop withdraws the return that the user approved before it', () =>
+  timed(
+    Effect.gen(function* () {
+      const { decide, invite, sql, target } = yield* stoppedMember(2000)
+
+      const { stopMember } = recordedMemberStop(sql, {
+        changes: makeThreadChanges(),
+        stopMember: () => Effect.succeed('AlreadyStopped'),
+      })
+
+      yield* decide('Resume')
+
+      const saved = yield* invite('repeat')
+      const request = saved._tag === 'Saved' ? saved.dispatches[0].intent.request : ''
+
+      yield* TestClock.setTime(3000)
+
+      yield* stopMember(target, 0)
+
+      expect(
+        yield* sql`SELECT retired FROM board_invitations WHERE input_id=${request}`.values,
+      ).toEqual([[1]])
+
+      expect(yield* Effect.flip(invite('again'))).toMatchObject({ reason: 'Stopped' })
+    }),
+  ))
+
+test('a second stop of a stopped member counts, so an earlier message asks nothing', () =>
+  run(
+    Effect.gen(function* () {
+      const { plan, serve, source, store, target } = yield* openedTeam
+      const stoppedAgain = yield* Deferred.make<void>()
+      const asking = yield* Deferred.make<void>()
+
+      yield* store.append(source, ended(plan('open').runId))
+
+      const invite: Turn = (request) =>
+        Stream.unwrap(
+          Deferred.succeed(asking, undefined).pipe(
+            Effect.andThen(Deferred.await(stoppedAgain)),
+            Effect.as(turn('invite_peers', 'ask', { members: [target] })(request)),
+          ),
+        )
+
+      const { execution, provider, stop } = yield* serve(
+        new Map([[source, [invite, reply('I go on without it.')]]]),
+      )
+
+      yield* stop(target)
+
+      yield* execution.submit({
+        id: source,
+        inputId: InputId.make('resume'),
+        text: 'Resume the team.',
+      })
+
+      yield* Deferred.await(asking)
+
+      yield* stop(target)
+
+      yield* Deferred.succeed(stoppedAgain, undefined)
+
+      yield* pollUntil(store.read(source), (events) => tagged(events, 'RunEnded').length === 2)
+
+      const last = yield* Effect.fromNullishOr(provider.requests.at(-1))
+
+      expect(resultOf(last, 'ask')?.outcome).toMatchObject({
+        _tag: 'Failed',
+        message: expect.stringContaining('The user stopped this member'),
+      })
     }),
   ))
 

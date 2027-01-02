@@ -175,7 +175,7 @@ test('a new approval sets what the group can still start instead of adding to wh
     }),
   ))
 
-test('the number that the user set is the most that the group can start', () =>
+test('each approval allows the number that it names and no more', () =>
   timed(
     Effect.gen(function* () {
       const team = yield* directedBoard
@@ -212,5 +212,40 @@ test('the number that the user set is the most that the group can start', () =>
       expect(yield* Effect.flip(start('impossible', 3, 2))).toMatchObject({
         reason: 'InvalidInput',
       })
+    }),
+  ))
+
+test('a batch that could not start can be tried again in the same run', () =>
+  timed(
+    Effect.gen(function* () {
+      const team = yield* directedBoard
+      const { board, project, group, plan, asSource, source, store } = team
+
+      const start = (name: string) => {
+        const { command } = batch('same', 1, project, group)
+        const { expansion } = batch(name, 1, project, group)
+
+        return asSource(board.startPeers(plan(name), command, true, { ...expansion, command }))
+      }
+
+      yield* asSource(approveTeam(team, plan('open')))
+
+      const first = yield* start('first')
+
+      expect(yield* Effect.flip(start('again'))).toMatchObject({ reason: 'AlreadyStarted' })
+
+      if (first._tag !== 'Saved') {
+        return yield* Effect.die('Expected a start')
+      }
+
+      const { request } = first.dispatches[0].intent
+
+      yield* store.append(source, {
+        _tag: 'ThreadRequestClosed',
+        request,
+        status: 'failed',
+      })
+
+      expect(yield* start('again')).toMatchObject({ _tag: 'Saved' })
     }),
   ))

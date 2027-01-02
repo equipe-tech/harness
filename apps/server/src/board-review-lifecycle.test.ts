@@ -125,11 +125,11 @@ test('a reviewer that leaves frees the active guarantee for another member', () 
       expect(review).toEqual({
         criteria: 'The guide is clear',
         reviewer: target,
-        version: 6,
+        version: 7,
         status: 'Working',
       })
 
-      expect(tasks).toHaveLength(1)
+      expect(tasks).toMatchObject([{ version: 2 }])
       expect(tasks[0]).not.toHaveProperty('guaranteed')
     }),
   ))
