@@ -16,6 +16,7 @@ import { AppMessage, commandListFor } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { terminalTab } from './app-terminals.ts'
 import { canAcknowledge } from './app-thread-read.ts'
+import type { ReadAloudSpeaker } from './read-aloud/ReadAloudSpeaker.ts'
 import { paintBackdrop } from './settings/components/Backdrop.ts'
 import { nativeGlass } from './settings/window-appearance.ts'
 import { memberRoom } from './workspace/components/RoomOpener.ts'
@@ -88,6 +89,7 @@ export const sidebarScrim = (h: H) =>
 
 type DockServices =
   | HttpClient.HttpClient
+  | ReadAloudSpeaker
   | Scope.Scope
   | TerminalInput
   | TerminalWatch

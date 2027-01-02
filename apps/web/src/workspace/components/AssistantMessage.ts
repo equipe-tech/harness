@@ -2,6 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import type { Html } from 'effect/ui/html'
 
+import { ReadAloudButton } from '../../read-aloud/ReadAloudButton.ts'
 import { isWorker } from '../thread-summary.ts'
 import type { Message } from '../turns.ts'
 import { CopyButton } from './CopyButton.ts'
@@ -34,6 +35,10 @@ export const assistantMessage = <M>(
         CopyButton(h, {
           key: `copy-${thread}-${entry.sequence}`,
           props: { text: entry.text, label: 'Copy message' },
+        }),
+        ReadAloudButton(h, {
+          key: `read-${thread}-${entry.sequence}`,
+          props: { thread, entry: entry.sequence, reply: entry.text },
         }),
       ),
     )

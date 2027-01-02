@@ -3,7 +3,9 @@ import { UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { makeSelect } from 'effect/ui/kit'
 
+import { ReadAloudPreferences } from '../../read-aloud/read-aloud-preferences.ts'
 import { ChatWidth, ComposerStyle, Preferences, WorkDisplay } from '../preferences.ts'
+import { ReadAloudSection } from './ReadAloudSection.ts'
 import { segments } from './Segments.ts'
 import { settingsSection } from './SettingsSection.ts'
 import { settingsSelectRow } from './SettingsSelect.ts'
@@ -21,6 +23,7 @@ const ChatPageMessage = UiSchema.TaggedEnum({
   PickedComposerStyle: { composerStyle: ComposerStyle },
   ToggledSkills: { skillsInSlashMenu: Schema.Boolean },
   ToggledEscape: { escapeStopsRun: Schema.Boolean },
+  ChangedReading: { readAloud: ReadAloudPreferences },
 })
 
 const ChatWidthSelect = makeSelect({ value: ChatWidth })
@@ -57,6 +60,7 @@ export const ChatPage = Html.component({
       $.emit(changed($.props.preferences, { skillsInSlashMenu })),
     ToggledEscape: ($, { escapeStopsRun }) =>
       $.emit(changed($.props.preferences, { escapeStopsRun })),
+    ChangedReading: ($, { readAloud }) => $.emit(changed($.props.preferences, { readAloud })),
   },
   view: (h, { widthMenu }) => {
     const { preferences } = h.props
@@ -110,6 +114,13 @@ export const ChatPage = Html.component({
           }),
         ),
       ),
+      ReadAloudSection(h, {
+        props: { preferences: preferences.readAloud },
+        onEmit: {
+          RequestedReading: ({ preferences: readAloud }) =>
+            ChatPageMessage.ChangedReading({ readAloud }),
+        },
+      }),
     )
   },
 })

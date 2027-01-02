@@ -8,6 +8,7 @@ import { Html } from 'effect/ui/html'
 import type { H } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import type { ReadAloudSpeaker } from './read-aloud/ReadAloudSpeaker.ts'
 import { threadContext } from './workspace/components/ComposerContext.ts'
 import { QuestionCard } from './workspace/components/QuestionCard.ts'
 import { idleArchiveChange, threadChangeFailureText } from './workspace/components/ThreadArchive.ts'
@@ -19,7 +20,9 @@ import { blankDraft } from './workspace/thread-draft.ts'
 import { isSideChat } from './workspace/thread-summary.ts'
 import { shownPreview } from './workspace/worker-panel.ts'
 
-type Slot = View.Input<typeof AppMessage.Type, HttpClient.HttpClient | Scope.Scope>
+export type ComposerServices = HttpClient.HttpClient | ReadAloudSpeaker | Scope.Scope
+
+type Slot = View.Input<typeof AppMessage.Type, ComposerServices>
 
 export const QuestionForm = Html.ref('QuestionForm', 'section')
 export const submittingAnswer = 'Submitting the answer…'

@@ -54,6 +54,7 @@ import { pullRequestAgentUpdates } from './app-pull-request-agent.ts'
 import { pullRequestPageUpdates } from './app-pull-request-page.ts'
 import { pullRequestWatchUpdates, watchGeneration } from './app-pull-request-watch.ts'
 import { deletionTitle, selectedId, startingThread, titledWorkspace } from './app-queries.ts'
+import { audibleThreads, pickedReadingSpeed } from './app-read-aloud.ts'
 import { roomUpdates } from './app-room-updates.ts'
 import { roomDock, roomOffDialog } from './app-room-view.ts'
 import { changedDraft, savedDraftUpdates } from './app-saved-drafts.ts'
@@ -93,6 +94,8 @@ import { ListSkills } from './queries/ListSkills.ts'
 import { SearchFiles } from './queries/SearchFiles.ts'
 import { WatchRoom } from './queries/WatchRoom.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
+import { ReadAloud } from './read-aloud/ReadAloud.ts'
+import { HoldSpeech, ReadAloudSpeaker } from './read-aloud/ReadAloudSpeaker.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import { addedImages, failedImage, removedImage } from './workspace/attachment-draft.ts'
 import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
@@ -415,7 +418,16 @@ export const AppNoDeps = AppDef.make({
     return FollowedPullRequests(h, {
       key: 'followed-pull-requests',
       props: { generation: watchGeneration(workspace) },
-      view: () => shell,
+      view: () =>
+        ReadAloud(h, {
+          key: 'read-aloud',
+          props: {
+            shown: audibleThreads(model, state.selected ?? undefined),
+            preferences: model.preferences.readAloud,
+          },
+          onEmit: { RequestedSpeed: ({ speed }) => pickedReadingSpeed(model.preferences, speed) },
+          view: () => shell,
+        }),
     })
   },
 })
@@ -463,7 +475,9 @@ export const App = AppNoDeps.pipe(
       ...pullRequestLayers,
       ...sideChatLayers,
       settingsLayer,
+      HoldSpeech.layer,
     ).pipe(
+      Layer.provideMerge(ReadAloudSpeaker.layer),
       Layer.provideMerge(TerminalInput.layer),
       Layer.provideMerge(WorkspaceClient.layer),
       Layer.provideMerge(Toaster.layer),
