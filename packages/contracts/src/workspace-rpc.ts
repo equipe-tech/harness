@@ -118,6 +118,7 @@ export const ThreadDetail = Schema.Struct({
   runId: Schema.optionalKey(RunId),
   runStartedAt: RecordedAt,
   runUsage: Schema.optionalKey(RunUsage),
+  changesRevision: Schema.optionalKey(Schema.Natural),
   stopSequence: Schema.optionalKey(ThreadSequence),
   quotaResume: Schema.optionalKey(QuotaPause),
   failure: Schema.optionalKey(ThreadFailure),

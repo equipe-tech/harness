@@ -1,19 +1,18 @@
 import { ThreadId } from '@harness/contracts/ids'
-import type { InputId } from '@harness/contracts/ids'
+import type { InputId, RunId } from '@harness/contracts/ids'
 import { attachmentWithholdingNotice } from '@harness/contracts/input-attachment'
+import type { RunChange } from '@harness/contracts/run-changes'
 import type { ThreadDetail, ThreadSummary, TimelineEntry } from '@harness/contracts/workspace-rpc'
 import { Effect, Schedule, Schema, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { icon } from '#components/Icon'
-
 import type { WorkDisplay } from '../../settings/preferences.ts'
-import { commandOutcome } from '../background-commands.ts'
 import { conversationPages, pageEntries, visibleStep } from '../conversation-pages.ts'
 import type { ConversationEntry } from '../conversation-pages.ts'
 import { limitPause, quotaPaused } from '../quota-pause.ts'
 import { retryWait, runActivity, runActivityMark } from '../run-activity.ts'
+import { withRunChanges } from '../run-changes.ts'
 import { recordedStop, runStopText, unrecordedStopText } from '../run-stop.ts'
 import { markThreadRead, viewedThreadRead } from '../thread-read.ts'
 import { hasOpenRun, isRunning, isWorker, waitText } from '../thread-summary.ts'
@@ -25,11 +24,13 @@ import { zenTailNotice } from '../zen-timeline.ts'
 import { agentMessage } from './AgentMessage.ts'
 import { answerCard } from './AnswerCard.ts'
 import { assistantMessage, replyOrigin } from './AssistantMessage.ts'
+import { backgroundMessage } from './BackgroundFinished.ts'
 import { CodeWraps } from './CodeBlock.ts'
 import { HistoryWindow } from './HistoryWindow.ts'
 import { messageTime } from './MessageTime.ts'
 import { ModelContinued } from './ModelContinued.ts'
 import { roomPostsRow } from './RoomPostsRow.ts'
+import { runChangesRow } from './RunChanges.ts'
 import { foldedThrough, RunFoldPause, runFoldRow, RunFolds, shownFolds } from './RunFold.ts'
 import { runStopView, unrecordedStopView } from './RunStop.ts'
 import type { StopRetry } from './RunStop.ts'
@@ -87,6 +88,7 @@ type Workers = ReadonlyArray<ThreadSummary>
 type Participants<M> = {
   readonly workers: Workers
   readonly links: ThreadLinks<M> | undefined
+  readonly openedRun?: ((runId: RunId) => M) | undefined
 }
 
 const noWorkers: Workers = []
@@ -163,20 +165,6 @@ const runContinueView = <M>(
   )
 }
 
-const backgroundMessage = <M>(
-  h: Html.H<M>,
-  entry: Extract<TimelineEntry, { _tag: 'BackgroundFinished' }>,
-) =>
-  h.p
-    .key(String(entry.sequence))
-    .class('background-finished')
-    .attrs({
-      role: 'note',
-      'aria-label': 'Background command',
-      'data-failed': entry.status === 'error' ? '' : undefined,
-    })
-    .children(icon(h, 'terminal'), `${entry.name} · ${commandOutcome(entry)}`)
-
 const entryView = <M>(
   h: Html.H<M>,
   thread: ThreadDetail,
@@ -202,6 +190,8 @@ const entryView = <M>(
       return runStopView(h, entry, retry)
     case 'BackgroundFinished':
       return backgroundMessage(h, entry)
+    case 'RunChanges':
+      return runChangesRow(h, entry.change, participants.openedRun)
     case 'RunContinued':
       return runContinueView(h, entry, thread.timeline)
     case 'RoomPosts':
@@ -431,6 +421,8 @@ export const conversation = <M>(
     retry,
     retained = false,
     empty = 'No messages in this thread.',
+    changes,
+    openedRun,
   }: {
     readonly label?: string
     readonly summary?: ThreadSummary | undefined
@@ -439,6 +431,8 @@ export const conversation = <M>(
     readonly retry?: StopRetry<M> | undefined
     readonly retained?: boolean
     readonly empty?: string | undefined
+    readonly changes?: ReadonlyArray<RunChange> | undefined
+    readonly openedRun?: ((runId: RunId) => M) | undefined
   } = {},
 ) => {
   const reply = workDisplay === 'Zen' ? undefined : streamingReply(h, thread, links)
@@ -446,13 +440,14 @@ export const conversation = <M>(
   return RunFolds(h, {
     key: thread.id,
     view: ({ folds: { choices, limit } }) => {
-      const pages = conversationPages(thread, workDisplay, choices, limit)
+      const pages = withRunChanges(conversationPages(thread, workDisplay, choices, limit), changes)
+
       const through = foldedThrough(pages)
 
       const content = contentView(
         h,
         thread,
-        { workers, links },
+        { workers, links, openedRun },
         workDisplay,
         pending,
         retry,

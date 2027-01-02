@@ -30,6 +30,7 @@
     "./server-state": "./src/server-state.ts",
     "./server-status": "./src/server-status.ts",
     "./server-trace": "./src/server-trace.ts",
+    "./run-changes": "./src/run-changes.ts",
     "./side-chat": "./src/side-chat.ts",
     "./thread-lifecycle": "./src/thread-lifecycle.ts",
     "./thread-placement": "./src/thread-placement.ts",

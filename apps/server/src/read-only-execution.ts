@@ -9,6 +9,11 @@ import { readOnly } from './workspace-unavailable.ts'
 
 export const readOnlyExecution = {
   changes: makeThreadChanges(),
+  runSnapshots: {
+    changes: () => Effect.succeed([]),
+    files: readOnly,
+    release: () => Effect.void,
+  },
   remoteCommands: makeRemoteCommands(),
   checkout: { use: readOnly, reserveSwitch: readOnly },
   ...readOnlyDelivery,

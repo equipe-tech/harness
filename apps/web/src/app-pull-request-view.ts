@@ -1,11 +1,13 @@
 import { InputId } from '@harness/contracts/ids'
-import type { ThreadId } from '@harness/contracts/ids'
+import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEnvironment } from '@harness/contracts/pull-request'
 import { pullRequestStatus } from '@harness/contracts/pull-request-status'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import type { Scope } from 'effect'
 import type { HttpClient } from 'effect/http'
 import { AsyncResult } from 'effect/reactivity'
+
+import { buttonClass } from '#components/Button'
 
 import { pullRequestActions, pullRequestView } from './app-environment.ts'
 import { failedQuery, pageView } from './app-pull-request-page-view.ts'
@@ -36,6 +38,7 @@ import {
   pullRequestNotice,
   shownPullRequest,
 } from './workspace/pull-request-state.ts'
+import { shownRun } from './workspace/run-changes.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 
 const newInputId = () => InputId.make(crypto.randomUUID())
@@ -107,18 +110,32 @@ const reviewedDiff = (id: ThreadId, { key, target, linked }: PageView) => ({
     }),
 })
 
-const diffSubject = (id: ThreadId, view: PageView | undefined) =>
+const diffSubject = (id: ThreadId, view: PageView | undefined, runId?: RunId) =>
   view === undefined
-    ? { slot: lineSlot(id, undefined), agent: true, github: null }
+    ? { slot: lineSlot(id, runId), agent: true, github: null }
     : {
         slot: lineSlot(id, view.key),
         agent: view.linked.current,
         github: reviewedDiff(id, view),
       }
 
-const diffBody = (h: H, scope: PageScope, view: PageView | undefined, shown: boolean) => {
+const shownFiles = ({ queries }: PageScope, shown: boolean, runId: RunId | undefined) => {
+  if (runId !== undefined) {
+    return queries.runFiles
+  }
+
+  return shown ? queries.diffFiles : queries.checkoutFiles
+}
+
+const diffBody = (
+  h: H,
+  scope: PageScope,
+  view: PageView | undefined,
+  shown: boolean,
+  runId?: RunId,
+) => {
   const { thread, workspace, state, queries, wide } = scope
-  const files = shown ? queries.diffFiles : queries.checkoutFiles
+  const files = shownFiles(scope, shown, runId)
   const { id } = thread
 
   if (failedQuery(files)) {
@@ -135,16 +152,38 @@ const diffBody = (h: H, scope: PageScope, view: PageView | undefined, shown: boo
       id,
       files: files.value,
       refreshing: files.waiting,
-      staleSelection: !selectionMatches(state, id, queries, shown),
+      staleSelection: !selectionMatches(state, id, queries, shown || runId !== undefined),
       page: state.pullRequests.page,
       wide,
       split: wide && state.workerPanel.splitDiff,
       conversations: openConversationCounts(view?.detail?.activity ?? []),
       live: pullRequestView(workspace, thread, state).live,
-      ...diffSubject(id, view),
+      ...diffSubject(id, view, runId),
     },
     diffActions,
   )
+}
+
+const runBody = (h: H, scope: PageScope, { runId }: NonNullable<ReturnType<typeof shownRun>>) =>
+  h.div
+    .key(`run-${runId}`)
+    .class('run-changes-page')
+    .children(
+      h.div.class('run-changes-scope').children(
+        h.span.class('truncate').children('Changes of one run'),
+        h.button
+          .class(buttonClass({ variant: 'ghost', size: 'xs' }))
+          .attrs({ type: 'button' })
+          .on('click', AppMessage.OpenedPullRequestView({ view: 'Changes' }))
+          .children('All changes'),
+      ),
+      diffBody(h, scope, undefined, false, runId),
+    )
+
+const changesBody = (h: H, scope: PageScope, view: PageView | undefined, shown: boolean) => {
+  const run = shownRun(scope.state.pullRequests.page, scope.thread.id)
+
+  return run ? runBody(h, scope, run) : diffBody(h, scope, view, shown)
 }
 
 const createRequest = ({ id, live, archived, snapshot }: ReturnType<typeof pullRequestView>) =>
@@ -309,7 +348,7 @@ export const pullRequestTabs = (
     opened: (next) => AppMessage.OpenedPullRequestView({ view: next }),
     bar: view && !listing ? barOf(h, view, changes, actions) : undefined,
     body: () => [
-      changes ? diffBody(h, scope, view, shown !== undefined) : pullsBody(),
+      changes ? changesBody(h, scope, view, shown !== undefined) : pullsBody(),
       (changes || (!listing && !view)) && dockStatus(h, scope),
     ],
   }

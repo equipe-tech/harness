@@ -20,7 +20,7 @@ const totalPatchLimit = 2_000_000
 const maxUtf8BytesPerCodeUnit = 3
 const maxPatchBytes = maxUtf8BytesPerCodeUnit * patchLimit
 
-const diffArguments = [
+export const diffArguments = [
   '-c',
   'core.quotePath=false',
   'diff',

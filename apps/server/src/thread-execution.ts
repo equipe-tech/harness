@@ -2,6 +2,7 @@ import { homedir } from 'node:os'
 
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
+import { RunStartGate } from '@harness/agent-loop/run-start-gate'
 import type { ThreadCoordination } from '@harness/agent-loop/thread-coordination'
 import { ReaderPriority, serverDatabase } from '@harness/agent-loop/thread-database'
 import type { Submission } from '@harness/agent-loop/thread-input'
@@ -51,6 +52,8 @@ import { makeQuotaResumes } from './quota-resume.ts'
 import type { QuotaSources } from './quota-resume.ts'
 import { readOnlyExecution } from './read-only-execution.ts'
 import { makeRequestWaitCancellation } from './request-wait-cancellation.ts'
+import { makeRunSnapshots } from './run-snapshots.ts'
+import type { RunSnapshots } from './run-snapshots.ts'
 import { threadAttachments } from './thread-attachments.ts'
 import {
   attemptReads,
@@ -93,6 +96,9 @@ export class ThreadExecution extends Context.Service<
     NoticeDelivery &
     EnvironmentAccess & {
       readonly changes: ThreadChanges
+      readonly runSnapshots: Pick<RunSnapshots, 'changes' | 'files'> & {
+        readonly release: (ids: ReadonlyArray<ThreadId>) => Effect.Effect<unknown>
+      }
       readonly tail: (id: ThreadId) => ThreadTail | undefined
       readonly acceptedInput: (request: SubmitThreadInput) => Effect.Effect<boolean, WorkspaceError>
       readonly submit: (
@@ -166,8 +172,17 @@ export const threadExecutionLayer = <E>(
       const attempt = runAttempt(database, fs, home, stored)
       const { counted, activeRuns, working } = yield* makeExecutionCount
 
-      const observer = executionObserver(outputs, changes, attempts, observeTitle, (id, runId) =>
-        tasks.taskFinished(id, runId),
+      const snapshots = yield* makeRunSnapshots(database, stored, (id) =>
+        changes.publish(id, 'Durable'),
+      )
+
+      const observer = executionObserver(
+        outputs,
+        changes,
+        attempts,
+        observeTitle,
+        (id, runId) => tasks.taskFinished(id, runId),
+        snapshots.observe,
       )
 
       const ownershipChanged = (id: ThreadId) => {
@@ -229,6 +244,7 @@ export const threadExecutionLayer = <E>(
 
             const run = attempt(current, thread).pipe(
               Effect.provideContext(context),
+              Effect.provideService(RunStartGate, snapshots.beforeTool),
               Effect.exit,
               Effect.flatMap((exit) => pauses.settle(current, exit, inbox, current !== first)),
             )
@@ -426,6 +442,7 @@ export const threadExecutionLayer = <E>(
         terminals: environment.terminals,
         remoteCommands: environment.remoteCommands,
         changes,
+        runSnapshots: snapshots,
         tail: outputs.tail,
         agentBusy,
         ...makeAgentSubmissions(agentBusy, schedule),

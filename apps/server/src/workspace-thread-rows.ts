@@ -32,6 +32,7 @@ export const EventRow = Schema.Struct({
 const SavedThread = Schema.Struct({
   ...ThreadRow.fields,
   resume: Schema.NullOr(storedResume),
+  changesRevision: Schema.NullOr(Schema.Natural),
   speed: Schema.NonEmptyString,
   account: Schema.NullOr(Schema.String),
   systemPrompt: Schema.NullOr(Schema.String),
@@ -186,6 +187,7 @@ const threadQueries = (
     Request: Schema.Array(ThreadId),
     Result: SavedThread,
     execute: (ids) => sql`SELECT ${threadFields}, t.speed, t.account,
+      ${columns.changesRevision} AS changesRevision,
       ${columns.resume} AS resume, ${columns.readOnly} AS readOnly,
       ${columns.inheritedFrom} AS inheritedFrom, ${columns.inheritedThrough} AS inheritedThrough,
       t.system_prompt AS systemPrompt FROM threads t WHERE t.id IN ${sql.in(ids)}`,
@@ -221,6 +223,7 @@ const threadQueries = (
         t.speed, t.account, t.archived_at AS archivedAt, t.coordinator,
         ${columns.sideAccess} AS sideAccess, ${columns.sideFinishedAt} AS sideFinishedAt,
         ${columns.resume} AS resume, ${columns.waits} AS waits,
+        ${columns.changesRevision} AS changesRevision,
         t.title AS savedTitle, t.pinned_at AS pinnedAt,
         ${columns.threadGroup} AS threadGroup, ${columns.lifecycle} AS lifecycle,
         ${projectName} AS projectName

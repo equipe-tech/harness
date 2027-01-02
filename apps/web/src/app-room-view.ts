@@ -36,6 +36,7 @@ type DockQueries = RoomQueries &
     readonly pullRequestDetail: PageQueries['detail']
     readonly checkoutFiles: PageQueries['checkoutFiles']
     readonly diffFiles: PageQueries['diffFiles']
+    readonly runFiles: PageQueries['runFiles']
   }
 
 const roomView = (state: AppModel, queries: RoomQueries): RoomView | undefined => {
@@ -58,7 +59,9 @@ const roomView = (state: AppModel, queries: RoomQueries): RoomView | undefined =
 }
 
 const tabs = (h: H, view: RoomView, queries: DockQueries) => {
-  const { workspace, thread, sideChat, pullRequestDetail, diffFiles, checkoutFiles } = queries
+  const { workspace, thread, sideChat, pullRequestDetail, diffFiles, checkoutFiles, runFiles } =
+    queries
+
   const { state, members, target } = view
   const coordinator = openThread(thread, state.selected)
 
@@ -80,7 +83,7 @@ const tabs = (h: H, view: RoomView, queries: DockQueries) => {
     sideChat,
     coordinator,
     state,
-    { detail: pullRequestDetail, diffFiles, checkoutFiles },
+    { detail: pullRequestDetail, diffFiles, checkoutFiles, runFiles },
     queries,
   )
 }

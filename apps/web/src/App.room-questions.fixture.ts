@@ -21,6 +21,7 @@ import { roomSubscriptions } from './app-room-subscriptions.ts'
 import { chatView } from './app-sheet.ts'
 import { AppMessage, AppModel, initialModel } from './app-state.ts'
 import { App } from './App.ts'
+import { GetRunChanges } from './queries/GetRunChanges.ts'
 import { post } from './room-post.fixture.ts'
 import { openPage, roomId } from './room-posts.fixture.ts'
 import { defaultPreferences } from './settings/preferences.ts'
@@ -187,7 +188,7 @@ const questionPanel = (
   older?: RoomPage,
 ) =>
   panel.pipe(
-    Component.provide(Layer.merge(SaveRoomDraft.layer, roomCommandLayer)),
+    Component.provide(Layer.mergeAll(GetRunChanges.layer, SaveRoomDraft.layer, roomCommandLayer)),
     Component.provide(WorkspaceClient.layer),
     Component.provide(
       Layer.mergeAll(

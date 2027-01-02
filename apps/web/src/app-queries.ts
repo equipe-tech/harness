@@ -8,7 +8,7 @@ import type {
 import { Equal, Order } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 
-import { checkoutArgs, detailArgs, filesArgs } from './app-pull-request-queries.ts'
+import { checkoutArgs, detailArgs, filesArgs, runFilesArgs } from './app-pull-request-queries.ts'
 import { roomQueries } from './app-room-queries.ts'
 import type { AppScope, ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { isComposing } from './app-sheet.ts'
@@ -19,6 +19,7 @@ import { GetInboxPreviews } from './queries/GetInboxPreviews.ts'
 import { GetNewChat } from './queries/GetNewChat.ts'
 import { GetPullRequestDetail } from './queries/GetPullRequestDetail.ts'
 import { GetRecentThread } from './queries/GetRecentThread.ts'
+import { GetRunFiles } from './queries/GetRunChanges.ts'
 import { GetThread } from './queries/GetThread.ts'
 import { ListProjects } from './queries/ListProjects.ts'
 import { ListSkills } from './queries/ListSkills.ts'
@@ -226,6 +227,13 @@ export const workspaceQueries = {
     restore: false as const,
     args: (scope: Selection) =>
       checkoutArgs(scope, selectedId(scope.queries.workspace, scope.model, scope.props.selected)),
+  },
+  runFiles: {
+    query: GetRunFiles,
+    dropPrevious: true as const,
+    restore: false as const,
+    args: (scope: Selection) =>
+      runFilesArgs(scope, selectedId(scope.queries.workspace, scope.model, scope.props.selected)),
   },
   diffFiles: {
     query: GetDiffFiles,

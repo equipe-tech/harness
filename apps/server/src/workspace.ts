@@ -269,6 +269,7 @@ const makeReader = Effect.fnUntraced(function* (
           ...resumeDetail(row, history, live, result.resumes),
           sequence,
           ...settings(row),
+          ...(row.changesRevision && { changesRevision: row.changesRevision }),
           cwd: row.cwd,
           ...timeline(history),
           ...workers(history),

@@ -198,6 +198,8 @@ export const threadDeletionLayer = (authority: ThreadAuthority) =>
 
           yield* retention.forgetThreads(removed)
 
+          yield* execution.runSnapshots.release(removed)
+
           return pending === null ? keptOutcome(impact.worktree) : yield* worktrees.discard(pending)
         }).pipe(worktrees.exclusive)
 
