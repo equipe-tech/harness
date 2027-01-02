@@ -21,6 +21,8 @@ import { withPreviewUsage } from './preview-recorder.ts'
 import type { PreviewCase } from './preview-recorder.ts'
 import { previewRoomMember, previewRoomSummaries } from './preview-rooms.ts'
 import { previewSideChats } from './preview-side-chats.ts'
+import { previewTaskLists } from './preview-task-lists.ts'
+import { projectTaskList } from './task-list.ts'
 import { projectWorkers } from './thread-workers.ts'
 import { projectWork } from './timeline.ts'
 import { emptyRevision } from './workspace-thread-revision.ts'
@@ -71,6 +73,7 @@ const cases: ReadonlyArray<PreviewCase> = [
   ...previewCases(previewTime),
   ...previewDelegation(previewTime),
   ...previewSideChats(previewTime),
+  ...previewTaskLists(previewTime),
   previewDossierWorker(previewTime),
   ...previewDossierHistory(previewTime),
 ]
@@ -190,6 +193,7 @@ const detail = (summary: ThreadSummary): ThreadDetail => {
       ...threadDetail,
       ...projectWork(found.events),
       ...projectWorkers(found.events),
+      ...projectTaskList(found.events),
       sequence: found.events.length,
       ...found.detail,
       ...(found.detail?.meters && { meters: { ...found.detail.meters, quota: previewQuota } }),

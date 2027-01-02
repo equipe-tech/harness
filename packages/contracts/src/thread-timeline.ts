@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 
 import { BackgroundCommand } from './background-command.ts'
-import { InputId, NoticeId, ThreadId } from './ids.ts'
+import { InputId, NoticeId, RunId, ThreadId } from './ids.ts'
 import { AttachmentName, DeliveredAttachment, InputAttachment } from './input-attachment.ts'
 import { Mention } from './mention.ts'
 import { QuestionReply } from './question.ts'
@@ -148,3 +148,14 @@ export const TimelineEntry = Schema.TaggedUnion({
 })
 
 export type TimelineEntry = typeof TimelineEntry.Type
+
+export const TaskList = Schema.Struct({
+  runId: RunId,
+  steps: Schema.Array(
+    Schema.Struct({
+      text: Schema.String,
+      status: Schema.Literals(['Pending', 'InProgress', 'Completed']),
+      durationMs: Schema.optionalKey(Schema.Natural),
+    }),
+  ),
+})

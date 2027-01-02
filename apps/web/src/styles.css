@@ -3437,7 +3437,7 @@ textarea:focus-visible {
 :is(.sheet, .side-chat) > .composer-area > .composer-pills {
   pointer-events: none;
 }
-.composer-pills:has(> .worker-badge) {
+.composer-pills:has(> :is(.worker-badge, .task-pill)) {
   padding-block-end: var(--space-3);
 }
 .composer-pills > .worker-badge {
@@ -3467,16 +3467,18 @@ textarea:focus-visible {
   translate: none;
 }
 @container sheet (width >= 480px) {
-  .composer-pills:has(> .worker-badge) > .jump-latest {
+  .composer-pills:has(> :is(.worker-badge, .task-pill)) > .jump-latest {
     position: static;
     grid-template-columns: 0fr;
     translate: none;
   }
-  .composer-pills:has(> .worker-badge) > .jump-latest[data-open] {
+  .composer-pills:has(> :is(.worker-badge, .task-pill)) > .jump-latest[data-open] {
     grid-template-columns: 1fr;
     margin-inline-end: var(--space-2);
   }
-  .composer-pills:has(> .worker-badge) > .jump-latest:not([data-open]) > .jump-latest-button {
+  .composer-pills:has(> :is(.worker-badge, .task-pill))
+    > .jump-latest:not([data-open])
+    > .jump-latest-button {
     padding-inline: 0;
   }
 }

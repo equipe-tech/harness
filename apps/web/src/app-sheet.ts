@@ -3,7 +3,7 @@ import type { ThreadDetail, ThreadSummary, WorkspaceError } from '@harness/contr
 import { AsyncResult } from 'effect/reactivity'
 import type { Html } from 'effect/ui/html'
 
-import { activitySlots } from './app-activity.ts'
+import { activitySlots, composerTasks } from './app-activity.ts'
 import { chatTimeline } from './app-chat-timeline.ts'
 import { namedSources } from './app-commands.ts'
 import type { MentionSources } from './app-commands.ts'
@@ -98,7 +98,12 @@ const composerSlots = (
     props: { progress: visibleProgress(thread, state.preferences.workDisplay) },
   })
 
-  return { above: h.div.class('composer-pills').children(jump, pullRequest, badge, commands), tray }
+  const tasks = composerTasks(h, thread, state)
+
+  return {
+    above: h.div.class('composer-pills').children(jump, tasks, pullRequest, badge, commands),
+    tray,
+  }
 }
 
 const turnNavigator = (

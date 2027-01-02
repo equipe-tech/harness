@@ -30,6 +30,7 @@ export const staticAssets = [
   'src/room-members.css',
   'src/room-composer.css',
   'src/room-log.css',
+  'src/task-list.css',
   'src/visual-page.css',
   'src/terminal.css',
   'assets/geist.woff2',

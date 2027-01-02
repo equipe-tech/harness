@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { ThreadId } from '@harness/contracts/ids'
+import { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 
 import { threadDetail } from './thread-detail.fixture.ts'
@@ -45,7 +45,33 @@ test('a patch carries worker profiles only when they change', () => {
   expect(removed).toMatchObject({ _tag: 'Patch', workerProfiles: [] })
 })
 
+test('a patch carries the task list only when it changes', () => {
+  const watch = makeTimelineBases().open()
+  const runId = RunId.make('run')
+  const open = { runId, steps: [{ text: 'Read', status: 'InProgress' as const }] }
+  const done = { runId, steps: [{ text: 'Read', status: 'Completed' as const }] }
+
+  watch.frame({ ...detail(1), taskList: open })
+
+  const unchanged = watch.frame({ ...detail(2), taskList: { ...open } })
+  const changed = watch.frame({ ...detail(3), taskList: done })
+
+  expect(unchanged._tag).toBe('Patch')
+  expect(unchanged).not.toHaveProperty('taskList')
+  expect(unchanged).not.toHaveProperty('thread.taskList')
+  expect(changed).toMatchObject({ _tag: 'Patch', taskList: done })
+})
+
 test('a timeline above the budget and an older read always send a detail', () => {
+  const runId = RunId.make('run')
+  const oversized = makeTimelineBases(1000).open()
+
+  const steps = Array.from({ length: 4 }, () => ({ text: 'Read', status: 'Pending' as const }))
+
+  oversized.frame({ ...detail(1), taskList: { runId, steps } })
+
+  expect(oversized.frame(detail(2))._tag).toBe('Detail')
+
   const bases = makeTimelineBases(1000)
   const large = bases.open()
   const stale = bases.open()

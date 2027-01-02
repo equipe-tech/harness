@@ -19,6 +19,7 @@ import { canAcknowledge } from './app-thread-read.ts'
 import { paintBackdrop } from './settings/components/Backdrop.ts'
 import { nativeGlass } from './settings/window-appearance.ts'
 import { memberRoom } from './workspace/components/RoomOpener.ts'
+import { taskSection } from './workspace/components/TaskList.ts'
 import { memberTabs, workerPanel } from './workspace/components/Workers.ts'
 import { coversThread } from './workspace/inbox.ts'
 import type { TerminalInput } from './workspace/services/TerminalInput.ts'
@@ -163,6 +164,7 @@ export const workerDock = (
       markRead: canAcknowledge(state, workspace, worker),
       workDisplay: state.preferences.workDisplay,
       environment: environmentSections(h, workspace, coordinator, state),
+      tasks: taskSection(h, coordinator),
     },
     workerActions,
   )

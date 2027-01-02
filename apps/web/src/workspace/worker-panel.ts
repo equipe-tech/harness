@@ -299,6 +299,8 @@ export const openedPullRequestView = (
 export const showsPullRequest = ({ open, view }: WorkerPanel) =>
   open && (view === 'Pulls' || view === 'PullRequest' || view === 'Changes')
 
+export const showsOverview = ({ open, view }: WorkerPanel) => open && view === 'Overview'
+
 export const closedCommandTab = (panel: WorkerPanel): WorkerPanel => ({
   ...panel,
   command: null,

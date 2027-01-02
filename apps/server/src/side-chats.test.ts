@@ -117,6 +117,52 @@ test('a side chat runs beside its working parent with the same tools and one inp
     }),
   ))
 
+const planning = (step: string) =>
+  Stream.make(
+    exec(
+      'plan',
+      `text(await tools.update_plan({ plan: [{ step: "${step}", status: "in_progress" }] }))`,
+    ),
+    responseEnded('ToolUse'),
+  )
+
+test('a side chat starts without the task list of its parent and keeps its own after its run', () =>
+  run(
+    Effect.gen(function* () {
+      const project = yield* sideProject
+
+      const { create, rpc, settled } = yield* sideServer(project, {
+        [plan]: ({ messages }) =>
+          messages.at(-1)?._tag === 'ToolResult' ? Stream.never : planning('Write the lexer'),
+        'Why this order?': reply('Because the lexer comes first.'),
+        'Compare them': ({ messages }) =>
+          messages.at(-1)?._tag === 'ToolResult'
+            ? reply('Compared.')()
+            : planning('Compare both parsers'),
+      })
+
+      const parent = yield* create(plan)
+      const planned = ThreadId.make('planned')
+
+      const listed = (id: ThreadId) =>
+        Effect.map(rpc.GetThread({ id }), ({ taskList }) => taskList?.steps.map(({ text }) => text))
+
+      yield* pollUntil(listed(parent), (steps) => steps !== undefined)
+
+      yield* rpc.StartSideChat(ask(parent, 'side', 'Why this order?'))
+
+      yield* rpc.StartSideChat(ask(parent, 'planned', 'Compare them'))
+
+      yield* settled(side)
+
+      yield* settled(planned)
+
+      expect(yield* listed(side)).toBeUndefined()
+      expect(yield* listed(planned)).toEqual(['Compare both parsers'])
+      expect(yield* listed(parent)).toEqual(['Write the lexer'])
+    }),
+  ))
+
 const answerFirst = Effect.fnUntraced(function* (
   { rpc, settled, change }: Effect.Success<typeof besideWork>,
   access: SideChatAccess,

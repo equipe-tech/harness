@@ -14,6 +14,8 @@ type Timeline = ThreadDetail['timeline']
 
 type Profiles = NonNullable<ThreadDetail['workerProfiles']>
 
+type TaskList = ThreadDetail['taskList']
+
 type Watch = { sequence: number }
 
 type Header = Extract<ThreadFrame, { _tag: 'Patch' }>['thread']
@@ -22,6 +24,7 @@ type Base = {
   readonly thread: Header
   readonly timeline: Timeline
   readonly profiles: Profiles
+  readonly taskList: TaskList
   readonly bytes: number
 }
 
@@ -45,6 +48,12 @@ const timelineWeight = (timeline: Timeline) => {
   return bytes
 }
 
+const taskListWeight = (taskList: TaskList) =>
+  (taskList?.steps ?? []).reduce(
+    (bytes, { text }) => bytes + itemOverheadBytes + 2 * text.length,
+    0,
+  )
+
 export const makeTimelineBases = (limit = maxBytes) => {
   const bases = new Map<Watch, Base>()
   let retained = 0
@@ -55,16 +64,19 @@ export const makeTimelineBases = (limit = maxBytes) => {
     bases.delete(watch)
   }
 
-  const retain = (watch: Watch, thread: Header, timeline: Timeline, profiles: Profiles) => {
+  const retain = (watch: Watch, base: Omit<Base, 'bytes'>) => {
     release(watch)
 
-    const bytes = timelineWeight(timeline) + profiles.length * itemOverheadBytes
+    const bytes =
+      timelineWeight(base.timeline) +
+      base.profiles.length * itemOverheadBytes +
+      taskListWeight(base.taskList)
 
     if (bytes > limit) {
       return
     }
 
-    bases.set(watch, { thread, timeline, profiles, bytes })
+    bases.set(watch, { ...base, bytes })
 
     retained += bytes
 
@@ -87,13 +99,13 @@ export const makeTimelineBases = (limit = maxBytes) => {
         return { _tag: 'Detail', thread: detail }
       }
 
-      const { timeline, workerProfiles = [], ...thread } = detail
+      const { timeline, workerProfiles = [], taskList, ...thread } = detail
       const base = bases.get(watch)
       const from = watch.sequence
 
       watch.sequence = detail.sequence
 
-      retain(watch, thread, timeline, workerProfiles)
+      retain(watch, { thread, timeline, profiles: workerProfiles, taskList })
 
       return base
         ? {
@@ -102,6 +114,7 @@ export const makeTimelineBases = (limit = maxBytes) => {
             thread,
             timeline: diffTimeline(base.timeline, timeline),
             ...(!Equal.equals(base.profiles, workerProfiles) && { workerProfiles }),
+            ...(taskList && !Equal.equals(base.taskList, taskList) && { taskList }),
           }
         : { _tag: 'Detail', thread: detail }
     }

@@ -7,6 +7,7 @@ import { makeCommandTools } from './command-tools.ts'
 import { read } from './read.ts'
 import { makeRecall } from './recall.ts'
 import { makeSearchTools } from './search-tools.ts'
+import { updatePlan } from './update-plan.ts'
 import { makeWatchTool, ThreadWatches } from './watch-tool.ts'
 
 export { ThreadReferences } from './session-recall.ts'
@@ -26,6 +27,7 @@ export const makeWorkTools = (...additional: ReadonlyArray<Tool>) =>
       ...commands,
       ...watches.map(makeWatchTool),
       recall,
+      updatePlan,
       ...additional,
     ])
   })

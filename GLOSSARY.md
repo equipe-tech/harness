@@ -309,6 +309,14 @@ _Avoid_: Replay, resend
 A question from the agent loop that only a user can answer, such as permission to run a tool call.
 _Avoid_: Prompt, permission
 
+**Task list**:
+The steps that an agent reports for its own work in one thread, each pending, in progress or completed. The latest list replaces the earlier one.
+_Avoid_: Plan, to-do list. Task, which is work that a coordinator delegates
+
+**Current step**:
+The first step in progress of a task list, or the first pending step when none is in progress.
+_Avoid_: Active task
+
 ## Provider sessions
 
 **Provider session**:
