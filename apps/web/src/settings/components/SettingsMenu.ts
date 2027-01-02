@@ -38,6 +38,7 @@ const areaIcons: Record<Exclude<SettingsArea, 'Git & GitHub'>, IconName> = {
   Usage: 'chartPie',
   Models: 'sparkles',
   Threads: 'listTodo',
+  Scheduled: 'history',
   Memory: 'brain',
   Projects: 'folder',
   Worktrees: 'worktree',

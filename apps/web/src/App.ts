@@ -57,6 +57,7 @@ import { deletionTitle, selectedId, startingThread, titledWorkspace } from './ap
 import { roomUpdates } from './app-room-updates.ts'
 import { roomDock, roomOffDialog } from './app-room-view.ts'
 import { changedDraft, savedDraftUpdates } from './app-saved-drafts.ts'
+import { scheduledDraft } from './app-scheduled-draft.ts'
 import {
   openedSettings,
   pickedSettingsArea,
@@ -324,6 +325,7 @@ export const AppNoDeps = AppDef.make({
     ChangedSidebarOverlay: ($, { overlaid }) => $.evolve({ overlaidSidebar: overlaid }),
     OpenedSettings: ($) => $.evolve(openedSettings($.model)),
     OpenedServerSettings: ($) => $.evolve({ ...openedSettings($.model), settings: 'Server' }),
+    ScheduledDraft: scheduledDraft,
     PickedSettingsArea: ($, { area }) => $.evolve(pickedSettingsArea($.model, area)),
     ...settingsSearchUpdates,
     ChangedUsageDialog: ($, { open }) => $.evolve({ usageDialogOpen: open }),

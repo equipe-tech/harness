@@ -66,6 +66,54 @@ test('deferred input leaves an open question for a direct answer', () =>
     }),
   ))
 
+test('a submission for an idle thread leaves an open run and its question alone', () =>
+  runWithLoop(
+    scriptedProvider([]).layer,
+    [],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+      const runId = RunId.make('working')
+
+      const whenIdle = (inputId: string) =>
+        loop.submit(
+          thread,
+          'Scheduled',
+          'Interrupt',
+          InputId.make(inputId),
+          [],
+          undefined,
+          undefined,
+          [],
+          undefined,
+          undefined,
+          { whenIdle: true },
+        )
+
+      yield* store.append(thread, { _tag: 'InputAccepted', runId, inputId: InputId.make('start') })
+
+      expect(yield* Effect.flip(whenIdle('first'))).toMatchObject({ reason: 'RunOpen' })
+
+      yield* store.append(thread, {
+        _tag: 'QuestionAsked',
+        runId,
+        toolCallId: ToolCallId.make('ask'),
+        questions: [{ question: 'Which file?', field: 'ShortText', options: [] }],
+      })
+
+      expect(yield* Effect.flip(whenIdle('second'))).toMatchObject({ reason: 'RunOpen' })
+
+      yield* store.append(thread, { _tag: 'RunCancelled', runId })
+
+      yield* whenIdle('third')
+
+      expect((yield* store.read(thread)).at(-1)).toMatchObject({
+        _tag: 'InputQueued',
+        inputId: 'third',
+      })
+    }),
+  ))
+
 test('deferred input respects a Stop at or after the request but not an earlier one', () =>
   roomScenario((sql, store) =>
     Effect.gen(function* () {

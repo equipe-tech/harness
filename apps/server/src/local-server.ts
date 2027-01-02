@@ -57,6 +57,7 @@ import { makeUsageSync } from './provider-usage-sync.ts'
 import { pullRequestsLayer } from './pull-request-service.ts'
 import { makeRenameBranch } from './rename-branch.ts'
 import { Rooms } from './rooms.ts'
+import { ScheduledMessages } from './scheduled-messages.ts'
 import { ServerStatusReader } from './server-status.ts'
 import type { LaunchMode } from './server-status.ts'
 import { makeServerTrace, TraceRetention } from './server-trace.ts'
@@ -347,6 +348,7 @@ const serve = Effect.fnUntraced(function* (
     threadGroups: ThreadGroupStore.sqlite(database),
     rooms: Layer.succeed(Rooms, rooms),
     workerLimit: WorkerLimitStore.sqlite(database),
+    scheduled: ScheduledMessages.layer(database).pipe(Layer.provide(Layer.succeedContext(runtime))),
     sources: mentionSourcesLayer(homedir()).pipe(
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
     ),

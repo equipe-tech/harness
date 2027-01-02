@@ -33,6 +33,7 @@ import { ProviderAccounts } from './provider-accounts.ts'
 import { PullRequests } from './pull-requests.ts'
 import { roomHandlers, roomWatches } from './room-handlers.ts'
 import { Rooms } from './rooms.ts'
+import { scheduledMessageHandlers, ScheduledMessages } from './scheduled-messages.ts'
 import { ServerStatusReader } from './server-status.ts'
 import { showsSideChats, sideChatHandlers } from './side-chat-handlers.ts'
 import { SideChats } from './side-chats.ts'
@@ -150,6 +151,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           ...terminalHandlers(execution.terminals),
           ...sideChatHandlers(sideChats, creation.ensureReady),
           ...roomHandlers(rooms),
+          ...scheduledMessageHandlers(yield* ScheduledMessages),
           ChangeThreadLifecycle: lifecycle.change,
           GetThreadRules: () => lifecycle.get,
           UpdateThreadRule: ({ change }) =>

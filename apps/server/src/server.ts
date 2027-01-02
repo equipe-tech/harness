@@ -39,6 +39,7 @@ import type { ProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { PullRequests } from './pull-requests.ts'
 import { Rooms } from './rooms.ts'
+import { ScheduledMessages } from './scheduled-messages.ts'
 import { ServerStatusReader } from './server-status.ts'
 import { SideChats } from './side-chats.ts'
 import { ThreadArchive } from './thread-archive.ts'
@@ -252,6 +253,7 @@ type ServeOptions = {
   readonly threadGroups?: Layer.Layer<ThreadGroupStore>
   readonly rooms?: Layer.Layer<Rooms>
   readonly workerLimit?: Layer.Layer<WorkerLimitStore>
+  readonly scheduled?: Layer.Layer<ScheduledMessages>
   readonly sources?: Layer.Layer<MentionSources>
   readonly execution?: Layer.Layer<ThreadExecution>
   readonly status?: Layer.Layer<ServerStatusReader, never, ThreadExecution>
@@ -292,6 +294,7 @@ const commandLayers = (options: ServeOptions, live: boolean) => {
     threadGroups: choose(options.threadGroups, ThreadGroupStore.readOnly),
     rooms: options.rooms ? (live ? options.rooms : Rooms.preview(options.rooms)) : Rooms.readOnly,
     workerLimit: choose(options.workerLimit, WorkerLimitStore.readOnly),
+    scheduled: choose(options.scheduled, ScheduledMessages.readOnly),
     accounts: choose(options.accounts, ProviderAccounts.readOnly),
     github: options.github ?? GitHubConnection.readOnly(GitHubStatus.cases.SignedOut.make({})),
     gitHubCli: options.gitHubCli ?? GitHubCliUpdates.readOnly(currentGitHubCli),
@@ -385,6 +388,7 @@ export const serveWorkspace = (options: ServeOptions) =>
         layers.threadGroups,
         layers.rooms,
         layers.workerLimit,
+        layers.scheduled,
         accounts,
         github,
         layers.gitHubCli,

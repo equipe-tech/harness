@@ -7,6 +7,7 @@ import {
 } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Effect } from 'effect'
+import type { HttpClient } from 'effect/http'
 import { Command } from 'effect/ui'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
@@ -252,6 +253,7 @@ type Frame<M, R, S> = {
 type ComposerSlots<M, R = never> = {
   readonly above?: View.Content<M, R> | undefined
   readonly tray?: View.Content<M, R> | undefined
+  readonly schedule?: View.Content<M, HttpClient.HttpClient> | undefined
 }
 
 export const composerFrame = <M, R = never, S = never>(h: Html.H<M>, frame: Frame<M, R, S>) =>
@@ -448,7 +450,7 @@ const liveComposer = <M, R>(
           focus: controls.focus,
           ...chatLabels(thread).field,
         }),
-        composerActions(h, controls, quotaPaused(thread)),
+        [slots.schedule, ...composerActions(h, controls, quotaPaused(thread))],
       ),
     ],
     context: threadContext(

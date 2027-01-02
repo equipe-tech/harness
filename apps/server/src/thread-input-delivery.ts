@@ -16,6 +16,13 @@ import type { RunOwner } from './thread-cancellation.ts'
 
 export const invalidInput = () => Effect.fail(new WorkspaceError({ reason: 'InvalidInput' }))
 
+const refusals = {
+  DeliveryChanged: 'NotFound',
+  RunOpen: 'Busy',
+  QuestionOpen: 'InvalidInput',
+  Stopped: 'InvalidInput',
+} as const
+
 const rejectInput = <A>(submission: Effect.Effect<A, ThreadStoreError | InputRejection>) =>
   submission.pipe(
     Effect.catchTags({
@@ -24,9 +31,7 @@ const rejectInput = <A>(submission: Effect.Effect<A, ThreadStoreError | InputRej
       InvalidMentions: invalidInput,
       ContinuationRejected: invalidInput,
       DeferredInputRefused: ({ reason }) =>
-        reason === 'DeliveryChanged'
-          ? Effect.fail(new WorkspaceError({ reason: 'NotFound' }))
-          : invalidInput(),
+        Effect.fail(new WorkspaceError({ reason: refusals[reason] })),
       AttachmentError: (error) => Effect.fail(attachmentRejection(error)),
     }),
   )

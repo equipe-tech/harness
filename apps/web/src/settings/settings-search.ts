@@ -21,6 +21,7 @@ const areaTerms: Record<SettingsArea, string> = {
   Usage: 'limits quota tokens cost spend history sidebar percentages',
   Models: 'llm ai',
   Threads: 'chats sessions',
+  Scheduled: 'messages recurring repeat timer cron automation later',
   Memory: 'notes preferences decisions remember forget personal workers access',
   Projects: 'folders repositories rename remove',
   Worktrees: 'storage disk space checkout git',

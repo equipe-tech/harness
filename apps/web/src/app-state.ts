@@ -246,6 +246,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   CancelledPointer: { pointer: Schema.Number },
   OpenedSettings: {},
   OpenedServerSettings: {},
+  ScheduledDraft: { id: ThreadId, text: Schema.String },
   PickedSettingsArea: { area: SettingsArea },
   EditedSettingsSearch: { text: Schema.String },
   PickedSetting: { area: SettingsArea, target: Schema.NullOr(Schema.String) },

@@ -49,6 +49,7 @@ import { pullRequestLiveRpcs, pullRequestRpcs } from './pull-request.ts'
 import { Questions } from './question.ts'
 import { ContinueWithModel, QuotaPause, SetQuotaResume } from './quota-resume.ts'
 import { RoomFailure, roomLiveRpcs, roomRpcs } from './room.ts'
+import { scheduledMessageRpcs } from './scheduled-message.ts'
 import { ServerStatus } from './server-status.ts'
 import { WorkspaceRecovery } from './server-trace.ts'
 import { sideChatRpcs } from './side-chat.ts'
@@ -302,6 +303,7 @@ export const WorkspaceRpc = RpcGroup.make(
   ...lifecycleRpcs,
   ...memoryRpcs,
   ...workerLimitRpcs,
+  ...scheduledMessageRpcs,
   ...sideChatRpcs,
   ...roomRpcs,
   placementRpc,
