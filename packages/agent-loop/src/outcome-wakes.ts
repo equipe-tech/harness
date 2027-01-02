@@ -27,6 +27,7 @@ const stoppedWithoutUser = `CASE WHEN json_valid(stop.payload) THEN
   CASE json_extract(stop.payload, '$._tag')
     WHEN 'RunEnded' THEN json_type(stop.payload, '$.failure') IS NOT NULL
     WHEN 'RunCancelled' THEN json_type(stop.payload, '$.source') IS NOT NULL
+      OR json_type(stop.payload, '$.cause') IS NOT NULL
   END
 END`
 

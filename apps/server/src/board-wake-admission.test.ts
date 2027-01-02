@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { ObjectiveId } from '@harness/contracts/board'
 import { CellId, InputId, ResponseId, ToolCallId } from '@harness/contracts/ids'
+import type { ThreadId } from '@harness/contracts/ids'
 import { Effect, Stream } from 'effect'
 
 import { scriptedProvider, stop } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
@@ -202,7 +203,7 @@ test('a saved message continues its run even while the recovery of the invitatio
   run(
     Effect.gen(function* () {
       const { target, store, database } = yield* waitingPeer
-      const continued: Array<string> = []
+      const continued: Array<[ThreadId, 'Message' | undefined]> = []
 
       yield* store.appendBatch(target, [
         {
@@ -225,10 +226,10 @@ test('a saved message continues its run even while the recovery of the invitatio
 
       yield* runs.resume({
         agentBusy: () => true,
-        continueRun: (id) => Effect.sync(() => continued.push(id)),
+        continueRun: (id, awaits) => Effect.sync(() => continued.push([id, awaits])),
       })
 
-      expect(continued).toEqual([target])
+      expect(continued).toEqual([[target, 'Message']])
     }),
   ))
 

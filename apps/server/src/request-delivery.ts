@@ -229,6 +229,10 @@ export const makeRequestDelivery = (
     } = delivery
 
     if (yield* stoppedByUser(services, delivery)) {
+      if (isQueuedInput(events, request)) {
+        yield* services.cancelAgent(target, request, { source, queuedOnly: true })
+      }
+
       return yield* close(
         delivery,
         { _tag: 'ThreadRequestClosed', request, status: 'cancelled' },

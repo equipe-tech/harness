@@ -261,7 +261,7 @@ export const makeInterruptedRuns = Effect.fnUntraced(function* (
 
     yield* Effect.logInfo('Continuing a run that the last server left open.', { id })
 
-    yield* continueRun(id)
+    yield* continueRun(id, queuedMessages(events).length ? 'Message' : undefined)
   })
 
   const resume = (execution: Pick<ThreadExecution['Service'], 'agentBusy' | 'continueRun'>) =>

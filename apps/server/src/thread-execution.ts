@@ -54,7 +54,6 @@ import { makeRequestWaitCancellation } from './request-wait-cancellation.ts'
 import { threadAttachments } from './thread-attachments.ts'
 import {
   attemptReads,
-  makeContinuations,
   pauseFailedRetry,
   prepareAttempt,
   refusesWait,
@@ -68,6 +67,7 @@ import { cancelAgentWork, makeThreadCancellation, registerRunOwner } from './thr
 import type { RunOwner } from './thread-cancellation.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import type { ThreadChanges } from './thread-changes.ts'
+import { makeContinuations } from './thread-continuations.ts'
 import { makeThreadEnvironment } from './thread-environment.ts'
 import type { EnvironmentAccess } from './thread-environment.ts'
 import { makeThreadFollow } from './thread-follow.ts'
@@ -123,7 +123,7 @@ export class ThreadExecution extends Context.Service<
         thread: Pick<SavedThread, 'inherited'>,
       ) => Effect.Effect<InheritanceSummary | undefined, WorkspaceError>
       readonly releasePausedRun: (id: ThreadId) => Effect.Effect<void>
-      readonly continueRun: (id: ThreadId) => Effect.Effect<void>
+      readonly continueRun: (id: ThreadId, awaits?: 'Message') => Effect.Effect<void>
       readonly inTurn: Effect.Success<typeof makeThreadTurns>
       readonly withIdleCheckout: CommandSessions['Service']['withIdleCheckout']
       readonly activeRuns: Effect.Effect<number>

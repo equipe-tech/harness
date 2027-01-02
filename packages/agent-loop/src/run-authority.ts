@@ -4,9 +4,9 @@ import { fitsQuestions, replyText } from '@harness/contracts/question'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect, HashMap, Option } from 'effect'
 
-import { boardAuthorityHistory, plainContinue } from './board-continuation.ts'
+import { boardAuthorityHistory, boardDispatchReceipt, plainContinue } from './board-continuation.ts'
 import { operationalState } from './history-lineage.ts'
-import { pendingBoardWait, unreadBoardWake } from './thread-coordination.ts'
+import { pendingBoardWait } from './thread-coordination.ts'
 import { pendingInput, submittedInput } from './thread-projections.ts'
 import type { RunAdmission } from './thread-projections.ts'
 import { projectPendingQuestion, projectThreadRun, teamQuestionAction } from './thread-status.ts'
@@ -301,7 +301,7 @@ export const parkedWithoutMessage = (
 ) =>
   projectThreadRun(events).runId === runId &&
   (pendingBoardWait(events)?.toolCallId === toolCallId ||
-    unreadBoardWake(events, runId, toolCallId)) &&
+    boardDispatchReceipt(events, runId)?.call.toolCallId === toolCallId) &&
   !queuedMessages(events).length &&
   !answersMessage(events, runId)
 

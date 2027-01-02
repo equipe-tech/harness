@@ -3,11 +3,14 @@ import { expect, test } from 'bun:test'
 import { roomBudget } from '@harness/agent-loop/room-wakes'
 import type { BoardTaskId, BoardWait } from '@harness/contracts/board'
 import { InputId, RunId } from '@harness/contracts/ids'
+import type { ThreadId } from '@harness/contracts/ids'
 import { Deferred, Effect } from 'effect'
 import { Statement } from 'effect/sql'
 
 import { suspendedWork, withSignals } from './board-signals.fixture.ts'
 import { admitBoardSignal, offerBoardSignals, pendingBoardSignals } from './board-signals.ts'
+import { makeBoardChanges, startBoardWakes } from './board-wakes.ts'
+import { readOnlyExecution } from './read-only-execution.ts'
 import { run, startedInput } from './scenario.test-utils.ts'
 import { ended } from './thread-requests.events.fixture.ts'
 
@@ -476,5 +479,39 @@ test('a failed work receipt rolls back the signal and a failed admission rolls b
       expect(yield* sql`SELECT 1 FROM room_wakes`).toEqual([])
       expect(yield* pendingBoardSignals(sql)).toEqual([wait])
       expect(yield* admit(wait.operation)).toEqual(heard('Ready', task, 'Ready', 3))
+    }),
+  ))
+
+test('a group change wakes the member that waits for the task of a deleted owner', () =>
+  withSignals(({ sql, store, target, review, plan, register, create, claim }) =>
+    Effect.gen(function* () {
+      const task = yield* create()
+
+      yield* claim(3, task, review)
+
+      const wait = yield* register(7, { until: 'Help', task }, plan)
+      const changes = makeBoardChanges()
+      const resumed = yield* Deferred.make<ThreadId>()
+
+      yield* changes.take
+
+      yield* sql`DELETE FROM threads WHERE id=${target}`
+
+      changes.recheck('Retired')
+
+      yield* startBoardWakes(
+        sql,
+        sql,
+        {
+          ...readOnlyExecution,
+          resumeAgent: (id) => Effect.asVoid(Deferred.succeed(resumed, id)),
+        },
+        changes,
+        true,
+        store,
+        undefined,
+      )
+
+      expect(yield* Deferred.await(resumed)).toBe(wait.threadId)
     }),
   ))

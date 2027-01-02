@@ -288,14 +288,13 @@ const wakeForStoppedOwners = Effect.fnUntraced(function* (
       )
   `
 
-  yield* Effect.forEach(
-    waiting,
-    ({ objective }) =>
-      writer
-        .withTransaction(offerBoardSignals(writer, objective))
-        .pipe(Effect.provideService(WriterOperation, 'SQL')),
-    { discard: true },
-  )
+  for (const { objective } of waiting) {
+    yield* writer
+      .withTransaction(offerBoardSignals(writer, objective))
+      .pipe(Effect.provideService(WriterOperation, 'SQL'))
+
+    affected?.objectives.add(objective)
+  }
 })
 
 const retry = Schedule.min([Schedule.exponential('200 millis'), Schedule.spaced('30 seconds')])
@@ -344,7 +343,7 @@ export const startBoardWakes = Effect.fnUntraced(function* (
     }
 
     if (queuedMessages(events).length) {
-      return yield* execution.continueRun(threadId)
+      return yield* execution.continueRun(threadId, 'Message')
     }
 
     if (state === 'Cancelled') {

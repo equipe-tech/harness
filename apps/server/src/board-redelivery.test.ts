@@ -12,7 +12,13 @@ import { dispatched, opened, reviewer } from './board-dispatch.fixture.ts'
 import { jsonDigest } from './json-digest.ts'
 import { makeCanResume, parkedResumption } from './parked-resumption.ts'
 import { pollUntil, reply, run, startedInput, tagged } from './scenario.test-utils.ts'
-import { ended, startedTests, userStops } from './thread-requests.events.fixture.ts'
+import {
+  ended,
+  sent,
+  startedTests,
+  systemStops,
+  userStops,
+} from './thread-requests.events.fixture.ts'
 import {
   attemptOutcomes,
   completed,
@@ -24,7 +30,9 @@ import {
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(BoardSnapshot))
 
 const recover = Effect.fnUntraced(
-  function* (room: Effect.Success<typeof dispatched>) {
+  function* (
+    room: Pick<Effect.Success<typeof dispatched>, 'database' | 'directory' | 'source' | 'target'>,
+  ) {
     const { database, directory, source, target } = room
 
     const provider = conversation(
@@ -245,20 +253,22 @@ test.each([
 )
 
 test.each([
-  { reason: 'the user stops the agent that invited it', end: userStops },
+  { reason: 'the user stops the agent that invited it', member: 'source', end: userStops },
+  { reason: 'Harness ends an earlier wait of the peer', member: 'target', end: systemStops },
   {
     reason: 'that agent changes its account',
+    member: 'source',
     end: (runId: RunId) => ({ _tag: 'ProviderAccountChanged', runId }) as const,
   },
-])('recovery delivers a saved peer after $reason', ({ end }) =>
+] as const)('recovery delivers a saved peer after $reason', ({ member, end }) =>
   run(
     Effect.gen(function* () {
       const room = yield* dispatched
-      const { target, source, identity, receipt, store } = room
+      const { target, identity, receipt, store } = room
 
       yield* store.append(target, receipt)
 
-      yield* store.append(source, end(identity.runId))
+      yield* store.append(room[member], end(identity.runId))
 
       const { events, peer } = yield* recover(room)
 
@@ -268,6 +278,43 @@ test.each([
     }),
   ),
 )
+
+test('a request that waits in the queue of a member is withdrawn when the user stopped that member', () =>
+  run(
+    Effect.gen(function* () {
+      const room = yield* opened
+      const { source, target, store, identity } = room
+      const inputId = InputId.make('question')
+      const runId = RunId.make('private')
+
+      const queued = {
+        _tag: 'InputQueued',
+        inputId,
+        text: 'question',
+        origin: { thread: source, request: inputId, kind: 'Request' },
+        delivery: 'FollowUp',
+        attachments: [],
+        mentions: [],
+      } as const
+
+      yield* store.appendBatch(source, [
+        sent(identity.runId, target, 'question', false),
+        ended(identity.runId),
+      ])
+
+      yield* store.appendBatch(target, [
+        queued,
+        ...startedInput(InputId.make('dm'), runId),
+        userStops(runId),
+      ])
+
+      const { events, peer, provider } = yield* recover(room)
+
+      expect(tagged(events, 'ThreadRequestClosed')).toMatchObject([{ status: 'cancelled' }])
+      expect(tagged(peer, 'InputWithdrawn')).toMatchObject([{ inputId }])
+      expect(provider.requests).toEqual([])
+    }),
+  ))
 
 test.each(['inline', 'resident'])(
   'the %s writer denies acceptance without its exclusive queued receipt and rechecks eligibility at both writes',

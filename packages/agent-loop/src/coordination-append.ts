@@ -201,7 +201,8 @@ const invitationAccessSql = `${coordinationAccessSql}
       AND NOT EXISTS (
         SELECT 1 FROM thread_events e WHERE e.thread_id = i.thread_id AND e.sequence > d.target_sequence
           AND (json_extract(e.payload, '$._tag') = 'ProviderAccountChanged'
-            OR (json_extract(e.payload, '$._tag') = 'RunCancelled' AND json_type(e.payload, '$.source') IS NULL)
+            OR (json_extract(e.payload, '$._tag') = 'RunCancelled' AND json_type(e.payload, '$.source') IS NULL
+              AND json_type(e.payload, '$.cause') IS NULL)
             OR (json_extract(e.payload, '$._tag') = 'InputWithdrawn'
               AND json_extract(e.payload, '$.inputId') IN (i.input_id,operation.input)))
       )

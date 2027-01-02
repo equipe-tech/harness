@@ -456,6 +456,9 @@ test('the store finds only user stops at or after the delivery time, even withou
     yield* store.append(b, { _tag: 'RunCancelled', runId: RunId.make('next'), source: a })
 
     expect(yield* store.stoppedSince(b, 100)).toBe(true)
+
+    yield* store.append(b, { _tag: 'RunCancelled', runId: RunId.make('last'), cause: 'BoardWait' })
+
     expect(yield* store.stoppedSince(b, 101)).toBe(false)
     expect(yield* store.stoppedSince(a, 100)).toBe(false)
   }).pipe(

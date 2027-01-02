@@ -6,7 +6,7 @@ import { Effect } from 'effect'
 import { startedInput } from './scenario.test-utils.ts'
 import type { reservedBoard } from './team-board.fixture.ts'
 import { withTeam } from './team-board.fixture.ts'
-import { peer, sent, userStops } from './thread-requests.events.fixture.ts'
+import { peer, sent, systemStops, userStops } from './thread-requests.events.fixture.ts'
 
 const claimedByReviewer = Effect.fnUntraced(function* ({
   board,
@@ -100,7 +100,7 @@ test('only a stop of the user keeps colleagues from waking a member', () =>
       const { runId } = review('run')
       const check = board.checkMemberStopped(target)
 
-      yield* store.append(target, { _tag: 'RunCancelled', runId, cause: 'BoardWait' })
+      yield* store.append(target, systemStops(runId))
 
       yield* check
 
@@ -109,6 +109,20 @@ test('only a stop of the user keeps colleagues from waking a member', () =>
       yield* store.appendBatch(target, [...startedInput(InputId.make('dm'), next), userStops(next)])
 
       expect(yield* Effect.flip(check)).toMatchObject({ reason: 'Stopped' })
+
+      const inputId = InputId.make('continue')
+
+      yield* store.append(target, {
+        _tag: 'InputQueued',
+        inputId,
+        text: '',
+        continuation: true,
+        delivery: 'Interrupt',
+        attachments: [],
+        mentions: [],
+      })
+
+      yield* check
     }),
   ))
 

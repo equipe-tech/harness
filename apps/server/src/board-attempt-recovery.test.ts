@@ -260,9 +260,11 @@ test('recovery refuses an owner with an open command, a saved wait or a live run
       const { answer, sql, runId, store, target, read, recover, asTarget } = team
       const watches = savedWatches(sql)
 
+      const watching = RunId.make('watching')
+
       const save = watches.save({
         threadId: target,
-        runId,
+        runId: watching,
         id: 901,
         name: 'Check build',
         watch: {
@@ -295,7 +297,11 @@ test('recovery refuses an owner with an open command, a saved wait or a live run
 
       yield* answer()
 
+      yield* store.appendBatch(target, startedInput(InputId.make('watching'), watching))
+
       yield* save
+
+      yield* store.append(target, ended(watching))
 
       expect(yield* held).toMatchObject({ reason: 'Busy' })
 

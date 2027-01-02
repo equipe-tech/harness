@@ -11,7 +11,7 @@ import { Statement } from 'effect/sql'
 
 import { responseEnded, toolCall } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { reviewer } from './board-dispatch.fixture.ts'
-import { dispatchBarrier, recovery } from './board-wake-dispatch.fixture.ts'
+import { charged, dispatchBarrier, recovery, savedProgress } from './board-wake-dispatch.fixture.ts'
 import { makeBoardChanges, startBoardWakes } from './board-wakes.ts'
 import { makeInterruptedRuns } from './interrupted-runs.ts'
 import { deliveryRoom } from './room-delivery.fixture.ts'
@@ -316,6 +316,30 @@ test.each([
       }),
     ),
 )
+
+test('a run that lost access before a crash in its first response ends after the restart', () =>
+  run(
+    Effect.gen(function* () {
+      const { target, store, database, directory, allow } = yield* charged
+
+      yield* allow(false)
+
+      yield* store.appendBatch(target, savedProgress(reviewer, 'partial'))
+
+      const server = yield* planningServer({ id: target, database, directory }, [])
+
+      const history = yield* pollUntil(
+        store.read(target),
+        (events) => tagged(events, 'RunCancelled').length > 0,
+      )
+
+      expect(tagged(history, 'RunCancelled')).toMatchObject([
+        { runId: reviewer, cause: 'BoardWait' },
+      ])
+
+      expect(server.provider.requests).toEqual([])
+    }),
+  ))
 
 test('a persisted disable retires a paid wake across restart without refund or replay', () =>
   run(

@@ -32,7 +32,6 @@ export const memberStopped = (sql: SqlClient.SqlClient, member: ThreadId) =>
         SELECT 1 FROM thread_events q WHERE q.thread_id = stop.thread_id AND q.sequence > stop.sequence
           AND ${receiptEvent(sql, sql`q.payload`)} AND json_extract(q.payload, '$._tag') = 'InputQueued'
           AND json_type(q.payload, '$.origin') IS NULL AND json_type(q.payload, '$.background') IS NULL
-          AND json_type(q.payload, '$.continuation') IS NULL
       )
     LIMIT 1
   `.pipe(Effect.map((rows) => rows.length > 0))
