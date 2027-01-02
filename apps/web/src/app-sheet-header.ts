@@ -14,7 +14,7 @@ import { threadOptions } from './workspace/components/ThreadOptions.ts'
 import { threadTitleBar } from './workspace/components/ThreadTitleBar.ts'
 import { threadUsage } from './workspace/components/ThreadUsage.ts'
 import { workersOpener } from './workspace/components/WorkerBadges.ts'
-import { onScreenRoom, roomKey } from './workspace/room-panel.ts'
+import { onScreenChannel, roomKey } from './workspace/room-panel.ts'
 import { archiveState } from './workspace/thread-summary.ts'
 
 type TitleBar = Parameters<typeof threadTitleBar<typeof AppMessage.Type>>[1] & {
@@ -22,7 +22,7 @@ type TitleBar = Parameters<typeof threadTitleBar<typeof AppMessage.Type>>[1] & {
 }
 
 const headerRoom = (h: H, state: AppModel, { room }: TitleBar) => {
-  const shown = onScreenRoom(state)
+  const shown = onScreenChannel(state)
 
   if (!room?.on || (shown && roomKey(shown) === room.key)) {
     return undefined

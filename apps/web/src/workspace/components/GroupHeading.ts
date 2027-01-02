@@ -1,5 +1,6 @@
 import { groupLook } from '@harness/contracts/coordination'
 import type { ThreadId } from '@harness/contracts/ids'
+import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Array as Arr } from 'effect'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
@@ -10,8 +11,10 @@ import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
+import { reasonLabel } from '../channel-attention.ts'
 import { counted } from '../count-label.ts'
 import { lifecycleChoices } from '../lifecycle-choices.ts'
+import type { ChannelNeed } from '../sidebar-channels.ts'
 import { completedGroupIds, groupLifecycle } from '../sidebar-groups.ts'
 import type { GroupAction, HeadingMenu } from '../sidebar-groups.ts'
 import { attentionQueue } from '../sidebar-order.ts'
@@ -22,13 +25,14 @@ import { canMarkUnread, isLifecycleHidden } from '../thread-summary.ts'
 import { choiceMenu } from './ChoiceMenu.ts'
 import type { Choice } from './ChoiceMenu.ts'
 import { groupMark } from './GroupMark.ts'
-import { roomOpener } from './RoomOpener.ts'
+import { RoomOpener, roomOpener } from './RoomOpener.ts'
 import type { RoomEntry } from './RoomOpener.ts'
 
 type Section = ReturnType<typeof projectGroups>[number]
 
 type GroupActions<M> = {
   readonly room?: RoomEntry<M> | undefined
+  readonly channel?: { readonly need: ChannelNeed | undefined } | undefined
   readonly toggle: M
   readonly pick: (id: ThreadId) => M
   readonly menu: ((open: boolean, context: boolean) => M) | false
@@ -126,26 +130,79 @@ const groupChoices = <M>(
   return choices
 }
 
-const groupIndicator = <M>(
+type IndicatorActions<M> = Pick<GroupActions<M>, 'pick' | 'room' | 'channel'>
+
+const channelTarget = <M>(
   h: Html.H<M>,
-  { name, members }: Section,
-  pick: GroupActions<M>['pick'],
+  { name, collapsed }: Section,
+  { thread, reason }: ChannelNeed,
+  { pick, room }: IndicatorActions<M>,
 ) => {
-  const queue = attentionQueue(members)
-  const running = members.filter((row) => row.status === 'Running')
-  const target = queue[0] ?? running[0]
+  const status = 'Waiting' as const
+  const label = reasonLabel[reason]
+
+  if (thread) {
+    return {
+      button: h.button.on('click', pick(thread.id)),
+      label: `Open ${thread.title} in ${name} (${label})`,
+      status,
+    }
+  }
+
+  if (!room) {
+    return undefined
+  }
+
+  const button = room.origin && collapsed ? h.button.ref(RoomOpener) : h.button
+
+  return {
+    button: button.on('click', room.open),
+    label: `Open room for ${name} (${label})`,
+    status,
+  }
+}
+
+const memberTarget = <M>(
+  h: Html.H<M>,
+  { name }: Section,
+  { id, title, status }: ThreadSummary,
+  { pick }: IndicatorActions<M>,
+) => {
+  const label = status === 'Done' ? 'Unread' : threadStatusLabel[status]
+
+  return {
+    button: h.button.on('click', pick(id)),
+    label: `Open ${title} in ${name} (${label})`,
+    status,
+  }
+}
+
+const needsUser = (member: ThreadSummary | undefined) =>
+  member?.status === 'Waiting' || member?.status === 'Failed'
+
+const attentionCount = (queue: ReadonlyArray<ThreadSummary>, need: ChannelNeed | undefined) =>
+  need && !queue.some(({ id }) => id === need.thread?.id) ? queue.length + 1 : queue.length
+
+const groupIndicator = <M>(h: Html.H<M>, section: Section, actions: IndicatorActions<M>) => {
+  const queue = attentionQueue(section.members)
+  const running = section.members.filter((row) => row.status === 'Running')
+  const member = queue[0] ?? running[0]
+  const need = actions.channel?.need
+
+  const target =
+    (need && !needsUser(member) && channelTarget(h, section, need, actions)) ||
+    (member && memberTarget(h, section, member, actions))
 
   if (!target) {
     return null
   }
 
-  const status = target.status === 'Done' ? 'Unread' : threadStatusLabel[target.status]
-  const label = `Open ${target.title} in ${name} (${status}). Needs attention: ${queue.length}. Running: ${running.length}.`
-
-  return h.button
+  return target.button
     .class(`group-status ${control}`)
-    .attrs({ type: 'button', 'aria-label': label })
-    .on('click', pick(target.id))
+    .attrs({
+      type: 'button',
+      'aria-label': `${target.label}. Needs attention: ${attentionCount(queue, need)}. Running: ${running.length}.`,
+    })
     .children(threadStatus(h, target.status))
 }
 
@@ -177,12 +234,11 @@ const groupNewChat = <M>(h: Html.H<M>, name: string, disabled: boolean, start: M
     .children(icon(h, 'newChat'))
 
 const groupToggle = <M>(h: Html.H<M>, section: Section, toggle: M) => {
-  const { name, project, groupId, members, count, collapsed } = section
-  const group = members[0]?.group
+  const { name, project, groupId, group, members, count, collapsed } = section
   const look = group ? groupLook(group) : null
   const pinned = pinnedCount(members)
   const pins = pinned === 0 ? '' : `, ${pinned} pinned${collapsed ? '' : ' above'}`
-  const label = `${name}, ${counted(count, 'thread')}${pins}`
+  const label = count === 0 ? name : `${name}, ${counted(count, 'thread')}${pins}`
 
   return h.button
     .class('project-row')
@@ -217,15 +273,15 @@ export const groupHeading = <M>(
 
   const content = (options: View.Content<M, never> | null) => [
     groupToggle(h, section, actions.toggle),
-    actions.room?.on && roomOpener(h, actions.room, section.name),
+    actions.room?.on && !actions.channel && roomOpener(h, actions.room, section.name),
     h.span
       .class('group-indicator')
       .children(
-        groupIndicator(h, section, actions.pick),
+        groupIndicator(h, section, actions),
         actions.newChat &&
           groupNewChat(h, section.name, actions.disabled === true, actions.action('New', [])),
       ),
-    h.span.class('group-trailing').children(groupCount(h, section), options),
+    h.span.class('group-trailing').children(section.count > 0 && groupCount(h, section), options),
   ]
 
   if (actions.menu === false) {

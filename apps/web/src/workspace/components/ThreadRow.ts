@@ -12,6 +12,7 @@ import { icon, providerIcon } from '#components/Icon'
 import { projectAvatar } from '#components/ProjectAvatar'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
+import { reasonLabel } from '../channel-attention.ts'
 import type { InlineRename } from '../inline-rename.ts'
 import { lifecycleBlock } from '../lifecycle-actions.ts'
 import type { LifecycleAction } from '../lifecycle-actions.ts'
@@ -45,6 +46,7 @@ import { threadRowMenu } from './ThreadRowMenu.ts'
 export type ThreadRowState = {
   readonly sideStatuses?: ReadonlyMap<ThreadId, SideStatus>
   readonly inboxTexts?: Readonly<Record<string, string>>
+  readonly stoppedOwners?: ReadonlySet<ThreadId>
   readonly completed?: ReadonlyArray<ThreadSummary>
   readonly lifecycleHold?: (id: ThreadId) => string | null
   readonly dragProjects?: ReadonlySet<string>
@@ -274,17 +276,25 @@ const dragAttributes = (thread: ThreadSummary, groups: boolean | undefined) =>
       }
     : {}
 
+export const ownsStopped = (
+  { id, status }: ThreadSummary,
+  { stoppedOwners }: Pick<ThreadRowState, 'stoppedOwners'>,
+  tree: boolean,
+) => stoppedOwners?.has(id) === true && !(tree && (status === 'Waiting' || status === 'Failed'))
+
 const rowDetail = <M>(
   h: Html.H<M>,
   thread: ThreadSummary,
   text: string,
   badge: PullRequestBadge | undefined,
   triaged: boolean,
+  stopped: boolean,
 ) => {
+  const status = stopped && thread.status === 'Idle' ? 'Waiting' : thread.status
   const announced = !triaged || text === threadRowDetail(thread, null)
 
   return h.span.class('thread-detail').children(
-    !triaged && threadStatus(h, thread.status),
+    !triaged && threadStatus(h, status),
     h.span
       .class('truncate')
       .attr('aria-hidden', announced ? 'true' : undefined)
@@ -301,14 +311,31 @@ const rowContent = <M>(
   detail: string | null,
   badge: PullRequestBadge | undefined,
   triaged: boolean,
+  stopped: boolean,
 ) => [
   triaged ? threadStatus(h, thread.status) : providerIcon(h, thread.provider),
   h.span.class('thread-title').children(rowTitle(thread, tree)),
   detail === null && badge && rowPullRequest(h, badge),
   age !== null && h.span.class('row-age').children(age),
   !tree && !triaged && projectAvatar(h, thread.projectName),
-  detail !== null && rowDetail(h, thread, detail, badge, triaged),
+  detail !== null && rowDetail(h, thread, detail, badge, triaged, stopped),
 ]
+
+const rowDescription = (
+  thread: ThreadSummary,
+  detail: string | null,
+  badge: PullRequestBadge | undefined,
+  stopped: boolean,
+) =>
+  [
+    thread.projectName,
+    (stopped ? threadRowDetail(thread, null) : detail) ?? threadStatusLabel.Idle,
+    stopped && reasonLabel.Stopped,
+    lifecycleLabel(thread),
+    badge && badgeLabel(badge),
+  ]
+    .filter(Boolean)
+    .join(', ')
 
 const listedRow = <M>(
   h: Html.H<M>,
@@ -332,15 +359,14 @@ const listedRow = <M>(
   neighbors: NeighborSides | undefined,
   side: SideStatus | undefined,
   tooltip: string | undefined,
+  stopped: boolean,
 ) => {
-  const described = [
-    thread.projectName,
-    (tree ? detail : threadRowDetail(thread, null)) ?? threadStatusLabel.Idle,
-    lifecycleLabel(thread),
-    badge && badgeLabel(badge),
-  ]
-    .filter(Boolean)
-    .join(', ')
+  const described = rowDescription(
+    thread,
+    tree ? detail : threadRowDetail(thread, null),
+    badge,
+    stopped,
+  )
 
   const wrap = (children: View.Children<M, never>) =>
     item(h, thread, position, count)
@@ -362,11 +388,15 @@ const listedRow = <M>(
         'data-status': thread.status,
         'data-detail': detail === null ? undefined : '',
         'data-triaged': triaged ? '' : undefined,
+        'data-reason': stopped ? 'Stopped' : undefined,
         'aria-description': described,
         title: tooltip,
       })
       .on('click', activateRow(thread, actions, pick))
-      .children(rowContent(h, thread, tree, age, detail, badge, triaged), sideChatMark(h, side)),
+      .children(
+        rowContent(h, thread, tree, age, detail, badge, triaged, stopped),
+        sideChatMark(h, side),
+      ),
     pickButton(h, thread, pick, actions),
     !thread.starting && rowActions(h, thread, actions, archiveDisabled, hold, options),
     actionFailure(h, failure),
@@ -397,11 +427,15 @@ const listedRow = <M>(
   )
 }
 
-const secondLine = (
-  thread: ThreadSummary,
-  { inboxTexts, sidebarNow }: ThreadRowState,
-  tree: boolean,
-) => inboxTexts?.[thread.id] ?? (tree ? projectRowDetail(thread, sidebarNow) : null)
+const secondLine = (thread: ThreadSummary, state: ThreadRowState, tree: boolean) => {
+  const text = state.inboxTexts?.[thread.id]
+
+  if (text !== undefined || ownsStopped(thread, state, tree)) {
+    return text ?? reasonLabel.Stopped
+  }
+
+  return tree ? projectRowDetail(thread, state.sidebarNow) : null
+}
 
 const rowMenu = ({ id }: ThreadSummary, { threadMenu }: ThreadRowState) =>
   threadMenu?.id === id ? threadMenu : null
@@ -448,4 +482,5 @@ export const threadRow = <M>(
         rowMenu(thread, state) ? state.neighbors?.(thread) : undefined,
         state.sideStatuses?.get(thread.id),
         rowTooltip(thread, state, tree),
+        ownsStopped(thread, state, tree),
       )

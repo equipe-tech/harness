@@ -23,7 +23,7 @@ import {
   focusedSideChat,
   leftRoom,
   movedResize,
-  shownRoom,
+  shownChannel,
   nudgedWidth,
   startedResize,
 } from './workspace/worker-panel.ts'
@@ -74,7 +74,7 @@ const focusRoomOpener = ($: Parameters<typeof toggledPanelSize>[0]) => {
 const closedWorkerPanel = AppDef.update('ClosedWorkerPanel', ($) => {
   const panel = $.model.workerPanel
   const next = dismissedPanel(leftRoom(panel))
-  const room = shownRoom(panel)
+  const room = shownChannel(panel)
 
   const closed = $.evolve({
     workerPanel: next,

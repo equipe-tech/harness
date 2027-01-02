@@ -403,6 +403,10 @@ _Avoid_: Goal, captain
 An action of the user that stops every current member of a group with a Board and withdraws the agents that did not start yet. Each member stays stopped until the user writes to it or continues it.
 _Avoid_: Pause, which Harness can end by itself, and Stop, which reaches one thread
 
+**Channel**:
+The entry of a group with a Board in the web app, above the threads of its members. It opens the Room or the Board. It is not a participant.
+_Avoid_: Group chat, team thread
+
 **Addressed post**:
 A post that mentions members. Only they receive it, and every member can look it up.
 

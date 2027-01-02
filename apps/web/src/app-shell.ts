@@ -1,3 +1,5 @@
+import type { RoomSummary } from '@harness/contracts/room'
+import type { Workspace } from '@harness/contracts/workspace-rpc'
 import type { Scope } from 'effect'
 import type { HttpClient } from 'effect/http'
 import { AsyncResult } from 'effect/reactivity'
@@ -18,6 +20,8 @@ import { terminalTab } from './app-terminals.ts'
 import { canAcknowledge } from './app-thread-read.ts'
 import { paintBackdrop } from './settings/components/Backdrop.ts'
 import { nativeGlass } from './settings/window-appearance.ts'
+import { channelBoard } from './workspace/channel-attention.ts'
+import type { ChannelControls } from './workspace/components/PanelTabs.ts'
 import { memberRoom } from './workspace/components/RoomOpener.ts'
 import { memberTabs, workerPanel } from './workspace/components/Workers.ts'
 import { coversThread } from './workspace/inbox.ts'
@@ -27,7 +31,8 @@ import type { TimelinePositions } from './workspace/services/TimelinePositions.t
 import type { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
 import { railLimits } from './workspace/sidebar-rail.ts'
 import type { SidebarRail } from './workspace/sidebar-rail.ts'
-import { dockedPreview, workerProfilesOf, workersOf } from './workspace/worker-panel.ts'
+import { dockedPreview, shownBoard, workerProfilesOf, workersOf } from './workspace/worker-panel.ts'
+import type { RoomTab } from './workspace/worker-panel.ts'
 
 const showingNewChat = (workspace: WorkspaceResult, state: AppModel, maximized: boolean) =>
   !maximized &&
@@ -115,10 +120,26 @@ const dockViews = (
   sideChats: sideChatsView(h, { workspace, thread, sideChat }, coordinator, state, sources),
 })
 
-export const roomTabs = (room: typeof AppMessage.Type, ...views: Parameters<typeof dockViews>) =>
+export const channelControls = (
+  rooms: Workspace['rooms'],
+  target: RoomSummary,
+  state: AppModel,
+): ChannelControls<typeof AppMessage.Type> => {
+  const opens = (tab?: RoomTab) =>
+    AppMessage.OpenedRoom({ ...target, from: 'Thread', ...(tab && { tab }) })
+
+  return channelBoard(rooms, target) || shownBoard(state.workerPanel)
+    ? { room: opens('Room'), board: opens('Board') }
+    : { room: opens() }
+}
+
+export const roomTabs = (
+  channel: ChannelControls<typeof AppMessage.Type>,
+  ...views: Parameters<typeof dockViews>
+) =>
   memberTabs<typeof AppMessage.Type, DockServices>(
     views[0],
-    { ...dockViews(...views), room },
+    { ...dockViews(...views), channel },
     workerActions,
   )
 
@@ -155,7 +176,7 @@ export const workerDock = (
     {
       id: coordinator.id,
       ...dockViews(h, workspace, thread, sideChat, coordinator, state, pullRequest, sources),
-      room: room?.on ? AppMessage.OpenedRoom({ ...room.target, from: 'Thread' }) : undefined,
+      channel: room?.on ? channelControls(workspace.value.rooms, room.target, state) : undefined,
       profiles: workerProfilesOf(coordinator),
       now: state.sidebarNow,
       workspace,

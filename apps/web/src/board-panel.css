@@ -1,0 +1,187 @@
+.board {
+  --board-indent: calc(var(--space-2) + var(--control-icon) + var(--space-1));
+  container: board / inline-size;
+  display: grid;
+  align-content: start;
+  gap: var(--space-3);
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+  padding: var(--space-2) var(--space-3) var(--space-4);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+  scrollbar-width: thin;
+}
+
+.board :is(h3, p, dl, dd) {
+  margin: 0;
+}
+
+.board .board-label {
+  color: var(--ink-text-muted);
+  font-size: var(--type-mini-size);
+  font-weight: var(--type-weight-regular);
+  line-height: var(--type-mini-leading);
+}
+
+.board-note,
+.board-empty {
+  color: var(--ink-text-muted);
+}
+
+.board-note {
+  font-size: var(--type-mini-size);
+  line-height: var(--type-mini-leading);
+}
+
+:is(.board-heading, .board-guarantee) > *,
+.board-empty {
+  padding-inline: var(--space-2);
+}
+
+.board-tasks > :is(.board-heading, .board-finished-heading):not(:first-child) {
+  margin-block-start: var(--space-3);
+}
+
+.board-guarantee {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+  padding-block-start: var(--space-3);
+  border-block-start: var(--edge-hairline-width) solid var(--edge-default);
+}
+
+.board-guarantee > p:not(.board-note) {
+  white-space: pre-wrap;
+}
+
+.board-reviewer {
+  display: flex;
+  align-items: baseline;
+  white-space: pre;
+}
+
+.board-finished {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: 100%;
+  min-height: var(--control-height-xs);
+  padding-inline: var(--space-2);
+  border-radius: var(--rounded-md);
+  color: var(--ink-text-muted);
+  font-size: var(--type-mini-size);
+  font-weight: var(--type-weight-regular);
+}
+
+.board-task {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  column-gap: var(--space-2);
+  padding-inline-end: var(--space-2);
+}
+
+.board-task-title {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  gap: var(--space-1);
+  min-width: 0;
+  min-height: var(--control-height-xs);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--rounded-md);
+}
+
+:is(.board-task-title, .board-finished) > .icon {
+  color: var(--ink-text-faint);
+}
+
+:is(.board-task-title, .board-finished)[aria-expanded='true'] > .icon {
+  rotate: 90deg;
+}
+
+.board-person {
+  min-width: 0;
+  max-width: 100%;
+  border-radius: var(--rounded-sm);
+  color: var(--ink-text-muted);
+}
+
+button.board-person {
+  display: inline-flex;
+  color: var(--ink-text);
+  text-decoration: underline var(--control-link-underline);
+  text-underline-offset: 3px;
+}
+
+.board-task > .board-person {
+  max-width: 50%;
+  padding-block: var(--space-1);
+}
+
+.board-facts,
+.board-task > .board-loading {
+  flex-basis: 100%;
+}
+
+.board-task > .board-reason {
+  display: -webkit-box;
+  flex-basis: 100%;
+  margin-block-end: var(--space-1);
+  padding-inline: var(--board-indent) var(--space-2);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.board-facts {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2) var(--space-3) var(--board-indent);
+}
+
+.board-facts dt {
+  color: var(--ink-text-muted);
+  font-size: var(--type-mini-size);
+  line-height: var(--type-mini-leading);
+}
+
+.board-facts dd {
+  display: grid;
+  justify-items: start;
+  white-space: pre-wrap;
+}
+
+.board-loading {
+  min-height: var(--space-12);
+}
+
+.board-ended {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-2);
+  color: var(--ink-text-muted);
+}
+
+@container board (width <= 360px) {
+  .board-task-title {
+    flex-basis: 100%;
+  }
+
+  .board-task > .board-person {
+    max-width: 100%;
+    margin-inline-start: var(--board-indent);
+    padding-block-start: 0;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :is(.board-finished, .board-task-title):hover {
+    background: var(--state-hover);
+  }
+}

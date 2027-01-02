@@ -1,4 +1,5 @@
 import { ThreadId } from '@harness/contracts/ids'
+import type { RoomChannel } from '@harness/contracts/room'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer } from 'effect'
 import { FetchHttpClient } from 'effect/http'
@@ -9,6 +10,7 @@ import { navigation } from '../../app-navigation.ts'
 import { AppMessage, AppModel, initialModel } from '../../app-state.ts'
 import { GetGitHubCli } from '../../queries/GetGitHubCli.ts'
 import { defaultPreferences } from '../../settings/preferences.ts'
+import { releaseBoard } from '../board-page.fixture.ts'
 import { startedRename } from '../inline-rename.ts'
 import { keepRowFocus } from '../row-focus.ts'
 import { keepTouchDrag } from '../touch-drag.ts'
@@ -19,6 +21,7 @@ const active = document.body.hasAttribute('data-active')
 const lifecycle = document.body.hasAttribute('data-lifecycle')
 const grouped = document.body.hasAttribute('data-grouped')
 const renaming = document.body.hasAttribute('data-renaming')
+const channels = document.body.hasAttribute('data-channels')
 
 const filed = (index: number): Partial<ThreadSummary> => {
   const at = 1_800_000_000_000 + index * 86_400_000
@@ -43,8 +46,21 @@ const members: ReadonlyArray<Partial<ThreadSummary>> = grouped
     ]
   : []
 
-const placed = (index: number): Partial<ThreadSummary> | undefined =>
-  renaming && index === 119 ? { starting: true } : members[index]
+const team = (index: number) => ({ id: `team-${index}`, name: `Team ${index}` })
+
+const placed = (index: number): Partial<ThreadSummary> | undefined => {
+  if (channels) {
+    return { group: team(Math.floor(index / 2)) }
+  }
+
+  return renaming && index === 119 ? { starting: true } : members[index]
+}
+
+const rooms = Array.from({ length: 120 }, (_, index): typeof RoomChannel.Type => ({
+  project: '/work',
+  group: team(index).id,
+  board: { ...releaseBoard, attention: index % 3 === 0 ? [{ reason: 'Stopped' }] : [] },
+}))
 
 const threads = Array.from({ length: 360 }, (_, index): ThreadSummary => ({
   id: ThreadId.make(`entry-${index}`),
@@ -60,7 +76,7 @@ const threads = Array.from({ length: 360 }, (_, index): ThreadSummary => ({
 }))
 
 const queries = {
-  workspace: AsyncResult.success({ threads, preview: projects }),
+  workspace: AsyncResult.success({ threads, preview: projects, ...(channels && { rooms }) }),
   thread: AsyncResult.initial(),
   projects: AsyncResult.initial(),
 }

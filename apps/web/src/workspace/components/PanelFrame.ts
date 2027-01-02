@@ -22,8 +22,13 @@ const resizerActions = <M>(actions: WorkerActions<M>): ResizerActions<M> => ({
   nudged: actions.nudgedWidth,
 })
 
-const panelName = ({ view }: WorkerPanel) =>
-  view === 'Room' ? 'room' : view === 'Command' ? 'commands' : 'environment'
+const panelNames: Partial<Record<WorkerPanel['view'], string>> = {
+  Room: 'room',
+  Board: 'board',
+  Command: 'commands',
+}
+
+const panelName = ({ view }: WorkerPanel) => panelNames[view] ?? 'environment'
 
 const panelResizer = <M>(h: Html.H<M>, panel: WorkerPanel, actions: WorkerActions<M>) =>
   resizer(

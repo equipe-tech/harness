@@ -10,14 +10,16 @@ import type { PageQueries } from './app-pull-request-page-view.ts'
 import type { RoomQueries } from './app-room-queries.ts'
 import { openThread } from './app-sheet.ts'
 import type { H, ThreadResult } from './app-sheet.ts'
-import { roomTabs } from './app-shell.ts'
-import { AppMessage } from './app-state.ts'
+import { channelControls, roomTabs } from './app-shell.ts'
+import type { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import { boardPanel } from './workspace/components/BoardPanel.ts'
+import { channelTabs } from './workspace/components/PanelTabs.ts'
 import { roomDialog } from './workspace/components/RoomDialog.ts'
 import { roomEntry } from './workspace/components/RoomOpener.ts'
 import { roomPanel } from './workspace/components/RoomPanel.ts'
 import { roomMembers } from './workspace/room-members.ts'
-import { onScreenRoom, roomKey } from './workspace/room-panel.ts'
+import { onScreenChannel, onScreenRoom, roomKey } from './workspace/room-panel.ts'
 
 export type RoomPart = View.Input<typeof AppMessage.Type, HttpClient.HttpClient | Scope.Scope>
 
@@ -39,7 +41,7 @@ type DockQueries = RoomQueries &
   }
 
 const roomView = (state: AppModel, queries: RoomQueries): RoomView | undefined => {
-  const target = onScreenRoom(state)
+  const target = onScreenChannel(state)
 
   if (!target || !AsyncResult.isSuccess(queries.workspace)) {
     return undefined
@@ -61,6 +63,7 @@ const tabs = (h: H, view: RoomView, queries: DockQueries) => {
   const { workspace, thread, sideChat, pullRequestDetail, diffFiles, checkoutFiles } = queries
   const { state, members, target } = view
   const coordinator = openThread(thread, state.selected)
+  const controls = channelControls(view.workspace.rooms, target, state)
 
   if (
     state.composing ||
@@ -69,11 +72,11 @@ const tabs = (h: H, view: RoomView, queries: DockQueries) => {
     !members.some(({ id }) => id === coordinator.id) ||
     !roomEntry(workspace.value.rooms, target)?.on
   ) {
-    return undefined
+    return controls.board && channelTabs(h, controls, state.workerPanel.view)
   }
 
   return roomTabs(
-    AppMessage.OpenedRoom({ ...target, from: 'Thread' }),
+    controls,
     h,
     workspace,
     thread,
@@ -88,11 +91,17 @@ const tabs = (h: H, view: RoomView, queries: DockQueries) => {
 export const roomDock = (h: H, state: AppModel, queries: DockQueries) => {
   const view = roomView(state, queries)
 
-  return view && roomPanel(h, view, tabs(h, view, queries))
+  if (!view) {
+    return undefined
+  }
+
+  const panel = state.workerPanel.view === 'Board' ? boardPanel : roomPanel
+
+  return panel(h, view, tabs(h, view, queries))
 }
 
 export const roomOffDialog = (h: H, state: AppModel, queries: RoomQueries): RoomPart => {
-  const view = roomView(state, queries)
+  const view = onScreenRoom(state) && roomView(state, queries)
 
   return view && roomDialog(h, view)
 }

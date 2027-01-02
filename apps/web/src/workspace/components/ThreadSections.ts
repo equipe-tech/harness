@@ -9,10 +9,17 @@ import { ThreadWindow } from './ThreadWindow.ts'
 
 type Row<M> = (thread: ThreadSummary, position: number, count: number) => View.Content<M, never>
 
+export type SectionLead<M> = {
+  readonly key: string
+  readonly detailed: boolean
+  readonly view: () => View.Content<M, never>
+}
+
 type Section<M> = {
   readonly key: string
   readonly element: Html.Element<M, never, Html.Events, HTMLElement, 'section'>
   readonly heading: () => View.Content<M, never>
+  readonly leads?: ReadonlyArray<SectionLead<M>>
   readonly threads: ReadonlyArray<ThreadSummary>
   readonly detailed?: (thread: ThreadSummary) => boolean
   readonly row: Row<M>
@@ -48,6 +55,7 @@ const spacer = <M>(element: Html.H<M>['li'] | Html.H<M>['div'], index: number, h
 const indexThreads = <M>(content: Content<M>, retained: ReadonlySet<string> | undefined) => {
   const keys: Array<string> = []
   const headings: Array<number> = []
+  const firstRows: Array<number> = []
   const detailed: Array<number> = []
   const sectionAt: Array<number> = []
   const keep: Array<number> = [0]
@@ -72,6 +80,16 @@ const indexThreads = <M>(content: Content<M>, retained: ReadonlySet<string> | un
 
       add(`group:${section.key}`, index)
 
+      for (const lead of section.leads ?? []) {
+        if (lead.detailed) {
+          detailed.push(keys.length)
+        }
+
+        add(lead.key, index)
+      }
+
+      firstRows.push(keys.length)
+
       for (const thread of section.threads) {
         if (section.detailed?.(thread)) {
           detailed.push(keys.length)
@@ -84,7 +102,7 @@ const indexThreads = <M>(content: Content<M>, retained: ReadonlySet<string> | un
 
   keep.push(keys.length - 1)
 
-  return { keys, headings, detailed, sectionAt, keep }
+  return { keys, headings, firstRows, detailed, sectionAt, keep }
 }
 
 const visibleItems = (
@@ -116,12 +134,15 @@ const visibleItems = (
   return [...visible].sort((a, b) => a - b)
 }
 
+const leadEntry = <M>(h: Html.H<M>, { key, view }: SectionLead<M>) =>
+  h.div.key(key).class('channel-entry').attr('data-window-key', key).children(view())
+
 const countWithin = (positions: ReadonlyArray<number>, from: number, to: number) =>
   Arr.countBy(positions, (position) => position >= from && position < to)
 
 export const threadSections = <M>(h: Html.H<M>, listing: Listing<M>) => {
   const index = indexThreads(listing, listing.retained)
-  const { keys, headings, detailed, sectionAt } = index
+  const { keys, headings, firstRows, detailed, sectionAt } = index
 
   return ThreadWindow(h, {
     key: listing.key,
@@ -134,41 +155,44 @@ export const threadSections = <M>(h: Html.H<M>, listing: Listing<M>) => {
         countWithin(headings, from, to) * (window.heading - window.row) +
         countWithin(detailed, from, to) * window.detail
 
-      const rows = (
-        threads: ReadonlyArray<ThreadSummary>,
+      const rows = <T>(
+        entries: ReadonlyArray<T>,
         start: number,
         indices: ReadonlyArray<number>,
-        row: Row<M>,
+        space: Html.H<M>['li'] | Html.H<M>['div'],
+        row: (entry: T, position: number, count: number) => View.Content<M, never>,
       ) => {
         const children: Array<View.Content<M, never>> = []
         let cursor = 0
 
         for (const position of indices) {
           const offset = position - start
-          const thread = threads[offset]
+          const entry = entries[offset]
 
-          if (!thread) {
+          if (!entry) {
             continue
           }
 
           if (offset > cursor) {
-            children.push(spacer(h.li, cursor, extent(start + cursor, position)))
+            children.push(spacer(space, cursor, extent(start + cursor, position)))
           }
 
-          children.push(row(thread, offset + 1, threads.length))
+          children.push(row(entry, offset + 1, entries.length))
 
           cursor = offset + 1
         }
 
-        if (cursor < threads.length) {
-          children.push(spacer(h.li, cursor, extent(start + cursor, start + threads.length)))
+        if (cursor < entries.length) {
+          children.push(spacer(space, cursor, extent(start + cursor, start + entries.length)))
         }
 
         return children
       }
 
       if (listing.kind === 'flat') {
-        return window.list(listing.element).children(rows(listing.threads, 0, visible, listing.row))
+        return window
+          .list(listing.element)
+          .children(rows(listing.threads, 0, visible, h.li, listing.row))
       }
 
       const sections: Array<View.Content<M, never>> = []
@@ -193,22 +217,25 @@ export const threadSections = <M>(h: Html.H<M>, listing: Listing<M>) => {
           sections.push(spacer(h.div, nextSection, height))
         }
 
+        const first = firstRows[sectionIndex] ?? start + 1
+
         sections.push(
           section.element
             .key(`group:${section.key}`)
             .attr('data-window-key', `group:${section.key}`)
             .children(
               section.heading(),
+              rows(section.leads ?? [], start + 1, positions, h.div, (lead) => leadEntry(h, lead)),
               section.threads.length > 0 &&
                 h.ul
                   .attr('role', 'list')
-                  .children(rows(section.threads, start + 1, positions, section.row)),
+                  .children(rows(section.threads, first, positions, h.li, section.row)),
             ),
         )
 
         nextSection = sectionIndex + 1
 
-        nextRow = start + 1 + section.threads.length
+        nextRow = first + section.threads.length
       }
 
       return window.list(listing.element).children(sections)

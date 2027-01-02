@@ -28,6 +28,7 @@ import { sideChatSubscriptions } from './app-side-chat-subscriptions.ts'
 import { staleSelectionMenu } from './app-sidebar-groups.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import { settledStopsSubscription } from './app-team-stop.ts'
 import { terminalSubscriptions } from './app-terminals.ts'
 import { archiveSubscriptions, archiveUndoTarget } from './app-thread-archive.ts'
 import { threadChangeSubscriptions } from './app-thread-changes.ts'
@@ -204,6 +205,7 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
   draftEchoSubscription(model, queries.sideChat),
   ...sideChatSubscriptions({ model, props, queries }),
   ...roomSubscriptions(model, queries),
+  settledStopsSubscription(model, queries),
   ...archiveSubscriptions(model, queries.workspace),
   lifecycleNoticeSubscription(model),
   ...threadChangeSubscriptions({ model, props, queries }),

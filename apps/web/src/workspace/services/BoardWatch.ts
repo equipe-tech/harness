@@ -1,13 +1,23 @@
-import type { BoardFrame, BoardTarget } from '@harness/contracts/board-view'
+import { BoardFrame } from '@harness/contracts/board-view'
+import type { BoardTarget } from '@harness/contracts/board-view'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Context, Effect, Layer, Stream } from 'effect'
+import { Context, Effect, Layer, Schema, Stream } from 'effect'
 import type { Schedule } from 'effect'
 
 import type { OpenWatch } from './WorkspaceClient.ts'
 
-type Opened = Extract<BoardFrame, { _tag: 'Opened' }>
+const { Off, Opened } = BoardFrame.cases
 
-type WatchedBoard = BoardFrame | (Opened & { readonly reconnecting: true })
+const WatchedPage = Schema.Struct({
+  ...Opened.fields,
+  reconnecting: Schema.optionalKey(Schema.Literal(true)),
+})
+
+export const WatchedBoard = Schema.Union([Off, WatchedPage])
+
+export type WatchedBoard = typeof WatchedBoard.Type
+
+export type OpenedBoard = typeof WatchedPage.Type
 
 export class BoardWatch extends Context.Service<
   BoardWatch,
@@ -16,7 +26,7 @@ export class BoardWatch extends Context.Service<
 
 const lost = () => new WorkspaceError({ reason: 'Unavailable' })
 
-const answers = ({ room, task }: BoardTarget, page: Opened) =>
+const answers = ({ room, task }: BoardTarget, page: OpenedBoard) =>
   page.room === room && page.detail?.id === task
 
 export const boardWatch = (
@@ -26,7 +36,7 @@ export const boardWatch = (
 ) =>
   Layer.succeed(BoardWatch, (target) =>
     Stream.suspend(() => {
-      let held: Opened | undefined
+      let held: OpenedBoard | undefined
 
       return open((client, headers) =>
         client.WatchBoard(target, { headers, streamBufferSize: 0 }),

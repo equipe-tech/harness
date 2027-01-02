@@ -1,0 +1,119 @@
+.project > .channel-entry {
+  position: relative;
+  padding-inline-start: calc(var(--control-icon) + var(--space-2));
+}
+
+.project > .channel-entry::before {
+  --tree-bend: calc(var(--space-4) - var(--rounded-sm));
+  --tree-trunk: 100%;
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(var(--control-icon) / 2 + var(--space-2));
+  width: var(--space-3);
+  background: var(--ink-text-faint);
+  opacity: 0.4;
+  content: '';
+  pointer-events: none;
+  mask:
+    linear-gradient(white 0 0) 0 0 / 1px var(--tree-trunk) no-repeat,
+    radial-gradient(
+        circle at 100% 0,
+        transparent calc(var(--rounded-sm) - 1.25px),
+        white calc(var(--rounded-sm) - 0.75px) calc(var(--rounded-sm) - 0.25px),
+        transparent calc(var(--rounded-sm) + 0.25px)
+      )
+      0 var(--tree-bend) / var(--rounded-sm) var(--rounded-sm) no-repeat,
+    linear-gradient(white 0 0) var(--rounded-sm) calc(var(--space-4) - 1px) /
+      calc(var(--space-3) - var(--rounded-sm)) 1px no-repeat;
+}
+
+.project > .channel-entry:last-child::before {
+  --tree-trunk: var(--tree-bend);
+}
+
+@media (forced-colors: active) {
+  .project > .channel-entry::before {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+}
+
+.channel-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--space-2);
+  align-content: center;
+  align-items: center;
+  width: 100%;
+  height: var(--control-height-sm);
+  padding-inline: var(--space-2);
+  border-radius: var(--rounded-control-sm);
+  color: var(--ink-text-muted);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+  text-align: start;
+}
+
+.channel-row:has(> .channel-reason) {
+  row-gap: var(--space-0-5);
+  height: calc(var(--control-height-sm) + var(--type-mini-leading));
+  color: var(--ink-text);
+  font-weight: var(--type-weight-medium);
+}
+
+.channel-reason {
+  display: flex;
+  grid-column: 2 / -1;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+  height: var(--type-mini-leading);
+  color: var(--status-waiting);
+  font-size: var(--type-mini-size);
+  font-weight: var(--type-weight-regular);
+  line-height: var(--type-mini-leading);
+}
+
+.channel-reason > .thread-status {
+  flex: none;
+  width: var(--thread-status-glyph);
+  height: var(--thread-status-glyph);
+}
+
+.channel-row:has(> .avatar) {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.channel-row > .avatar {
+  width: var(--space-4);
+  height: var(--space-4);
+  color: var(--ink-text-muted);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .channel-row:hover {
+    background: var(--state-hover);
+  }
+}
+
+.channel-row:active {
+  background: var(--state-press);
+}
+
+.channel-row[aria-pressed='true'] {
+  background: var(--state-selected);
+  color: var(--ink-text);
+}
+
+.thread-row[data-reason] .thread-title {
+  color: var(--ink-text);
+  font-weight: var(--type-weight-medium);
+}
+
+.thread-row[data-reason] .thread-detail > .truncate {
+  color: var(--status-waiting);
+}
+
+.activity-row > .thread-row[data-reason] {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+}

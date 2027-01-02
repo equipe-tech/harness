@@ -27,7 +27,16 @@
   padding-block: var(--space-2);
 }
 
-.worker-tabs > .worker-tab-list:has(> .room-tab) {
+.channel-tab-pair {
+  display: contents;
+}
+
+.channel-tab-board {
+  display: flex;
+  gap: var(--space-0-5);
+}
+
+.worker-tabs > .worker-tab-list:has(.room-tab) {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-0-5);
@@ -41,22 +50,96 @@
 }
 
 @container workers (width <= 395px) {
-  .worker-tabs > .worker-tab-list:has(> .room-tab) {
+  .worker-tabs > .worker-tab-list:has(.room-tab):not(:has(.channel-tab-board)) {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     flex: 1;
   }
 
-  .worker-tab-list:has(> .room-tab) > .worker-tab:first-child {
+  .worker-tab-list:has(.channel-tab-board) :is(.worker-tab, .channel-tab-board) {
+    flex: 1 1 auto;
+  }
+
+  .worker-tab-list:has(.room-tab) > .worker-tab:first-child {
     grid-column: auto;
     justify-self: stretch;
   }
 
-  .worker-tab-list:has(> .room-tab) .worker-tab-select {
+  .worker-tab-list:has(.room-tab) .worker-tab-select {
     justify-content: center;
     flex: 1;
     overflow: hidden;
   }
+}
+
+.channel-board {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+}
+
+.team-stop:not(.visually-hidden) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+
+.team-stop p {
+  flex: 1 1 180px;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.room-headline > .room-title {
+  flex: 1;
+}
+
+.room-headline > .room-action {
+  flex: none;
+}
+
+.channel-attention {
+  display: grid;
+  gap: var(--space-2);
+  max-height: 30dvh;
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  color: var(--ink-text);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+  list-style: none;
+}
+
+.channel-attention li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+
+.channel-attention .thread-status {
+  margin-block-start: calc((var(--type-small-leading) - var(--thread-status-glyph)) / 2);
+}
+
+.channel-attention p {
+  flex: 1 1 180px;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.channel-attention .button {
+  flex: 0 1 auto;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .room {
@@ -82,6 +165,7 @@
 
 .room-headline {
   justify-content: space-between;
+  min-height: var(--control-height-xs);
 }
 
 .room-menu {

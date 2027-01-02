@@ -1,0 +1,108 @@
+import type { BoardAttention } from '@harness/contracts/board-view'
+import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
+
+import { buttonClass } from '#components/Button'
+import { ReturnFocus } from '#components/ReturnFocus'
+import { threadStatus } from '#components/ThreadStatus'
+
+import type { RoomPart, RoomView } from '../../app-room-view.ts'
+import type { H } from '../../app-sheet.ts'
+import { AppMessage } from '../../app-state.ts'
+import { channelBoard } from '../channel-attention.ts'
+import { teamStopNotice, teamWorks } from '../team-stop.ts'
+import { roomReconnecting } from './RoomMembers.ts'
+
+const openMember = (h: H, { id, title }: ThreadSummary) =>
+  h.button
+    .class(buttonClass({ variant: 'secondary', size: 'xs' }))
+    .attrs({ type: 'button', title })
+    .on('click', AppMessage.PickedThread({ id }))
+    .children(h.span.class('truncate').children(`Open ${title}`))
+
+const reasonText = (reason: BoardAttention['reason'], owner: ThreadSummary | undefined) => {
+  if (reason === 'Reviewer') {
+    return 'The result has no reviewer. Ask a member to review it.'
+  }
+
+  return owner
+    ? `${owner.title} stopped before it finished a task.`
+    : 'A task stopped and its owner left. Ask a member to take over.'
+}
+
+export const channelAttention = (h: H, { workspace, target, members, state }: RoomView) => {
+  const shown = (channelBoard(workspace.rooms, target)?.attention ?? []).filter(
+    ({ reason }) => reason === 'Reviewer' || state.workerPanel.view === 'Room',
+  )
+
+  const reasons = new Map(
+    shown.map(({ reason, thread }) => {
+      const owner = members.find(({ id }) => id === thread)
+
+      return [`${reason}:${owner?.id ?? ''}`, { reason, owner }]
+    }),
+  )
+
+  return (
+    reasons.size > 0 &&
+    h.ul
+      .key('attention')
+      .class('channel-attention')
+      .attr('aria-label', 'Needs your attention')
+      .children(
+        Array.from(reasons, ([key, { reason, owner }]) =>
+          h.li
+            .key(key)
+            .children(
+              threadStatus(h, 'Waiting'),
+              h.p.children(reasonText(reason, owner)),
+              owner && openMember(h, owner),
+            ),
+        ),
+      )
+  )
+}
+
+const heldStop = ({ workspace, target, state, key, members }: RoomView) => {
+  const room = channelBoard(workspace.rooms, target)?.room
+  const held = state.rooms.teamStops[key]
+  const stop = held?.room === room ? held : undefined
+  const sending = stop?.sending === true
+
+  return { room, stop, sending, notice: stop && !sending && teamStopNotice(stop, members) }
+}
+
+const stopTeam = (h: H, { key, queries }: RoomView, label: string, busy: boolean) =>
+  h.button
+    .key(label)
+    .class(buttonClass({ variant: 'secondary', size: 'xs' }), 'room-action')
+    .attrs({ type: 'button', 'aria-busy': `${busy}`, 'aria-disabled': `${busy}` })
+    .disabled(!busy && roomReconnecting(queries))
+    .onMount(ReturnFocus({ container: '.room-header', target: 'h2' }))
+    .on('click', AppMessage.RequestedTeamStop({ key }))
+
+export const teamStopButton = (h: H, view: RoomView): RoomPart => {
+  const { room, sending, notice } = heldStop(view)
+
+  return (
+    room !== undefined &&
+    !notice &&
+    (sending || teamWorks(view.members)) &&
+    stopTeam(h, view, 'Stop team', sending).children(sending ? 'Stopping…' : 'Stop team')
+  )
+}
+
+export const teamStopStatus = (h: H, view: RoomView): RoomPart => {
+  const { room, stop, sending, notice } = heldStop(view)
+  const settled = sending ? 'Stopping the team' : stop && stop.stopped !== 'No' && 'Team stopped'
+
+  return (
+    room !== undefined &&
+    h.div
+      .key('team-stop')
+      .class('team-stop', !notice && 'visually-hidden')
+      .children(
+        h.p.attr('role', 'status').children(notice || settled),
+        notice && stopTeam(h, view, 'Try again', false).children('Try again'),
+      )
+  )
+}

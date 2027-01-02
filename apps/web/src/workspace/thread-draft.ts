@@ -94,6 +94,17 @@ export const updateDraft = (
   edit: (draft: ThreadDraft) => ThreadDraft,
 ) => ({ ...drafts, [id]: edit(drafts[id] ?? blankDraft) })
 
+export const outboxHeld = (
+  drafts: Readonly<Record<string, ThreadDraft>>,
+  id: string,
+): Readonly<Record<string, ThreadDraft>> => {
+  const draft = drafts[id]
+
+  return draft === undefined
+    ? drafts
+    : { ...drafts, [id]: { ...draft, error: null, outbox: draft.outbox ? 'Manual' : null } }
+}
+
 export const echoedInput = (thread: ThreadDetail, draft: ThreadDraft) => {
   const input = draft.submission?.input
 

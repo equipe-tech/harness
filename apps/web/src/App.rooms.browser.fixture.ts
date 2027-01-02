@@ -1,7 +1,8 @@
+import type { BoardTarget } from '@harness/contracts/board-view'
 import { ThreadId } from '@harness/contracts/ids'
 import { RoomError, RoomId, RoomPostId } from '@harness/contracts/room'
 import type { RoomAction, RoomBudget, RoomPost } from '@harness/contracts/room'
-import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
 import { Clock, Deferred, Duration, Effect, Layer, Stream, SubscriptionRef } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { Component } from 'effect/ui'
@@ -15,13 +16,15 @@ import { openPage, roomId } from './room-posts.fixture.ts'
 import { applyTheme, defaultPreferences } from './settings/preferences.ts'
 import type { Preferences } from './settings/preferences.ts'
 import {
-  live,
   unavailable,
   workspaceHttp,
   workspaceProtocol,
   workspaceRequests,
 } from './workspace-rpc.test-utils.ts'
+import { boardTask, openedBoard, parserTask } from './workspace/board-page.fixture.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
+import { BoardWatch } from './workspace/services/BoardWatch.ts'
+import type { WatchedBoard } from './workspace/services/BoardWatch.ts'
 import { RoomWatch } from './workspace/services/RoomWatch.ts'
 import type { WatchedRoom } from './workspace/services/RoomWatch.ts'
 import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
@@ -73,7 +76,64 @@ const search: ThreadDetail =
       }
 
 const threads = [search, waiting, ...members, other]
-const rooms = [target, { project: target.project, group: 'other' }]
+const boardRoom = RoomId.make('board')
+
+const team = {
+  ...target,
+  board: {
+    room: boardRoom,
+    member: waiting.id,
+    attention: [{ thread: member.id, reason: 'Stopped' as const }, { reason: 'Reviewer' as const }],
+  },
+}
+
+const rooms = [
+  options['board'] === undefined ? target : team,
+  { project: target.project, group: 'other' },
+]
+
+const channels = Effect.runSync(SubscriptionRef.make<Workspace>({ preview: false, threads, rooms }))
+
+const boardPage = Effect.runSync(
+  SubscriptionRef.make({ shown: 'Opened', tasks: Number(options['tasks'] ?? 1) }),
+)
+
+const boardFrame = (
+  { task }: BoardTarget,
+  { shown, tasks }: { readonly shown: string; readonly tasks: number },
+): WatchedBoard => {
+  if (shown === 'Off') {
+    return { _tag: 'Off' }
+  }
+
+  const open = Array.from({ length: tasks }, (_, index) => {
+    const title = index === 0 ? 'Port the parser' : `Task ${index}`
+    const id = index === 0 ? parserTask : boardTask(`task:${index}`).id
+
+    return boardTask(title, { _tag: 'Claimed', member: waiting.id }, { id })
+  })
+
+  const row = open.find(({ id }) => id === task)
+
+  return openedBoard({
+    room: boardRoom,
+    open,
+    ...(row && { detail: { ...row, expected: 'Empty rows import', needs: [] } }),
+  })
+}
+
+const watchBoard = (board: BoardTarget) => {
+  options['reader'] = board.member
+
+  options['watches'] = String(Number(options['watches'] ?? 0) + 1)
+
+  return SubscriptionRef.changes(boardPage).pipe(
+    Stream.filter(({ shown }) => shown !== 'Held'),
+    Stream.map((page) => boardFrame(board, page)),
+    Stream.takeUntil(({ _tag }) => _tag === 'Off'),
+  )
+}
+
 const total = Number(options['posts'] ?? 50)
 
 const postAt = (index: number): RoomPost => ({
@@ -105,7 +165,7 @@ const requests = workspaceRequests(
 )
 
 const watches = workspaceWatches(
-  workspaceProtocol(live({ preview: false, threads, rooms }), (id) =>
+  workspaceProtocol(SubscriptionRef.changes(channels), (id) =>
     Stream.fromIterable(threads.filter((thread) => thread.id === id)).pipe(
       Stream.concat(Stream.never),
     ),
@@ -240,6 +300,7 @@ Effect.gen(function* () {
         http,
         watches,
         Layer.succeed(RoomWatch, () => SubscriptionRef.changes(room)),
+        Layer.succeed(BoardWatch, watchBoard),
         RememberThread.toLayer(() => Effect.void),
         KeyValueStore.layerMemory,
       ),
@@ -266,6 +327,21 @@ Effect.gen(function* () {
     },
     container,
   )
+
+  document.addEventListener('board-page', ({ detail }: CustomEventInit<object>) =>
+    Effect.runSync(SubscriptionRef.update(boardPage, (page) => ({ ...page, ...detail }))),
+  )
+
+  document.addEventListener('board-reader', ({ detail }: CustomEventInit<string | null>) => {
+    Effect.runSync(
+      SubscriptionRef.update(channels, (workspace) => ({
+        ...workspace,
+        rooms: [
+          detail ? { ...target, board: { ...team.board, member: ThreadId.make(detail) } } : target,
+        ],
+      })),
+    )
+  })
 
   document.addEventListener('show-question', () =>
     root.send(AppMessage.OpenedRoomQuestion({ thread: waiting.id, sequence: 4 })),
