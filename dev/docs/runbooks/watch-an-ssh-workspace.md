@@ -44,6 +44,29 @@ Check the active run count and the first connected thread count. A reconnecting 
 
 For a disposable check instead, run `HARNESS_TEST_SSHD=1 bun test ./apps/desktop/src/ssh-workspace.test.ts` as a non-root user with `/usr/sbin/sshd` and `/usr/bin/ssh-keygen`. The fixture listens only on loopback, generates temporary keys and allows no shell sessions. Without that flag the suite substitutes only the forwarding process for the live scenarios. Run `bun apps/desktop/scripts/benchmark-ssh-workspace.ts` in isolation to measure assisted enrollment, then ten alternating pairs of file and registry connections. Each sample measures a fresh tunnel through HTTP verification, the subsequent first workspace frame and ten sequential HTTP reads on that tunnel. The benchmark allows only a fixed discovery command in addition to forwarding. The node and SSH server are already running before the first sample.
 
+### Measure several environments
+
+The [scale benchmark](../../../apps/desktop/scripts/benchmark-environment-scale.ts) runs the Desktop sidecar over its real pipe against several disposable nodes in another process, with a scripted provider. It needs no window, account or network. Run it alone, because other load changes the tails:
+
+```sh
+bun apps/desktop/scripts/benchmark-environment-scale.ts
+bun apps/desktop/scripts/benchmark-environment-scale.ts --only=1 --only=9
+bun apps/desktop/scripts/benchmark-environment-scale.ts --only=9 --ssh
+```
+
+Each of the twelve scenarios prints one JSON line. They vary one factor at a time from three environments, 500 threads and five producers, and the last one combines the extremes. `--only` selects scenarios by index. By default a local process replaces the SSH client. `--ssh` uses `/usr/bin/ssh` and a loopback server with temporary keys.
+
+- `rttMs` delays every chunk in the application, behind the tunnel. It is neither a physical round trip nor packet loss. It does not limit throughput and does not delay the SSH handshake.
+- `opening` measures the time to the first decoded content of a thread on the last environment (B): 20 times with a 200 ms pause (`spaced`), 20 times without one (`rapid`), 20 times right after an earlier attempt with a 20 ms deadline (`reversed`), which can finish before the deadline, and ten bursts of three simultaneous requests (`burst`). It reopens one thread without history on a connection that is already online, so it does not represent a first visit or a long thread. `cpuMs` and `rssMb` cover the sidecar during each series.
+- `quiet`, `streaming`, `uploading` and `recovering` are windows. In each, `readLocal` reads a thread from the local server. All but `recovering` also read (`readB`) and open (`openB`) a thread on B. The producers stream on the other environments while B streams one answer. `uploading` adds four 5 MB images to the first environment.
+- `streamA` and `streamB` measure from the provider's delta to the decoded frame. `receiptA` and `receiptB` measure a submission until its receipt.
+- `recoveryMs` starts when every tunnel is killed and ends at each verified workspace list. It includes the supervisor's growing delay across the three rounds.
+- `sidecar` covers the process that also runs the local server. `nodeStallMs` is the longest event loop stall of the process that hosts all nodes. Discard a comparison in which it differs widely, because the nodes share that process.
+
+The benchmark fails if an answer loses, repeats or reorders a delta, a receipt has another ID, a list has the wrong size or a tunnel is missing. It checks the saved answer, not that each delta was shown, because one frame can carry several. It does not render the app or cover every interaction of the interface. A failed run prints no line, so match runs by scenario and round and report the missing ones.
+
+To compare with a base, install its dependencies in a disposable checkout and copy these files to the same paths: `benchmark-environment-scale.ts` and `environment-scale-processes.ts` from `apps/desktop/scripts`, `environment-scale-nodes.ts` from `apps/server/scripts`, and `delayed-socket.fixture.ts` and `sidecar-forward.fixture.ts` from `apps/desktop/src`. Alternate the two checkouts. With few samples, read the median and the maximum instead of a high percentile.
+
 ## Back out
 
 Stop the monitor with Ctrl-C. The node and its runs continue. Remove the pairing file when finished. Deleting the file does not revoke copies of its session, which lasts up to 30 days. If it was exposed, coordinate [session revocation](../adr/0042-pair-the-browser-with-a-one-time-link.md) with the node owner. With the owner's authorization, remove the database's session key file and restart the server so it creates a new key. This signs out every browser and SSH client for that database.

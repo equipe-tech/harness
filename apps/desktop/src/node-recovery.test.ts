@@ -3,11 +3,12 @@ import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import type { DesktopNodeState } from '@harness/contracts/desktop-nodes'
-import { Deferred, Effect, FileSystem, Option, Queue, Redacted, Stream } from 'effect'
+import { Clock, Deferred, Effect, FileSystem, Option, Queue, Redacted, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 
 import { startPublishedNode } from '../../server/src/environment-node.fixture.ts'
 import { bridge } from './desktop-nodes.fixture.ts'
+import { lateTunnel } from './late-tunnel.fixture.ts'
 import { manageNodes } from './node-management.ts'
 import { settled } from './node-outage.fixture.ts'
 import { nodeRegistry } from './node-registry.ts'
@@ -212,6 +213,7 @@ const replacedWhileDialing = Effect.fnUntraced(function* (
 ) {
   const node = yield* published
   const context = yield* Effect.context<Effect.Services<typeof published>>()
+  const tunnel = yield* lateTunnel
   let changed = false
 
   const desktop = yield* node.desktop.pipe(
@@ -219,15 +221,20 @@ const replacedWhileDialing = Effect.fnUntraced(function* (
       ChildProcessSpawner.make((command) =>
         Effect.suspend(() => {
           if (changed) {
-            return Effect.void
+            return Effect.succeed(command)
           }
 
           changed = true
 
-          return during(node).pipe(Effect.orDie, Effect.provideContext(context))
-        }).pipe(Effect.andThen(spawner.spawn(command))),
+          return during(node).pipe(
+            Effect.orDie,
+            Effect.provideContext(context),
+            Effect.andThen(tunnel.delay(command)),
+          )
+        }).pipe(Effect.flatMap(spawner.spawn)),
       ),
     ),
+    Effect.provideService(Clock.Clock, tunnel.clock),
   )
 
   const opened = yield* desktop.open(node.id)
@@ -336,7 +343,7 @@ describe('a node that restarts after its proof and before the first watch', () =
   })
 })
 
-describe('a registration that changes while its saved route is being proved', () => {
+describe('a registration that changes while its new tunnel does not accept connections yet', () => {
   let observed: Effect.Success<typeof adoptions>
 
   beforeAll(async () => {

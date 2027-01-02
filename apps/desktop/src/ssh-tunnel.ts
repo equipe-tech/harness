@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 
 import { inspectUserFile } from '@harness/server/private-file'
-import { Effect, Fiber, FileSystem, Schedule, Stream } from 'effect'
+import { Data, Effect, Fiber, FileSystem, Predicate, Schedule, Stream } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
 import { SshError } from './ssh-pairing.ts'
@@ -156,6 +156,23 @@ export const spawnSsh = Effect.fnUntraced(
   Effect.catchTag('PlatformError', () => Effect.fail(unavailable())),
 )
 
+class NotAccepting extends Data.TaggedError('NotAccepting') {}
+
+const notAccepting = new Set<unknown>(['ENOENT', 'ECONNREFUSED'])
+
+const acceptsConnections = (socket: string) =>
+  Effect.tryPromise({
+    try: async () => {
+      const connection = await Bun.connect({ unix: socket, socket: { data: () => undefined } })
+
+      connection.end()
+    },
+    catch: (error) =>
+      Predicate.hasProperty(error, 'code') && notAccepting.has(error.code)
+        ? new NotAccepting()
+        : unavailable(),
+  })
+
 export const openTunnel = Effect.fnUntraced(
   function* (destination: Destination, directory: string) {
     const fs = yield* FileSystem.FileSystem
@@ -171,17 +188,19 @@ export const openTunnel = Effect.fnUntraced(
       return yield* new SshError({ reason: yield* reason })
     }).pipe(Effect.catchTag('PlatformError', () => Effect.fail(unavailable())))
 
-    const ready = fs.stat(socket).pipe(
+    yield* fs.stat(socket).pipe(
+      Effect.catchIf(
+        ({ reason }) => reason._tag === 'NotFound',
+        () => Effect.fail(new NotAccepting()),
+      ),
+      Effect.filterOrFail(({ type }) => type === 'Socket', unavailable),
+      Effect.andThen(acceptsConnections(socket)),
       Effect.retry({
-        while: (error) => error.reason._tag === 'NotFound',
+        while: ({ _tag }) => _tag === 'NotAccepting',
         schedule: Schedule.spaced('20 millis'),
       }),
       Effect.raceFirst(exited),
     )
-
-    if ((yield* ready).type !== 'Socket') {
-      return yield* unavailable()
-    }
 
     return { socket, exited }
   },
@@ -189,5 +208,6 @@ export const openTunnel = Effect.fnUntraced(
   Effect.catchTags({
     TimeoutError: () => Effect.fail(new SshError({ reason: 'Timeout' })),
     PlatformError: () => Effect.fail(unavailable()),
+    NotAccepting: () => Effect.fail(unavailable()),
   }),
 )
