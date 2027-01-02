@@ -20,7 +20,7 @@ import { PanelWidth } from './workspace/components/PanelFrame.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
 import { StopTeam } from './workspace/room-commands.ts'
 import { roomKey } from './workspace/room-panel.ts'
-import { staleMemberStops } from './workspace/team-stop.ts'
+import { staleMemberStops, teamStopNotice } from './workspace/team-stop.ts'
 import { GetThreadLocation } from './workspace/thread-organization.ts'
 import { openedChannel } from './workspace/worker-panel.ts'
 
@@ -178,6 +178,34 @@ test('only the members that still work without a confirmed stop are named, and t
     .loaded('workspace', team(idle, idleWeb))
     .expect(status)
     .toHaveText('Team stopped')
+})
+
+test('a stop names up to three members and counts the others after two', () => {
+  const members = ['API', 'Web', 'Docs', 'Tests'].map((title) => ({
+    ...running,
+    id: ThreadId.make(title),
+    title,
+  }))
+
+  const notice = (count: number) =>
+    teamStopNotice(
+      {
+        room,
+        sending: false,
+        failure: null,
+        unconfirmed: members.slice(0, count).map(({ id }) => id),
+        complete: true,
+        stopped: 'No',
+      },
+      members,
+    )
+
+  expect([1, 2, 3, 4].map(notice)).toEqual([
+    'Could not confirm that API stopped.',
+    'Could not confirm that API and Web stopped.',
+    'Could not confirm that API, Web and Docs stopped.',
+    'Could not confirm that API, Web and 2 others stopped.',
+  ])
 })
 
 test('an incomplete stop can be repeated even when nobody works', () => {
