@@ -12,6 +12,8 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { Question } from '@harness/contracts/question'
 import { Effect, Schema } from 'effect'
 
+import { clippedExcerpt } from './clipped-text.ts'
+
 interface Reader {
   readonly id: ThreadId
   readonly title: string | null
@@ -140,12 +142,14 @@ const peerSections = Effect.fnUntraced(function* (
 
 const agents = (count: number) => (count === 1 ? '1 new agent' : `${count} new agents`)
 
+const briefTitle = (title: string) => `"${clippedExcerpt(quoted(title).slice(1, -1), 43)}"`
+
 const peersBrief = (placements: BoardExpansion['placements']) =>
   [
     ...block(
       placements.map(
         ({ title, create: { model } }, index) =>
-          `${index + 1}. ${quoted(title)}, model ${quoted(model)}`,
+          `${index + 1}. ${briefTitle(title)}, model ${quoted(model)}`,
       ),
     ),
     '',
