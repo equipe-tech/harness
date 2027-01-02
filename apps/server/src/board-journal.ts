@@ -89,6 +89,29 @@ export const checkBoardBudget = Effect.fnUntraced(function* (sql: Sql, actor: Bo
   }
 })
 
+export const saveNewChange = Effect.fnUntraced(function* <E>(
+  sql: Sql,
+  actor: BoardExecution,
+  command: string,
+  change: Effect.Effect<BoardReceipt, E>,
+  policy: 'Change' | 'Settle' = 'Change',
+) {
+  if (policy !== 'Settle') {
+    yield* checkBoardBudget(sql, actor)
+  }
+
+  return yield* recordBoardChange(sql, actor, command, yield* change)
+})
+
+export const saveChange = Effect.fnUntraced(function* <E>(
+  ...[sql, actor, command, change, policy]: Parameters<typeof saveNewChange<E>>
+) {
+  return (
+    (yield* recordedBoardChange(sql, actor, command)) ??
+    (yield* saveNewChange(sql, actor, command, change, policy))
+  )
+})
+
 export const advanceBoard = Effect.fnUntraced(function* (sql: Sql, objective: ObjectiveId) {
   const [advanced] = yield* sql<{ readonly revision: number }>`
     UPDATE board_objectives SET revision = revision + 1 WHERE id = ${objective} RETURNING revision

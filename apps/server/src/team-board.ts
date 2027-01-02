@@ -40,9 +40,9 @@ import { formBoard } from './board-formation.ts'
 import { applyGuarantee, changeGuarantee } from './board-guarantee.ts'
 import {
   applyBoardAction,
-  checkBoardBudget,
   recordBoardChange,
   recordedBoardChange,
+  saveChange,
 } from './board-journal.ts'
 import { boardSnapshot, reviewObjective } from './board-review.ts'
 import { installBoardSchema } from './board-schema.ts'
@@ -59,26 +59,6 @@ const decoded = <A>(schema: Schema.Codec<A, unknown>, input: unknown) =>
 
 const translate = (error: unknown) =>
   error instanceof BoardError ? error : new BoardError({ reason: 'Unavailable' })
-
-const saveChange = Effect.fnUntraced(function* <E>(
-  sql: Sql,
-  actor: BoardExecution,
-  command: string,
-  change: Effect.Effect<BoardReceipt, E>,
-  policy: 'Change' | 'Settle' = 'Change',
-) {
-  const saved = yield* recordedBoardChange(sql, actor, command)
-
-  if (saved) {
-    return saved
-  }
-
-  if (policy !== 'Settle') {
-    yield* checkBoardBudget(sql, actor)
-  }
-
-  return yield* recordBoardChange(sql, actor, command, yield* change)
-})
 
 const changeBoard = Effect.fnUntraced(function* (
   sql: Sql,

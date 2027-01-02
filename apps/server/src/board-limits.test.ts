@@ -79,6 +79,21 @@ test('a member can settle its last claim without buying more mutations or starts
     }),
   ))
 
+test('a guarantee that starts with an opening counts as a change of the run', () =>
+  withTeam(({ board, plan, sql }) =>
+    Effect.gen(function* () {
+      for (let change = 2; change <= 32; change++) {
+        yield* board.mutate(plan('new' + change), { action: taskRequest })
+      }
+
+      const open = board.openTeam(plan('guarantee'), { criteria: 'The build passes' })
+
+      expect(yield* Effect.flip(open)).toMatchObject({ reason: 'Limit' })
+      expect(yield* sql`SELECT criteria FROM board_reviewers`).toEqual([])
+      expect(yield* board.openTeam(plan('again'), {})).toMatchObject({ _tag: 'Opened' })
+    }),
+  ))
+
 const refused = (reason: 'Busy' | 'Uncertain', work: string) => ({
   _tag: 'Failure',
   failure: { reason, work: [work] },

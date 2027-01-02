@@ -1,7 +1,7 @@
 import { BoardError } from '@harness/contracts/board'
 import type { BoardProposal } from '@harness/contracts/board'
 import type { ThreadId } from '@harness/contracts/ids'
-import { Effect } from 'effect'
+import { Effect, Equal } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import type { BoardExecution } from './board-execution.ts'
@@ -36,4 +36,21 @@ export const proposeTeam = Effect.fnUntraced(function* (
   const question = yield* teamQuestion(proposal, { ...details, name: group.name, readers, held })
 
   return { _tag: 'Confirm' as const, question, proposal }
+})
+
+export const askUnlessApproved = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  actor: BoardExecution,
+  proposal: BoardProposal,
+  details?: Pick<QuestionDetails, 'current'>,
+) {
+  const decision = actor.decisions.findLast((entry) => Equal.equals(entry.proposal, proposal))
+
+  if (decision?.action === 'Declined') {
+    return yield* new BoardError({ reason: 'Denied' })
+  }
+
+  return decision?.action === 'Approved'
+    ? undefined
+    : yield* proposeTeam(sql, actor, proposal, details)
 })
