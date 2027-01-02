@@ -867,7 +867,7 @@ The [write](../../packages/thread-runtime/src/board-admission.ts) checks the con
 
 [Deleting the group](../../apps/server/src/team-ending.ts) uses the `ungroup` action. If a member works or waits, or an approved agent did not start, it first runs the [team stop](#stopping-a-team). A member without a confirmed stop is refused as `Working` with its ID, and nothing is deleted. Then it tries to deliver a pending report. One transaction checks the confirmation and the members again, closes requests that no member accepted, deletes the Board and the Room and ungroups the threads. A report that is still pending needs `losesReports`, so it is never dropped without the user knowing. After a crash between the stop and that transaction, the group stays whole and its members stay stopped. A start that was already saved finds no reservation and closes as `unavailable`.
 
-The [dialog](../../apps/web/src/workspace/components/TeamDialog.ts) is the same for the three actions. It opens before the change, shows what the server read, and stays open until the server answers. If only the server knows that the group has a Board, as when every member is archived, the refusal of a restore opens it.
+The [dialog](../../apps/web/src/workspace/components/TeamDialog.ts) is the same for the three actions. It opens before the change, shows what the server read, and stays open until the server answers. If only the server knows that the group has a Board, as when every member is archived, the refusal of a restore opens it. A message to an archived member is refused and opens it too, and the draft stays. A restore that meets another group change, or a dialog for another group, waits for its turn.
 
 ### Stopping a team
 
@@ -883,7 +883,7 @@ The answer has one result per member: `Stopped`, `AlreadyStopped`, `Continued` w
 
 ### Team planning
 
-The local server keeps agent planning off by default. `HARNESS_TEAM_PLANNING=true` enables the [planning tools](../../apps/server/src/board-planning.ts) for controlled runs. Use a disposable database: protected groups still cannot delete their Board. The client reads the Board and stops a team through [separate RPCs](#reading-the-board), which answer `Off` while planning is disabled.
+The local server keeps agent planning off by default. `HARNESS_TEAM_PLANNING=true` enables the [planning tools](../../apps/server/src/board-planning.ts) for controlled runs. Use a disposable database. With planning off, a group that already has a Board keeps its limits: the client can still restore a member, but it must turn planning on to add a thread or delete the group. The client reads the Board and stops a team through [separate RPCs](#reading-the-board), which answer `Off` while planning is disabled.
 
 `open_team` needs full coordination authority. The [loop](../../packages/agent-loop/src/team-calls.ts) runs it only as the first tool in a response and refuses later calls in that response, even on failure. A solo thread creates a group and Room with its Board. An existing group needs a Room enabled by the user and asks the user once, with the exact readers and the allowance for new agents. A group that already has a Board returns it. After a refusal, `open_team` or `start_peers` leaves the tools and the server refuses it until the user writes again.
 

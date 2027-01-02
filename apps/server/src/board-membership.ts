@@ -135,7 +135,8 @@ WHEN EXISTS (${replacesHolder} AND t.id <> OLD.id)
 BEGIN
   SELECT RAISE(ABORT, 'Cannot replace a board member');
 END`,
-  `CREATE TRIGGER IF NOT EXISTS board_membership_join BEFORE UPDATE OF ${membershipColumns} ON threads
+  'DROP TRIGGER IF EXISTS board_membership_join',
+  `CREATE TRIGGER board_membership_join BEFORE UPDATE OF ${membershipColumns} ON threads
 WHEN (OLD.coordinator IS NOT NULL OR OLD.archived_at IS NOT NULL OR ${changedIdentity}) AND ${newReader}
   AND NOT (${admitted})
 BEGIN

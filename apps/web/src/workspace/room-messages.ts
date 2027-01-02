@@ -123,5 +123,6 @@ export const roomMessages = {
   ConfirmedTeamPrompt: { sequence: Schema.Natural },
   ClosedTeamPrompt: { sequence: Schema.Natural },
   SettledTeamPrompt: { sequence: Schema.Natural, failure: Schema.NullOr(RoomFailure) },
+  ResumedRestores: {},
   OpenedMemberCommands: { id: ThreadId },
 }

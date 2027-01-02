@@ -8,7 +8,6 @@ import type { GroupThreads, ProjectGroups } from '@harness/contracts/coordinatio
 import type { InputId, RoomId, ThreadId } from '@harness/contracts/ids'
 import { RoomError } from '@harness/contracts/room'
 import type { RoomFailure } from '@harness/contracts/room'
-import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import {
   changeThreadGroup,
   confirmedTeam,
@@ -24,16 +23,13 @@ import { teamAudience } from './team-audience.ts'
 import { unstartedAgents } from './team-stop.ts'
 import type { TeamStop } from './team-stop.ts'
 import type { ThreadExecution } from './thread-execution.ts'
-import { unavailable } from './workspace-unavailable.ts'
+import { roomFailure, unavailable } from './workspace-unavailable.ts'
 
 type Sql = SqlClient.SqlClient
 
 type Request = typeof GroupThreads.Type
 
 const changed = () => new RoomError({ reason: 'Changed' })
-
-const translate = (error: { readonly _tag: string }): RoomFailure =>
-  error instanceof RoomError || error instanceof WorkspaceError ? error : unavailable()
 
 const confirmTeam = Effect.fnUntraced(function* (sql: Sql, request: Request) {
   const { project, group = '', confirmsTeam } = request
@@ -234,5 +230,5 @@ export const makeTeamEnding = Effect.fnUntraced(function* (
       yield* refresh
 
       return groups
-    }).pipe(Effect.mapError(translate), Effect.forkIn(scope), Effect.flatMap(Fiber.join))
+    }).pipe(Effect.mapError(roomFailure), Effect.forkIn(scope), Effect.flatMap(Fiber.join))
 })

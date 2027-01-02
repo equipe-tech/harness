@@ -1,19 +1,21 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import type { RoomFailure } from '@harness/contracts/room'
-import { Array as Arr } from 'effect'
-import { Command } from 'effect/ui'
+import { Array as Arr, Stream } from 'effect'
+import { Command, Subscription } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
 import { FocusMovedRow } from './app-room-loss.ts'
-import { visibleWorkspace } from './app-sidebar-groups.ts'
+import { groupingAvailable, groupingLocked, visibleWorkspace } from './app-sidebar-groups.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
 import { withoutArchiveError, withoutNoticed } from './workspace/components/ThreadArchive.ts'
 import { ReadTeam, RestoreMembers } from './workspace/room-commands.ts'
 import {
+  archivedInTeam,
   confirmation,
   knownTeam,
+  lastOfTeam,
   newcomers,
   refreshedEdit,
   teamPrompt,
@@ -36,6 +38,10 @@ const readTeam = ($: Update, prompt: TeamPrompt) => {
     groupMenu: null,
     threadMenu: null,
     threadOptions: false,
+    archives: (archives) =>
+      prompt.edit._tag === 'Restore'
+        ? prompt.edit.threads.reduce(withoutArchiveError, archives)
+        : archives,
     rooms: { ...$.model.rooms, team: { ...prompt, audience: null, sending: false } },
   }).run(
     ReadTeam.make({ target: prompt.target, lost: prompt.lost }).pipe(
@@ -52,13 +58,35 @@ export const startedTeamPrompt = (
   edit: TeamEdit,
   workspace: NonNullable<ReturnType<typeof visibleWorkspace>>,
 ) => {
+  if (lastOfTeam(workspace, edit)) {
+    return $.evolve({
+      groupError: 'LastOfTeam',
+      groupEditor: null,
+      groupMenu: null,
+      threadMenu: null,
+    })
+  }
+
   const prompt = teamPrompt(workspace, edit)
 
   return prompt && knownTeam(workspace, prompt) ? readTeam($, prompt) : undefined
 }
 
+const waitingRestore = ({ restores, team }: AppModel['rooms'], group: string, id: ThreadId) => {
+  const restoring = team?.edit._tag === 'Restore' ? team.edit.threads : undefined
+
+  if (restores.includes(id) || restoring?.includes(id)) {
+    return {}
+  }
+
+  return team && restoring && !team.sending && team.target.group === group
+    ? {
+        team: { ...team, edit: { _tag: 'Restore' as const, threads: Arr.append(restoring, id) } },
+      }
+    : { restores: [...restores, id] }
+}
+
 export const requestedRestorePrompt = ($: Update, id: ThreadId, refused: boolean) => {
-  const { team } = $.model.rooms
   const workspace = visibleWorkspace($)
   const prompt = workspace && teamPrompt(workspace, { _tag: 'Restore', threads: [id] })
 
@@ -66,24 +94,31 @@ export const requestedRestorePrompt = ($: Update, id: ThreadId, refused: boolean
     return undefined
   }
 
-  if (!team) {
+  if (!groupingLocked($.model)) {
     return readTeam($, prompt)
   }
 
-  const { edit, sending, target } = team
+  const { rooms } = $.model
 
-  return edit._tag === 'Restore' &&
-    !sending &&
-    target.group === prompt.target.group &&
-    !edit.threads.includes(id)
-    ? $.evolve({
-        rooms: {
-          ...$.model.rooms,
-          team: { ...team, edit: { ...edit, threads: Arr.append(edit.threads, id) } },
-        },
-      })
-    : $.model
+  return $.evolve({
+    threadOptions: false,
+    threadMenu: null,
+    rooms: { ...rooms, ...waitingRestore(rooms, prompt.target.group, id) },
+  })
 }
+
+export const refusedMember = ($: Update, id: ThreadId) => {
+  const workspace = visibleWorkspace($)
+
+  return workspace && archivedInTeam(workspace, id)
+    ? requestedRestorePrompt($, id, true)
+    : undefined
+}
+
+export const restoreSubscription = ({ model, queries }: Pick<Update, 'model' | 'queries'>) =>
+  model.rooms.restores.length > 0 &&
+  groupingAvailable(queries.workspace, model) &&
+  Subscription.make('waiting-restores', Stream.make(AppMessage.ResumedRestores()))
 
 const currentPrompt = ({ rooms, groupSequence }: AppModel, sequence: number) =>
   groupSequence === sequence ? rooms.team : null
@@ -134,14 +169,24 @@ export const teamPromptUpdates = {
     const prompt = currentPrompt($.model, sequence)
     const workspace = visibleWorkspace($)
 
-    return prompt && workspace
+    const edit = prompt && workspace && refreshedEdit(workspace.threads, prompt)
+
+    return prompt
       ? $.evolve({
           rooms: {
             ...$.model.rooms,
-            team: { ...prompt, edit: refreshedEdit(workspace.threads, prompt), audience, lost },
+            team: { ...prompt, ...(edit && { edit }), audience, lost },
           },
         })
       : $.model
+  }),
+  ResumedRestores: AppDef.update('ResumedRestores', ($) => {
+    const { restores } = $.model.rooms
+
+    return $.combine(
+      ($) => $.evolve({ rooms: { ...$.model.rooms, restores: [] } }),
+      ...restores.map((id) => ($: Update) => requestedRestorePrompt($, id, true) ?? $.model),
+    )
   }),
   FailedTeamPrompt: AppDef.update('FailedTeamPrompt', ($, { sequence, reason }) => {
     const prompt = currentPrompt($.model, sequence)

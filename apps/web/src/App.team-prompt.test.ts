@@ -1,13 +1,15 @@
 import { expect, test } from 'bun:test'
 
-import { ThreadId } from '@harness/contracts/ids'
+import { InputId, ThreadId } from '@harness/contracts/ids'
 import { RoomError, RoomId } from '@harness/contracts/room'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { Workspace } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer } from 'effect'
+import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 
+import { FocusMovedRow } from './app-room-loss.ts'
 import { issued, threadDetail, threadSummary } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
@@ -204,4 +206,100 @@ test('each member restored by one confirmation counts as a reader of the next', 
     [api.id, web.id],
     [api.id, web.id, old.id],
   ])
+})
+
+const resumes = ['waiting-restores', AppMessage.ResumedRestores()] as const
+
+const docs = { id: 'docs', name: 'Docs' }
+const guide = { ...old, id: ThreadId.make('guide'), title: 'Guide', group: docs }
+const writer = { ...api, id: ThreadId.make('writer'), title: 'Writer', group: docs }
+
+const twoTeams: Workspace = {
+  ...workspace,
+  threads: [...workspace.threads, guide, writer],
+  rooms: [
+    ...(workspace.rooms ?? []),
+    {
+      project,
+      group: docs.id,
+      board: { room: RoomId.make('docs-room'), member: writer.id, attention: [] },
+    },
+  ],
+}
+
+test('a restore waits for the change that is still open instead of replacing it', () => {
+  const restore = AppMessage.RequestedUnarchive({ id: old.id })
+  const plain = { ...drop, group: 'plain' }
+  const plainThread = { ...api, id: ThreadId.make('plain'), group: { id: 'plain', name: 'Plain' } }
+
+  const view = story()
+    .loaded('workspace', { ...workspace, threads: [...workspace.threads, plainThread] })
+    .send(AppMessage.DroppedThreads(plain))
+    .keepPending(ChangeThreadGroup)
+    .send(restore)
+
+  expect(view.model).toMatchObject({
+    groupPending: true,
+    rooms: { team: null, restores: [old.id] },
+  })
+
+  view.fail(ChangeThreadGroup, new WorkspaceError({ reason: 'Unavailable' }))
+
+  expect(view.model).toMatchObject({ groupPending: false, groupError: 'Unavailable' })
+
+  view.subscription(...resumes).expectExact(reading)
+
+  expect(view.model.rooms).toMatchObject({ restores: [], team: { target } })
+})
+
+test('undoing an archive across two teams asks once for each team', () => {
+  const view = story()
+    .loaded('workspace', twoTeams)
+    .send(AppMessage.RequestedUnarchive({ id: old.id }))
+    .resolve(ReadTeam, read)
+    .send(AppMessage.RequestedUnarchive({ id: guide.id }))
+
+  view
+    .send(AppMessage.ClosedTeamPrompt({ sequence: view.model.groupSequence }))
+    .resolve(FocusMovedRow, Component.noop)
+    .subscription(...resumes)
+    .expectExact(issued(ReadTeam.make({ target: { project, group: docs.id }, lost: [] })))
+})
+
+test('a message to an archived member opens the question and keeps the draft', () => {
+  const inputId = InputId.make('late')
+  const rejected = AppMessage.RejectedDraft({ id: old.id, inputId, reason: 'Archived' })
+
+  story().send(rejected).expectExact(reading)
+
+  story()
+    .loaded('workspace', { ...workspace, rooms: [] })
+    .send(rejected)
+    .expectExact()
+})
+
+test('the last thread of a team cannot be moved out, and the message says what to do', () => {
+  const only = { ...workspace, threads: [api, notes] }
+
+  const remove = AppMessage.DroppedThreads({
+    project,
+    group: null,
+    expectedMemberships: [{ thread: api.id, group: release.id }],
+  })
+
+  const view = story().loaded('workspace', only).send(remove).expectExact()
+
+  expect(view.model).toMatchObject({ groupError: 'LastOfTeam', rooms: { team: null, loss: null } })
+})
+
+test('an answer that arrives while the page reconnects is kept for the confirmation', () => {
+  const view = story()
+    .send(AppMessage.DroppedThreads(drop))
+    .loaded('workspace', { ...workspace, reconnecting: true })
+    .resolve(ReadTeam, read)
+    .loaded('workspace', workspace)
+
+  view
+    .send(AppMessage.ConfirmedTeamPrompt({ sequence: view.model.groupSequence }))
+    .expectExact(adding(confirmsTeam))
 })

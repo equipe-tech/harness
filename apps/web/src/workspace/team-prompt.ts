@@ -95,6 +95,29 @@ export const teamPrompt = (workspace: Workspace, edit: TeamEdit): TeamPrompt | u
   )
 }
 
+export const lastOfTeam = (workspace: Workspace, edit: TeamEdit) =>
+  edit._tag !== 'Restore' &&
+  !deletesTeam(edit) &&
+  endedRooms(workspace, edit.request).some(
+    ({ group }) =>
+      channelBoard(workspace.rooms, { project: edit.request.project, group }) !== undefined,
+  )
+
+export const archivedInTeam = ({ rooms, threads }: Workspace, id: ThreadId) => {
+  const row = threads.find((thread) => thread.id === id)
+
+  if (!row?.group || row.archivedAt === undefined) {
+    return false
+  }
+
+  const target = { project: row.project, group: row.group.id }
+
+  return (
+    channelBoard(rooms, target) !== undefined ||
+    teamThreads(threads, target).every(({ archivedAt }) => archivedAt !== undefined)
+  )
+}
+
 export const knownTeam = ({ rooms }: Workspace, { target }: TeamPrompt) =>
   channelBoard(rooms, target) !== undefined
 

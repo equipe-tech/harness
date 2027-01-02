@@ -29,7 +29,7 @@ import type {
   RoomPost,
   RoomSummary,
 } from '@harness/contracts/room'
-import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Equal, Latch, Layer, Schedule, Semaphore, Stream } from 'effect'
 import type { Schema } from 'effect'
@@ -45,10 +45,7 @@ import { makeRoomFeed, readableRoom } from './room-feed.ts'
 import { makeRoomTools } from './room-tools.ts'
 import { teamAudience } from './team-audience.ts'
 import { ThreadExecution } from './thread-execution.ts'
-import { readOnly, unavailable } from './workspace-unavailable.ts'
-
-const translate = (error: { readonly _tag: string }): RoomFailure =>
-  error instanceof RoomError || error instanceof WorkspaceError ? error : unavailable()
+import { readOnly, roomFailure } from './workspace-unavailable.ts'
 
 const disabledBoard = () => Stream.succeed<BoardFrame>({ _tag: 'Off' })
 
@@ -201,7 +198,7 @@ const makeRooms = Effect.fnUntraced(function* (
         ),
         Effect.asVoid,
         Effect.uninterruptible,
-        Effect.mapError(translate),
+        Effect.mapError(roomFailure),
       )
     }
 
@@ -214,7 +211,7 @@ const makeRooms = Effect.fnUntraced(function* (
         changed || action._tag === 'TurnOn' ? refresh : Effect.void,
       ),
       Effect.uninterruptible,
-      Effect.mapError(translate),
+      Effect.mapError(roomFailure),
     )
   }
 
@@ -246,7 +243,7 @@ const makeRooms = Effect.fnUntraced(function* (
       Effect.tap(handoff),
       Effect.uninterruptible,
       Effect.map(({ post }) => post),
-      Effect.mapError(translate),
+      Effect.mapError(roomFailure),
     )
 
   const read = (request: ReadRoomPosts) =>
@@ -262,7 +259,7 @@ const makeRooms = Effect.fnUntraced(function* (
           return yield* roomPage(reader, log, request)
         }),
       )
-      .pipe(Effect.mapError(translate))
+      .pipe(Effect.mapError(roomFailure))
 
   return {
     get summaries() {
@@ -277,12 +274,10 @@ const makeRooms = Effect.fnUntraced(function* (
       teamPlanning
         ? reader
             .withTransaction(readFinishedTasks(reader, request))
-            .pipe(Effect.mapError(translate))
+            .pipe(Effect.mapError(roomFailure))
         : Effect.fail(new RoomError({ reason: 'Off' })),
     audience: (target: RoomSummary) =>
-      teamPlanning
-        ? reader.withTransaction(teamAudience(reader, target)).pipe(Effect.mapError(translate))
-        : Effect.fail(new RoomError({ reason: 'Off' })),
+      reader.withTransaction(teamAudience(reader, target)).pipe(Effect.mapError(roomFailure)),
     agent: makeRoomTools(reader, writer, authority, handoff),
     refresh,
     requestRefresh: Effect.asVoid(requested.open),

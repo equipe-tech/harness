@@ -6,6 +6,7 @@ import { RoomId } from '@harness/contracts/room'
 import { Effect } from 'effect'
 
 import { turn } from './board-expansion.fixture.ts'
+import { installBoardSchema } from './board-schema.ts'
 import {
   createThread,
   pollUntil,
@@ -127,6 +128,13 @@ test('a confirmation of other readers or of another room is asked again and admi
 
       const current = { ...confirmsTeam, readers: [source] }
 
+      yield* sql`DROP TRIGGER board_membership_join`
+
+      yield* sql`CREATE TRIGGER board_membership_join BEFORE UPDATE ON threads
+        BEGIN SELECT RAISE(ABORT, 'The rule of an earlier build'); END`
+
+      yield* installBoardSchema(sql)
+
       yield* policy.group({ ...add, confirmsTeam: current })
 
       yield* archives.archive(peer, 1)
@@ -164,6 +172,12 @@ test('a restored member comes back without its attempt, its wait or its role as 
 
       yield* team.store.append(source, { _tag: 'RunEnded', runId: plan('open').runId })
 
+      yield* sql`
+        INSERT INTO board_waits
+          (operation, thread_id, run_id, tool_call_id, objective, until, sequence, state)
+        VALUES ('wait', ${source}, ${plan('open').runId}, 'wait', ${opened.objective}, 'Help', 900, 'Waiting')
+      `
+
       yield* archives.archive(source, 1)
 
       yield* archives.unarchive(source, { ...confirmsTeam, readers: [target] })
@@ -175,7 +189,7 @@ test('a restored member comes back without its attempt, its wait or its role as 
       ).toEqual([[source, 'Suspended']])
 
       expect(yield* sql`SELECT reviewer FROM board_reviewers`.values).toEqual([[null]])
-      expect(yield* sql`SELECT * FROM board_waits WHERE state = 'Waiting'`).toEqual([])
+      expect(yield* sql`SELECT state FROM board_waits`.values).toEqual([['Cancelled']])
     }),
   ))
 
