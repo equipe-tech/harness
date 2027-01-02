@@ -18,14 +18,16 @@ export const peers = [
   { title: 'Reviewer', task: 'Check the change', checkout: 'current' },
 ]
 
-export const proposed = { revision: 2, peers }
+export const proposed = { peers }
 const start = turn('start_peers', 'propose', proposed)
 
 export const plan = [
   turn('open_team', 'open', {}),
   turn('plan_board', 'create', {
-    revision: 1,
-    action: { _tag: 'Create', title: 'Reproduce', expected: 'Failing fixture', needs: [] },
+    action: {
+      _tag: 'Create',
+      tasks: [{ title: 'Reproduce', expected: 'Failing fixture', needs: [] }],
+    },
   }),
   start,
 ]

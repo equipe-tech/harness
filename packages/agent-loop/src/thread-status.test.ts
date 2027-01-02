@@ -62,6 +62,13 @@ const parked = event(7, 600, {
   boardWait: { until: 'Ready' },
 })
 
+const parkedOnTask = event(7, 600, {
+  _tag: 'ToolCallStarted',
+  runId,
+  toolCallId,
+  boardWait: { until: 'Ready', title: 'Check the guide' },
+})
+
 const ended = event(7, 600, { _tag: 'RunEnded', runId })
 const failed = event(7, 600, { _tag: 'RunEnded', runId, failure })
 
@@ -136,7 +143,20 @@ const cases: ReadonlyArray<Case> = [
     [accepted, paused, parked],
     6,
     false,
-    { status: 'Running', alert: null, runId, runStartedAt: 100 },
+    { status: 'Running', alert: null, runId, runStartedAt: 100, boardWait: 'for a ready task' },
+  ],
+  [
+    'a Board wait for one task names it, even while its process is alive',
+    [accepted, parkedOnTask],
+    6,
+    true,
+    {
+      status: 'Running',
+      alert: null,
+      runId,
+      runStartedAt: 100,
+      boardWait: 'to start Check the guide',
+    },
   ],
   [
     'a pause after a Board wait takes precedence over the old wait',

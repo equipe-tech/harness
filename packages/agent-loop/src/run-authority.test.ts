@@ -213,7 +213,7 @@ test('a refusal reaches later runs until the user writes, unlike an approval', (
 
 test('a pause and a message that waits in it leave the run of the user on the Board', () => {
   const pause = { _tag: 'RunPaused', runId, reason: 'InvalidRequest', message: 'Offline.' } as const
-  const origin = { kind: 'User', inputId: 'plan', directed: true, mayCoordinate: true }
+  const origin = { kind: 'User', inputId: 'plan', messagedAt: 0, mayCoordinate: true }
 
   expect(plan(pause)).toMatchObject(origin)
   expect(plan(pause, ...input('private').slice(0, 1))).toMatchObject(origin)
@@ -222,7 +222,7 @@ test('a pause and a message that waits in it leave the run of the user on the Bo
 const peerQuestion = {
   ...question,
   toolCallId: ToolCallId.make('start'),
-  team: { _tag: 'Peers', audience },
+  team: { _tag: 'Peers', audience, limit: 8 },
   questions: [startQuestion],
 } as const
 

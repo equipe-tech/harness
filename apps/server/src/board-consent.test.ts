@@ -110,11 +110,13 @@ test('the saved audience and the original input survive a restart before the use
         expect(snapshot).toEqual({
           ...receipt,
           origin: source,
+          members: snapshot.members,
           tasks: [],
           ready: [],
           stopped: [],
         })
 
+        expect(snapshot.members.map(({ id }) => id)).toEqual([source, target].toSorted())
         expect(names(last)).toContain('plan_board')
         expect(yield* server.store.read(target)).toEqual([])
       })

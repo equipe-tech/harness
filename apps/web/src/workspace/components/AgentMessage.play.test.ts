@@ -20,6 +20,7 @@ const platform = (http: Layer.Layer<HttpClient.HttpClient>) =>
   )
 
 const sender = ThreadId.make('sender')
+const waiting = ThreadId.make('waiting')
 
 const Timeline = Html.component({
   name: 'AgentMessagePlay',
@@ -41,6 +42,13 @@ const Timeline = Html.component({
             from: thread.id,
             threads: {
               [sender]: { title: 'Plan release', status: 'Idle', archived: false, reachable: true },
+              [waiting]: {
+                title: 'Check',
+                status: 'Running',
+                boardWait: 'to start Check the guide',
+                archived: false,
+                reachable: true,
+              },
             },
             pick: () => 'Picked',
           },
@@ -235,6 +243,33 @@ test('names what the recipient waits for, apart from a question to its user', as
     yield* play.expect(Locator.text('Waiting for Deploy and 1 more')).toBeAbsent()
 
     yield* play.expect(Locator.text('Waiting')).toExist()
+  }).pipe(Effect.scoped, Effect.provide(platform(FetchHttpClient.layer)), Effect.runPromise)
+})
+
+test('an invited member that waits on the Board is not shown as running', async () => {
+  const invited = {
+    _tag: 'ThreadRequest',
+    sequence: 1,
+    request: InputId.make('invitation:check'),
+    target: waiting,
+    text: 'You are invited',
+    sentAt: null,
+    status: 'running',
+  } as const
+
+  const finished = { ...invited, status: 'completed' } as const
+  const state = Locator.className('thread-request-state')
+
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(Timeline, {
+      updates: [detail([invited]), detail([finished])],
+    })
+
+    yield* play.expect(state).toHaveText('Waiting to start Check the guide')
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Receive update' }))
+
+    yield* play.expect(state).toHaveText('Completed')
   }).pipe(Effect.scoped, Effect.provide(platform(FetchHttpClient.layer)), Effect.runPromise)
 })
 

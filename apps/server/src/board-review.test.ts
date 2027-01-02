@@ -30,26 +30,23 @@ test('only the reviewer delivers, and only after a guaranteed task is completed'
       expect(before).not.toHaveProperty('review')
 
       yield* board.planning(plan('guarantee'), {
-        revision: 2,
         action: { _tag: 'Guarantee', criteria, tasks: [] },
       })
 
-      const { task } = yield* board.mutate(plan('create'), {
-        revision: 3,
+      const { created } = yield* board.mutate(plan('create'), {
         action: {
           _tag: 'Create',
-          title: 'Verify import',
-          expected: 'Test and review',
-          needs: [],
-          guaranteed: true,
+          tasks: [
+            { title: 'Verify import', expected: 'Test and review', needs: [], guaranteed: true },
+          ],
         },
       })
 
       yield* board.mutate(plan('discard'), {
-        revision: 4,
         action: {
           _tag: 'Cancel',
-          task: yield* Effect.fromNullishOr(task),
+          task: yield* Effect.fromNullishOr(created?.[0]),
+          version: 1,
           reason: 'Import removed',
         },
       })
@@ -57,13 +54,12 @@ test('only the reviewer delivers, and only after a guaranteed task is completed'
       expect((yield* board.read(plan('state'), objective)).review).toEqual({
         criteria: 'Build passes and change is reviewed',
         reviewer: source,
-        generation: 1,
+        version: 3,
         status: 'Working',
       })
 
       const decision = {
-        revision: 5,
-        generation: 1,
+        version: 3,
         assessment: 'The prerequisite passed.',
         report: 'Import verified.',
       }
@@ -98,22 +94,20 @@ test('only the reviewer delivers, and only after a guaranteed task is completed'
   ))
 
 const assessment = {
-  revision: 5,
-  generation: 1,
+  version: 4,
   assessment: 'Both build and review passed.',
   report: 'Import verified.',
 }
 
 const completed = Effect.fnUntraced(function* (count = 1, links = 0) {
   const room = yield* opened
-  const { board, plan, asSource, objective } = room
+  const { board, plan, asSource } = room
 
   const mutate = (revision: number, action: BoardAction) =>
-    asSource(board.mutate(plan('work-' + revision), { objective, revision, action }))
+    asSource(board.mutate(plan('work-' + revision), { action }))
 
   yield* asSource(
     board.planning(plan('guarantee'), {
-      revision: 1,
       action: { _tag: 'Guarantee', criteria, tasks: [] },
     }),
   )
@@ -124,16 +118,19 @@ const completed = Effect.fnUntraced(function* (count = 1, links = 0) {
   for (let i = 0; i < count; i++) {
     const created = yield* mutate(revision++, {
       _tag: 'Create',
-      title: 'Verify import',
-      expected: 'Test and review',
-      needs: [],
-      guaranteed: true,
+      tasks: [{ title: 'Verify import', expected: 'Test and review', needs: [], guaranteed: true }],
     })
 
-    const task = yield* Effect.fromNullishOr(created.task)
+    const task = yield* Effect.fromNullishOr(created.created?.[0])
 
     if (previous && i <= links) {
-      yield* mutate(revision++, { _tag: 'Edit', task, needs: [previous], reason: 'In order' })
+      yield* mutate(revision++, {
+        _tag: 'Edit',
+        task,
+        version: 1,
+        needs: [previous],
+        reason: 'In order',
+      })
     }
 
     const claim = yield* mutate(revision++, { _tag: 'Claim', task })
@@ -155,7 +152,7 @@ const completed = Effect.fnUntraced(function* (count = 1, links = 0) {
 
 const ready = Effect.fnUntraced(function* (count = 1, links = 0) {
   const room = yield* completed(count, links)
-  const decision = { ...assessment, revision: room.revision }
+  const decision = { ...assessment, version: room.revision - 1 }
   const { board, plan, asSource, store, source } = room
   const identity = plan('judge')
   const boundary = end(identity.runId)
@@ -177,7 +174,7 @@ const ready = Effect.fnUntraced(function* (count = 1, links = 0) {
   return { ...room, identity, decide }
 })
 
-test('task completion offers review, not a seal; stale assignment, changed evidence and conflicting replay cannot deliver', () =>
+test('task completion offers review, not a seal; another version, changed evidence and conflicting replay cannot deliver', () =>
   run(
     Effect.gen(function* () {
       const { board, objective, plan, decide, asSource, sql, source, store } = yield* ready()
@@ -187,13 +184,13 @@ test('task completion offers review, not a seal; stale assignment, changed evide
         criteria,
         status: 'Ready',
         reviewer: source,
-        generation: 1,
+        version: 4,
       })
 
       expect(yield* sql`SELECT text FROM board_reports`).toEqual([])
 
-      for (const input of [{ revision: 4 }, { generation: 2 }]) {
-        expect(yield* Effect.flip(decide({ ...assessment, ...input }))).toMatchObject({
+      for (const version of [3, 5]) {
+        expect(yield* Effect.flip(decide({ ...assessment, version }))).toMatchObject({
           reason: 'Changed',
         })
       }
@@ -226,7 +223,7 @@ test('task completion offers review, not a seal; stale assignment, changed evide
         criteria,
         status: 'Sealed',
         reviewer: source,
-        generation: 1,
+        version: 4,
       })
     }),
   ))

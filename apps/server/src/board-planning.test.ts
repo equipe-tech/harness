@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { BoardPage, BoardReceipt, BoardSnapshot } from '@harness/contracts/board'
+import type { BoardDraft } from '@harness/contracts/board'
 import { InputId } from '@harness/contracts/ids'
 import { Deferred, Effect, Fiber, Option, Schema, Stream } from 'effect'
 import { Statement } from 'effect/sql'
@@ -27,27 +28,42 @@ const snapshot = Schema.decodeUnknownSync(Schema.fromJsonString(BoardSnapshot), 
   onExcessProperty: 'error',
 })
 
-const reproduce = {
-  _tag: 'Create',
-  title: 'Reproduce failure',
-  expected: 'A failing import fixture',
-  needs: [],
-}
+const create = (fields: Partial<BoardDraft> = {}) => ({
+  action: {
+    _tag: 'Create',
+    tasks: [
+      {
+        title: 'Reproduce failure',
+        expected: 'A failing import fixture',
+        needs: [],
+        ...fields,
+      },
+    ],
+  },
+})
 
 const fix: Turn = (request) => {
   const outcome = resultOf(request, 'first')?.outcome
-  const task = outcome?._tag === 'Completed' ? receipt(outcome.content).task : undefined
+  const task = outcome?._tag === 'Completed' ? receipt(outcome.content).created?.[0] : undefined
 
   return turn('plan_board', 'second', {
-    revision: 2,
     action: {
       _tag: 'Create',
-      title: 'Repair import',
-      expected: 'Green build',
-      needs: [task ?? 'missing'],
+      tasks: [{ title: 'Repair import', expected: 'Green build', needs: [task ?? 'missing'] }],
     },
   })(request)
 }
+
+const staleEdit: Turn = (request) =>
+  turn('plan_board', 'stale', {
+    action: {
+      _tag: 'Edit',
+      task: receipt(completed(request, 'first')).created?.[0] ?? 'missing',
+      version: 0,
+      title: 'Overwritten',
+      reason: 'Read before the task existed in this form',
+    },
+  })(request)
 
 const text = `Have a team reproduce the import failure, fix it, review it and tell me what passed. Private reference: ${privateReference}.`
 
@@ -127,11 +143,8 @@ test('the model reads every task in byte-bounded JSON pages and cannot mix revis
       const expected = '漢"'.repeat(965)
       const titles = Array.from({ length: 11 }, (_, i) => `Check ${i + 1}`)
 
-      const calls = titles.map((title, index) =>
-        toolCall('plan_board', title, {
-          revision: index + 1,
-          action: { ...reproduce, title, expected },
-        }),
+      const calls = titles.map((title) =>
+        toolCall('plan_board', title, create({ title, expected })),
       )
 
       const server = yield* planningServer(fixture, [
@@ -140,7 +153,7 @@ test('the model reads every task in byte-bounded JSON pages and cannot mix revis
         turn('board', 'first-page'),
         continueRead('second-page'),
         turn('board', 'invalid-page', { cursor: { revision: 12, offset: 11 } }),
-        turn('plan_board', 'edit', { revision: 12, action: reproduce }),
+        turn('plan_board', 'edit', create()),
         continueRead('stale-page'),
         reply('Done.'),
       ])
@@ -174,11 +187,11 @@ const link: Turn = (request) => {
   const second = receipt(completed(request, 'second'))
 
   return turn('plan_board', 'link', {
-    revision: 3,
     action: {
       _tag: 'Edit',
-      task: second.task ?? 'missing',
-      needs: [first.task ?? 'missing'],
+      task: second.created?.[0] ?? 'missing',
+      version: 1,
+      needs: [first.created?.[0] ?? 'missing'],
       reason: 'The fix needs the failing fixture',
     },
   })(request)
@@ -193,8 +206,8 @@ test('resuming the original run reads the linked plan without duplicating either
 
       const turns = [
         open,
-        turn('plan_board', 'first', { revision: 1, action: reproduce }),
-        turn('plan_board', 'second', { revision: 2, action: { ...reproduce, title: 'Fix' } }),
+        turn('plan_board', 'first', create()),
+        turn('plan_board', 'second', create({ title: 'Fix' })),
         link,
         () => hold(ready),
       ]
@@ -222,16 +235,22 @@ test('resuming the original run reads the linked plan without duplicating either
 
       yield* server.execution.follow({ id, after: 0, resume: true }).pipe(Stream.runDrain)
 
-      expect(linked).toEqual({ ...second, revision: 4 })
+      expect(linked).toMatchObject({
+        objective: second.objective,
+        revision: 4,
+        task: second.created?.[0] ?? 'missing',
+        version: 2,
+      })
+
       expect(resumed.requestAt(0).runId).toBe(last.runId)
 
       expect(snapshot(completed(resumed.requestAt(1), 'restored'))).toMatchObject({
         objective: linked.objective,
         revision: 4,
-        ready: [first.task],
+        ready: [first.created?.[0]],
         tasks: [
-          { id: first.task, needs: [] },
-          { id: second.task, needs: [first.task] },
+          { id: first.created?.[0], needs: [] },
+          { id: second.created?.[0], needs: [first.created?.[0]] },
         ],
       })
     }),
@@ -245,9 +264,9 @@ test('the original DM plans dependent work and posts only the shared brief witho
 
       const turns = [
         open,
-        turn('plan_board', 'first', { revision: 1, action: reproduce }),
+        turn('plan_board', 'first', create()),
         fix,
-        turn('plan_board', 'stale', { revision: 2, action: reproduce }),
+        staleEdit,
         turn('open_team', 'retry', {}),
         turn('board', 'read'),
         turn('post_room', 'post', { text: 'Import reproduction is ready to take.' }),
@@ -282,16 +301,25 @@ test('the original DM plans dependent work and posts only the shared brief witho
       expect(first).toMatchObject({ revision: 2 })
       expect(second).toMatchObject({ revision: 3 })
       expect(receipt(completed(last, 'retry'))).toEqual({ ...opened, revision: 3 })
-      expect(resultOf(last, 'stale')?.outcome).toMatchObject({ _tag: 'Failed' })
+
+      expect(resultOf(last, 'stale')?.outcome).toMatchObject({
+        _tag: 'Failed',
+        message: expect.stringContaining('"title":"Reproduce failure"'),
+      })
 
       expect(board).toMatchObject({
         origin: id,
         objective: opened.objective,
         revision: 3,
-        ready: [first.task],
+        ready: [first.created?.[0]],
         tasks: [
-          { id: first.task, title: 'Reproduce failure', author: id, needs: [] },
-          { id: second.task, title: 'Repair import', author: id, needs: [first.task] },
+          { id: first.created?.[0], title: 'Reproduce failure', author: id, needs: [] },
+          {
+            id: second.created?.[0],
+            title: 'Repair import',
+            author: id,
+            needs: [first.created?.[0]],
+          },
         ],
       })
 

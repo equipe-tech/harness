@@ -1,8 +1,9 @@
 import type { ToolCallIdentity } from '@harness/agent-loop/tool-registry'
-import type { BoardAction, ObjectiveId } from '@harness/contracts/board'
+import type { BoardAction, BoardInvite, BoardProposal, ObjectiveId } from '@harness/contracts/board'
 import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import { replyText } from '@harness/contracts/question'
+import type { Question } from '@harness/contracts/question'
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Effect } from 'effect'
 import type { Scope } from 'effect'
@@ -20,19 +21,28 @@ export const criteria = 'Build passes and change is reviewed'
 
 const planActions = new Set<BoardAction['_tag']>(['Create', 'Edit', 'Cancel'])
 
-type Change = {
-  readonly objective?: ObjectiveId
-  readonly revision: number
-  readonly action: BoardAction
-}
+type Change = { readonly action: BoardAction }
 
 const memberBoard = (board: Effect.Success<ReturnType<typeof makeTeamBoard>>) => ({
   ...board,
-  mutate: (identity: ToolCallIdentity, { revision, action }: Change) =>
-    Effect.flatMap(
-      board.planning(identity, { revision, action }, !planActions.has(action._tag)),
-      (result) => ('tasks' in result ? Effect.die('Expected a receipt') : Effect.succeed(result)),
+  mutate: (identity: ToolCallIdentity, { action }: Change) =>
+    Effect.flatMap(board.planning(identity, { action }, !planActions.has(action._tag)), (result) =>
+      'tasks' in result ? Effect.die('Expected a receipt') : Effect.succeed(result),
     ),
+  invitePeer: (identity: ToolCallIdentity, command: BoardInvite, capacity: boolean) =>
+    Effect.flatMap(board.invite(identity, command, capacity), (result) => {
+      if (result._tag !== 'Saved') {
+        return Effect.die('Expected a saved invitation')
+      }
+
+      const [{ intent, closed }] = result.dispatches
+
+      return Effect.succeed({
+        reservation: { ...result.receipt, inputId: intent.request },
+        intent,
+        closed,
+      })
+    }),
   read: (identity: ToolCallIdentity, _objective?: ObjectiveId) =>
     Effect.flatMap(board.planning(identity), (result) =>
       'tasks' in result ? Effect.succeed(result) : Effect.die('Expected a Board'),
@@ -72,19 +82,14 @@ export const startBoard = Effect.fnUntraced(function* ({
   return { board, reopen, plan, review, asSource, asTarget: live(target), authority, inputId }
 })
 
-export const approveTeam = Effect.fnUntraced(function* (
-  { board, store }: Pick<Effect.Success<typeof directedBoard>, 'board' | 'store'>,
-  identity: ToolCallIdentity,
+export const approveProposal = Effect.fnUntraced(function* (
+  { store }: Pick<Effect.Success<typeof directedBoard>, 'store'>,
+  { threadId, runId, toolCallId }: ToolCallIdentity,
+  asked: { readonly question: Question; readonly proposal: BoardProposal },
+  choice: string,
 ) {
-  const { threadId, runId, toolCallId } = identity
-  const asked = yield* board.openTeam(identity, {})
-
-  if (asked._tag !== 'Confirm') {
-    return yield* Effect.die('Expected a question')
-  }
-
   const questions = [asked.question]
-  const reply = { _tag: 'Answered', answers: [{ choices: ['Use this group'] }] } as const
+  const reply = { _tag: 'Answered', answers: [{ choices: [choice] }] } as const
 
   const question = yield* store.append(threadId, {
     _tag: 'QuestionAsked',
@@ -98,11 +103,24 @@ export const approveTeam = Effect.fnUntraced(function* (
     _tag: 'QuestionAnswered',
     runId,
     toolCallId,
-    inputId: InputId.make('approval'),
+    inputId: InputId.make('approval-' + toolCallId),
     teamQuestionSequence: question.sequence,
     text: replyText(questions, reply),
     reply,
   })
+})
+
+export const approveTeam = Effect.fnUntraced(function* (
+  { board, store }: Pick<Effect.Success<typeof directedBoard>, 'board' | 'store'>,
+  identity: ToolCallIdentity,
+) {
+  const asked = yield* board.openTeam(identity, {})
+
+  if (asked._tag !== 'Confirm') {
+    return yield* Effect.die('Expected a question')
+  }
+
+  yield* approveProposal({ store }, identity, asked, 'Use this group')
 
   const opened = yield* board.openTeam(identity, {})
 
@@ -119,10 +137,13 @@ export const reservedBoard = Effect.gen(function* () {
   const fixture = yield* directedBoard
   const { board, target, plan, asSource, store, source } = fixture
   const opened = yield* asSource(approveTeam(fixture, plan('open')))
-  const invite = { revision: opened.revision, member: target }
-  const { receipt } = yield* asSource(board.invitePeer(plan('invite'), invite, true))
+  const invite: BoardInvite = { members: [target] }
+  const { reservation } = yield* asSource(board.invitePeer(plan('invite'), invite, true))
 
-  const accept = (id = receipt.inputId, invitation: ObjectiveId | undefined = opened.objective) =>
+  const accept = (
+    id = reservation.inputId,
+    invitation: ObjectiveId | undefined = opened.objective,
+  ) =>
     store.appendBatch(target, [
       {
         _tag: 'InputQueued',
@@ -136,7 +157,7 @@ export const reservedBoard = Effect.gen(function* () {
       { _tag: 'InputAccepted', inputId: id, runId: reviewer },
     ])
 
-  return { ...fixture, opened, invite, reservation: receipt, accept }
+  return { ...fixture, opened, invite, reservation, accept }
 })
 
 export const withTeam = <E>(

@@ -24,20 +24,19 @@ import { completed, names, runsEnded } from './thread-requests.fixture.ts'
 import type { Turn } from './thread-requests.fixture.ts'
 
 const receipt = Schema.decodeUnknownSync(Schema.fromJsonString(BoardReceipt))
-const create = { _tag: 'Create', title: 'Repair', expected: 'Green build', needs: [] }
+const create = { _tag: 'Create', tasks: [{ title: 'Repair', expected: 'Green build', needs: [] }] }
 const result = { _tag: 'Complete', result: 'Repaired', evidence: 'Build passed' }
 
 const claiming = [
   turn('open_team', 'open', {}),
-  turn('plan_board', 'create', { revision: 1, action: create }),
-  turn('work_board', 'claim', { revision: 2, action: { _tag: 'Claim' } }),
+  turn('plan_board', 'create', { action: create }),
+  turn('work_board', 'claim', { action: { _tag: 'Claim' } }),
 ]
 
 const finish: Turn = (request) => {
-  const { revision, task, attempt } = receipt(completed(request, 'claim'))
+  const { task, attempt } = receipt(completed(request, 'claim'))
 
   return turn('work_board', 'finish', {
-    revision,
     action: { ...result, task: task ?? '', attempt: attempt ?? '' },
   })(request)
 }
@@ -175,11 +174,9 @@ const call = (threadId: ThreadId, runId: RunId, name: string) => ({
 })
 
 const claim = Effect.fnUntraced(function* ({ board, live, thread }: Member, runId: RunId) {
-  yield* live(board.planning(call(thread, runId, 'create'), { revision: 2, action: create }))
+  yield* live(board.planning(call(thread, runId, 'create'), { action: create }))
 
-  yield* live(
-    board.planning(call(thread, runId, 'claim'), { revision: 3, action: { _tag: 'Claim' } }, true),
-  )
+  yield* live(board.planning(call(thread, runId, 'claim'), { action: { _tag: 'Claim' } }, true))
 })
 
 const settle = ({ board, live, thread }: Member, runId: RunId) =>
@@ -200,7 +197,6 @@ const settle = ({ board, live, thread }: Member, runId: RunId) =>
       return yield* board.planning(
         call(thread, runId, 'finish'),
         {
-          revision: snapshot.revision,
           action: { ...result, task: task.id, attempt: task.state.attempt },
         },
         true,

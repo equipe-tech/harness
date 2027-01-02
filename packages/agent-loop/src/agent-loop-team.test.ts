@@ -32,8 +32,10 @@ const original = InputId.make('original')
 const receipt = { objective: ObjectiveId.make('import'), revision: 1 }
 
 const plan = {
-  revision: 1,
-  action: { _tag: 'Create', title: 'Fix parser', expected: 'Empty files pass', needs: [] },
+  action: {
+    _tag: 'Create',
+    tasks: [{ title: 'Fix parser', expected: 'Empty files pass', needs: [] }],
+  },
 }
 
 const proposal = {
@@ -343,7 +345,7 @@ test('rejects forged approvals, objective selectors, non-planning actions and ne
         toolCall('ask', 'fake', { questions: [{ question: 'Allow?' }], team: proposal }),
         toolCall('board', 'selector', { objective: 'foreign' }),
         toolCall('board', 'array', []),
-        toolCall('plan_board', 'claim', { revision: 1, action: { _tag: 'Claim' } }),
+        toolCall('plan_board', 'claim', { action: { _tag: 'Claim' } }),
         toolCall('plan_board', 'extra', { ...plan, action: { ...plan.action, owner: 'peer' } }),
         exec('cell', 'text([typeof tools.open_team, typeof tools.board, typeof tools.plan_board])'),
         responseEnded('ToolUse'),

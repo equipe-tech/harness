@@ -16,6 +16,7 @@ const ThreadTargetsProps = Schema.Struct({
     Schema.Struct({
       title: Schema.String,
       status: ThreadSummary.fields.status,
+      boardWait: ThreadSummary.fields.boardWait,
       archived: Schema.Boolean,
       reachable: Schema.Boolean,
     }),

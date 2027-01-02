@@ -23,6 +23,8 @@ type Notice = Extract<TimelineEntry, { _tag: 'ThreadNotice' }>
 
 type AgentEntry = Request | Notice | Message
 
+type Targets = Parameters<typeof linkTarget>[0]
+
 type State = { readonly label: string; readonly glyph: ThreadSummary['status'] }
 
 const states: Record<Request['status'], State> = {
@@ -66,17 +68,18 @@ const receivedExchange = ({ origin, queued, text }: Message): Exchange => {
   }
 }
 
-const requestState = (entry: Request): State => {
+const requestState = (entry: Request, links: Targets): State => {
   const state = states[entry.status]
+  const target = entry.status === 'running' ? linkTarget(links, entry.target) : undefined
 
-  return { ...state, label: waitText(entry) ?? state.label }
+  return { ...state, label: waitText({ ...target, ...entry }) ?? state.label }
 }
 
-const sentExchange = (entry: Request): Exchange => ({
+const sentExchange = (entry: Request, links: Targets): Exchange => ({
   kind: 'Request to',
   outbound: true,
   thread: entry.target,
-  states: [requestState(entry)],
+  states: [requestState(entry, links)],
   failure: entry.reason && requestFailureText(entry.reason),
   waits: entry.waitingFor && `Waiting for ${entry.waitingFor.join(', ')}`,
   text: entry.text,
@@ -91,10 +94,10 @@ const noticeExchange = ({ source, queued, text }: Notice): Exchange => ({
   text,
 })
 
-const exchangeOf = (entry: AgentEntry): Exchange => {
+const exchangeOf = (entry: AgentEntry, links: Targets): Exchange => {
   switch (entry._tag) {
     case 'ThreadRequest':
-      return sentExchange(entry)
+      return sentExchange(entry, links)
     case 'ThreadNotice':
       return noticeExchange(entry)
     case 'Message':
@@ -201,7 +204,7 @@ export const agentMessage = <M>(
   open: boolean,
 ) => {
   const { sequence } = entry
-  const exchange = exchangeOf(entry)
+  const exchange = exchangeOf(entry, links)
   const { kind, outbound, thread, failure, text } = exchange
   const fold = foldOf(entry)
   const title = threadTitle(linkTarget(links, thread), thread)

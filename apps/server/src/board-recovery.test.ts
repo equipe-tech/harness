@@ -11,17 +11,14 @@ import { ended, userStops } from './thread-requests.events.fixture.ts'
 type Team = Effect.Success<typeof reservedBoard>
 
 const claimed = Effect.fnUntraced(function* (
-  { board, review, reservation }: Team,
+  { board, review }: Team,
   owner: Team['review'] = review,
 ) {
-  const { revision } = reservation
-
   yield* board.mutate(review('create'), {
-    revision,
-    action: { _tag: 'Create', title: 'Build', expected: 'Artifact', needs: [] },
+    action: { _tag: 'Create', tasks: [{ title: 'Build', expected: 'Artifact', needs: [] }] },
   })
 
-  const receipt = yield* board.mutate(owner('claim'), { revision: 3, action: { _tag: 'Claim' } })
+  const receipt = yield* board.mutate(owner('claim'), { action: { _tag: 'Claim' } })
   const task = yield* Effect.fromNullishOr(receipt.task)
   const attempt = yield* Effect.fromNullishOr(receipt.attempt)
 
@@ -60,22 +57,21 @@ test.each(['command lost', 'run cancelled'])(
         const complete = { _tag: 'Complete', task, attempt, ...result } as const
         const claim = { _tag: 'Claim', task } as const
 
-        expect(
-          yield* Effect.flip(board.mutate(owner('late'), { revision: 5, action: complete })),
-        ).toMatchObject({ reason: 'Uncertain' })
+        expect(yield* Effect.flip(board.mutate(owner('late'), { action: complete }))).toMatchObject(
+          { reason: 'Uncertain' },
+        )
 
-        expect(
-          yield* Effect.flip(board.mutate(plan('take'), { revision: 5, action: claim })),
-        ).toMatchObject({ reason: 'NotReady' })
+        expect(yield* Effect.flip(board.mutate(plan('take'), { action: claim }))).toMatchObject({
+          reason: 'NotReady',
+        })
 
-        const again = yield* board.mutate(owner('again'), { revision: 5, action: claim })
+        const again = yield* board.mutate(owner('again'), { action: claim })
         const fresh = yield* Effect.fromNullishOr(again.attempt)
 
         expect(fresh).not.toBe(attempt)
 
         expect(
           yield* board.mutate(owner('finish'), {
-            revision: 6,
             action: { ...complete, attempt: fresh },
           }),
         ).toMatchObject({ revision: 7, task })
@@ -102,7 +98,7 @@ test('a peer that the user writes to can ask to reopen the task of the stopped o
         ...startedInput(InputId.make('direct'), direct, 'Take over the build.'),
       ])
 
-      const command = { revision: 4, action: { _tag: 'Recover', task, attempt } } as const
+      const command = { action: { _tag: 'Recover', task, attempt } } as const
 
       expect(yield* asTarget(board.recoverAttempt(call, command))).toMatchObject({
         _tag: 'Confirm',
@@ -145,7 +141,6 @@ test('an owner whose run died with the server can lose the task, but only if the
 
       const recover = asSource(
         board.recoverAttempt(plan('recover'), {
-          revision: 4,
           action: { _tag: 'Recover', task, attempt },
         }),
       )
@@ -167,10 +162,7 @@ test('a peer can settle its work and take more after the origin leaves', () =>
 
       yield* policy.group({ action: 'remove', project, threads: [source] })
 
-      const { revision } = yield* board.read(review('refresh'))
-
       const release = board.mutate(review('release'), {
-        revision,
         action: { _tag: 'Release', task, attempt },
       })
 
@@ -180,7 +172,6 @@ test('a peer can settle its work and take more after the origin leaves', () =>
       expect(yield* release).toEqual(released)
 
       yield* board.mutate(review('more'), {
-        revision: released.revision,
         action: { _tag: 'Claim' },
       })
 

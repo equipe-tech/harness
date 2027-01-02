@@ -58,7 +58,7 @@ test('binds the direct input to its live run and the last event without disclosi
         inputId: direct,
         source: null,
         kind: 'User',
-        directed: true,
+        messagedAt: expect.any(Number),
         mayCoordinate: true,
         decisions: [],
         operation: jsonDigest(['member', 'requested', 'write']),
@@ -89,14 +89,17 @@ test('identifies the accepted invitation and distinguishes nested operations in 
 
       const cellId = CellId.make('script')
 
-      expect(yield* live({ ...identity, nested: { cellId, line: 2 } })).toMatchObject({
+      const nested = yield* live({ ...identity, nested: { cellId, line: 2 } })
+
+      expect(nested).not.toHaveProperty('messagedAt')
+
+      expect(nested).toMatchObject({
         threadId,
         runId,
         inputId: queued.inputId,
         source: queued.origin.thread,
         kind: 'Invitation',
         invitation: { runId, inputId: queued.inputId, origin: invited.origin },
-        directed: false,
         mayCoordinate: false,
         operation: jsonDigest(['member', 'requested', 'write', 'script', 2]),
         sequence: 2,
@@ -186,12 +189,10 @@ test.each(entries)(
 
         yield* append(events)
 
-        expect(yield* live()).toMatchObject({
-          kind: 'User',
-          source: null,
-          directed,
-          mayCoordinate,
-        })
+        const member = yield* live()
+
+        expect(member).toMatchObject({ kind: 'User', source: null, mayCoordinate })
+        expect(member.messagedAt !== undefined).toBe(directed)
       }),
     ),
 )

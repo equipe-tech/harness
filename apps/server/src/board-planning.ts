@@ -27,13 +27,13 @@ const messages = {
   RoomOff:
     'This group has no active Room. Only the user can turn it on. Leave the group unchanged.',
   Conflict: 'This request was already used for a different change. Read the Board again.',
-  Changed: 'The Board or its group changed. Read the Board again before retrying.',
+  Changed: 'This changed after you read it. Apply your change to the current state.',
   Limit: 'The limit of this run or Board was reached. Finish or cancel work before adding more.',
   NotFound: 'Task not found. Read the Board again.',
-  NotReady: 'The task is not in a state that allows this. Read the Board again.',
+  NotReady: 'The task is not in a state that allows this.',
   InvalidDependency:
-    'Use tasks of this Board that were not cancelled and avoid circular prerequisites.',
-  NotOwner: 'This task is held by another member or under another attempt. Read the Board again.',
+    'Use tasks of this Board that were not cancelled, or names of this call, without a cycle.',
+  NotOwner: 'This task is held by another member or under another attempt.',
   Busy: 'Work is still outstanding. Do not assume it stopped.',
   Uncertain:
     'Part of the work has no confirmed result. Check the real state, then Claim your own task again by ID. The new attempt can complete or release it.',
@@ -42,15 +42,20 @@ const messages = {
   GuaranteeActive:
     'This Board already has an active guarantee. Deliver it, or ask the user to change or end it with Criteria.',
   Stopped:
-    'The user stopped this member. Only a message of the user starts it again. Continue without it, or tell the user what you need from it.',
+    'The user stopped this member. Continue without it, or tell the user what you need from it. Once the user has written to you after the stop, invite_peers can ask to resume it.',
+  KeptStopped: 'The user chose to keep these members stopped. Continue without them.',
+  AlreadyStarted:
+    'This run already started these agents. Read their status instead of starting them again.',
   Unavailable: 'Board access failed. Check the current plan before retrying a change.',
 } satisfies Record<BoardError['reason'], string>
 
-export const planningFailure = ({ reason, work = [] }: BoardError) =>
+export const planningFailure = ({ reason, work = [], task }: BoardError) =>
   new ToolFailure({
-    message: work.length
-      ? `${messages[reason]} Outstanding: ${work.join('; ')}.`
-      : messages[reason],
+    message: [
+      messages[reason],
+      ...(work.length ? [`Outstanding: ${work.join('; ')}.`] : []),
+      ...(task ? [`Current task: ${JSON.stringify(task)}`] : []),
+    ].join(' '),
   })
 
 const decodeRead = Schema.decodeUnknownEffect(BoardRead, { onExcessProperty: 'error' })
@@ -80,7 +85,7 @@ const boardPage = (saved: BoardSnapshot, cursor: BoardPage['next']) => {
   const board = { ...saved, tasks: [...open, ...finished] }
 
   if (cursor && cursor.revision !== board.revision) {
-    return Effect.fail(new ToolFailure({ message: messages.Changed }))
+    return Effect.fail(new ToolFailure({ message: 'The Board changed. Restart with {}.' }))
   }
 
   if (cursor && cursor.offset >= board.tasks.length) {

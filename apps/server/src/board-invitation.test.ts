@@ -26,13 +26,16 @@ const turn =
   () =>
     Stream.make(toolCall(name, call, args), responseEnded('ToolUse'))
 
-const task = { _tag: 'Create', title: 'Review', expected: 'Evidence', needs: [] }
+const task = { _tag: 'Create', tasks: [{ title: 'Review', expected: 'Evidence', needs: [] }] }
 const privateAnswer = 'Do not forward my final answer.'
 const accepted = { _tag: 'Answered', answers: [{ choices: ['Use this group'] }] } as const
 
 const decodeReceipt = Schema.decodeUnknownSync(
   Schema.fromJsonString(
-    Schema.Struct({ thread: ThreadId, status: Schema.String, revision: Schema.Natural }),
+    Schema.Struct({
+      revision: Schema.Natural,
+      peers: Schema.Array(Schema.Struct({ thread: ThreadId, status: Schema.String })),
+    }),
   ),
 )
 
@@ -51,16 +54,16 @@ const team = Effect.fnUntraced(function* (
     turn('open_team', 'open', {}),
     ...(scenario === 'mixed' ? [send(target, false)] : []),
     ...Array.from({ length: prior }, (_, i) =>
-      turn('invite_peer', 'prior' + i, { member: target, revision: i + 1 }),
+      turn('invite_peers', 'prior' + i, { members: [target] }),
     ),
-    turn('invite_peer', 'invite', { member: target, revision: prior + 1 }),
+    turn('invite_peers', 'invite', { members: [target] }),
     reply('Invitation saved.'),
   ]
 
   const peer = [
     ...(scenario === 'single' ? [] : [() => Stream.never]),
     turn('board', 'read'),
-    turn('plan_board', 'plan', { revision: 2, action: task }),
+    turn('plan_board', 'plan', { action: task }),
     turn('post_room', 'share', { text: 'I added a review task.' }),
     reply(privateAnswer),
   ]
@@ -117,10 +120,9 @@ test('an authorized peer plans from its first request and only its deliberate Ro
         const planner = provider.requests.filter((request) => request.threadId === source)
         const last = yield* Effect.fromNullishOr(planner.at(-1))
 
-        expect(decodeReceipt(completed(last, 'invite'))).toMatchObject({
-          thread: target,
-          status: 'saved',
+        expect(decodeReceipt(completed(last, 'invite'))).toEqual({
           revision: 2,
+          peers: [{ thread: target, status: 'saved' }],
         })
 
         const peer = yield* runsEnded(server, target, 1)
@@ -137,7 +139,7 @@ test('an authorized peer plans from its first request and only its deliberate Ro
 
         expect(names(first)).toContain('board')
         expect(names(first)).toContain('plan_board')
-        expect(names(first)).not.toContain('invite_peer')
+        expect(names(first)).not.toContain('invite_peers')
         expect(names(first)).not.toContain('message_thread')
         expect(board).toMatchObject({ origin: source, revision: 2, tasks: [] })
 

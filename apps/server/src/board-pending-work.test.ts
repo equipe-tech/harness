@@ -14,7 +14,11 @@ import type { reservedBoard } from './team-board.fixture.ts'
 import { ended } from './thread-requests.events.fixture.ts'
 import { completed, runsEnded } from './thread-requests.fixture.ts'
 
-const create = { _tag: 'Create', title: 'Build', expected: 'Artifact', needs: [] } as const
+const create = {
+  _tag: 'Create',
+  tasks: [{ title: 'Build', expected: 'Artifact', needs: [] }],
+} as const
+
 const receipt = Schema.decodeUnknownSync(Schema.fromJsonString(BoardReceipt))
 const page = Schema.decodeUnknownSync(Schema.fromJsonString(BoardPage))
 
@@ -28,12 +32,12 @@ test('the live Board never commits a result alongside a delegation staged in the
         () => Stream.make(toolCall('open_team', 'open', {}), responseEnded('ToolUse')),
         () =>
           Stream.make(
-            toolCall('plan_board', 'create', { revision: 1, action: create }),
+            toolCall('plan_board', 'create', { action: create }),
             responseEnded('ToolUse'),
           ),
         () =>
           Stream.make(
-            toolCall('work_board', 'claim', { revision: 2, action: { _tag: 'Claim' } }),
+            toolCall('work_board', 'claim', { action: { _tag: 'Claim' } }),
             responseEnded('ToolUse'),
           ),
         (request) => {
@@ -42,7 +46,6 @@ test('the live Board never commits a result alongside a delegation staged in the
           return Stream.make(
             toolCall('delegate', 'worker', { task: 'Update the build.' }),
             toolCall('work_board', 'complete', {
-              revision: 3,
               action: {
                 _tag: 'Complete',
                 task: task ?? '',
@@ -84,23 +87,21 @@ test.each(['staged worker', 'yielded cell'])(
   (kind) =>
     withTeam(({ board, plan, source, store, reservation }) =>
       Effect.gen(function* () {
-        const { objective, revision } = reservation
+        const { objective } = reservation
         const { runId } = plan('release')
         const cellId = CellId.make('patch')
         const toolCallId = ToolCallId.make('pending')
 
-        yield* board.mutate(plan('create'), { objective, revision, action: create })
+        yield* board.mutate(plan('create'), { action: create })
 
         const claimed = yield* board.mutate(plan('claim'), {
-          objective,
-          revision: 3,
           action: { _tag: 'Claim' },
         })
 
         const task = yield* Effect.fromNullishOr(claimed.task)
         const attempt = yield* Effect.fromNullishOr(claimed.attempt)
 
-        const args = { revision: 4, action: { _tag: 'Release', task, attempt } }
+        const args = { action: { _tag: 'Release', task, attempt } }
         const release = board.planning(plan('release'), args, true)
 
         const worker = kind === 'staged worker'
@@ -210,14 +211,12 @@ const claimBeforeRestart = Effect.fnUntraced(function* ({
   plan,
   reservation,
 }: Effect.Success<typeof reservedBoard>) {
-  const { objective, revision } = reservation
+  const { objective } = reservation
   const { runId } = plan('claim')
 
-  yield* board.mutate(plan('create'), { objective, revision, action: create })
+  yield* board.mutate(plan('create'), { action: create })
 
   const claim = yield* board.mutate(plan('claim'), {
-    objective,
-    revision: 3,
     action: { _tag: 'Claim' },
   })
 
@@ -249,7 +248,7 @@ test('a saved watch does not hold the completion of the claim', () =>
 
       const action = { _tag: 'Complete', task, attempt, result: 'Built', evidence: 'Artifact' }
 
-      expect(yield* board.planning(plan('finish'), { revision: 4, action }, true)).toMatchObject({
+      expect(yield* board.planning(plan('finish'), { action }, true)).toMatchObject({
         revision: 5,
         task,
       })
@@ -294,7 +293,6 @@ test.each([
         const completion = board.planning(
           plan('finish'),
           {
-            revision: 4,
             action: { _tag: 'Complete', task, attempt, result: 'Built', evidence: 'Artifact' },
           },
           true,
@@ -340,7 +338,7 @@ test('a worker run ending after a lost pre-session command cannot release the pa
 
       const release = board.planning(
         plan('release'),
-        { revision: 4, action: { _tag: 'Release', task, attempt } },
+        { action: { _tag: 'Release', task, attempt } },
         true,
       )
 

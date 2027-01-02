@@ -16,12 +16,11 @@ const peerPrivate = 'Private review conversation.'
 const parse = Schema.decodeUnknownSync(Schema.fromJsonString(BoardReceipt))
 
 const peer: ReadonlyArray<Turn> = [
-  turn('work_board', 'take', { revision: 4, action: { _tag: 'Claim' } }),
+  turn('work_board', 'take', { action: { _tag: 'Claim' } }),
   (request) => {
     const { task, attempt } = parse(completed(request, 'take'))
 
     return turn('work_board', 'finish', {
-      revision: 5,
       action: {
         _tag: 'Complete',
         task: task ?? '',
@@ -37,12 +36,11 @@ const peer: ReadonlyArray<Turn> = [
 const checkAgain: ReadonlyArray<Turn> = [
   ...peer.slice(0, -1),
   turn('wait_board', 'next-fix', { until: 'Ready' }),
-  turn('work_board', 'take-fix', { revision: 7, action: { _tag: 'Claim' } }),
+  turn('work_board', 'take-fix', { action: { _tag: 'Claim' } }),
   (request) => {
     const { task, attempt } = parse(completed(request, 'take-fix'))
 
     return turn('work_board', 'finish-fix', {
-      revision: 8,
       action: {
         _tag: 'Complete',
         task: task ?? '',
@@ -57,18 +55,20 @@ const checkAgain: ReadonlyArray<Turn> = [
 
 const replan: ReadonlyArray<Turn> = [
   turn('plan_board', 'new-work', {
-    revision: 6,
     action: {
       _tag: 'Create',
-      title: 'Check header-only files',
-      expected: 'New test result',
-      needs: [],
-      guaranteed: true,
+      tasks: [
+        {
+          title: 'Check header-only files',
+          expected: 'New test result',
+          needs: [],
+          guaranteed: true,
+        },
+      ],
     },
   }),
   turn('review_board', 'stale-review', {
-    revision: 6,
-    generation: 1,
+    version: 4,
     assessment: 'The previous plan passed.',
     report: 'Premature report.',
   }),
@@ -88,22 +88,19 @@ const exercise = (again: boolean) =>
         turn('open_team', 'propose', { criteria }),
         turn('open_team', 'open', { criteria }),
         turn('plan_board', 'create', {
-          revision: 2,
           action: {
             _tag: 'Create',
-            title: 'Check imports',
-            expected: 'Test and review',
-            needs: [],
-            guaranteed: true,
+            tasks: [
+              { title: 'Check imports', expected: 'Test and review', needs: [], guaranteed: true },
+            ],
           },
         }),
-        turn('invite_peer', 'invite-reviewer', { revision: 3, member: target }),
+        turn('invite_peers', 'invite-reviewer', { members: [target] }),
         turn('wait_board', 'review-wait', { until: 'Review' }),
         turn('board', 'read', {}),
         ...(again ? replan : []),
         turn('review_board', 'seal', {
-          revision,
-          generation: 1,
+          version: again ? 7 : 4,
           assessment: 'Reviewed the build and new CSV test against the criteria.',
           report: result,
         }),

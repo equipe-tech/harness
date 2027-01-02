@@ -23,6 +23,7 @@ const boardTables = [
   'board_peer_starts',
   'board_tasks',
   'board_operations',
+  'board_stops',
   'board_waits',
   'board_signals',
   'board_signal_causes',
@@ -75,13 +76,12 @@ test('a confirmed deletion of an idle group keeps the threads and their messages
   run(
     Effect.gen(function* () {
       const team = yield* openedTeam
-      const { asSource, board, opened, plan, save, serve, source, store, target } = team
+      const { asSource, board, plan, save, serve, source, store, target } = team
       const { groups, left, request } = endingOf(team)
 
       yield* asSource(
         board.mutate(plan('create'), {
-          revision: opened.revision,
-          action: { _tag: 'Create', title: 'Build', expected: 'Artifact', needs: [] },
+          action: { _tag: 'Create', tasks: [{ title: 'Build', expected: 'Artifact', needs: [] }] },
         }),
       )
 
@@ -197,7 +197,7 @@ test('a member whose stop is not confirmed keeps the whole group and is named', 
         threads: [target],
       })
 
-      expect(yield* left).toEqual(before)
+      expect(yield* left).toEqual({ ...before, board_stops: 2 })
 
       yield* sql`DROP TRIGGER refused_stop`
 
@@ -229,7 +229,7 @@ test('a deletion that fails halfway keeps the group stopped and whole through a 
         }),
       )
 
-      expect(yield* left).toEqual(before)
+      expect(yield* left).toEqual({ ...before, board_stops: 2 })
       expect(yield* groups).toEqual([[0]])
 
       yield* sql`DROP TRIGGER failed_deletion`
@@ -269,7 +269,7 @@ test('a member that looks idle still keeps the group when its stop was not confi
       const { early, plan, source, startPeer, store, target } = team
       const { left, request } = endingOf(team)
 
-      yield* startPeer(early, 1)
+      yield* startPeer(early)
 
       yield* store.append(source, ended(plan('open').runId))
 
@@ -293,7 +293,7 @@ test('approved agents and saved requests that did not start stay without effect 
       const outsider = yield* createThread(database, project)
       const asking = RunId.make('asking')
 
-      yield* startPeer(early, 1)
+      yield* startPeer(early)
 
       yield* store.append(source, ended(plan('open').runId))
 

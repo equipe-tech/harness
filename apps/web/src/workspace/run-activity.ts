@@ -2,6 +2,8 @@ import type { ThreadDetail, WorkStep } from '@harness/contracts/workspace-rpc'
 
 import type { WorkMarkName } from '#components/WorkMark'
 
+import { onlyWaits } from './thread-summary.ts'
+
 type Tool = Extract<WorkStep, { _tag: 'Tool' }>
 
 type WorkerCall = 'Task' | 'WorkerMessage'
@@ -40,7 +42,7 @@ export const runActivity = ({ runningTools = [], streaming }: ThreadDetail) => {
 }
 
 export const runActivityMark = (thread: ThreadDetail): WorkMarkName => {
-  if (thread.waitingFor !== undefined) {
+  if (onlyWaits(thread)) {
     return 'Waiting'
   }
 

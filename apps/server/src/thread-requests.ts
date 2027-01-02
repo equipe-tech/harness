@@ -6,7 +6,6 @@ import {
 } from '@harness/agent-loop/run-authority'
 import {
   boardName,
-  invitePeerName,
   planBoardName,
   workBoardName,
   ThreadCoordination,
@@ -26,13 +25,14 @@ import { Context, Deferred, Effect, Layer, Schema, Semaphore, Schedule } from 'e
 import { SqlClient } from 'effect/sql'
 
 import type { NoticeDelivery } from './agent-delivery.ts'
+import { recordedMemberStop } from './board-member-stop.ts'
 import { boardPlanning, coordinationAccess, planningFailure } from './board-planning.ts'
 import { makeBoardReports } from './board-reports.ts'
 import { confirmBoardWake, makeBoardChanges, startBoardWakes } from './board-wakes.ts'
 import { makeCoordinationOperations } from './coordination-operations.ts'
 import { invitationAccess } from './invitation-run.ts'
 import { outcomeText } from './outcome-delivery.ts'
-import { peerProposals } from './peer-proposal.ts'
+import { peerRequests } from './peer-proposal.ts'
 import { trackRequest } from './request-delivery.ts'
 import type { DeliveryServices } from './request-delivery.ts'
 import { planRequest, recordedOutcome, recordedRequest, requestId } from './request-intent.ts'
@@ -166,44 +166,7 @@ const makeSubmissions = (
     (effect) => admission.withPermit(effect),
   )
 
-  const invite = Effect.fnUntraced(
-    function* (identity: ToolCallIdentity, args: Schema.Json) {
-      if (!board) {
-        return yield* unavailable()
-      }
-
-      const { threadId: source } = identity
-      const { project } = yield* policy.access(source)
-
-      const {
-        receipt: saved,
-        intent,
-        closed,
-      } = yield* board
-        .invitePeer(identity, args, capacity(source, project))
-        .pipe(Effect.mapError(planningFailure))
-
-      if (!closed) {
-        register(trackRequest(source, project, intent, false))
-      }
-
-      services.changes.publish(source, 'Durable')
-
-      return JSON.stringify({
-        ...saved,
-        request: saved.inputId,
-        thread: intent.target,
-        status: 'saved',
-      })
-    },
-    (effect) => admission.withPermit(Effect.uninterruptible(effect)),
-  )
-
   return Effect.fnUntraced(function* (identity: ToolCallIdentity, name: string, args: Schema.Json) {
-    if (name === invitePeerName) {
-      return yield* invite(identity, args)
-    }
-
     const { threadId: source } = identity
     const prior = recordedRequest(yield* store.read(source), requestId(identity))
 
@@ -215,7 +178,7 @@ const makeSubmissions = (
   })
 }
 
-const submitted = new Set(['start_thread', 'message_thread', invitePeerName])
+const submitted = new Set(['start_thread', 'message_thread'])
 
 const commands = (
   stored: ThreadLookup,
@@ -295,7 +258,7 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
     readonly handoff: (id: ThreadId, deliveryId: string | undefined) => void
     readonly execute: ThreadCoordination['Service']['execute']
     readonly planning: ReturnType<typeof boardPlanning> | undefined
-    readonly startPeers: ReturnType<typeof peerProposals>
+    readonly peers: ReturnType<typeof peerRequests>
     readonly commandIds: ThreadExecution['Service']['commandIds']
   }>()
 
@@ -363,7 +326,9 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
           planning ? planning.changeCriteria(identity, command) : Effect.fail(unavailable()),
         ),
       startPeers: (identity, command) =>
-        Effect.flatMap(Deferred.await(ready), ({ startPeers }) => startPeers(identity, command)),
+        Effect.flatMap(Deferred.await(ready), ({ peers }) => peers.startPeers(identity, command)),
+      invitePeers: (identity, command) =>
+        Effect.flatMap(Deferred.await(ready), ({ peers }) => peers.invitePeers(identity, command)),
       canResumeInvitation: (thread, peer) =>
         invitationAccess(Layer.succeed(SqlClient.SqlClient, reader), () =>
           changes.recheck({ thread }),
@@ -438,7 +403,7 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
           )
         }
       },
-      startPeers: peerProposals(board, stored, checkAgent, tracker, admission, services.changes),
+      peers: peerRequests(board, stored, checkAgent, tracker, admission, services.changes),
       execute: commands(
         stored,
         store,
@@ -460,7 +425,7 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
       return { rooms, teamStop: TeamStop.off }
     }
 
-    const { stop } = yield* makeTeamStop(writer, execution)
+    const { stop } = yield* makeTeamStop(writer, recordedMemberStop(writer, execution))
     const end = yield* makeTeamEnding(database, writer, execution, stop, deliver, rooms.refresh)
 
     return { rooms, teamStop: TeamStop.of({ stop, end }) }

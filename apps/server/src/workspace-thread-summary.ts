@@ -83,7 +83,7 @@ export const startingSummary = (
 })
 
 export type SummaryStatus = Required<Pick<ThreadDetail, 'status' | 'runStartedAt' | 'alert'>> &
-  Pick<ThreadDetail, 'waitingFor'>
+  Pick<ThreadDetail, 'waitingFor' | 'boardWait'>
 
 type SummaryRow = typeof ThreadRow.Type &
   Pick<ThreadSummary, 'lastActivityAt'> & {
@@ -118,15 +118,23 @@ const summaryPlace = ({ pinnedAt, position }: SummaryRow) => ({
   ...(typeof position === 'number' && { position }),
 })
 
+const summaryWaits = (
+  { heldRoomWait }: SummaryRow,
+  { waitingFor, boardWait }: Pick<SummaryStatus, 'waitingFor' | 'boardWait'>,
+) => ({
+  ...(waitingFor && { waitingFor, ...(heldRoomWait && { listening: true as const }) }),
+  ...(boardWait && { boardWait }),
+})
+
 export const toProjectedSummary = (
   sources: MeterSources,
   row: SummaryRow,
-  { status, runStartedAt, alert, waitingFor }: SummaryStatus,
+  { status, runStartedAt, alert, ...waits }: SummaryStatus,
   derivedTitle: string | null = null,
 ): ThreadSummary => ({
   ...summaryFields(sources, row, row.title ?? threadSummaryTitle(derivedTitle)),
   status,
-  ...(waitingFor && { waitingFor, ...(row.heldRoomWait && { listening: true as const }) }),
+  ...summaryWaits(row, waits),
   ...summaryAlert(row, alert),
   lastActivityAt: row.lastActivityAt,
   ...(runStartedAt !== null && { runStartedAt }),

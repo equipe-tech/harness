@@ -21,21 +21,20 @@ import type { Turn } from './thread-requests.fixture.ts'
 
 const receipt = Schema.decodeUnknownSync(Schema.fromJsonString(BoardReceipt))
 const snapshot = Schema.decodeUnknownSync(Schema.fromJsonString(BoardSnapshot))
-const create = { _tag: 'Create', title: 'Build', expected: 'Artifact', needs: [] }
+const build = { title: 'Build', expected: 'Artifact', needs: [] }
 
 const dependent: Turn = (request) => {
-  const { task } = receipt(completed(request, 'create'))
+  const { created = [] } = receipt(completed(request, 'create'))
 
   return turn('plan_board', 'dependent', {
-    revision: 2,
-    action: { ...create, title: 'Deploy', needs: [task ?? ''] },
+    action: { _tag: 'Create', tasks: [{ ...build, title: 'Deploy', needs: created }] },
   })(request)
 }
 
 const recover =
   (id: string): Turn =>
   (request) => {
-    const { revision, tasks } = snapshot(completed(request, 'inspect'))
+    const { tasks } = snapshot(completed(request, 'inspect'))
     const task = tasks[0]
 
     if (task?.state._tag !== 'Claimed') {
@@ -43,7 +42,6 @@ const recover =
     }
 
     return turn('work_board', id, {
-      revision,
       action: { _tag: 'Recover', task: task.id, attempt: task.state.attempt },
     })(request)
   }
@@ -52,7 +50,6 @@ const finish: Turn = (request) => {
   const { task, attempt } = receipt(completed(request, 'fresh'))
 
   return turn('work_board', 'complete', {
-    revision: 8,
     action: {
       _tag: 'Complete',
       task: task ?? '',
@@ -73,21 +70,21 @@ const proposed = Effect.fnUntraced(function* (room: Effect.Success<typeof delive
   const planner = [
     proposal,
     repeat,
-    turn('plan_board', 'create', { revision: 1, action: create }),
+    turn('plan_board', 'create', { action: { _tag: 'Create', tasks: [build] } }),
     dependent,
-    turn('invite_peer', 'dispatch', { revision: 3, member: target }),
+    turn('invite_peers', 'dispatch', { members: [target] }),
     inspect,
     recover('ask'),
     recover('reopen'),
     turn('board', 'released', {}),
-    turn('invite_peer', 'again', { revision: 6, member: target }),
+    turn('invite_peers', 'again', { members: [target] }),
     reply('Invited again.'),
   ]
 
   const peer = [
-    turn('work_board', 'first', { revision: 4, action: { _tag: 'Claim' } }),
+    turn('work_board', 'first', { action: { _tag: 'Claim' } }),
     reply('Stopping.'),
-    turn('work_board', 'fresh', { revision: 7, action: { _tag: 'Claim' } }),
+    turn('work_board', 'fresh', { action: { _tag: 'Claim' } }),
     finish,
     turn('board', 'finished', {}),
     reply('Done.'),

@@ -43,11 +43,11 @@ test.each(['before', 'after'])(
       ({ sql, source, review, board, plan, objective, register, create, claim, mutate, room }) =>
         Effect.gen(function* () {
           const task = yield* create()
-          const dependent = yield* create(3, [task], review)
-          const attempt = yield* claim(4, task)
+          const dependent = yield* create([task], review)
+          const attempt = yield* claim(task)
           const waiting = register(7, { until: 'Ready', task: dependent })
 
-          const finished = mutate(5, {
+          const finished = mutate({
             _tag: 'Complete',
             task,
             attempt,
@@ -61,8 +61,7 @@ test.each(['before', 'after'])(
               : (yield* ordered(finished, waiting))[1]
 
           yield* mutate(
-            6,
-            { _tag: 'Edit', task: dependent, needs: [], reason: 'Independent' },
+            { _tag: 'Edit', task: dependent, version: 1, needs: [], reason: 'Independent' },
             review,
           )
 
@@ -96,12 +95,12 @@ test('one completion can signal Ready for each released task and Help for the co
   withSignals(({ sql, room, register, create, claim, mutate, admit }) =>
     Effect.gen(function* () {
       const task = yield* create()
-      const first = yield* create(3, [task])
-      const second = yield* create(4, [task])
-      const attempt = yield* claim(5, task)
+      const first = yield* create([task])
+      const second = yield* create([task])
+      const attempt = yield* claim(task)
       const ready = yield* register(7, { until: 'Ready', task: first })
 
-      yield* mutate(6, { _tag: 'Complete', task, attempt, result: 'Done', evidence: 'Build' })
+      yield* mutate({ _tag: 'Complete', task, attempt, result: 'Done', evidence: 'Build' })
 
       expect(yield* admit(ready.operation)).toEqual(heard('Ready', first, 'Ready', 7))
 
@@ -125,12 +124,12 @@ test('a broad wait spends one charge when two tasks become ready in the same rev
   withSignals(({ sql, room, register, create, claim, mutate, admit }) =>
     Effect.gen(function* () {
       const task = yield* create()
-      const first = yield* create(3, [task])
-      const second = yield* create(4, [task])
-      const attempt = yield* claim(5, task)
+      const first = yield* create([task])
+      const second = yield* create([task])
+      const attempt = yield* claim(task)
       const ready = yield* register(7, { until: 'Ready' })
 
-      yield* mutate(6, { _tag: 'Complete', task, attempt, result: 'Done', evidence: 'Build' })
+      yield* mutate({ _tag: 'Complete', task, attempt, result: 'Done', evidence: 'Build' })
 
       expect(yield* pendingBoardSignals(sql)).toEqual([ready])
 
@@ -153,13 +152,13 @@ test('a resolution offers both Help and Ready for the same task without rearming
   withSignals(({ sql, room, register, create, claim, mutate, admit }) =>
     Effect.gen(function* () {
       const task = yield* create()
-      const attempt = yield* claim(3, task)
+      const attempt = yield* claim(task)
 
-      yield* mutate(4, { _tag: 'Block', task, attempt, reason: 'Missing key' })
+      yield* mutate({ _tag: 'Block', task, attempt, reason: 'Missing key' })
 
       const help = yield* register(7, { until: 'Help', task })
 
-      yield* mutate(5, { _tag: 'Resolve', task, resolution: 'New key' })
+      yield* mutate({ _tag: 'Resolve', task, attempt, resolution: 'New key' })
 
       expect(yield* admit(help.operation)).toEqual(heard('Help', task, 'Resolution', 6))
 
@@ -179,16 +178,12 @@ test('a departing listener loses its own wake without erasing its published comp
     ({ sql, target, plan, review, policy, project, register, create, claim, mutate, admit }) =>
       Effect.gen(function* () {
         const task = yield* create()
-        const attempt = yield* claim(3, task, review)
+        const attempt = yield* claim(task, review)
         const result = yield* register(7, { until: 'Help', task }, plan)
 
-        yield* mutate(
-          4,
-          { _tag: 'Complete', task, attempt, result: 'Done', evidence: 'Log' },
-          review,
-        )
+        yield* mutate({ _tag: 'Complete', task, attempt, result: 'Done', evidence: 'Log' }, review)
 
-        const other = yield* create(5)
+        const other = yield* create()
         const departing = yield* register(8, { until: 'Ready', task: other })
 
         expect(yield* pendingBoardSignals(sql)).toHaveLength(2)
@@ -210,17 +205,20 @@ test('a stale ready signal spends nothing and release offers a fresh cause but n
 
       expect(yield* pendingBoardSignals(sql)).toEqual([wait])
 
-      const attempt = yield* claim(3, task)
+      const attempt = yield* claim(task)
 
       expect(yield* pendingBoardSignals(sql)).toEqual([])
       expect(yield* admit(wait.operation)).toBeUndefined()
       expect((yield* roomBudget(sql, room)).used).toBe(0)
 
-      yield* mutate(4, { _tag: 'Release', task, attempt })
+      yield* mutate({ _tag: 'Release', task, attempt })
 
       expect(yield* admit(wait.operation)).toEqual(heard('Ready', task, 'Ready', 5))
 
-      yield* mutate(5, { _tag: 'Edit', task, needs: [], reason: 'Still independent' }, review)
+      yield* mutate(
+        { _tag: 'Edit', task, version: 1, needs: [], reason: 'Still independent' },
+        review,
+      )
 
       const retry = yield* register(8, { until: 'Ready', task })
 
@@ -234,7 +232,7 @@ test('cancellation retires only the old registration', () =>
   withSignals(({ sql, register, create, claim, admit }) =>
     Effect.gen(function* () {
       const first = yield* create()
-      const second = yield* create(3)
+      const second = yield* create()
       const initial = yield* register(7, { until: 'Ready' })
 
       expect(yield* pendingBoardSignals(sql)).toEqual([initial])
@@ -243,7 +241,7 @@ test('cancellation retires only the old registration', () =>
 
       const later = yield* register(8, { until: 'Ready' })
 
-      yield* claim(4, first)
+      yield* claim(first)
 
       expect(yield* pendingBoardSignals(sql)).toEqual([later])
       expect(yield* admit(initial.operation)).toBeUndefined()
@@ -255,9 +253,9 @@ test('Help without a target follows a current block from another member, not its
   withSignals(({ sql, register, create, claim, mutate, admit, plan }) =>
     Effect.gen(function* () {
       const task = yield* create()
-      const attempt = yield* claim(3, task)
+      const attempt = yield* claim(task)
 
-      yield* mutate(4, { _tag: 'Block', task, attempt, reason: 'Missing data' })
+      yield* mutate({ _tag: 'Block', task, attempt, reason: 'Missing data' })
 
       const help = yield* register(7, { until: 'Help' })
       const own = yield* register(8, { until: 'Help' }, plan)
@@ -265,13 +263,13 @@ test('Help without a target follows a current block from another member, not its
       expect(yield* pendingBoardSignals(sql)).toEqual([help])
       expect(yield* admit(own.operation)).toBeUndefined()
 
-      yield* mutate(5, { _tag: 'Resolve', task, resolution: 'Restored' })
+      yield* mutate({ _tag: 'Resolve', task, attempt, resolution: 'Restored' })
 
       expect(yield* admit(help.operation)).toBeUndefined()
 
-      const retry = yield* claim(6, task)
+      const retry = yield* claim(task)
 
-      yield* mutate(7, { _tag: 'Block', task, attempt: retry, reason: 'Missing key' })
+      yield* mutate({ _tag: 'Block', task, attempt: retry, reason: 'Missing key' })
 
       expect(yield* admit(help.operation)).toEqual(heard('Help', task, 'Block', 8))
       expect(yield* pendingBoardSignals(sql)).toEqual([])
@@ -283,11 +281,11 @@ test('targeted Help ignores speech and obsolete resolutions and preserves a sepa
     ({ sql, register, create, claim, mutate, admit, post, review, board, plan, objective }) =>
       Effect.gen(function* () {
         const task = yield* create()
-        const other = yield* create(3)
-        const held = yield* claim(4, other, review)
-        const attempt = yield* claim(5, task)
+        const other = yield* create()
+        const held = yield* claim(other, review)
+        const attempt = yield* claim(task)
 
-        yield* mutate(6, { _tag: 'Block', task, attempt, reason: 'Missing key' })
+        yield* mutate({ _tag: 'Block', task, attempt, reason: 'Missing key' })
 
         const help = yield* register(7, { until: 'Help', task })
 
@@ -295,26 +293,26 @@ test('targeted Help ignores speech and obsolete resolutions and preserves a sepa
 
         expect(yield* pendingBoardSignals(sql)).toEqual([])
 
-        yield* mutate(7, { _tag: 'Resolve', task, resolution: 'Restored' })
+        yield* mutate({ _tag: 'Resolve', task, attempt, resolution: 'Restored' })
 
         expect(yield* pendingBoardSignals(sql)).toEqual([help])
 
-        const retry = yield* claim(8, task)
+        const retry = yield* claim(task)
 
-        yield* mutate(9, { _tag: 'Block', task, attempt: retry, reason: 'Still missing' })
+        yield* mutate({ _tag: 'Block', task, attempt: retry, reason: 'Still missing' })
 
         expect(yield* admit(help.operation)).toBeUndefined()
 
-        yield* mutate(10, { _tag: 'Resolve', task, resolution: 'New key' })
+        yield* mutate({ _tag: 'Resolve', task, attempt: retry, resolution: 'New key' })
 
         expect(yield* admit(help.operation)).toEqual(heard('Help', task, 'Resolution', 11))
 
         const complete = yield* register(8, { until: 'Help', task })
-        const final = yield* claim(11, task)
+        const final = yield* claim(task)
 
         expect(yield* pendingBoardSignals(sql)).toEqual([])
 
-        yield* mutate(12, {
+        yield* mutate({
           _tag: 'Complete',
           task,
           attempt: final,
@@ -337,9 +335,9 @@ test.each(['Ready', 'Help'] as const)(
       Effect.gen(function* () {
         const { sql, board, objective, plan, review, create, claim, register, mutate } = team
         const task = yield* create()
-        const other = yield* create(3)
-        const held = yield* claim(4, other, review)
-        const attempt = yield* claim(5, task)
+        const other = yield* create()
+        const held = yield* claim(other, review)
+        const attempt = yield* claim(task)
 
         yield* register(7, { until, task })
 
@@ -349,7 +347,7 @@ test.each(['Ready', 'Help'] as const)(
             SELECT ${team.target},id,${team.room},${team.source},id,0 FROM previous
         `
 
-        const complete = mutate(6, {
+        const complete = mutate({
           _tag: 'Complete',
           task,
           attempt,
@@ -359,7 +357,7 @@ test.each(['Ready', 'Help'] as const)(
 
         const receipt = yield* complete
 
-        expect(receipt).toEqual({ objective, revision: 7, task })
+        expect(receipt).toEqual({ objective, revision: 7, task, version: 1 })
         expect(yield* sql`SELECT state FROM board_waits`.values).toEqual([['Cancelled']])
 
         expect(yield* board.read(plan('read'), objective)).toMatchObject({
@@ -377,7 +375,7 @@ test('a stopped owner wakes who waits for its task or for Help, unless it is bac
     Effect.gen(function* () {
       const task = yield* create()
 
-      yield* claim(3, task, review)
+      yield* claim(task, review)
 
       const ready = yield* register(7, { until: 'Ready', task }, plan)
 
@@ -487,7 +485,7 @@ test('a group change wakes the member that waits for the task of a deleted owner
     Effect.gen(function* () {
       const task = yield* create()
 
-      yield* claim(3, task, review)
+      yield* claim(task, review)
 
       const wait = yield* register(7, { until: 'Help', task }, plan)
       const changes = makeBoardChanges()

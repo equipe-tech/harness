@@ -41,7 +41,6 @@ const propose = Effect.fnUntraced(function* (address: string) {
   const start = yield* Effect.fromNullishOr(coordination.startPeers)
 
   const command = start(plan('propose'), {
-    revision: 1,
     peers: [{ title: 'Reviewer', task: 'Review', checkout: 'new', base: 'origin/main' }],
   })
 

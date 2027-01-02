@@ -1,3 +1,4 @@
+import type { ParkedBoardWait } from '@harness/contracts/board'
 import { ToolCallId } from '@harness/contracts/ids'
 import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
@@ -178,7 +179,7 @@ export const runIsObserved = (
 
 type ThreadStatus = Pick<
   ThreadDetail,
-  'status' | 'waitingFor' | 'runId' | 'runStartedAt' | 'failure' | 'pendingQuestion'
+  'status' | 'waitingFor' | 'boardWait' | 'runId' | 'runStartedAt' | 'failure' | 'pendingQuestion'
 > &
   Required<Pick<ThreadDetail, 'alert'>>
 
@@ -306,9 +307,34 @@ const publicQuestion = (
   }
 }
 
-const running = (events: ReadonlyArray<ThreadEvent>, live: boolean | null, run: ThreadRun) =>
-  runIsObserved(events, live, run) ||
-  (!run.failure && run.runId !== undefined && pendingBoardWait(events)?.runId === run.runId)
+const boardWaitTexts = {
+  Ready: 'for a ready task',
+  Help: 'for a task that needs help',
+  Review: 'for the guaranteed tasks',
+}
+
+const boardWaitText = ({ until, title }: ParkedBoardWait) => {
+  if (title === undefined) {
+    return boardWaitTexts[until]
+  }
+
+  return until === 'Ready' ? `to start ${title}` : `for ${title}`
+}
+
+const runningStatus = (
+  events: ReadonlyArray<ThreadEvent>,
+  live: boolean | null,
+  run: ThreadRun,
+): Pick<ThreadStatus, 'status' | 'alert' | 'boardWait'> | undefined => {
+  const pending = pendingBoardWait(events)
+  const wait = !run.failure && pending?.runId === run.runId ? pending?.boardWait : undefined
+
+  if (wait) {
+    return { status: 'Running', alert: null, boardWait: boardWaitText(wait) }
+  }
+
+  return runIsObserved(events, live, run) ? { status: 'Running', alert: null } : undefined
+}
 
 export const projectThreadStatus = (
   events: ReadonlyArray<ThreadEvent>,
@@ -337,8 +363,10 @@ export const projectThreadStatus = (
       }
     }
 
-    if (running(events, live, run)) {
-      return { status: 'Running', alert: null, runId, runStartedAt }
+    const running = runningStatus(events, live, run)
+
+    if (running) {
+      return { ...running, runId, runStartedAt }
     }
 
     return {

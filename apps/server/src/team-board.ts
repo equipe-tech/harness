@@ -16,6 +16,7 @@ import {
   BoardReview,
   BoardStart,
   BoardWait,
+  settlesAttempt,
 } from '@harness/contracts/board'
 import type { BoardExpansion, BoardReceipt } from '@harness/contracts/board'
 import type { ThreadId } from '@harness/contracts/ids'
@@ -26,7 +27,12 @@ import { SqlClient } from 'effect/sql'
 
 import { guardBoardRun } from './board-access.ts'
 import { recoverTask } from './board-attempt-recovery.ts'
-import { checkMemberStopped, dispatchPeer, savedDispatch } from './board-dispatch.ts'
+import {
+  checkMemberStopped,
+  invitePeers,
+  memberInvitations,
+  savedDispatch,
+} from './board-dispatch.ts'
 import { boardWriterFailure, makeBoardExecution } from './board-execution.ts'
 import type { BoardExecution } from './board-execution.ts'
 import { expandBoard } from './board-expansion.ts'
@@ -80,18 +86,16 @@ const changeBoard = Effect.fnUntraced(function* (
   input: unknown,
   work: boolean,
 ) {
-  const { revision, action } = yield* work
-    ? decoded(BoardMemberWork, input)
-    : decoded(BoardMemberPlan, input)
+  const { action } = yield* work ? decoded(BoardMemberWork, input) : decoded(BoardMemberPlan, input)
 
   return yield* saveChange(
     sql,
     actor,
-    JSON.stringify(['Mutate', { revision, action }]),
+    JSON.stringify(['Mutate', action]),
     action._tag === 'Guarantee'
-      ? applyGuarantee(sql, actor, revision, action)
-      : applyBoardAction(sql, actor, revision, action),
-    'attempt' in action ? 'Settle' : 'Change',
+      ? applyGuarantee(sql, actor, action)
+      : applyBoardAction(sql, actor, action),
+    settlesAttempt(action) ? 'Settle' : 'Change',
   )
 })
 
@@ -230,7 +234,7 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
       }),
     )
 
-  const invitePeer = (identity: ToolCallIdentity, args: Schema.Json, capacity: boolean) =>
+  const invite = (identity: ToolCallIdentity, command: BoardInvite, capacity: boolean) =>
     transaction(
       identity,
       Effect.fnUntraced(function* (actor) {
@@ -238,20 +242,27 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
           return yield* new BoardError({ reason: 'Denied' })
         }
 
-        const input = yield* decoded(BoardInvite, args)
+        const input = yield* decoded(BoardInvite, command)
+        const saving = JSON.stringify(['InvitePeers', input])
+        const saved = yield* recordedBoardChange(sql, actor, saving)
 
-        const receipt = yield* saveChange(
-          sql,
-          actor,
-          JSON.stringify(['InvitePeer', input]),
-          dispatchPeer(sql, actor, input, identity.toolCallId, capacity),
+        const invited =
+          saved ?? (yield* invitePeers(sql, actor, input, identity.toolCallId, capacity))
+
+        if ('_tag' in invited) {
+          return invited
+        }
+
+        const receipt = saved ?? (yield* recordBoardChange(sql, actor, saving, invited))
+
+        const dispatches = yield* Effect.forEach(
+          memberInvitations(actor, receipt, input.members),
+          (invitation) => savedDispatch(sql, actor, invitation),
         )
-
-        const dispatch = yield* savedDispatch(sql, actor, input.member, receipt)
 
         yield* written(actor)
 
-        return dispatch
+        return { _tag: 'Saved' as const, receipt, dispatches }
       }),
       'SQL',
     )
@@ -338,7 +349,7 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
     startPeers,
     openTeam,
     planning,
-    invitePeer,
+    invite,
     checkMemberStopped: (member: ThreadId) =>
       checkMemberStopped(sql, member).pipe(Effect.mapError(translate)),
     recoverAttempt: (identity: ToolCallIdentity, command: BoardRecover) =>

@@ -1,26 +1,20 @@
 import { expect, test } from 'bun:test'
 
-import { BoardReceipt } from '@harness/contracts/board'
 import type { BoardExpansion, BoardStart } from '@harness/contracts/board'
 import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
-import { Effect, Schema } from 'effect'
+import { Effect } from 'effect'
 
 import { opening, proposed, turn } from './board-expansion.fixture.ts'
 import { timed } from './room-delivery.fixture.ts'
 import { pollUntil, resultOf, run, startedInput, tagged } from './scenario.test-utils.ts'
-import { approveTeam, directedBoard } from './team-board.fixture.ts'
+import { approveProposal, approveTeam, directedBoard } from './team-board.fixture.ts'
 import { ended } from './thread-requests.events.fixture.ts'
-import { completed, runsEnded } from './thread-requests.fixture.ts'
-import type { Turn } from './thread-requests.fixture.ts'
+import { runsEnded } from './thread-requests.fixture.ts'
 
-const receipt = Schema.decodeUnknownSync(Schema.fromJsonString(BoardReceipt))
-
-const another: Turn = (request) =>
-  turn('start_peers', 'another', {
-    revision: receipt(completed(request, 'confirm')).revision,
-    peers: [{ title: 'Writer', task: 'Update the guide', checkout: 'current' }],
-  })(request)
+const another = turn('start_peers', 'another', {
+  peers: [{ title: 'Writer', task: 'Update the guide', checkout: 'current' }],
+})
 
 test('an approved team starts a later batch within its limit without asking the user again', () =>
   run(
@@ -58,8 +52,8 @@ test('an approved team starts a later batch within its limit without asking the 
 const peer = (name: string) =>
   ({ title: `Agent ${name}`, task: 'Help', checkout: 'current' }) as const
 
-const batch = (revision: number, count: number, project: string, group: string) => {
-  const numbers = Array.from({ length: count }, (_, index) => `${revision}-${index}`)
+const batch = (label: string, count: number, project: string, group: string) => {
+  const numbers = Array.from({ length: count }, (_, index) => `${label}-${index}`)
 
   const placement = (name: string) => ({
     target: ThreadId.make(`agent-${name}`),
@@ -77,7 +71,7 @@ const batch = (revision: number, count: number, project: string, group: string) 
   })
 
   const [first = '', ...rest] = numbers
-  const command: BoardStart = { revision, peers: [peer(first), ...rest.map(peer)] }
+  const command: BoardStart = { peers: [peer(first), ...rest.map(peer)] }
 
   const expansion: BoardExpansion = {
     command,
@@ -111,8 +105,8 @@ test('one approval lasts across messages and wakes, and the ninth agent asks the
       const team = yield* directedBoard
       const { board, store, source, project, group, plan, asSource } = team
 
-      const start = (runId: RunId, revision: number, count: number) => {
-        const { command, expansion } = batch(revision, count, project, group)
+      const start = (runId: RunId, count: number) => {
+        const { command, expansion } = batch(runId, count, project, group)
         const identity = { threadId: source, runId, toolCallId: ToolCallId.make('start') }
 
         return asSource(board.startPeers(identity, command, true, expansion)).pipe(
@@ -127,25 +121,131 @@ test('one approval lasts across messages and wakes, and the ninth agent asks the
 
       yield* asSource(approveTeam(team, plan('open')))
 
-      expect(yield* start(first, 1, 3)).toBe('Saved')
+      expect(yield* start(first, 3)).toBe('Saved')
 
       yield* store.appendBatch(source, [ended(first), ...woken(ci, { mayCoordinate: true })])
 
-      expect(yield* start(ci, 2, 4)).toBe('Saved')
+      expect(yield* start(ci, 4)).toBe('Saved')
 
       yield* store.appendBatch(source, [
         ended(ci),
         ...woken(notice, { mayNotify: true, mayUseBoard: true }),
       ])
 
-      expect(yield* start(notice, 3, 1)).toBe('Denied')
+      expect(yield* start(notice, 1)).toBe('Denied')
 
       yield* store.appendBatch(source, [
         ended(notice),
         ...startedInput(InputId.make('again'), second),
       ])
 
-      expect(yield* start(second, 3, 2)).toBe('Confirm')
-      expect(yield* start(second, 3, 1)).toBe('Saved')
+      expect(yield* start(second, 2)).toBe('Confirm')
+      expect(yield* start(second, 1)).toBe('Saved')
+    }),
+  ))
+
+test('a new approval sets what the group can still start instead of adding to what was left', () =>
+  timed(
+    Effect.gen(function* () {
+      const team = yield* directedBoard
+      const { board, project, group, plan, asSource, sql } = team
+      const slots = sql`SELECT slots FROM team_boards`.values
+
+      const start = (name: string, count: number) => {
+        const { command, expansion } = batch(name, count, project, group)
+
+        return asSource(board.startPeers(plan(name), command, true, expansion))
+      }
+
+      yield* asSource(approveTeam(team, plan('open')))
+
+      expect(yield* start('first', 5)).toMatchObject({ _tag: 'Saved' })
+      expect(yield* slots).toEqual([[3]])
+
+      const asked = yield* start('ask', 4)
+
+      if (asked._tag !== 'Confirm') {
+        return yield* Effect.die('Expected a question')
+      }
+
+      yield* approveProposal(team, plan('ask'), asked, 'Start these peers')
+
+      expect(yield* start('approved', 4)).toMatchObject({ _tag: 'Saved' })
+      expect(yield* slots).toEqual([[4]])
+    }),
+  ))
+
+test('each approval allows the number that it names and no more', () =>
+  timed(
+    Effect.gen(function* () {
+      const team = yield* directedBoard
+      const { board, project, group, plan, asSource, sql } = team
+      const slots = sql`SELECT slots FROM team_boards`.values
+
+      const start = (name: string, count: number, limit?: number) => {
+        const { command, expansion } = batch(name, count, project, group)
+        const limited = { ...command, ...(limit && { limit }) }
+
+        return asSource(
+          board.startPeers(plan(name), limited, true, { ...expansion, command: limited }),
+        )
+      }
+
+      yield* asSource(approveTeam(team, plan('open')))
+
+      expect(yield* start('first', 2, 3)).toMatchObject({ _tag: 'Saved' })
+      expect(yield* slots).toEqual([[1]])
+
+      const asked = yield* start('more', 2, 3)
+
+      if (asked._tag !== 'Confirm') {
+        return yield* Effect.die('Expected a question')
+      }
+
+      expect(asked.proposal).toMatchObject({ _tag: 'Peers', limit: 3 })
+
+      yield* approveProposal(team, plan('more'), asked, 'Start these peers')
+
+      expect(yield* start('approved', 2, 8)).toMatchObject({ _tag: 'Saved' })
+      expect(yield* slots).toEqual([[1]])
+
+      expect(yield* Effect.flip(start('impossible', 3, 2))).toMatchObject({
+        reason: 'InvalidInput',
+      })
+    }),
+  ))
+
+test('a batch that could not start can be tried again in the same run', () =>
+  timed(
+    Effect.gen(function* () {
+      const team = yield* directedBoard
+      const { board, project, group, plan, asSource, source, store } = team
+
+      const start = (name: string) => {
+        const { command } = batch('same', 1, project, group)
+        const { expansion } = batch(name, 1, project, group)
+
+        return asSource(board.startPeers(plan(name), command, true, { ...expansion, command }))
+      }
+
+      yield* asSource(approveTeam(team, plan('open')))
+
+      const first = yield* start('first')
+
+      expect(yield* Effect.flip(start('again'))).toMatchObject({ reason: 'AlreadyStarted' })
+
+      if (first._tag !== 'Saved') {
+        return yield* Effect.die('Expected a start')
+      }
+
+      const { request } = first.dispatches[0].intent
+
+      yield* store.append(source, {
+        _tag: 'ThreadRequestClosed',
+        request,
+        status: 'failed',
+      })
+
+      expect(yield* start('again')).toMatchObject({ _tag: 'Saved' })
     }),
   ))

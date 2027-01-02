@@ -17,17 +17,14 @@ type Room = Effect.Success<typeof deliveryRoom>
 const snapshot = Schema.decodeUnknownSync(Schema.fromJsonString(BoardSnapshot))
 const receipt = Schema.decodeUnknownSync(Schema.fromJsonString(BoardReceipt))
 
-const create = (title: string, revision: number) =>
+const create = (title: string) =>
   turn('plan_board', title, {
-    revision,
-    action: { _tag: 'Create', title, expected: 'Evidence', needs: [] },
+    action: { _tag: 'Create', tasks: [{ title, expected: 'Evidence', needs: [] }] },
   })
 
-const claim = (revision: number) =>
-  turn('work_board', 'claim', { revision, action: { _tag: 'Claim' } })
+const claim = turn('work_board', 'claim', { action: { _tag: 'Claim' } })
 
-const invite = (room: Room, revision: number) =>
-  turn('invite_peer', 'reviewer', { revision, member: room.target })
+const invite = (room: Room) => turn('invite_peers', 'reviewer', { members: [room.target] })
 
 const held = ({ sql, target }: Room) => sql`
   SELECT w.state, json_extract(t.body,'$.state._tag') AS task
@@ -93,8 +90,8 @@ type Parked = Effect.Success<ReturnType<typeof park>>
 const waitingForHelp = (room: Room, last: Turn = reply('Assigned.')) =>
   park(
     room,
-    [create('Review', 1), invite(room, 2), last],
-    [claim(3), turn('wait_board', 'listen', { until: 'Help' })],
+    [create('Review'), invite(room), last],
+    [claim, turn('wait_board', 'listen', { until: 'Help' })],
   )
 
 const retired = Effect.fnUntraced(function* (room: Room) {
@@ -167,16 +164,16 @@ test.each(['busy', 'idle'])(
         const server = yield* park(
           room,
           [
-            create('Build', 1),
-            claim(2),
-            create('Review', 3),
-            invite(room, 4),
+            create('Build'),
+            claim,
+            create('Review'),
+            invite(room),
             stage === 'idle'
               ? turn('wait_board', 'origin-wait', { until: 'Help' })
               : () => Stream.never,
           ],
           [
-            claim(5),
+            claim,
             turn('wait_board', 'listen', { until: 'Help' }),
             turn('board', 'read', {}),
             reply('I see that it stopped.'),
@@ -266,7 +263,6 @@ const finishBuild: Turn = (request) => {
   const { task, attempt } = receipt(completed(request, 'claim'))
 
   return turn('work_board', 'finish', {
-    revision: 6,
     action: {
       _tag: 'Complete',
       task: task ?? '',
@@ -288,15 +284,8 @@ test('finishing the requested task wakes its Ready listener once with the comple
 
       const server = yield* park(
         room,
-        [
-          create('Build', 1),
-          claim(2),
-          create('Review', 3),
-          invite(room, 4),
-          complete,
-          reply('Done.'),
-        ],
-        [turn('board', 'read', {}), claim(5), waitForBuild, reply('The build is ready.')],
+        [create('Build'), claim, create('Review'), invite(room), complete, reply('Done.')],
+        [turn('board', 'read', {}), claim, waitForBuild, reply('The build is ready.')],
       )
 
       yield* Deferred.succeed(finish, undefined)
@@ -334,7 +323,6 @@ const finishHelp: Turn = (request) => {
   })
 
   return turn('work_board', 'complete', {
-    revision: 7,
     action: {
       _tag: 'Complete',
       task: task ?? '',
@@ -345,21 +333,18 @@ const finishHelp: Turn = (request) => {
   })(request)
 }
 
-const blockBuild =
-  (revision: number): Turn =>
-  (request) => {
-    const { task, attempt } = receipt(completed(request, 'claim'))
+const blockBuild: Turn = (request) => {
+  const { task, attempt } = receipt(completed(request, 'claim'))
 
-    return turn('work_board', 'block', {
-      revision,
-      action: {
-        _tag: 'Block',
-        task: task ?? '',
-        attempt: attempt ?? '',
-        reason: 'Missing build inputs',
-      },
-    })(request)
-  }
+  return turn('work_board', 'block', {
+    action: {
+      _tag: 'Block',
+      task: task ?? '',
+      attempt: attempt ?? '',
+      reason: 'Missing build inputs',
+    },
+  })(request)
+}
 
 test('a peer wakes on Help, reads the blocker and settles exactly the claim it held while parked', () =>
   run(
@@ -368,20 +353,13 @@ test('a peer wakes on Help, reads the blocker and settles exactly the claim it h
       const block = yield* Deferred.make<void>()
 
       const unblock: Turn = (request) =>
-        Stream.unwrap(Effect.as(Deferred.await(block), blockBuild(6)(request)))
+        Stream.unwrap(Effect.as(Deferred.await(block), blockBuild(request)))
 
       const server = yield* park(
         room,
+        [create('Build'), claim, create('Search'), invite(room), unblock, reply('Blocked.')],
         [
-          create('Build', 1),
-          claim(2),
-          create('Search', 3),
-          invite(room, 4),
-          unblock,
-          reply('Blocked.'),
-        ],
-        [
-          claim(5),
+          claim,
           turn('wait_board', 'listen', { until: 'Help' }),
           turn('board', 'help', {}),
           finishHelp,
@@ -433,8 +411,8 @@ test('a Help listener wakes once when the run of another owner ends without its 
 
       const server = yield* park(
         room,
-        [create('Build', 1), claim(2), create('Search', 3), invite(room, 4), leave],
-        [claim(5), turn('wait_board', 'listen', { until: 'Help' }), reply('The owner left.')],
+        [create('Build'), claim, create('Search'), invite(room), leave],
+        [claim, turn('wait_board', 'listen', { until: 'Help' }), reply('The owner left.')],
       )
 
       yield* Deferred.succeed(stop, undefined)
@@ -473,7 +451,7 @@ test('a DM withdrawn before its acceptance leaves the parked wait ready for the 
 
       const provider = conversation(
         new Map([
-          [source, [create('Build', 4), claim(5), blockBuild(6), reply('Blocked.')]],
+          [source, [create('Build'), claim, blockBuild, reply('Blocked.')]],
           [target, [reply('I can help.')]],
         ]),
       )

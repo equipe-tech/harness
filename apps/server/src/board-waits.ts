@@ -184,13 +184,17 @@ export const parkBoardWait = Effect.fnUntraced(function* (
 
   yield* guardBoardCall(sql, actor, identity, wait, end)
 
+  const [target] = yield* sql<{ readonly title: string }>`
+    SELECT json_extract(body,'$.title') AS title FROM board_tasks WHERE id=${wait.task ?? null}
+  `
+
   const write = eventWriter(sql)
 
   const { sequence } = yield* write(threadId, {
     _tag: 'ToolCallStarted',
     runId,
     toolCallId,
-    boardWait: wait,
+    boardWait: { ...wait, ...target },
   })
 
   yield* write(threadId, end)

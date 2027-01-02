@@ -61,7 +61,7 @@ test.each([
         const events = yield* pollUntil(store.read(source), () => !execution.agentBusy(source))
 
         expect(provider.requests.map((request) => request.runId)).toEqual([...runs])
-        expect(provider.requests.flatMap(names).includes('invite_peer')).toBe(invite)
+        expect(provider.requests.flatMap(names).includes('invite_peers')).toBe(invite)
         expect(tagged(events, 'RunCancelled')).toHaveLength(cancellations)
         expect(coordinationScope(events, runId)).toBe('Full')
         expect(yield* debit).toEqual([[2]])
@@ -81,7 +81,7 @@ test('a queued Continue and the saved Board receipt survive server restart toget
 
       const server = yield* planningServer({ database, directory, id: target }, [
         turn('board', 'read', {}),
-        turn('work_board', 'claim', { revision: 3, action: { _tag: 'Claim' } }),
+        turn('work_board', 'claim', { action: { _tag: 'Claim' } }),
         reply('Private review'),
       ])
 
@@ -96,7 +96,7 @@ test('a queued Continue and the saved Board receipt survive server restart toget
       expect(tagged(sent, 'ThreadRequested')).toHaveLength(1)
       expect(server.provider.requests).toHaveLength(3)
       expect(server.provider.requestAt(0).runId).toBe(reviewer)
-      expect(names(server.provider.requestAt(0))).not.toContain('invite_peer')
+      expect(names(server.provider.requestAt(0))).not.toContain('invite_peers')
       expect(completed(server.provider.requestAt(1), 'read')).toContain(objective)
       expect(completed(server.provider.requestAt(2), 'claim')).toContain('"attempt"')
 
@@ -358,7 +358,7 @@ test('only a verified Board Continue preserves the original invitation and priva
         inputId: receipt.inputId,
         kind: 'User',
         source: null,
-        directed: true,
+        messagedAt: 0,
         mayCoordinate: false,
       })
     }),

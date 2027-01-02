@@ -48,6 +48,7 @@ export const ThreadSummary = Schema.Struct({
   status: ThreadStatus,
   waitingFor: Schema.optionalKey(Schema.NonEmptyArray(Schema.NonEmptyString)),
   listening: Schema.optionalKey(Schema.Literal(true)),
+  boardWait: Schema.optionalKey(Schema.NonEmptyString),
   alert: Schema.optionalKey(Schema.NullOr(ThreadAlert)),
   unseenFailure: Schema.optionalKey(Schema.Boolean),
   lastActivityAt: RecordedAt,

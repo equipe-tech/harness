@@ -24,7 +24,17 @@ export const hasOpenRun = (thread: ThreadSummary) =>
 export const keepsRunOpen = (thread: ThreadSummary) =>
   hasOpenRun(thread) || (thread.alert?.kind === 'Failed' && thread.alert.paused)
 
-export const waitText = ({ waitingFor }: Pick<ThreadSummary, 'waitingFor'>) => {
+export const onlyWaits = ({ status, waitingFor, boardWait }: ThreadSummary) =>
+  status === 'Running' && (waitingFor !== undefined || boardWait !== undefined)
+
+export const waitText = ({
+  waitingFor,
+  boardWait,
+}: Pick<ThreadSummary, 'waitingFor' | 'boardWait'>) => {
+  if (boardWait !== undefined) {
+    return `Waiting ${boardWait}`
+  }
+
   if (waitingFor === undefined) {
     return
   }

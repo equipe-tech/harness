@@ -16,7 +16,7 @@ import { limitPause, quotaPaused } from '../quota-pause.ts'
 import { retryWait, runActivity, runActivityMark } from '../run-activity.ts'
 import { recordedStop, runStopText, stoppedWithoutRun, unrecordedStopText } from '../run-stop.ts'
 import { markThreadRead, viewedThreadRead } from '../thread-read.ts'
-import { hasOpenRun, isRunning, isWorker, waitText } from '../thread-summary.ts'
+import { hasOpenRun, isRunning, isWorker, onlyWaits, waitText } from '../thread-summary.ts'
 import { TimelineSelection, trackTimelinePosition } from '../timeline-position.ts'
 import { continuationText, isReport, isUserMessage, replySlots } from '../turns.ts'
 import type { Message } from '../turns.ts'
@@ -254,8 +254,8 @@ const workingView = <M>(h: Html.H<M>, thread: ThreadDetail, display: WorkDisplay
     props: {
       mark: runActivityMark(thread),
       activity: waitText(thread) ?? runActivity(thread),
-      retryAt: isRunning(thread) ? retryWait(thread) : null,
-      startedAt: isRunning(thread) ? thread.runStartedAt : null,
+      retryAt: onlyWaits(thread) ? null : retryWait(thread),
+      startedAt: onlyWaits(thread) ? null : thread.runStartedAt,
       ...(display !== 'Zen' && thread.runUsage && { runUsage: thread.runUsage }),
     },
   })

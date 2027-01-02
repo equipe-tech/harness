@@ -80,7 +80,7 @@ export const recoverTask = Effect.fnUntraced(function* (
   actor: BoardExecution,
   input: BoardRecover,
 ) {
-  const { objective, revision } = yield* accessBoard(sql, actor)
+  const { objective } = yield* accessBoard(sql, actor)
 
   if (!actor.mayCoordinate) {
     return yield* boardFailure('Denied')
@@ -93,17 +93,13 @@ export const recoverTask = Effect.fnUntraced(function* (
     return { _tag: 'Opened' as const, receipt: saved }
   }
 
-  if (revision !== input.revision) {
-    return yield* boardFailure('Changed')
-  }
-
   const { attempt } = input.action
   const tasks = yield* savedBoardTasks(sql, objective)
   const task = tasks.find(({ id }) => id === input.action.task)
   const held = task && heldAttempt(task)
 
   if (!held || held.attempt !== attempt || held.member === actor.threadId) {
-    return yield* boardFailure('NotOwner')
+    return yield* new BoardError({ reason: 'NotOwner', ...(task && { task }) })
   }
 
   const { id, title, expected } = task
@@ -132,7 +128,7 @@ export const recoverTask = Effect.fnUntraced(function* (
 
   yield* checkBoardBudget(sql, actor)
 
-  const receipt = { ...(yield* advanceBoard(sql, { objective, revision })), task: id }
+  const receipt = { ...(yield* advanceBoard(sql, objective)), task: id }
 
   yield* storeTasks(sql, actor, receipt, tasks, [{ ...task, state: { _tag: 'Open' } }])
 

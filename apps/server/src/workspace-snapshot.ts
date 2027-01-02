@@ -53,6 +53,7 @@ const activityOf = (row: ActiveEventRow, status: SummaryStatus, evidence?: Statu
       alert: status.alert,
       heldRoomWait: row.heldRoomWait ?? null,
       ...(status.waitingFor && { waitingFor: status.waitingFor }),
+      ...(status.boardWait && { boardWait: status.boardWait }),
       runStartedAt: status.runStartedAt,
       lastActivityAt: row.lastActivityAt,
       derivedTitle: row.derivedTitle,

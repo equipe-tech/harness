@@ -3,7 +3,6 @@ import { InputId, ThreadId } from '@harness/contracts/ids'
 
 export const expansion = {
   command: {
-    revision: 4,
     peers: [{ title: 'Review', task: 'Check the patch', checkout: 'current' }],
   },
   placements: [

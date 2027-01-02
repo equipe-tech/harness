@@ -46,7 +46,7 @@ export const parkReady = Effect.fnUntraced(function* (
 
 export const readyPeer = Effect.gen(function* () {
   const room = yield* dispatched
-  const { target, receipt, accepted, board, plan, objective, asSource, asTarget, store } = room
+  const { target, receipt, accepted, board, plan, asSource, asTarget, store } = room
   const identity = { threadId: target, runId: reviewer, toolCallId }
 
   yield* store.appendBatch(target, [receipt, accepted])
@@ -55,9 +55,7 @@ export const readyPeer = Effect.gen(function* () {
 
   yield* asSource(
     board.mutate(plan('plan'), {
-      objective,
-      revision: 2,
-      action: { _tag: 'Create', title: 'Review', expected: 'Findings', needs: [] },
+      action: { _tag: 'Create', tasks: [{ title: 'Review', expected: 'Findings', needs: [] }] },
     }),
   )
 

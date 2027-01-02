@@ -4,12 +4,7 @@ import { BoardReceipt } from '@harness/contracts/board'
 import { InputId } from '@harness/contracts/ids'
 import { Deferred, Effect, Stream, Schema } from 'effect'
 
-import {
-  scriptedProvider,
-  stubModel,
-  responseEnded,
-  toolCall,
-} from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { scriptedProvider, stubModel } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { answer, pendingQuestion } from './board-consent.fixture.ts'
 import { turn, opening, plan, peers, proposed } from './board-expansion.fixture.ts'
 import { resultOf, pollUntil, run, threadProject, tagged, reply } from './scenario.test-utils.ts'
@@ -94,7 +89,6 @@ const sevenAfter =
 
 const seven: Turn = (request) =>
   turn('start_peers', 'seven', {
-    revision: readReceipt(completed(request, 'confirm')).revision,
     peers: Array.from({ length: 7 }, (_, index) => ({
       title: 'Agent ' + index,
       task: 'Take a task',
@@ -125,7 +119,7 @@ test('an approval counts once, so a batch above what is left asks the user again
 
       const [, again] = tagged(events, 'QuestionAsked')
 
-      expect(again?.questions[0]?.question).toContain('Start 7 new agents now')
+      expect(again?.questions[0]?.question).toContain('Start 7 new agents in the group')
 
       expect(tagged(events, 'ThreadRequested').map(({ title }) => title)).toEqual([
         'Investigator',
@@ -175,51 +169,50 @@ test('an agent can adjust the batch after the approval without a second question
     }),
   ))
 
-const contest = Effect.gen(function* () {
+const meeting = Effect.gen(function* () {
   const both = yield* Deferred.make<void>()
   let arrived = 0
 
-  const compete = () =>
-    Stream.unwrap(
-      Effect.gen(function* () {
-        arrived++
+  return Effect.suspend(() => {
+    arrived++
 
-        if (arrived === 2) {
-          yield* Deferred.succeed(both, undefined)
-        }
+    return arrived === 2 ? Deferred.succeed(both, undefined) : Deferred.await(both)
+  })
+})
 
-        yield* Deferred.await(both)
+const release: Turn = (request) => {
+  const { task, attempt } = readReceipt(completed(request, 'take'))
 
-        return Stream.make(
-          toolCall('work_board', 'take', { revision: 3, action: { _tag: 'Claim' } }),
-          responseEnded('ToolUse'),
-        )
-      }),
-    )
+  return turn('work_board', 'release', {
+    action: { _tag: 'Release', task: task ?? '', attempt: attempt ?? '' },
+  })(request)
+}
+
+const contest = Effect.gen(function* () {
+  const started = yield* meeting
+  const answered = yield* meeting
+  const take = turn('work_board', 'take', { action: { _tag: 'Claim' } })
 
   const play: Turn = (request) => {
     const outcome = resultOf(request, 'take')?.outcome
 
     if (!outcome) {
-      return compete()
+      return Stream.unwrap(Effect.as(started, take(request)))
     }
 
-    if (outcome._tag !== 'Completed' || resultOf(request, 'release')) {
+    if (resultOf(request, 'release')) {
       return reply('Done.')()
     }
 
-    const { task, attempt } = readReceipt(outcome.content)
+    const next = outcome._tag === 'Completed' ? release(request) : reply('Done.')()
 
-    return turn('work_board', 'release', {
-      revision: 4,
-      action: { _tag: 'Release', task: task ?? '', attempt: attempt ?? '' },
-    })(request)
+    return Stream.unwrap(Effect.as(answered, next))
   }
 
   return play
 })
 
-test('two approved peers competing at the same revision get one claim and only its owner can release it', () =>
+test('two approved peers competing for the only task get one claim and only its owner can release it', () =>
   run(
     Effect.gen(function* () {
       const { id, directory, database } = yield* threadProject

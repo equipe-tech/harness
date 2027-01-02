@@ -19,14 +19,16 @@ import { workspaceStream } from './workspace-rpc.fixture.ts'
 const sender = ThreadId.make('member-1')
 const peer = ThreadId.make('member-2')
 const open = 'open_team ' + JSON.stringify({})
-const invite = 'invite_peer ' + JSON.stringify({ revision: 1, member: peer })
+const invite = 'invite_peers ' + JSON.stringify({ members: [peer] })
 
 const invitation =
   'You are invited to work on the shared Board of this group. Read it with board. Share only deliberate findings or tasks. Your reply stays private.'
 
 const task = {
-  revision: 2,
-  action: { _tag: 'Create', title: 'Review the fix', expected: 'Review findings', needs: [] },
+  action: {
+    _tag: 'Create',
+    tasks: [{ title: 'Review the fix', expected: 'Review findings', needs: [] }],
+  },
 }
 
 const finding = 'Reproduced the import failure on an empty row.'
@@ -235,9 +237,14 @@ describe.skipIf(process.platform !== 'darwin')(
         objective,
         revision: 3,
         tasks: [
-          { id: planned.task, author: peer, title: 'Review the fix', state: { _tag: 'Open' } },
+          {
+            id: planned.created?.[0],
+            author: peer,
+            title: 'Review the fix',
+            state: { _tag: 'Open' },
+          },
         ],
-        ready: [planned.task],
+        ready: [planned.created?.[0]],
       })
 
       expect(posts).toMatchObject({

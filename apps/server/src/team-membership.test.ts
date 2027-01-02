@@ -154,18 +154,18 @@ test('a restored member comes back without its attempt, its wait or its role as 
       const team = yield* openTeam
       const { asSource, board, confirmsTeam, members, opened, plan, source, sql, target } = team
       const { archives } = (yield* team.server()).catalog
-      const { revision } = opened
-      const create = { _tag: 'Create', title: 'Build', expected: 'Artifact', needs: [] } as const
 
-      yield* asSource(board.mutate(plan('create'), { revision, action: create }))
+      const create = {
+        _tag: 'Create',
+        tasks: [{ title: 'Build', expected: 'Artifact', needs: [] }],
+      } as const
 
-      yield* asSource(
-        board.mutate(plan('claim'), { revision: revision + 1, action: { _tag: 'Claim' } }),
-      )
+      yield* asSource(board.mutate(plan('create'), { action: create }))
+
+      yield* asSource(board.mutate(plan('claim'), { action: { _tag: 'Claim' } }))
 
       yield* asSource(
         board.planning(plan('guarantee'), {
-          revision: revision + 2,
           action: { _tag: 'Guarantee', criteria: 'It builds', tasks: [] },
         }),
       )
@@ -250,12 +250,14 @@ test('an added thread reads the Board, and its own conversation stays out of eve
   run(
     Effect.gen(function* () {
       const team = yield* openTeam
-      const { add, asSource, board, confirmsTeam, opened, peer, plan, policy, serve, sql } = team
+      const { add, asSource, board, confirmsTeam, peer, plan, policy, serve, sql } = team
 
       yield* asSource(
         board.mutate(plan('create'), {
-          revision: opened.revision,
-          action: { _tag: 'Create', title: 'Earlier work', expected: 'Artifact', needs: [] },
+          action: {
+            _tag: 'Create',
+            tasks: [{ title: 'Earlier work', expected: 'Artifact', needs: [] }],
+          },
         }),
       )
 

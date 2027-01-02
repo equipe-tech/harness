@@ -287,7 +287,7 @@ test.each(['acceptance', 'checkout', 'submission'] as const)(
 
         expect(provider.requests).toHaveLength(1)
         expect(names(provider.requestAt(0))).toContain('board')
-        expect(names(provider.requestAt(0))).not.toContain('invite_peer')
+        expect(names(provider.requestAt(0))).not.toContain('invite_peers')
         expect(yield* debit).toEqual([[1]])
       }),
     ),
@@ -377,7 +377,7 @@ test.each(['w.settled=0', 'w.settled=1'])(
         expect(tagged(events, 'InputWithdrawn')).toEqual([])
         expect(server.provider.requests).toHaveLength(1)
         expect(names(server.provider.requestAt(0))).toContain('board')
-        expect(names(server.provider.requestAt(0))).not.toContain('invite_peer')
+        expect(names(server.provider.requestAt(0))).not.toContain('invite_peers')
         expect(yield* sql`SELECT count(*) FROM room_wakes WHERE id<0`.values).toEqual([[1]])
       }),
     ),

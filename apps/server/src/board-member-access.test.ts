@@ -6,7 +6,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { Deferred, Effect, Schema } from 'effect'
 
 import { hold } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { answer, approved, ask, proposal, repeat } from './board-consent.fixture.ts'
+import { answer, approved, ask, askedAgain, proposal, repeat } from './board-consent.fixture.ts'
 import { turn } from './board-expansion.fixture.ts'
 import { deliveryRoom } from './room-delivery.fixture.ts'
 import { pollUntil, reply, resultOf, run, tagged } from './scenario.test-utils.ts'
@@ -16,14 +16,13 @@ import type { Turn } from './thread-requests.fixture.ts'
 
 const receipt = Schema.decodeUnknownSync(Schema.fromJsonString(BoardReceipt))
 const readJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))
-const create = { _tag: 'Create', title: 'Repair', expected: 'Green build', needs: [] }
-const claim = turn('work_board', 'claim', { revision: 2, action: { _tag: 'Claim' } })
+const create = { _tag: 'Create', tasks: [{ title: 'Repair', expected: 'Green build', needs: [] }] }
+const claim = turn('work_board', 'claim', { action: { _tag: 'Claim' } })
 
 const finish: Turn = (request) => {
-  const { revision, task, attempt } = receipt(completed(request, 'claim'))
+  const { task, attempt } = receipt(completed(request, 'claim'))
 
   return turn('work_board', 'finish', {
-    revision,
     action: {
       _tag: 'Complete',
       task: task ?? '',
@@ -43,10 +42,7 @@ const team = Effect.fnUntraced(function* (
 
   const provider = conversation(
     new Map([
-      [
-        room.source,
-        [proposal, repeat, turn('plan_board', 'create', { revision: 1, action: create }), ...lead],
-      ],
+      [room.source, [proposal, repeat, turn('plan_board', 'create', { action: create }), ...lead]],
       [room.target, member],
     ]),
   )
@@ -142,7 +138,7 @@ test.each([{}, { task: true }])(
         const listen: Turn = (request) =>
           turn('wait_board', 'listen', {
             until: 'Help',
-            ...(task && { task: receipt(completed(request, 'create')).task ?? '' }),
+            ...(task && { task: receipt(completed(request, 'create')).created?.[0] ?? '' }),
           })(request)
 
         const { server, source, target, requestsOf, write, store } = yield* team(
@@ -190,9 +186,8 @@ test('a colleague cannot wake a member that the user stopped, by invitation or b
       const { server, write, store } = yield* team(
         [
           reply('Planned.'),
-          turn('invite_peer', 'reinvite', { revision: 2, member: target }),
           turn('message_thread', 'send', { thread: target, text: 'Go on.' }),
-          reply('You stopped it.'),
+          turn('invite_peers', 'reinvite', { members: [target] }),
         ],
         [() => hold(working)],
         room,
@@ -214,16 +209,18 @@ test('a colleague cannot wake a member that the user stopped, by invitation or b
         text: 'Ask for help.',
       })
 
-      yield* runsEnded(server, source, 2)
-
+      const events = yield* askedAgain(server, source)
       const last = yield* Effect.fromNullishOr(server.provider.requests.at(-1))
 
-      for (const id of ['reinvite', 'send']) {
-        expect(resultOf(last, id)?.outcome).toMatchObject({
-          _tag: 'Failed',
-          message: expect.stringContaining('The user stopped this member.'),
-        })
-      }
+      expect(resultOf(last, 'send')?.outcome).toMatchObject({
+        _tag: 'Failed',
+        message: expect.stringContaining('The user stopped this member'),
+      })
+
+      expect(tagged(events, 'QuestionAsked').at(-1)?.team).toMatchObject({
+        _tag: 'Resume',
+        members: [{ member: target }],
+      })
 
       expect(tagged(yield* store.read(target), 'InputQueued')).toHaveLength(1)
     }),

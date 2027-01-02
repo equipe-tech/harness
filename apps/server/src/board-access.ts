@@ -23,6 +23,7 @@ export type TeamBoard = {
   readonly criteria: string | null
   readonly reviewer: ThreadId | null
   readonly generation: number | null
+  readonly version: number | null
   readonly sealed: number | null
 }
 
@@ -141,7 +142,7 @@ export const currentBoard = Effect.fnUntraced(function* (
 ) {
   const [board] = yield* sql<TeamBoard>`
     SELECT o.id AS objective, o.room, o.origin, o.revision, b.slots, a.criteria, a.reviewer,
-      a.generation, a.sealed_revision AS sealed
+      a.generation, a.generation + a.changes AS version, a.sealed_revision AS sealed
     FROM room_members m JOIN team_boards b ON b.room = m.room
     JOIN board_objectives o ON o.room = b.room
     LEFT JOIN board_reviewers a ON a.objective = o.id

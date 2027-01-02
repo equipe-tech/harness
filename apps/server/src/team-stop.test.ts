@@ -100,11 +100,10 @@ test('two stops at once cancel the working members once, and no agent tool can s
 test('stopping one member ends its Board wait and leaves the other member working', () =>
   run(
     Effect.gen(function* () {
-      const { opened, serve, source, sql, store, target } = yield* waitingTeam
+      const { serve, source, sql, store, target } = yield* waitingTeam
 
       const create = turn('plan_board', 'create', {
-        revision: opened.revision,
-        action: { _tag: 'Create', title: 'Build', expected: 'Artifact', needs: [] },
+        action: { _tag: 'Create', tasks: [{ title: 'Build', expected: 'Artifact', needs: [] }] },
       })
 
       const server = yield* serve(
@@ -336,7 +335,7 @@ test('a failed withdrawal still stops the members and marks the answer as incomp
     Effect.gen(function* () {
       const { early, source, sql, startPeer, target, teamStop } = yield* openedTeam
 
-      yield* startPeer(early, 1)
+      yield* startPeer(early)
 
       yield* sql`
         CREATE TRIGGER failing_withdrawal BEFORE UPDATE OF retired ON board_invitations
@@ -381,11 +380,11 @@ test('approved agents never start after the stop, also when a member starts them
       const team = yield* openedTeam
       const { early, late, serve, source, sql, startPeer, store, target, teamStop } = team
 
-      yield* startPeer(early, 1)
+      yield* startPeer(early)
 
       const stop = yield* teamStop((id) =>
         id === source
-          ? startPeer(late, 2).pipe(Effect.orDie, Effect.as('Stopped'))
+          ? startPeer(late).pipe(Effect.orDie, Effect.as('Stopped'))
           : Effect.succeed('AlreadyStopped'),
       )
 
@@ -447,15 +446,16 @@ test('a stopped owner keeps its task and shows as stopped, even with a scheduled
   run(
     Effect.gen(function* () {
       const team = yield* openedTeam
-      const { asSource, board, opened, plan, serve, source, sql, store } = team
-      const { revision } = opened
-      const create = { _tag: 'Create', title: 'Build', expected: 'Artifact', needs: [] } as const
+      const { asSource, board, plan, serve, source, sql, store } = team
 
-      yield* asSource(board.mutate(plan('create'), { revision, action: create }))
+      const create = {
+        _tag: 'Create',
+        tasks: [{ title: 'Build', expected: 'Artifact', needs: [] }],
+      } as const
 
-      const { task } = yield* asSource(
-        board.mutate(plan('claim'), { revision: revision + 1, action: { _tag: 'Claim' } }),
-      )
+      yield* asSource(board.mutate(plan('create'), { action: create }))
+
+      const { task } = yield* asSource(board.mutate(plan('claim'), { action: { _tag: 'Claim' } }))
 
       const paused = yield* store.append(source, {
         _tag: 'RunPaused',
@@ -484,16 +484,17 @@ test('an open Board shows an owner that only waited as soon as the stop ends its
   run(
     Effect.gen(function* () {
       const team = yield* openedTeam
-      const { asSource, board, group, opened, plan, project, room, serve, source, store } = team
-      const { revision } = opened
+      const { asSource, board, group, plan, project, room, serve, source, store } = team
       const { runId } = plan('watch')
-      const create = { _tag: 'Create', title: 'Build', expected: 'Artifact', needs: [] } as const
 
-      yield* asSource(board.mutate(plan('create'), { revision, action: create }))
+      const create = {
+        _tag: 'Create',
+        tasks: [{ title: 'Build', expected: 'Artifact', needs: [] }],
+      } as const
 
-      yield* asSource(
-        board.mutate(plan('claim'), { revision: revision + 1, action: { _tag: 'Claim' } }),
-      )
+      yield* asSource(board.mutate(plan('create'), { action: create }))
+
+      yield* asSource(board.mutate(plan('claim'), { action: { _tag: 'Claim' } }))
 
       yield* team.watch(source, runId, 901)
 

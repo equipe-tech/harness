@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test'
 
 import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
-import { AttemptId, BoardReceipt } from '@harness/contracts/board'
-import type { BoardAction } from '@harness/contracts/board'
+import { AttemptId } from '@harness/contracts/board'
+import type { BoardAction, BoardDraft } from '@harness/contracts/board'
 import type { BoardTarget } from '@harness/contracts/board-view'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Deferred, Effect, Schema, Stream } from 'effect'
+import { Deferred, Effect, Stream } from 'effect'
 import { Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
@@ -23,22 +23,15 @@ import {
   privateReference,
 } from './team-board.fixture.ts'
 import { ended } from './thread-requests.events.fixture.ts'
-import { completed } from './thread-requests.fixture.ts'
 import type { Turn } from './thread-requests.fixture.ts'
 import { makeWorkspaceFeed } from './workspace-watch.ts'
-
-const receipt = Schema.decodeUnknownSync(Schema.fromJsonString(BoardReceipt))
 
 const gated =
   (gate: Deferred.Deferred<void>, next: Turn): Turn =>
   (request) =>
     Stream.unwrap(Effect.as(Deferred.await(gate), next(request)))
 
-const claimCreated: Turn = (request) =>
-  turn('work_board', 'claim', {
-    revision: receipt(completed(request, 'create')).revision,
-    action: { _tag: 'Claim' },
-  })(request)
+const claimCreated = turn('work_board', 'claim', { action: { _tag: 'Claim' } })
 
 const openedBoard = Effect.gen(function* () {
   const team = yield* directedBoard
@@ -47,17 +40,20 @@ const openedBoard = Effect.gen(function* () {
   let current = revision
 
   const change = (action: BoardAction) =>
-    asSource(board.mutate(plan('change-' + current), { revision: current, action })).pipe(
+    asSource(board.mutate(plan('change-' + current), { action })).pipe(
       Effect.tap((saved) =>
         Effect.sync(() => {
           current = saved.revision
         }),
       ),
-      Effect.flatMap(({ task }) => Effect.fromNullishOr(task)),
+      Effect.flatMap(({ task, created }) => Effect.fromNullishOr(task ?? created?.[0])),
     )
 
-  const create = (title: string, fields: Partial<Extract<BoardAction, { _tag: 'Create' }>> = {}) =>
-    change({ _tag: 'Create', title, expected: title + ' passes', needs: [], ...fields })
+  const create = (title: string, fields: Partial<BoardDraft> = {}) =>
+    change({
+      _tag: 'Create',
+      tasks: [{ title, expected: title + ' passes', needs: [], ...fields }],
+    })
 
   const claim = Effect.suspend(() => change({ _tag: 'Claim' }))
   const finish = store.append(source, ended(plan('open').runId))
@@ -95,8 +91,10 @@ test('an open Board follows the plan and its stopped owner without a new revisio
         gated(
           plan,
           turn('plan_board', 'create', {
-            revision: 1,
-            action: { _tag: 'Create', title: 'Reproduce', expected: 'Failure', needs: [] },
+            action: {
+              _tag: 'Create',
+              tasks: [{ title: 'Reproduce', expected: 'Failure', needs: [] }],
+            },
           }),
         ),
         claimCreated,
@@ -246,11 +244,23 @@ test('open work comes first, and finished tasks follow by the order in which the
       const next = yield* create('Next', { needs: [newer] })
       const spare = yield* create('Spare')
 
-      yield* change({ _tag: 'Cancel', task: newer, reason: 'Merged', replacedBy: [spare] })
+      yield* change({
+        _tag: 'Cancel',
+        task: newer,
+        version: 1,
+        reason: 'Merged',
+        replacedBy: [spare],
+      })
 
-      yield* change({ _tag: 'Cancel', task: older, reason: 'Duplicate' })
+      yield* change({ _tag: 'Cancel', task: older, version: 1, reason: 'Duplicate' })
 
-      yield* change({ _tag: 'Edit', task: next, reason: 'Clearer', expected: 'Green build' })
+      yield* change({
+        _tag: 'Edit',
+        task: next,
+        version: 2,
+        reason: 'Clearer',
+        expected: 'Green build',
+      })
 
       const { rooms } = yield* planningServer(team, [])
 
@@ -275,7 +285,7 @@ test('open work comes first, and finished tasks follow by the order in which the
       yield* sql`
         INSERT INTO board_tasks(id, objective, position, body, finished)
         SELECT 'done:'||value, ${objective}, 100+value, json_object(
-          'id','done:'||value, 'author',${source}, 'title','Done '||value, 'expected','Done',
+          'id','done:'||value, 'version',1, 'author',${source}, 'title','Done '||value, 'expected','Done',
           'needs',json('[]'), 'state',json_object('_tag','Cancelled','reason','Done')
         ), 100+value
         FROM (WITH RECURSIVE n(value) AS (SELECT 1 UNION ALL SELECT value+1 FROM n WHERE value<30)
@@ -359,7 +369,7 @@ test('a guarantee without a reviewer asks for attention, and nothing else does',
 
       yield* create('Build')
 
-      yield* change({ _tag: 'Create', title: 'Docs', expected: 'Guide', needs: [] })
+      yield* change({ _tag: 'Create', tasks: [{ title: 'Docs', expected: 'Guide', needs: [] }] })
 
       yield* sql`
         INSERT INTO board_reviewers(objective, criteria, reviewer, generation)

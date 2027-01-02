@@ -46,7 +46,7 @@ export const startGuarantee = Effect.fnUntraced(function* (
   const board = yield* accessBoard(sql, actor)
   const { objective } = board
 
-  if (!actor.directed || !actor.mayCoordinate) {
+  if (actor.messagedAt === undefined || !actor.mayCoordinate) {
     return yield* boardFailure('Denied')
   }
 
@@ -74,9 +74,9 @@ export const startGuarantee = Effect.fnUntraced(function* (
       generation=generation+1, sealed_revision=NULL
   `
 
-  const before = saved.map(withoutGuarantee)
+  const unmarked = saved.map(withoutGuarantee)
 
-  const changes = before.flatMap((task, index): ReadonlyArray<BoardTask> => {
+  const changes = unmarked.flatMap((task, index): ReadonlyArray<BoardTask> => {
     if (counted.includes(task.id)) {
       return [{ ...task, guaranteed: true }]
     }
@@ -84,17 +84,16 @@ export const startGuarantee = Effect.fnUntraced(function* (
     return saved[index]?.guaranteed ? [task] : []
   })
 
-  yield* storeTasks(sql, actor, receipt, before, changes)
+  yield* storeTasks(sql, actor, receipt, saved, changes, unmarked)
 })
 
 export const applyGuarantee = Effect.fnUntraced(function* (
   sql: Sql,
   actor: BoardExecution,
-  revision: number,
   guarantee: BoardGuarantee,
 ) {
   const { objective } = yield* accessBoard(sql, actor)
-  const receipt = yield* advanceBoard(sql, { objective, revision })
+  const receipt = yield* advanceBoard(sql, objective)
 
   yield* startGuarantee(sql, actor, receipt, guarantee)
 
@@ -104,10 +103,10 @@ export const applyGuarantee = Effect.fnUntraced(function* (
 export const changeGuarantee = Effect.fnUntraced(function* (
   sql: Sql,
   actor: BoardExecution,
-  { revision, action: { criteria } }: BoardCriteria,
+  { action: { criteria } }: BoardCriteria,
 ) {
   const board = yield* accessBoard(sql, actor)
-  const command = JSON.stringify(['Criteria', { revision, criteria }])
+  const command = JSON.stringify(['Criteria', { criteria }])
   const saved = yield* recordedBoardChange(sql, actor, command)
 
   if (saved) {
@@ -136,7 +135,7 @@ export const changeGuarantee = Effect.fnUntraced(function* (
 
   yield* checkBoardBudget(sql, actor)
 
-  const receipt = yield* advanceBoard(sql, { objective, revision })
+  const receipt = yield* advanceBoard(sql, objective)
 
   yield* sql`
     UPDATE board_reviewers SET criteria=${criteria}, generation=generation+1
