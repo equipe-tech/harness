@@ -1,0 +1,48 @@
+.thread-find {
+  z-index: 3;
+  grid-area: 2 / 1;
+  align-self: start;
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: min(340px, 100% - 2 * var(--space-3));
+  margin: var(--space-2) var(--space-3) 0;
+  padding: var(--space-1);
+  border-radius: var(--rounded-lg);
+  background: var(--surface-popover);
+  box-shadow:
+    0 0 0 var(--edge-hairline-width) var(--elevation-2-ring),
+    0 1px 2px var(--elevation-2-contact),
+    0 6px 16px var(--elevation-2-drop);
+}
+:is(.sheet, .side-chat):has(> .thread-find) > .jump-question {
+  margin-block-start: calc(var(--control-height-sm) + 2 * var(--space-1) + 2 * var(--space-2));
+}
+.thread-find > .input {
+  flex: 1;
+  min-width: 0;
+}
+.thread-find > .button {
+  flex: none;
+}
+.thread-find-count {
+  flex: none;
+  color: var(--ink-text-muted);
+  font-size: var(--type-small-size);
+  font-variant-numeric: tabular-nums;
+}
+::highlight(thread-find) {
+  background-color: color-mix(in srgb, var(--status-waiting) 30%, transparent);
+}
+::highlight(thread-find-active) {
+  background-color: var(--status-waiting);
+  color: var(--surface-sheet);
+}
+[data-thread-find-match] {
+  border-radius: var(--rounded-xs);
+  background-color: color-mix(in srgb, var(--status-waiting) 30%, transparent);
+}
+[data-thread-find-match='active'] {
+  box-shadow: 0 0 0 2px var(--status-waiting);
+}

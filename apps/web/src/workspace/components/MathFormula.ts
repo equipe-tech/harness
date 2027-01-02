@@ -84,6 +84,7 @@ export const MathFormula = Html.component({
   view: (h) =>
     h.span
       .class(h.props.display ? 'math-formula math-display' : 'math-formula')
+      .attr('data-thread-find-atom', h.props.tex)
       .children(
         h.span.class('math-typeset').onMount(TypesetFormula(h.props)),
         h.span.class('math-source').children(h.props.source),

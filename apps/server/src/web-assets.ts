@@ -32,6 +32,7 @@ export const staticAssets = [
   'src/room-log.css',
   'src/visual-page.css',
   'src/terminal.css',
+  'src/thread-find.css',
   'assets/geist.woff2',
   'assets/geist-mono.woff2',
   'assets/symbols-nerd-font-mono.woff2',

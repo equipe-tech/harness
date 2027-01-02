@@ -10,7 +10,7 @@ import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
-import { FocusPalette } from './workspace/components/CommandPalette.ts'
+import { FocusPalette, PaletteSpace } from './workspace/components/CommandPalette.ts'
 import { CancelThreadRun } from './workspace/components/Composer.ts'
 import { GetThreadDeletion } from './workspace/components/ThreadDeletion.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
@@ -58,7 +58,7 @@ const field = HtmlLocator.role('combobox', { name: 'Search threads, projects and
 const palette = HtmlLocator.role('dialog', { name: 'Command palette' })
 const shortcut = { key: 'k', meta: true }
 
-const opened = (extra: Partial<ThreadDetail & ThreadSummary> = {}) => {
+const openedShort = (extra: Partial<ThreadDetail & ThreadSummary> = {}) => {
   const listed = { ...open, ...extra }
   const shown = threadDetail(listed)
 
@@ -69,6 +69,9 @@ const opened = (extra: Partial<ThreadDetail & ThreadSummary> = {}) => {
     .resolve(GetThreadLocation, { path: '/work/harness', branch: 'main' })
     .keepPending('savedProjects')
 }
+
+const opened = (extra: Partial<ThreadDetail & ThreadSummary> = {}) =>
+  openedShort(extra).expectMount(PaletteSpace({ width: 36 }))
 
 const titles = (view: ReturnType<typeof opened>) =>
   view.all(HtmlLocator.role('option')).map(({ attrs }) => attrs?.['title'])
@@ -140,6 +143,7 @@ test('Escape clears the text first and then closes', () => {
   opened()
     .type(field, 'notes')
     .keydown(field, 'Escape')
+    .expectMount(PaletteSpace({ width: 36 }))
     .expect(field)
     .toHaveValue('')
     .keydown(field, 'Escape')
@@ -159,19 +163,30 @@ const threadCommands = (view: ReturnType<typeof opened>) =>
   titles(view.type(field, 'thread')).filter((title) => title?.endsWith(' thread'))
 
 test('offers only the commands that apply to the open thread', () => {
-  const running = opened({ status: 'Running', runId: RunId.make('run') })
-  const archived = opened({ archivedAt: 5 })
+  const running = openedShort({ status: 'Running', runId: RunId.make('run') })
+  const archived = openedShort({ archivedAt: 5 })
 
   const pinned = opened({
     pinnedAt: 3,
     lifecycle: { state: 'Completed', revision: 'c', at: 1 },
   })
 
-  expect(threadCommands(running)).toEqual(['Pin thread', 'Rename thread', 'Delete thread'])
+  expect(threadCommands(running)).toEqual([
+    'Find in thread',
+    'Pin thread',
+    'Rename thread',
+    'Delete thread',
+  ])
 
-  expect(threadCommands(archived)).toEqual(['Rename thread', 'Unarchive thread', 'Delete thread'])
+  expect(threadCommands(archived)).toEqual([
+    'Find in thread',
+    'Rename thread',
+    'Unarchive thread',
+    'Delete thread',
+  ])
 
   expect(threadCommands(pinned)).toEqual([
+    'Find in thread',
     'Reopen thread',
     'Unpin thread',
     'Rename thread',
@@ -187,6 +202,7 @@ test('offers no command that writes in the read-only preview', () => {
     .mounted(FocusPalette)
 
   expect(titles(view)).toEqual([
+    'Find in thread',
     'Toggle environment panel',
     'Toggle sidebar',
     'Inbox',

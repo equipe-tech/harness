@@ -35,21 +35,24 @@ const DataFigure = Html.component({
   init: () => ({ table: false }),
   update: { ToggledTable: ($) => $.evolve({ table: !$.model.table }) },
   view: (h, { table }) =>
-    h.figure.class('figure').children(
-      h.div.class('figure-head').children(
-        h.slots.heading,
-        h.button
-          .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-          .attrs({
-            type: 'button',
-            'aria-label': 'Show the numbers',
-            'aria-pressed': `${table}`,
-          })
-          .on('click', { _tag: 'ToggledTable' })
-          .children(icon(h, 'list')),
+    h.figure
+      .class('figure')
+      .attr('data-thread-find-heading', '')
+      .children(
+        h.div.class('figure-head').children(
+          h.slots.heading,
+          h.button
+            .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
+            .attrs({
+              type: 'button',
+              'aria-label': 'Show the numbers',
+              'aria-pressed': `${table}`,
+            })
+            .on('click', { _tag: 'ToggledTable' })
+            .children(icon(h, 'list')),
+        ),
+        table ? h.slots.table : h.slots.chart,
       ),
-      table ? h.slots.table : h.slots.chart,
-    ),
 })
 
 type PageOptions<M> = {
@@ -94,7 +97,10 @@ export const figureView = <M, R>(
         h,
         heading,
         streaming
-          ? h.p.class('visual-page-notice').attr('role', 'status').children('Drawing…')
+          ? h.p
+              .class('visual-page-notice')
+              .attrs({ role: 'status', 'data-thread-find-ignore': '' })
+              .children('Drawing…')
           : VisualPage(h, {
               key,
               props: { html: figure.html, width: figure.width, title },

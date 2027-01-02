@@ -31,6 +31,7 @@ import type { AppModel } from './app-state.ts'
 import { terminalSubscriptions } from './app-terminals.ts'
 import { archiveSubscriptions, archiveUndoTarget } from './app-thread-archive.ts'
 import { threadChangeSubscriptions } from './app-thread-changes.ts'
+import { findShortcut, staleFind } from './app-thread-find.ts'
 import { threadPrefetch } from './app-thread-prefetch.ts'
 import { notificationChanges } from './settings/preferences.ts'
 import { systemDark } from './settings/window-appearance.ts'
@@ -119,6 +120,8 @@ const undoShortcut = (scope: AppScope) => {
   return message ? [{ key: 'z', mod: true, shift: false, message }] : []
 }
 
+const escapesField = new Set(['PressedEscape', 'DismissedLifecycle', 'ClosedThreadFind'])
+
 const escapeShortcut = (scope: AppScope) => {
   const { state, thread } = focusedChat(scope)
   const message = escapeMessage(state, thread, scope.queries.workspace)
@@ -128,7 +131,7 @@ const escapeShortcut = (scope: AppScope) => {
     : [
         {
           key: 'Escape',
-          whileTyping: message._tag === 'PressedEscape' || message._tag === 'DismissedLifecycle',
+          whileTyping: escapesField.has(message._tag),
           message,
         },
       ]
@@ -195,6 +198,7 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
   desktopUpdateSubscription(),
   attentionSubscription({ model, props, queries }),
   staleSelectionMenu({ model, props, queries }),
+  staleFind({ model, props, queries }),
   draftSaveSubscription(model),
   roomSaveSubscription(model.rooms),
   repeatedClicks,
@@ -232,6 +236,7 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
       message: AppMessage.StartedChat({}),
     },
     sidebarShortcut(model),
+    ...findShortcut({ model, props, queries }),
     ...escapeShortcut({ model, props, queries }),
     ...(canSwitchChat({ model, queries })
       ? [{ key: 'F6', whileTyping: true, message: AppMessage.SwitchedChat() }]

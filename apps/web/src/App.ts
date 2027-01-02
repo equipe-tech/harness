@@ -76,6 +76,7 @@ import { CloseTerminal, OpenTerminal, RestartTerminal, terminalUpdates } from '.
 import { threadArchiveUpdates } from './app-thread-archive.ts'
 import { threadChangeUpdates } from './app-thread-changes.ts'
 import { threadDeletionUpdates } from './app-thread-deletion.ts'
+import { threadFindUpdates } from './app-thread-find.ts'
 import { dropsDelayedAction, navigated, threadNavigationUpdates } from './app-thread-navigation.ts'
 import { threadOrganizationUpdates } from './app-thread-organization.ts'
 import { threadPlacementUpdates } from './app-thread-placement.ts'
@@ -296,6 +297,7 @@ export const AppNoDeps = AppDef.make({
     ...pullRequestAgentUpdates,
     ...pullRequestPageUpdates,
     ...terminalUpdates,
+    ...threadFindUpdates,
     RetriedCommands: ($) => $.evolve({ commandAttempt: (attempt) => attempt + 1 }),
     OpenedCommand: ($, { target }) =>
       $.evolve({

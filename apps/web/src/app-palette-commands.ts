@@ -12,6 +12,7 @@ import { sideHost } from './app-side-chats.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { terminalHost } from './app-terminals.ts'
+import { requestedFind } from './app-thread-find.ts'
 import { shownThreadId } from './app-thread-navigation.ts'
 import type { PaletteEntry, PaletteKey } from './workspace/command-palette.ts'
 import { memberRoom } from './workspace/components/RoomOpener.ts'
@@ -162,6 +163,12 @@ const commands: ReadonlyArray<PaletteCommand> = [
         ? AppMessage.RequestedSideChat({ parent: thread.id })
         : undefined,
     ),
+  },
+  {
+    label: 'Find in thread',
+    icon: 'search',
+    shortcut: ['Command', 'F'],
+    run: ({ scope }) => requestedFind(scope),
   },
   {
     label: 'Choose model',

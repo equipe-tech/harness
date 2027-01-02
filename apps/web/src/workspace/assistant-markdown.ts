@@ -94,6 +94,8 @@ const withoutOpenDirective = (text: string) => {
 export const parseStreamingMarkdown = (text: string) =>
   parseMarkdown(withoutOpenDirective(text), figureIslands)
 
-export const assistantMarkdown = boundedMemo(400_000, (text) => parseMarkdown(text, figureIslands))
+export const readMarkdown = (text: string) => parseMarkdown(text, figureIslands)
+
+export const assistantMarkdown = boundedMemo(400_000, readMarkdown)
 
 export const plainMarkdown = boundedMemo(400_000, (text) => parseMarkdown(text, {}))

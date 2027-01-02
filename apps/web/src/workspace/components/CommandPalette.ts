@@ -45,7 +45,7 @@ const entryHeight = 36
 const headingHeight = 28
 const listId = 'command-palette-list'
 
-const PaletteSpace = styleLength('PaletteSpace', 'min-block-size')
+export const PaletteSpace = styleLength('PaletteSpace', 'min-block-size')
 
 export const FocusPalette = Mount.make('FocusPalette', {}, (input: HTMLInputElement) =>
   Effect.sync(() => {
