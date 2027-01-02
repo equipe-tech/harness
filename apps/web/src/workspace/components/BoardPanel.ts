@@ -60,16 +60,17 @@ const boardContent = (h: H, view: RoomView, title: RoomPart): RoomPart => {
   const board = boardView(view)
 
   const reconnecting =
-    isReconnecting(queries.workspace) ||
-    (board?.state._tag === 'Opened' && board.state.page.reconnecting === true)
+    view.reconnecting || (board?.state._tag === 'Opened' && board.state.page.reconnecting === true)
+
+  const shown = { ...view, reconnecting }
 
   return content.children(
     h.header
       .class('room-header')
       .children(
-        h.div.class('room-headline').children(title, teamStopButton(h, view)),
-        roomGlance(h, view, undefined, reconnecting),
-        teamStopStatus(h, view),
+        h.div.class('room-headline').children(title, teamStopButton(h, shown)),
+        roomGlance(h, shown),
+        teamStopStatus(h, shown),
         runningCommands(h, view),
         channelAttention(h, view),
       ),

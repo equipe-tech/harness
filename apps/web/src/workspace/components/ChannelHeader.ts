@@ -12,7 +12,6 @@ import { AppMessage } from '../../app-state.ts'
 import { channelBoard } from '../channel-attention.ts'
 import { counted } from '../count-label.ts'
 import { teamStopNotice, teamWorks } from '../team-stop.ts'
-import { roomReconnecting } from './RoomMembers.ts'
 
 const openMember = (h: H, { id, title }: ThreadSummary) =>
   h.button
@@ -73,12 +72,12 @@ const heldStop = ({ workspace, target, state, key, members }: RoomView) => {
   return { room, stop, sending, notice: stop && !sending && teamStopNotice(stop, members) }
 }
 
-const stopTeam = (h: H, { key, queries }: RoomView, label: string, busy: boolean) =>
+const stopTeam = (h: H, { key, reconnecting }: RoomView, label: string, busy: boolean) =>
   h.button
     .key(label)
     .class(buttonClass({ variant: 'secondary', size: 'xs' }), 'room-action')
     .attrs({ type: 'button', 'aria-busy': `${busy}`, 'aria-disabled': `${busy}` })
-    .disabled(!busy && roomReconnecting(queries))
+    .disabled(!busy && reconnecting)
     .onMount(ReturnFocus({ container: '.room-header', target: 'h2' }))
     .on('click', AppMessage.RequestedTeamStop({ key }))
 

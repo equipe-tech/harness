@@ -20,9 +20,8 @@ export const roomReconnecting = ({ workspace, room }: RoomQueries) =>
 
 export const roomGlance = (
   h: H,
-  { members, queries, workspace, target }: RoomView,
+  { members, reconnecting, workspace, target }: RoomView,
   phrase?: string,
-  reconnecting = roomReconnecting(queries),
 ): RoomPart => {
   const { glance, counts } = roomMemberRows(members)
   const text = channelBoard(workspace.rooms, target) && counts ? `Members: ${counts}` : glance

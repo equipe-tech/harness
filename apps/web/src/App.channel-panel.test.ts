@@ -190,6 +190,20 @@ test('a lost connection says so and keeps the tasks', () => {
     .toHaveText(/2 done · Reconnecting….*Port the parser/su)
 })
 
+test('Stop team waits while the header says that the Board reconnects', () => {
+  const working = team([], [{ ...done, status: 'Running' }])
+  const stop = button('Stop team')
+
+  onBoard({ ...openedBoard(), reconnecting: true }, working)
+    .expect(boardPanel)
+    .toHaveText(/Reconnecting…/u)
+    .expect(stop)
+    .toBeDisabled()
+    .loaded('board', { target: reader, page: openedBoard() })
+    .expect(stop)
+    .toBeEnabled()
+})
+
 test('an ended Board keeps its reasons and never claims that access was lost', () => {
   onBoard({ _tag: 'Off' })
     .expect(boardPanel)

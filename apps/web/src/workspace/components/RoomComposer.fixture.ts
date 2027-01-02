@@ -29,6 +29,7 @@ const Fixture = Html.component({
         workspace: roomWorkspace,
         members: roomMembers(roomWorkspace.threads, releaseRoom, state.archives),
         queries: story.queries,
+        reconnecting: false,
       }),
       h.output.children(state.rooms.drafts[key]?.outgoing?.request.text),
     ),

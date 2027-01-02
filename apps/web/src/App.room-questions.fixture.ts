@@ -25,6 +25,7 @@ import { post } from './room-post.fixture.ts'
 import { openPage, roomId } from './room-posts.fixture.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import { workspaceHttp, workspaceProtocol, workspaceRequests } from './workspace-rpc.test-utils.ts'
+import { roomReconnecting } from './workspace/components/RoomMembers.ts'
 import { roomPanel } from './workspace/components/RoomPanel.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { roomCommandLayer } from './workspace/room-commands.ts'
@@ -155,6 +156,7 @@ const panel = Html.component({
       members: roomMembers(workspace.threads, current, state.archives),
       state,
       queries,
+      reconnecting: roomReconnecting(queries),
     }
 
     return h.div.children(
