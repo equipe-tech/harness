@@ -76,7 +76,11 @@ const inlineMedia = (h: H, props: Props, preview: MessageFilePreview | undefined
   h.span
     .key('inline-image')
     .class('message-file-inline-image')
-    .attrs({ 'data-image-wait': '', 'aria-busy': preview === undefined ? 'true' : undefined })
+    .attrs({
+      'data-thread-find-skip': '',
+      'data-image-wait': '',
+      'aria-busy': preview === undefined ? 'true' : undefined,
+    })
     .onMount(PinchOpen().pipe(Mount.map(() => MessageFileDialogMessage.RequestedOpen())))
     .children(
       preview === undefined
@@ -107,7 +111,7 @@ const inlineImage = (h: H, props: Props, result: FileResult) => {
 
   return h.span
     .class('message-file-inline-status')
-    .attr('role', 'status')
+    .attrs({ role: 'status', 'data-thread-find-skip': '' })
     .children(reason, h.span.class('message-file-inline-path').children(props.path))
 }
 

@@ -27,7 +27,10 @@ export const assistantMessage = <M>(
     .class('message message-assistant')
     .attrs({ 'aria-label': entry.role, 'data-entry': String(entry.sequence) })
     .children(
-      messageMarkdown(h, thread, String(entry.sequence), entry.text, slot, origin, pick),
+      messageMarkdown(h, thread, String(entry.sequence), entry.text, slot, origin, pick).attr(
+        'data-thread-find-text',
+        '',
+      ),
       h.div.class('message-actions').children(
         entry.runUsage && usageSummary(h, entry.runUsage),
         sentAt !== null && messageTime(h, sentAt),

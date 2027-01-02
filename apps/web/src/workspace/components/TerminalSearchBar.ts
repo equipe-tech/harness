@@ -48,6 +48,10 @@ export const terminalSearchBar = <M>(
               return undefined
             }
 
+            if (press.key === 'f' && (press.meta || press.ctrl)) {
+              return edited(query)
+            }
+
             if (press.key === 'Enter') {
               return stepped(press.shift ? 'Previous' : 'Next')
             }

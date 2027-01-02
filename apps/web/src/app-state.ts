@@ -70,6 +70,7 @@ import { StartingChat } from './workspace/starting-chat.ts'
 import { emptyTerminalPanel, terminalMessages, TerminalPanel } from './workspace/terminal-panel.ts'
 import { HeldUnread, ThreadChange } from './workspace/thread-changes.ts'
 import { PendingMessage, ThreadDraft } from './workspace/thread-draft.ts'
+import { threadFindMessages, ThreadFindState } from './workspace/thread-find-state.ts'
 import {
   ThreadAction,
   ThreadActionFailure,
@@ -86,6 +87,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ...sidebarViewMessages,
   ...pullRequestMessages,
   ...terminalMessages,
+  ...threadFindMessages,
   ...sideChatMessages,
   ...roomMessages,
   PickedThread: { id: ThreadId, from: Schema.optionalKey(ThreadId) },
@@ -332,6 +334,7 @@ export const AppModel = Schema.Struct({
   archives: Schema.Record(Schema.String, ArchiveChange),
   archiveRecovery: Schema.NullOr(ArchiveRecovery),
   manualNavigation: Schema.Natural,
+  find: Schema.NullOr(ThreadFindState),
   archiveSequence: Schema.Natural,
   lastArchiveSuccess: Schema.Natural,
   archiveNotice: Schema.NullOr(ArchiveNotice),
@@ -453,6 +456,7 @@ export const initialModel = (
   archives: {},
   archiveRecovery: null,
   manualNavigation: 0,
+  find: null,
   archiveSequence: 0,
   lastArchiveSuccess: 0,
   archiveNotice: null,

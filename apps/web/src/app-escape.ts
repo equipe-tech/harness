@@ -130,6 +130,10 @@ export const escapeMessage = (
     return undefined
   }
 
+  if (model.find !== null && !coversThread(model)) {
+    return AppMessage.ClosedThreadFind()
+  }
+
   if (model.rooms.loss !== null) {
     return AppMessage.ClosedRoomLoss({ sequence: model.groupSequence })
   }

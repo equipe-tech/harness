@@ -13,7 +13,7 @@ import { GetGitHubPreview } from '../../queries/GetGitHubPreview.ts'
 import { GetThreadGitHubRemote } from '../../queries/GetThreadGitHubRemote.ts'
 import { followedItem } from '../followed-records.ts'
 import { movedStatus, newestItem, openedPreview, shownItem, withItem } from '../github-item-view.ts'
-import { linkFace, namesLocalRepository } from '../github-link-label.ts'
+import { linkFace, namesLocalRepository, searchedLinkLabel } from '../github-link-label.ts'
 import {
   GitHubReference,
   gitHubUrlTarget,
@@ -77,8 +77,11 @@ const knownRemote = (remote: RemoteEntries) => {
 
 const faceOf = (source: GitHubLinkSource, text: string, remote: RemoteEntries) =>
   source._tag === 'Url'
-    ? linkFace(source.url, text, knownRemote(remote))
-    : { label: text, chip: true, verified: true }
+    ? {
+        ...linkFace(source.url, text, knownRemote(remote)),
+        searched: searchedLinkLabel(source.url, text),
+      }
+    : { label: text, chip: true, verified: true, searched: undefined }
 
 const loaded = <A, E>(
   entries: ReadonlyArray<{ readonly result: AsyncResult.AsyncResult<A, E> }>,
@@ -165,6 +168,7 @@ export const GitHubLinkNoDeps = Html.component({
         view: face.verified ? shown?.view : undefined,
         title: h.props.title,
         chip: face.chip,
+        searched: face.searched,
       },
       label,
     )

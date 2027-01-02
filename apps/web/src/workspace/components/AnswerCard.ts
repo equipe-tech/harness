@@ -21,6 +21,8 @@ const heading = ({ questions, reply }: Answer, worker: boolean) => {
   return `${who} dismissed ${questions.length === 1 ? 'the question' : 'the questions'}`
 }
 
+const searched = ['data-thread-find-text', ''] as const
+
 const pair = <M>(
   h: Html.H<M>,
   index: number,
@@ -32,10 +34,19 @@ const pair = <M>(
     .key(String(index))
     .class('answer-pair')
     .children(
-      h.dt.class('answer-question').children(question),
+      h.dt
+        .class('answer-question')
+        .attr(...searched)
+        .children(question),
       answer === undefined
-        ? h.dd.class('answer-text answer-skipped').children('Skipped')
-        : h.dd.class('answer-text').children(answer),
+        ? h.dd
+            .class('answer-text answer-skipped')
+            .attr(...searched)
+            .children('Skipped')
+        : h.dd
+            .class('answer-text')
+            .attr(...searched)
+            .children(answer),
       previews,
     )
 
@@ -44,7 +55,12 @@ const questionRows = <M>(h: Html.H<M>, questions: Answer['questions']) =>
     h.div
       .key(String(index))
       .class('answer-pair')
-      .children(h.dt.class('answer-question').children(question)),
+      .children(
+        h.dt
+          .class('answer-question')
+          .attr(...searched)
+          .children(question),
+      ),
   )
 
 const chosenPreviews = <M>(
@@ -93,7 +109,12 @@ const pairs = <M>(h: Html.H<M>, thread: ThreadId, entry: Answer) => {
             h.div
               .key('reply')
               .class('answer-pair')
-              .children(h.dd.class('answer-text').children(reply.text)),
+              .children(
+                h.dd
+                  .class('answer-text')
+                  .attr(...searched)
+                  .children(reply.text),
+              ),
           ]
   }
 }

@@ -18,6 +18,7 @@ import { threadStartup } from './app-startup.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { stopRetry } from './app-stop-retry.ts'
+import { findDisplay, threadFindBar } from './app-thread-find-view.ts'
 import { threadLinks } from './app-thread-links.ts'
 import { canAcknowledge } from './app-thread-read.ts'
 import { backdrop, paintBackdrop } from './settings/components/Backdrop.ts'
@@ -285,7 +286,7 @@ export const chatView = (
 
   const markRead = canAcknowledge(state, workspace, thread) && !covered
 
-  const display = state.preferences.workDisplay
+  const display = findDisplay(state, data)
 
   const retry = stopRetry(data, state, {
     editable: images !== undefined,
@@ -306,6 +307,7 @@ export const chatView = (
       pending,
       retry,
     }),
+    threadFindBar(h, state, data, !data.incomplete),
     !side && turnRail(h, data, display),
     !data.incomplete && h.lazy(questionPill, data.timeline, data.id, display),
     area.key('chat-area').onMount(InsetTimeline({ pending: pending?.inputId ?? null })),

@@ -14,6 +14,7 @@ type Reference = {
   readonly title: string | undefined
   readonly view: ReturnType<typeof itemView>
   readonly chip: boolean
+  readonly searched?: string | undefined
 }
 
 export const referenceMark = <M>(
@@ -51,7 +52,7 @@ export const referenceAnchor = <M>(
   reference: Reference,
   label: View.Input<M, never>,
 ) => {
-  const { url, target, title, view, chip } = reference
+  const { url, target, title, view, chip, searched } = reference
   const boxed = chip && target !== undefined
 
   return h.a
@@ -59,7 +60,7 @@ export const referenceAnchor = <M>(
     .attrs({ ...outbound, href: url, title, 'aria-description': description(reference) })
     .children(
       referenceMark(h, view, unknownIcon(url, target)),
-      h.span.class('reference-label').children(label),
+      h.span.class('reference-label').attr('data-thread-find-atom', searched).children(label),
       boxed && referenceDot(h, view),
     )
 }

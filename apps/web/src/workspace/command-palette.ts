@@ -34,7 +34,7 @@ export const paletteMessages = {
   ClosedPalette: {},
 }
 
-export type PaletteKey = 'Command' | 'Control' | 'B' | 'N' | '`'
+export type PaletteKey = 'Command' | 'Control' | 'B' | 'F' | 'N' | '`'
 
 export type PaletteEntry<M> = {
   readonly key: string

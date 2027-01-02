@@ -30,7 +30,14 @@ import { HistoryWindow } from './HistoryWindow.ts'
 import { messageTime } from './MessageTime.ts'
 import { ModelContinued } from './ModelContinued.ts'
 import { roomPostsRow } from './RoomPostsRow.ts'
-import { foldedThrough, RunFoldPause, runFoldRow, RunFolds, shownFolds } from './RunFold.ts'
+import {
+  foldedThrough,
+  RunFoldOpening,
+  RunFoldPause,
+  runFoldRow,
+  RunFolds,
+  shownFolds,
+} from './RunFold.ts'
 import { runStopView, unrecordedStopView } from './RunStop.ts'
 import type { StopRetry } from './RunStop.ts'
 import { streamingReply } from './StreamingReply.ts'
@@ -480,6 +487,10 @@ export const conversation = <M>(
         .children(
           WorkViews(h, { key: thread.id, view: () => blocks }),
           RunFoldPause(h, { key: `fold-pause-${thread.id}`, props: { through } }),
+          RunFoldOpening(h, {
+            key: `fold-opening-${thread.id}`,
+            props: { ...shownFolds(pages), display: workDisplay },
+          }),
         )
     },
   })

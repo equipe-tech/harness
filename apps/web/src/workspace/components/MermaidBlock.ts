@@ -74,7 +74,11 @@ const iconButton = buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })
 const sourceToggle = (h: H, source: boolean) =>
   h.button
     .class(controls)
-    .attrs({ type: 'button', 'aria-label': source ? 'Show diagram' : 'Show source' })
+    .attrs({
+      type: 'button',
+      'aria-label': source ? 'Show diagram' : 'Show source',
+      'data-thread-find-reveal': source ? undefined : 'block',
+    })
     .on('click', MermaidBlockMessage.ToggledSource())
     .children(source ? 'Diagram' : 'Source')
 
@@ -82,7 +86,7 @@ const diagramNotice = (h: H, image: Diagram | null | undefined) =>
   !image &&
   h.div
     .class('mermaid-notice')
-    .attr('role', 'status')
+    .attrs({ role: 'status', 'data-thread-find-ignore': '' })
     .children(image === null ? 'Could not render diagram' : 'Rendering diagram…')
 
 const exporting = (download: Model['download']) => download === 'PNG' || download === 'SVG'
@@ -259,6 +263,7 @@ export const MermaidBlock = Html.component({
       .children(
         h.div
           .class('code-block-header')
+          .attr('data-thread-find-ignore', '')
           .children(
             h.span.class('code-block-language truncate').children('mermaid'),
             h.div
@@ -273,14 +278,17 @@ export const MermaidBlock = Html.component({
         diagramNotice(h, image),
         wrap
           ? wrap.pre.children(h.code.children(h.props.code))
-          : image &&
-              h.div.class('mermaid-preview').children(
-                InlineZoom(h, {
-                  key: 'inline',
-                  props: { label: 'Mermaid diagram' },
-                  slots: { content: diagramImage(h, image, model.revision) },
-                }),
-              ),
+          : [
+              image &&
+                h.div.class('mermaid-preview').children(
+                  InlineZoom(h, {
+                    key: 'inline',
+                    props: { label: 'Mermaid diagram' },
+                    slots: { content: diagramImage(h, image, model.revision) },
+                  }),
+                ),
+              h.div.attr('hidden', '').children(h.props.code),
+            ],
       )
   },
 })

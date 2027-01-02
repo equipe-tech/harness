@@ -2,6 +2,7 @@ import type { Mention } from '@harness/contracts/mention'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { fileName } from '../file-mentions.ts'
 import { PreviewImage } from './PreviewImage.ts'
 
 type MentionPart = string | { readonly mention: Mention; readonly label: string }
@@ -26,6 +27,19 @@ export const mentionParts = (
 }
 
 export const mentionChipClass = 'mention-chip'
+
+export const mentionLabel = ({ mention: { target }, label }: Exclude<MentionPart, string>) => {
+  switch (target._tag) {
+    case 'Image':
+      return label
+    case 'File':
+      return fileName(target.path)
+    case 'Skill':
+      return target.name
+    default:
+      return label.slice(1)
+  }
+}
 
 type ReferenceKind = 'file' | 'conversation' | 'tool'
 

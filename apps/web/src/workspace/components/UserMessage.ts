@@ -9,7 +9,6 @@ import { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { icon, providerIcon } from '#components/Icon'
 
-import { fileName } from '../file-mentions.ts'
 import { isGitHubUrl } from '../github-links.ts'
 import type { messageLinkParts } from '../message-links.ts'
 import { copiedText } from '../reference-text.ts'
@@ -17,7 +16,7 @@ import { userMessageParts } from '../user-message-parts.ts'
 import { CopyButton } from './CopyButton.ts'
 import { externalLink } from './ExternalLink.ts'
 import { gitHubLink } from './GitHubLink.ts'
-import { mentionChip } from './MentionChip.ts'
+import { mentionChip, mentionLabel } from './MentionChip.ts'
 import type { mentionParts } from './MentionChip.ts'
 import { groupMention, threadMention } from './MentionTargets.ts'
 import { messageTime } from './MessageTime.ts'
@@ -74,16 +73,16 @@ const mentionView = <M>(
     Image: ({ attachmentId }) =>
       SentImageMention(h, {
         key: mentionKey(thread, entry, part),
-        props: { thread, attachmentId, label: part.label },
+        props: { thread, attachmentId, label: mentionLabel(part) },
       }),
-    File: ({ path }) => mentionChip(h, 'file', icon(h, 'fileCode'), fileName(path), path),
+    File: ({ path }) => mentionChip(h, 'file', icon(h, 'fileCode'), mentionLabel(part), path),
     Worker: ({ thread: worker }) =>
-      mentionChip(h, 'conversation', workerIcon(h, workers, worker), part.label.slice(1)),
+      mentionChip(h, 'conversation', workerIcon(h, workers, worker), mentionLabel(part)),
     Thread: ({ thread: id }) =>
-      threadMention(h, mentionKey(thread, entry, part), id, pick, part.label.slice(1)),
+      threadMention(h, mentionKey(thread, entry, part), id, pick, mentionLabel(part)),
     Group: ({ group }) =>
-      groupMention(h, mentionKey(thread, entry, part), group, part.label.slice(1)),
-    Skill: ({ name }) => mentionChip(h, 'tool', icon(h, 'package'), name),
+      groupMention(h, mentionKey(thread, entry, part), group, mentionLabel(part)),
+    Skill: () => mentionChip(h, 'tool', icon(h, 'package'), mentionLabel(part)),
   })
 
 const fullPromptLength = 480
@@ -274,7 +273,11 @@ export const userMessage = <M>(
       hasBubble &&
       h.p
         .class('message message-user')
-        .attrs({ id: fold?.id, 'aria-label': attachments.length === 0 ? entry.role : undefined })
+        .attrs({
+          id: fold?.id,
+          'aria-label': attachments.length === 0 ? entry.role : undefined,
+          'data-thread-find-text': '',
+        })
         .children(userText(h, thread, workers, entry, pick, fold?.end))
 
     const body =
@@ -311,6 +314,7 @@ export const userMessage = <M>(
         end: expanded ? undefined : limit,
         toggle: toggle(h.button)
           .class(buttonClass({ variant: 'ghost', size: 'xs' }))
+          .attr('data-thread-find-reveal', expanded ? undefined : 'row')
           .children(expanded ? 'Show less' : 'Show more'),
       }),
   })

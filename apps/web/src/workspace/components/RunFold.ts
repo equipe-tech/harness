@@ -171,6 +171,72 @@ export const RunFoldStates = Schema.Array(
   }),
 )
 
+export const revealEntryEvent = 'harness:reveal-entry'
+
+const WatchRevealedEntries = Mount.makeStream('WatchRevealedEntries', {}, (node: HTMLElement) =>
+  Stream.callback<number>((queue) =>
+    Effect.gen(function* () {
+      if (typeof MutationObserver === 'undefined') {
+        return
+      }
+
+      const timeline = node.closest<HTMLElement>('.timeline')
+      const listening = new AbortController()
+
+      timeline?.addEventListener(
+        revealEntryEvent,
+        (event) => {
+          if ('detail' in event && typeof event.detail === 'number') {
+            Queue.offerUnsafe(queue, event.detail)
+          }
+        },
+        { signal: listening.signal },
+      )
+
+      yield* Effect.addFinalizer(() => Effect.sync(() => listening.abort()))
+    }),
+  ),
+)
+
+const RunFoldOpeningMessage = UiSchema.TaggedEnum({ RevealedEntry: { entry: Schema.Number } })
+
+export const RunFoldOpening = Html.component({
+  name: 'RunFoldOpening',
+  props: Schema.Struct({ folds: Schema.optionalKey(RunFoldStates), display: WorkDisplay }),
+  model: Schema.Struct({}),
+  reads: { choices: { provider: RunFolds } },
+  message: RunFoldOpeningMessage,
+}).make({
+  init: () => ({}),
+  update: {
+    RevealedEntry: ($, { entry }) => {
+      const { folds = [], display } = $.props
+
+      const fold = folds.find(
+        ({ sequence, through, expanded }) => !expanded && sequence <= entry && entry <= through,
+      )
+
+      return fold === undefined
+        ? $.model
+        : $.send(
+            RunFolds,
+            RunFoldsMessage.ToggledRunFold({
+              sequence: fold.sequence,
+              choice: { display, expanded: true },
+            }),
+          )
+    },
+  },
+  view: (h) =>
+    h.span
+      .attr('hidden', '')
+      .onMount(
+        WatchRevealedEntries().pipe(
+          Mount.map((entry) => RunFoldOpeningMessage.RevealedEntry({ entry })),
+        ),
+      ),
+})
+
 type Pages = ReturnType<typeof conversationPages>
 
 const foldsOf = Function.memoize(({ items }: Pages['history']) =>

@@ -48,24 +48,27 @@ export const VisualPage = Html.component({
   view: (h, { status }) => {
     const { html, width, title } = h.props
 
-    return h.div.class('visual-page').children(
-      h.div
-        .class('visual-page-box')
-        .attr('data-status', status)
-        .children(
-          h.iframe
-            .attrs({
-              title: title === '' ? 'Interactive page' : title,
-              sandbox: 'allow-scripts',
-              referrerpolicy: 'no-referrer',
-            })
-            .onMount(RunPage({ html, width }).pipe(Mount.map(pageMessage))),
-        ),
-      status === 'Failed' &&
-        h.p
-          .class('visual-page-notice')
-          .attr('role', 'status')
-          .children('This page stopped because of an error.'),
-    )
+    return h.div
+      .class('visual-page')
+      .attr('data-thread-find-ignore', '')
+      .children(
+        h.div
+          .class('visual-page-box')
+          .attr('data-status', status)
+          .children(
+            h.iframe
+              .attrs({
+                title: title === '' ? 'Interactive page' : title,
+                sandbox: 'allow-scripts',
+                referrerpolicy: 'no-referrer',
+              })
+              .onMount(RunPage({ html, width }).pipe(Mount.map(pageMessage))),
+          ),
+        status === 'Failed' &&
+          h.p
+            .class('visual-page-notice')
+            .attr('role', 'status')
+            .children('This page stopped because of an error.'),
+      )
   },
 })

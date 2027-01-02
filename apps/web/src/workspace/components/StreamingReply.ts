@@ -2,6 +2,7 @@ import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import type { Html } from 'effect/ui/html'
 
 import { RevealReply } from '../reply-reveal.ts'
+import { streamingRow } from '../thread-find-state.ts'
 import { replySlots } from '../turns.ts'
 import { replyOrigin } from './AssistantMessage.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
@@ -24,5 +25,10 @@ export const streamingReply = <M>(
   )
     .key('streaming')
     .class('message message-assistant')
-    .attrs({ 'aria-label': 'Assistant', 'aria-busy': 'true' })
+    .attrs({
+      'aria-label': 'Assistant',
+      'aria-busy': 'true',
+      'data-thread-find-text': '',
+      'data-thread-find-row': streamingRow,
+    })
     .onMount(RevealReply())

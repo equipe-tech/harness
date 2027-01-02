@@ -141,24 +141,23 @@ export const CodeBlock = Html.component({
     const colored = model.colored.find((known) => known.language === input.language)
     const wrap = codeWrap(h, h.props, model.wrapLines, CodeBlockMessage.ToggledLineWrap)
 
-    return h.div
-      .class('code-block')
-      .children(
-        h.div
-          .class('code-block-header')
-          .children(
-            h.span.class('code-block-language truncate').children(language ?? ''),
-            h.div
-              .class('code-block-actions')
-              .children(wrap.toggle, CopyButton(h, { key: 'copy', props: { text: code } })),
+    return h.div.class('code-block').children(
+      h.div
+        .class('code-block-header')
+        .attr('data-thread-find-ignore', '')
+        .children(
+          h.span.class('code-block-language truncate').children(language ?? ''),
+          h.div
+            .class('code-block-actions')
+            .children(wrap.toggle, CopyButton(h, { key: 'copy', props: { text: code } })),
+        ),
+      wrap.pre
+        .onMount(
+          HighlightCode(input).pipe(
+            Mount.map((result) => CodeBlockMessage.HighlightedSource({ colored: result })),
           ),
-        wrap.pre
-          .onMount(
-            HighlightCode(input).pipe(
-              Mount.map((result) => CodeBlockMessage.HighlightedSource({ colored: result })),
-            ),
-          )
-          .children(h.lazy(highlightedCode, source, colored)),
-      )
+        )
+        .children(h.lazy(highlightedCode, source, colored)),
+    )
   },
 })

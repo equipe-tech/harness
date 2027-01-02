@@ -83,6 +83,9 @@ export const namesLocalRepository = (url: string, text: string) => {
   )
 }
 
+export const searchedLinkLabel = (url: string, text: string) =>
+  namesLocalRepository(url, text) ? linkFace(url, text, null).label : undefined
+
 export const linkFace = (
   url: string,
   text: string,

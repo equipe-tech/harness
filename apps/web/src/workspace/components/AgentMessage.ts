@@ -102,6 +102,8 @@ const exchangeOf = (entry: AgentEntry): Exchange => {
   }
 }
 
+export const exchangeText = (entry: AgentEntry) => exchangeOf(entry).text
+
 const foldOf = (entry: AgentEntry) => {
   if (entry._tag === 'ThreadNotice') {
     return entry.notice
@@ -163,7 +165,15 @@ const requestText = <M>(
   const author = outbound ? owner : listed ? thread : undefined
   const origin = author === undefined ? 'UnlistedAgent' : 'Agent'
 
-  return messageMarkdown(h, author ?? owner, String(sequence), text, -sequence, origin, links?.pick)
+  return messageMarkdown(
+    h,
+    author ?? owner,
+    String(sequence),
+    text,
+    -sequence,
+    origin,
+    links?.pick,
+  ).attr('data-thread-find-text', '')
 }
 
 const requestDetail = <M>(
@@ -221,7 +231,11 @@ export const agentMessage = <M>(
           h.div.class('thread-request-heading').children(
             toggle(h.button)
               .class('thread-request-toggle')
-              .attrs({ 'aria-label': `${kind} ${title}`, title })
+              .attrs({
+                'aria-label': `${kind} ${title}`,
+                title,
+                'data-thread-find-reveal': expanded ? undefined : 'row',
+              })
               .children(
                 icon(h, outbound ? 'outgoing' : 'incoming'),
                 h.span
