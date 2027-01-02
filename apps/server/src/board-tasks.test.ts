@@ -109,6 +109,16 @@ test('rejects foreign references and direct or transitive cycles but accepts sha
   ])
 })
 
+test('a refused claim escapes the invisible characters of the titles that it waits for', () => {
+  const tasks = [{ ...fix, title: 'A\u2028\u009fB' }, review]
+
+  const { work } = Effect.runSync(
+    Effect.flip(changeBoardTask(tasks, { _tag: 'Claim', task: review.id }, member)),
+  )
+
+  expect(work).toEqual([String.raw`"A\u2028\u009fB"`])
+})
+
 test('claims in snapshot order without substituting a different task for a requested ID', () => {
   const tasks = [review, fix, docs]
 
