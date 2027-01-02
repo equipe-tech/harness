@@ -79,7 +79,8 @@
   min-height: 0;
 }
 
-.team-stop:not(.visually-hidden) {
+.team-stop:not(.visually-hidden),
+.running-commands {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -88,7 +89,8 @@
   line-height: var(--type-small-leading);
 }
 
-.team-stop p {
+.team-stop p,
+.channel-attention p {
   flex: 1 1 180px;
   min-width: 0;
   margin: 0;
@@ -96,23 +98,18 @@
 }
 
 .running-commands {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-2);
   min-width: 0;
   max-height: 30dvh;
   overflow-y: auto;
   scrollbar-width: thin;
-  font-size: var(--type-small-size);
-  line-height: var(--type-small-leading);
 }
 
 .running-commands p {
   margin: 0;
 }
 
-.running-commands .button {
+.running-commands .button,
+.channel-attention .button {
   flex: 0 1 auto;
   max-width: 100%;
   min-width: 0;
@@ -150,19 +147,6 @@
 
 .channel-attention .thread-status {
   margin-block-start: calc((var(--type-small-leading) - var(--thread-status-glyph)) / 2);
-}
-
-.channel-attention p {
-  flex: 1 1 180px;
-  min-width: 0;
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.channel-attention .button {
-  flex: 0 1 auto;
-  max-width: 100%;
-  min-width: 0;
 }
 
 .room {
