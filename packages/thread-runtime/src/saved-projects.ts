@@ -1,6 +1,6 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import { Data, Effect } from 'effect'
-import type { SqlClient } from 'effect/sql'
+import type { SqlClient, Statement } from 'effect/sql'
 
 import { revokeCoordination } from './coordination-schema.ts'
 import { onFindError, onUpdateError, ThreadCatalogError } from './thread-catalog-error.ts'
@@ -18,6 +18,9 @@ export const migrateSavedProjects = (sql: SqlClient.SqlClient) => sql`
   ) WITHOUT ROWID
 `
 
+export const projectListing = (sql: SqlClient.SqlClient, path: Statement.Fragment) =>
+  sql`(SELECT removed_at IS NULL FROM projects WHERE path = ${path})`
+
 export const storedProjects = (sql: SqlClient.SqlClient) => {
   const { ensureEditable } = storedThreadSettings(sql)
 
@@ -25,7 +28,7 @@ export const storedProjects = (sql: SqlClient.SqlClient) => {
     includes: (path: string) =>
       sql`
         SELECT 1 WHERE COALESCE(
-          (SELECT removed_at IS NULL FROM projects WHERE path = ${path}),
+          ${projectListing(sql, sql`${path}`)},
           EXISTS (SELECT 1 FROM threads WHERE project = ${path})
           OR EXISTS (SELECT 1 FROM threads WHERE project IS NULL AND cwd = ${path})
         )

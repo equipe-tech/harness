@@ -32,6 +32,9 @@ const draftError: Record<NonNullable<ThreadDraft['error']>, string> = {
   InheritorOpenRun: 'Could not send the message. Try again.',
   DeletionChanged: 'Could not send the message. Try again.',
   ServerOutdated: 'The Harness server is older than this page. Update it, then try again.',
+  CaptainChanged: 'Could not send the message. Try again.',
+  CaptainHasWork: 'Could not send the message. Try again.',
+  StandingOrdersChanged: 'Could not send the message. Try again.',
 }
 
 const stopError: Partial<Record<Reason, string>> = {

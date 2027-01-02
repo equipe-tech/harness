@@ -5,6 +5,7 @@ import { Command } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
+import { describedHint } from '#components/ControlHint'
 
 import { counted } from '../count-label.ts'
 import {
@@ -133,9 +134,15 @@ export const withoutNoticed = (notice: ArchiveNotice | null, id: ThreadId) => {
 const noticed = ({ threads }: ArchiveNotice) =>
   threads.length === 1 ? threads[0].title : counted(threads.length, 'thread')
 
+type ArchiveNoticeState = {
+  readonly archiving: number
+  readonly notice: ArchiveNotice | null
+  readonly captain: boolean
+}
+
 export const archiveNotice = <M>(
   h: Html.H<M>,
-  { archiving, notice }: { readonly archiving: number; readonly notice: ArchiveNotice | null },
+  { archiving, notice, captain }: ArchiveNoticeState,
   undo: M,
 ) =>
   h.div
@@ -150,9 +157,12 @@ export const archiveNotice = <M>(
           h.span.attr('aria-hidden', 'true').children('·'),
           h.button
             .class(buttonClass({ variant: 'link', size: 'xs' }))
-            .attr('type', 'button')
+            .attrs({
+              type: 'button',
+              ...(captain && describedHint('The captain role does not come back')),
+            })
             .on('click', undo)
-            .children('Undo'),
+            .children(captain ? 'Unarchive' : 'Undo'),
         ],
     )
 
@@ -170,6 +180,8 @@ export const threadChangeFailureText = (
       return inheritorOpenRunText
     case 'DeletionChanged':
       return 'This thread changed. Review it and confirm again.'
+    case 'CaptainHasWork':
+      return `This captain has open work. Cancel or discard it before you ${change} the thread.`
     case 'ServerOutdated':
       return 'Not archived. Update the Harness server to archive completed threads.'
     case 'Busy':

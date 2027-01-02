@@ -5,6 +5,7 @@ import type { CheckoutReport } from '@harness/contracts/workspace-repair'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Locator } from 'effect/ui/testing'
 
 import { issued } from '../../app-scene.test-utils.ts'
 import { button } from '../../button-locator.fixture.ts'
@@ -105,4 +106,24 @@ test('does not offer a repair for another thread or an unavailable model', () =>
     .resolve(CheckCheckout, { ...report, failure: 'ModelUnavailable' })
     .expect(HtmlLocator.role('button'))
     .toBeAbsent()
+})
+
+test('does not offer reconnection for a captain and explains when no repair is available', () => {
+  const restriction = { reconnectBlocked: 'Captain' } as const
+  const explanation = Locator.text('A captain cannot move to another folder.')
+
+  start()
+    .resolve(CheckCheckout, { ...report, ...restriction })
+    .expect(button('Reconnect'))
+    .toBeAbsent()
+    .expect(button('Use commit'))
+    .toExist()
+    .expect(explanation)
+    .toBeAbsent()
+    .click(button('Check again'))
+    .resolve(CheckCheckout, { ...report, ...restriction, failure: 'WorkingDirectoryMissing' })
+    .expect(button('Reconnect'))
+    .toBeAbsent()
+    .expect(explanation)
+    .toExist()
 })

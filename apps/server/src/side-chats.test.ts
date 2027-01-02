@@ -117,6 +117,67 @@ test('a side chat runs beside its working parent with the same tools and one inp
     }),
   ))
 
+const emptyReply = () => Stream.make(responseEnded())
+
+test('the saved captain and side-chat meters match requests with the pinned orders and short catalog', () =>
+  run(
+    Effect.gen(function* () {
+      const project = yield* sideProject
+      const text = 'Plan the release.'
+      const question = 'What comes first?'
+      const orders = 'Have one small change reviewed before sending the rest.'
+
+      const { rpc, requests, settled } = yield* sideServer(project, {
+        [text]: emptyReply,
+        [question]: emptyReply,
+      })
+
+      const path = project.project
+
+      const saved = yield* rpc.SaveStandingOrders({ project: path, text: orders, revision: 0 })
+
+      const captain = yield* rpc.AppointCaptain({
+        ...settings,
+        project: path,
+        text,
+        inputId: InputId.make('appoint-for-meter'),
+      })
+
+      yield* settled(captain)
+
+      yield* rpc.SaveStandingOrders({
+        project: path,
+        text: 'Publish no reports.',
+        revision: saved.revision,
+      })
+
+      yield* rpc.StartSideChat(ask(captain, 'captain-meter-side', question))
+
+      const sideChat = ThreadId.make('captain-meter-side')
+
+      yield* settled(sideChat)
+
+      expect(requests.map(({ threadId }) => threadId)).toEqual([captain, sideChat])
+
+      for (const { threadId, messages, systemPrompt, tools } of requests) {
+        expect(systemPrompt).toContain('# Captain')
+        expect(systemPrompt).toContain(orders)
+        expect(JSON.stringify(tools)).not.toContain('exec_command')
+
+        const sent = messages.map((message) =>
+          message._tag === 'UserMessage' ? { _tag: 'UserMessage', text: message.text } : message,
+        )
+
+        const characters =
+          systemPrompt.length + JSON.stringify(tools).length + JSON.stringify(sent).length
+
+        const { meters } = yield* rpc.GetThread({ id: threadId })
+
+        expect(meters?.contextSize?.tokens).toBe(Math.ceil(characters / 4))
+      }
+    }),
+  ))
+
 const answerFirst = Effect.fnUntraced(function* (
   { rpc, settled, change }: Effect.Success<typeof besideWork>,
   access: SideChatAccess,

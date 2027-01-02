@@ -11,6 +11,7 @@ import { claudeModelFamily } from '@harness/contracts/provider-quota'
 import type { Quota } from '@harness/contracts/provider-quota'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
+import type { runtimeToolDefinitions } from '@harness/thread-runtime/thread-runtime'
 import { Clock, Effect, Result } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
@@ -24,6 +25,7 @@ export type MeterSources = {
     readonly coordinator: ReadonlyArray<ToolDefinition>
     readonly worker: ReadonlyArray<ToolDefinition>
     readonly readOnlyWorker: ReadonlyArray<ToolDefinition>
+    readonly captain?: Effect.Success<ReturnType<typeof runtimeToolDefinitions>>['captain']
   }
   readonly accounts: Effect.Effect<ReadonlyArray<ProviderAccount>>
 }
@@ -46,6 +48,7 @@ type MeteredRow = {
   readonly coordinator: string | null
   readonly sideAccess?: string | null
   readonly readOnly?: boolean | null
+  readonly requestTools?: ReadonlyArray<ToolDefinition> | undefined
 }
 
 export const meteredModel = (
@@ -92,7 +95,7 @@ export const contextMeter = (
     systemPrompt: row.systemPrompt,
     hasRecall: sources.tools.hasRecall ?? false,
     memoryCharacters: memoryCharacters(model, sources, memory),
-    tools: meteredTools(row, sources),
+    tools: row.requestTools ?? meteredTools(row, sources),
   })
 
   return {

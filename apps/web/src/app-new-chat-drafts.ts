@@ -1,13 +1,17 @@
-import { Record } from 'effect'
+import type { InputId } from '@harness/contracts/ids'
+import { Record, Struct } from 'effect'
 import { Command } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
+import type { AppUpdate } from './app-definition.ts'
 import { missingGroup } from './app-group-draft-recovery.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import { appointCaptain, refusedDraft } from './workspace/captain-chat.ts'
 import { CreateThread } from './workspace/components/NewChat.ts'
-import { groupDraftKey } from './workspace/new-chat-draft.ts'
-import { discardGroupDraft, saveNewChatDraft } from './workspace/saved-drafts.ts'
+import { editorIsFree, groupDraftKey } from './workspace/new-chat-draft.ts'
+import type { NewChatDraft } from './workspace/new-chat-draft.ts'
+import { discardGroupDraft, saveCaptainDraft, saveNewChatDraft } from './workspace/saved-drafts.ts'
 import { GlideComposer } from './workspace/send-glide.ts'
 import { submittedMessage } from './workspace/thread-draft.ts'
 
@@ -55,7 +59,7 @@ const changedNewChatDraft = AppDef.update('ChangedNewChatDraft', ($, { draft, st
   if (chatGroup === null) {
     return $.evolve({
       chatProject: draft?.project ?? chatProject,
-      newChatDraft: draft,
+      newChatDraft: draft && Struct.omit(draft, ['failure']),
       newChatRevision: (revision) => revision + 1,
       newChatSave: 'Dirty',
     })
@@ -115,36 +119,167 @@ const submittedGroupChat = AppDef.update('SubmittedChat', ($, { inputId, request
   )
 })
 
+const submittedPlainChat = AppDef.update('SubmittedChat', ($, { inputId, starting }) => {
+  const { newChatDraft, newChatRevision } = $.model
+  const revision = newChatRevision + 1
+
+  return $.evolve({
+    composing: true,
+    inboxOpen: false,
+    creating: inputId,
+    starting: starting ?? null,
+    newChatDraft: null,
+    newChatRevision: revision,
+    newChatSave: newChatDraft ? 'Saving' : 'Saved',
+  }).run(
+    ...(starting ? [GlideComposer.make({ input: inputId })] : []),
+    ...(newChatDraft ? [writeNewChat(null, revision)] : []),
+  )
+})
+
+const submittedCaptain = AppDef.update('SubmittedChat', ($, { inputId, request, starting }) => {
+  const { newChatDraft, newChatRevision, appointments } = $.model
+
+  if (!request || !newChatDraft) {
+    return $.model
+  }
+
+  const revision = newChatRevision + 1
+  const draft = { ...Struct.omit(newChatDraft, ['failure']), submitted: request }
+  const settled = (saved: boolean) => AppMessage.SettledCaptainSave({ inputId, saved })
+
+  return $.evolve({
+    composing: true,
+    inboxOpen: false,
+    creating: inputId,
+    starting: starting ?? null,
+    newChatDraft: null,
+    newChatRevision: revision,
+    newChatSave: 'Saved',
+    appointments: { ...appointments, [inputId]: { draft, revision, save: 'Saving' } },
+  }).run(
+    ...(starting ? [GlideComposer.make({ input: inputId })] : []),
+    saveCaptainDraft(draft).pipe(
+      Command.match({ onSuccess: () => settled(true), onFailure: () => settled(false) }),
+    ),
+  )
+})
+
+export const settledCaptainSave = AppDef.update('SettledCaptainSave', ($, { inputId, saved }) => {
+  const { appointments } = $.model
+  const entry = appointments[inputId]
+
+  if (!entry?.draft.submitted) {
+    return $.model
+  }
+
+  const { submitted, images } = entry.draft
+  const pending = submittedMessage(submitted, images)
+
+  return $.evolve({
+    appointments: { ...appointments, [inputId]: { ...entry, save: saved ? 'Saved' : 'Failed' } },
+  }).run(
+    appointCaptain(submitted).pipe(
+      Command.match({
+        onSuccess: (id) => AppMessage.CreatedThread({ id, pending }),
+        onFailure: ({ reason }) => AppMessage.RejectedCaptain({ inputId, reason }),
+      }),
+    ),
+  )
+})
+
+const returnedCaptain = ($: AppUpdate, inputId: string, draft: NewChatDraft) => {
+  const revision = $.model.newChatRevision + 1
+
+  const settled = (saved: boolean) => AppMessage.SettledNewChatSave({ revision, saved })
+
+  return $.evolve({
+    chatStart: (start) => ($.model.chatGroup === null ? start + 1 : start),
+    appointments: Record.remove(inputId),
+    newChatDraft: draft,
+    newChatRevision: revision,
+    newChatSave: 'Saving',
+  }).run(
+    saveCaptainDraft(draft).pipe(
+      Command.match({ onSuccess: () => settled(true), onFailure: () => settled(false) }),
+    ),
+  )
+}
+
+const rejectedCaptain = AppDef.update('RejectedCaptain', ($, { inputId, reason }) => {
+  const { appointments, creating, chatGroup, chatProject, newChatRevision } = $.model
+  const entry = appointments[inputId]
+
+  if (!entry) {
+    return $.model
+  }
+
+  const draft = refusedDraft(entry.draft, reason)
+  const elsewhere = chatGroup === null && chatProject !== null && chatProject !== draft.project
+  const current = entry.revision === newChatRevision
+
+  return $.combine(
+    ($) => $.evolve({ creating: creating === inputId ? null : creating }),
+    ($) =>
+      current && !elsewhere
+        ? returnedCaptain($, inputId, draft)
+        : $.evolve({
+            appointments: {
+              ...appointments,
+              [inputId]: { ...entry, draft, save: current ? entry.save : 'Failed' },
+            },
+          }),
+  )
+})
+
+const reopenedCaptain = AppDef.update('ReopenedCaptain', ($, { inputId }) => {
+  const { appointments, newChatDraft } = $.model
+  const draft = appointments[inputId]?.draft
+
+  return draft?.failure && editorIsFree(newChatDraft)
+    ? $.combine(
+        ($) => $.evolve({ chatGroup: null, chatProject: draft.project }),
+        ($) => returnedCaptain($, inputId, draft),
+      )
+    : $.model
+})
+
 const submittedChat = AppDef.update('SubmittedChat', ($, event) => {
-  const { inputId, request, start, starting } = event
-  const { chatStart, chatGroup, newChatDraft, newChatRevision } = $.model
+  const { request, start } = event
+  const { chatStart, chatGroup } = $.model
 
   if (staleStart(start, chatStart)) {
     return $.model
   }
 
-  if (chatGroup === null && request === undefined) {
-    const revision = newChatRevision + 1
-
-    return $.evolve({
-      composing: true,
-      inboxOpen: false,
-      creating: inputId,
-      starting: starting ?? null,
-      newChatDraft: null,
-      newChatRevision: revision,
-      newChatSave: newChatDraft ? 'Saving' : 'Saved',
-    }).run(
-      ...(starting ? [GlideComposer.make({ input: inputId })] : []),
-      ...(newChatDraft ? [writeNewChat(null, revision)] : []),
-    )
+  if (chatGroup !== null || request?.group !== undefined) {
+    return submittedGroupChat($, event)
   }
 
-  return submittedGroupChat($, event)
+  return request === undefined ? submittedPlainChat($, event) : submittedCaptain($, event)
 })
 
-export const acceptedGroupChat = AppDef.update('CreatedThread', ($, { submitted }) => {
-  const { groupDrafts } = $.model
+const acceptedCaptain = ($: AppUpdate, inputId: InputId, submitted: number) => {
+  const { newChatRevision } = $.model
+  const appointments = Record.remove($.model.appointments, inputId)
+
+  return newChatRevision === submitted
+    ? $.evolve({
+        appointments,
+        newChatRevision: submitted + 1,
+        newChatSave: 'Saving',
+      }).run(writeNewChat(null, submitted + 1))
+    : $.evolve({ appointments })
+}
+
+export const acceptedChat = AppDef.update('CreatedThread', ($, { submitted, pending }) => {
+  const { groupDrafts, appointments } = $.model
+  const appointment = appointments[pending.inputId]
+
+  if (appointment) {
+    return acceptedCaptain($, pending.inputId, appointment.revision)
+  }
+
   const entry = submitted && groupDrafts[submitted.key]
 
   if (!entry || entry.revision !== submitted.revision) {
@@ -248,6 +383,11 @@ export const newChatDraftUpdates = {
   ChangedNewChatDraft: changedNewChatDraft,
   DiscardedGroupDraft: discardedGroupDraft,
   RejectedGroupChat: rejectedGroupChat,
+  RejectedCaptain: rejectedCaptain,
+  ReopenedCaptain: reopenedCaptain,
+  DismissedCaptain: AppDef.update('DismissedCaptain', ($, { inputId }) =>
+    $.evolve({ appointments: Record.remove(inputId) }),
+  ),
 }
 
 export const saveChatDrafts = AppDef.update(($) => {

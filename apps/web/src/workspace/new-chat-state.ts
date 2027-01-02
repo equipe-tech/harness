@@ -7,7 +7,7 @@ import {
   WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
 import type { NewChat as NewChatData, ProjectCheckout } from '@harness/contracts/workspace-rpc'
-import { Option, Schema } from 'effect'
+import { Option, Schema, Struct } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { UiSchema } from 'effect/ui'
 
@@ -87,6 +87,8 @@ export const NewChatMessage = UiSchema.TaggedEnum({
   PickedBranchName: { name: Schema.NullOr(WorktreeName) },
   PickedCheckout: { value: Schema.NullOr(Schema.String) },
   PickedModelSettings: { settings: ModelSettings },
+  RemovedCaptain: {},
+  PickedThread: { id: ThreadId },
 })
 
 export type NewChatMessage = typeof NewChatMessage.Type
@@ -114,7 +116,7 @@ export const listsMentions = ({ trigger }: Pick<NewChatModel, 'trigger'>) =>
   trigger._tag === 'Open' && trigger.character === '@'
 
 export const initialNewChat = (draft: NewChatDraft, project: string | null): NewChatModel => ({
-  ...draft,
+  ...(draft.captain === null ? draft : Struct.omit(draft, ['group'])),
   trigger: closedTrigger,
   sending: false,
   starting: null,
@@ -154,17 +156,28 @@ export const failureCopy = {
   DeletionChanged: 'Could not start the thread. Try again.',
   ServerOutdated:
     'The Harness server is older than this page and cannot start this chat. Update the server, then send again.',
+  CaptainChanged: 'The captain of this project changed. Check it, then send again.',
+  CaptainHasWork: 'The current captain has open work. Cancel or discard it, then send again.',
+  StandingOrdersChanged: 'Could not start the thread. Try again.',
+}
+
+const targetFailure = ({ group, captain, error }: NewChatModel) => {
+  if (group !== undefined && (error === 'InvalidSettings' || error === 'NotFound')) {
+    return 'Could not start a thread in this group. Check the group, project and model settings.'
+  }
+
+  return captain !== null && error === 'InvalidSettings'
+    ? 'The model, project folder, or an AGENTS.md file is unavailable.'
+    : undefined
 }
 
 const chatFailure = (model: NewChatModel, checkout: NewChatLoaded['checkout']) => {
   const reason = Option.getOrUndefined(AsyncResult.error(checkout))?.reason
   const failure = model.error ?? reason
+  const rejected = targetFailure(model)
 
-  if (
-    model.group !== undefined &&
-    (model.error === 'InvalidSettings' || model.error === 'NotFound')
-  ) {
-    return 'Could not start a thread in this group. Check the group, project and model settings.'
+  if (rejected !== undefined) {
+    return rejected
   }
 
   if (model.error === null && reason === 'Unavailable') {
@@ -173,6 +186,8 @@ const chatFailure = (model: NewChatModel, checkout: NewChatLoaded['checkout']) =
 
   return failure === undefined ? undefined : failureCopy[failure]
 }
+
+export const draftNotSaved = 'Draft not saved. Reloading may lose your latest changes.'
 
 export const composerNotice = (
   model: NewChatModel,
@@ -188,9 +203,7 @@ export const composerNotice = (
     model.message,
   )
 
-  return saveFailed
-    ? [notice, 'Draft not saved. Reloading may lose your latest changes.'].filter(Boolean).join(' ')
-    : notice
+  return saveFailed ? [notice, draftNotSaved].filter(Boolean).join(' ') : notice
 }
 
 export const isPath = (text: string) => text.startsWith('~') || text.startsWith('/')

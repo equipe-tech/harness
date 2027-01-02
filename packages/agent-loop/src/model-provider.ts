@@ -1,3 +1,4 @@
+import type { CaptainRole } from '@harness/contracts/captain'
 import type { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { InputAttachment } from '@harness/contracts/input-attachment'
 import type { ProviderIssue, ProviderProbe } from '@harness/contracts/provider-account'
@@ -57,6 +58,7 @@ export class ModelSettings extends Context.Service<
     readonly readOnlyTools?: boolean | undefined
     readonly inherited?: Inheritance | undefined
     readonly sideChat?: SideChatAccess | undefined
+    readonly captain?: CaptainRole | undefined
   }
 >()('@harness/agent-loop/ModelSettings') {}
 

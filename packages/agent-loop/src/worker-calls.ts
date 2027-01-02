@@ -4,11 +4,11 @@ import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect, Option, Result } from 'effect'
 import type { Deferred, Semaphore } from 'effect'
 
+import { decodeTask, delegateToolName } from './delegate-tool.ts'
 import type { ModelRequest } from './model-provider.ts'
 import {
-  decodeTask,
   decodeWorkerMessage,
-  delegateToolName,
+  firstWorkerTask,
   messageWorkerTool,
   unknownWorker,
   workerMessageEvent,
@@ -47,7 +47,7 @@ type WorkerCalls = {
 export const workerCallStages = ({
   store,
   project,
-  delegation: { taskLimit, checkouts, plan },
+  delegation: { taskLimit, checkouts, plan, workerRefusal },
   request,
   waits,
   pendingWorkers,
@@ -137,17 +137,27 @@ export const workerCallStages = ({
         return yield* refuse(toolCallId, overLimit)
       }
 
-      const event = workerMessageEvent(yield* store.readForRun(request.threadId), {
-        runId: request.runId,
-        toolCallId,
-        ...decoded.value,
-      })
+      const events = yield* store.readForRun(request.threadId)
 
-      if (Option.isNone(event)) {
+      const first = firstWorkerTask(events, worker)
+
+      if (first === undefined) {
         return yield* refuse(toolCallId, unknownWorker(worker))
       }
 
-      waits.push(event.value)
+      const refused = workerRefusal(first.role)
+
+      if (refused !== undefined) {
+        return yield* refuse(toolCallId, refused)
+      }
+
+      waits.push(
+        workerMessageEvent(events, first, {
+          runId: request.runId,
+          toolCallId,
+          ...decoded.value,
+        }),
+      )
     })
 
   const stop = ({ toolCallId, arguments: args }: StagedCall) =>

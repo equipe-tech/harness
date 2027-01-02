@@ -8,7 +8,7 @@ import { Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Subscription } from 'effect/ui'
 
-import { chatThread } from './app-chat-thread.ts'
+import { besideCaptain, chatThread } from './app-chat-thread.ts'
 import { activeComposer } from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
 import type { AppUpdate } from './app-definition.ts'
@@ -178,12 +178,19 @@ const startedSideChat = (input: SubmitThreadInput, side: SideStart) => {
   )
 }
 
-export const sendInput = (input: SubmitThreadInput, side: SideStart | null) => {
+export const sendInput = (
+  { queries }: Pick<AppUpdate, 'queries'>,
+  input: SubmitThreadInput,
+  side: SideStart | null,
+) => {
   const { id, inputId } = input
   const unsent = unsentSide(side)
 
   if (unsent) {
-    return startedSideChat(input, unsent)
+    return startedSideChat(
+      input,
+      besideCaptain(queries, unsent.parent) ? { ...unsent, access: 'ReadOnly' } : unsent,
+    )
   }
 
   return SendThreadInput.make(input).pipe(
@@ -223,7 +230,7 @@ export const retryOutbox = ($: AppUpdate, draft: ThreadDraft, input: SubmitThrea
           ...drafts,
           [input.id]: { ...draft, sending: true, error: null, outbox: 'Manual' as const },
         }),
-      }).run(sendInput(input, draft.side))
+      }).run(sendInput($, input, draft.side))
     : $.model
 
 const resumeInput = ($: AppUpdate, draft: ThreadDraft, id: ThreadId) => {
@@ -319,7 +326,7 @@ const savedSubmission = AppDef.update('SavedSubmission', ($, { id, inputId, pend
   const outbox = heldAfterSave($, draft, input, pending)
 
   return outbox === undefined
-    ? $.run(sendInput(input, draft.side))
+    ? $.run(sendInput($, input, draft.side))
     : $.evolve({
         drafts: (drafts) => ({ ...drafts, [id]: { ...draft, outbox, sending: false } }),
       })

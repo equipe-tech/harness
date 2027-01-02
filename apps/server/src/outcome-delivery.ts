@@ -19,7 +19,7 @@ import { Effect, Option, Struct } from 'effect'
 import { waitingForAgent } from './agent-delivery.ts'
 import type { AgentInput } from './agent-delivery.ts'
 import type { Delivery, DeliveryServices } from './request-delivery.ts'
-import { recordedOutcome } from './request-intent.ts'
+import { captainDiscarded, recordedOutcome } from './request-intent.ts'
 import type { Policy } from './request-intent.ts'
 
 export const permanent = (error: WorkspaceError) =>
@@ -198,12 +198,14 @@ export const makeOutcomeDelivery = (
     }
 
     const joined = yield* joinedNotices(history, delivery, mayCoordinate)
-    const target = [own, ...joined].flatMap(({ answeredBy }) => answeredBy)
+    const notices = [own, ...joined]
+    const target = notices.flatMap(({ answeredBy }) => answeredBy)
+    const outcomes = notices.map(({ input }) => input.origin.request)
 
     yield* submitAgent(
       source,
       [own.input, ...joined.map(({ input }) => input)],
-      Effect.as(policy.access(source), { coordination: { source, target } }),
+      Effect.as(policy.access(source), { coordination: { source, target, outcomes } }),
     )
 
     return true
@@ -233,6 +235,12 @@ export const makeOutcomeDelivery = (
     outcome: RequestOutcome,
   ) {
     const { source, intent } = delivery
+
+    if (history.some((event) => captainDiscarded(event, intent.request))) {
+      yield* clearDelivered(delivery, history)
+
+      return true
+    }
 
     if (waitFor(history, intent.request)) {
       if (!agentBusy(source) && waitingForAgent(history)) {

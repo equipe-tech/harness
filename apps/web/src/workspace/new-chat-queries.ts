@@ -1,12 +1,14 @@
 import { AsyncResult } from 'effect/reactivity'
 
 import { BrowseFolders } from '../queries/BrowseFolders.ts'
+import { GetCaptainWork } from '../queries/GetCaptainWork.ts'
 import { GetNewChat } from '../queries/GetNewChat.ts'
 import { GetProjectCheckout } from '../queries/GetProjectCheckout.ts'
 import { GetProviderUsage } from '../queries/GetProviderUsage.ts'
 import { ListSkills } from '../queries/ListSkills.ts'
 import { fileSearchDebounce, SearchFiles } from '../queries/SearchFiles.ts'
 import { WatchWorkspace } from '../queries/WatchWorkspace.ts'
+import { chatTarget } from './captain-chat.ts'
 import {
   chosenProject,
   isPath,
@@ -15,6 +17,7 @@ import {
   newChatSkillList,
 } from './new-chat-state.ts'
 import type { NewChatLoaded, NewChatModel } from './new-chat-state.ts'
+import type { WorkspaceResult } from './workspace-connection.ts'
 
 type Scope = {
   readonly model: NewChatModel
@@ -28,7 +31,30 @@ export const newChatQueries = {
     query: WatchWorkspace,
     restore: false as const,
     args: ({ model }: { readonly model: NewChatModel }) =>
-      model.group === undefined && !listsMentions(model) ? undefined : {},
+      model.group === undefined && model.captain === null && !listsMentions(model) ? undefined : {},
+  },
+  captainWork: {
+    query: GetCaptainWork,
+    restore: false as const,
+    dropPrevious: true as const,
+    args: ({
+      model,
+      props,
+      queries: { newChat, workspace },
+    }: {
+      readonly model: NewChatModel
+      readonly props: { readonly project: string | null }
+      readonly queries: Pick<NewChatLoaded, 'newChat'> & { readonly workspace: WorkspaceResult }
+    }) => {
+      const captain = AsyncResult.isSuccess(newChat)
+        ? chatTarget(model, chosenProject(newChat.value, model, props.project), {
+            workspace,
+            newChat,
+          }).captain
+        : undefined
+
+      return captain && { id: captain.id }
+    },
   },
   usage: {
     query: GetProviderUsage,

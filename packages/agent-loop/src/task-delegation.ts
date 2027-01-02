@@ -5,10 +5,8 @@ import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-eve
 import type { ThreadSettings } from '@harness/contracts/thread-settings'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { defaultWorkerLimit } from '@harness/contracts/worker-limit'
-import { Context, Effect, Layer, Option, Result, Schema, SchemaIssue } from 'effect'
+import { Context, Effect, Layer, Option, Schema } from 'effect'
 
-import { speeds, thinkingLevels } from './model-provider.ts'
-import type { ModelCapability } from './model-provider.ts'
 import type { TaskCheckouts } from './task-checkouts.ts'
 import { threadWaitReady } from './thread-coordination.ts'
 import { isQueuedInput, pendingInput, submittedInput } from './thread-projections.ts'
@@ -35,60 +33,6 @@ export class TaskDelegation extends Context.Service<
   ) => Layer.succeed(TaskDelegation, { taskLimit, ...(checkouts && { checkouts }) })
 }
 
-const DelegateArguments = Schema.Struct({
-  task: Schema.String.annotate({
-    description:
-      'What the worker must do. State the goal, the relevant files, and the result to return.',
-  }),
-  name: Schema.optionalKey(
-    Schema.String.annotate({
-      description: 'The worker role: worker (default), readonly, or an agent definition name.',
-    }),
-  ),
-  model: Schema.optionalKey(
-    Schema.String.annotate({
-      description: 'The model ID for the worker. Omit it to use that of the role, else yours.',
-    }),
-  ),
-  thinking: Schema.optionalKey(
-    Schema.Literals(thinkingLevels).annotate({
-      description:
-        'The thinking level for the worker. Omit it to use that of the role, else yours. The model must accept it.',
-    }),
-  ),
-  speed: Schema.optionalKey(
-    Schema.Literals(speeds).annotate({
-      description:
-        'The speed for the worker. Omit it to use that of the role, else yours. The model must accept it.',
-    }),
-  ),
-  isolate: Schema.optionalKey(
-    Schema.Boolean.annotate({
-      description: 'Give the worker its own Git worktree.',
-    }),
-  ),
-})
-
-export const delegateToolName = 'delegate'
-
-export type DelegateRequest = typeof DelegateArguments.Type
-
-const modelChoice = ({ id, provider, thinkingLevels, speeds }: ModelCapability) =>
-  `- ${id} (${provider}). Thinking: ${thinkingLevels.join(', ')}. Speed: ${speeds.join(', ')}.`
-
-export const delegateTool = (models: ReadonlyArray<ModelCapability>) =>
-  toolDefinition({
-    name: delegateToolName,
-    description: [
-      'Delegate one task to a worker agent and wait for its reply. The worker starts without this conversation, in the same working directory unless isolate is set. The result names the worker. It holds the final message of the worker, or a question that the worker asks before it continues. Answer a question with message_worker. Call delegate several times in one response to run tasks in parallel. Each reply resumes you when it arrives, and the other calls show as still working. The user limits how many worker calls can be pending at once. A call past the limit gets an error that names it. When you need more workers, make the remaining calls as replies arrive.',
-      'name sets the role of the worker for all its tasks. worker, the default, has your work tools. readonly can only read, search, find files, and recall. It has no shell, so put any diff it must judge in the task. Other names are agent definitions, .agents/agents/<name>.md in the working directory or ~/.agents/agents. One adds instructions and can set read-only, model, thinking, and speed.',
-      'Set isolate when several workers write files at once. Each gets a Git worktree with a snapshot of your checkout, without ignored files such as installed dependencies. Its reply says how to integrate its changes.',
-      'The worker uses your model, thinking level, and speed unless you or its role set them. It keeps them for every later message. Models:',
-      ...models.flatMap((model) => (model.retired === true ? [] : [modelChoice(model)])),
-    ].join('\n'),
-    inputSchema: DelegateArguments,
-  })
-
 const MessageArguments = Schema.Struct({
   worker: Schema.String.annotate({
     description:
@@ -106,29 +50,9 @@ export const messageWorkerTool = toolDefinition({
   inputSchema: MessageArguments,
 })
 
-const decodeDelegate = Schema.decodeUnknownResult(DelegateArguments, {
-  onExcessProperty: 'error',
-})
-
 const decodeMessage = Schema.decodeUnknownOption(MessageArguments, {
   onExcessProperty: 'error',
 })
-
-export const decodeTask = (input: Schema.Json) =>
-  Result.flatMap(
-    Result.mapError(
-      decodeDelegate(input),
-      (error) =>
-        `Invalid arguments for ${delegateToolName}: ${SchemaIssue.makeFormatterDefault()(error.issue)}`,
-    ),
-    (decoded) => {
-      const task = decoded.task.trim()
-
-      return task === ''
-        ? Result.fail('Delegate requires a non-empty task.')
-        : Result.succeed({ ...decoded, task })
-    },
-  )
 
 export const selectionRefusal = (
   {
@@ -168,8 +92,14 @@ export const workerInput = (call: WorkerCall): WorkerInput =>
 
 type WorkerCallData = Extract<ThreadEventData, { _tag: 'TaskDelegated' | 'WorkerMessaged' }>
 
+export const firstWorkerTask = (events: ReadonlyArray<ThreadEvent>, worker: ThreadId) =>
+  events.find(
+    (event): event is DelegatedTask => event._tag === 'TaskDelegated' && event.worker === worker,
+  )
+
 export const workerMessageEvent = (
   events: ReadonlyArray<ThreadEvent>,
+  first: DelegatedTask,
   {
     runId,
     toolCallId,
@@ -179,20 +109,12 @@ export const workerMessageEvent = (
     WorkerInput,
     'worker' | 'text'
   >,
-): Option.Option<WorkerCallData> => {
-  const first = events.find(
-    (event): event is DelegatedTask => event._tag === 'TaskDelegated' && event.worker === worker,
-  )
-
-  if (first === undefined) {
-    return Option.none()
-  }
-
+): WorkerCallData => {
   if (projectOpenTasks(events, runId).some(({ task }) => task.worker === worker)) {
-    return Option.some({ _tag: 'WorkerMessaged', runId, toolCallId, worker, text })
+    return { _tag: 'WorkerMessaged', runId, toolCallId, worker, text }
   }
 
-  return Option.some({
+  return {
     _tag: 'TaskDelegated',
     runId,
     toolCallId,
@@ -201,7 +123,7 @@ export const workerMessageEvent = (
     ...(first.settings && { settings: first.settings }),
     ...(first.role && { role: first.role }),
     ...(first.isolation && { isolation: {} }),
-  })
+  }
 }
 
 type InputTaken = Extract<ThreadEvent, { _tag: 'InputAccepted' | 'QuestionAnswered' }>

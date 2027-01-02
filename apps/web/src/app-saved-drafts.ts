@@ -15,7 +15,12 @@ import {
   sendInput,
   submissionOutbox,
 } from './app-draft-outbox.ts'
-import { newChatDraftUpdates, saveChatDrafts, settledNewChatSave } from './app-new-chat-drafts.ts'
+import {
+  newChatDraftUpdates,
+  saveChatDrafts,
+  settledCaptainSave,
+  settledNewChatSave,
+} from './app-new-chat-drafts.ts'
 import { composerThread, openThread } from './app-sheet.ts'
 import type { ThreadResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
@@ -243,7 +248,7 @@ const retryQueuedDraft = AppDef.update('RetryQueuedDraft', ($, { id, inputId }) 
     ? retryOutbox($, draft, input)
     : $.evolve({
         drafts: (drafts) => ({ ...drafts, [id]: retryState(draft, 'Retrying') }),
-      }).run(sendInput(input, draft.side))
+      }).run(sendInput($, input, draft.side))
 })
 
 const settledCancellation = AppDef.update('SettledEditorSave', ($, { id, cancellation, saved }) => {
@@ -301,12 +306,14 @@ const finishDraftFlush = AppDef.update(($) => {
   }
 
   return $.combine(saveDirtyDrafts, saveDirtyRooms, ($) => {
-    const { savingEditors, failedEditorSaves, newChatSave, groupDrafts, rooms } = $.model
+    const { savingEditors, failedEditorSaves, newChatSave, appointments, groupDrafts, rooms } =
+      $.model
 
     if (
       savingEditors > 0 ||
       rooms.saving > 0 ||
       newChatSave === 'Saving' ||
+      Record.some(appointments, ({ save }) => save === 'Saving') ||
       Record.some(groupDrafts, ({ save }) => save === 'Saving' || save === 'Discarding')
     ) {
       return $.model
@@ -316,6 +323,7 @@ const finishDraftFlush = AppDef.update(($) => {
       failedEditorSaves.length === 0 &&
       rooms.failedSaves.length === 0 &&
       newChatSave === 'Saved' &&
+      Record.every(appointments, ({ save }) => save === 'Saved') &&
       Record.every(groupDrafts, ({ save }) => save === 'Saved')
 
     return $.evolve({ flushingDrafts: false }).emit(AppEvents.FlushedDrafts({ saved }))
@@ -421,6 +429,9 @@ export const savedDraftUpdates = {
   ),
   SettledNewChatSave: AppDef.update('SettledNewChatSave', ($) =>
     $.combine(settledNewChatSave, finishDraftFlush),
+  ),
+  SettledCaptainSave: AppDef.update('SettledCaptainSave', ($) =>
+    $.combine(settledCaptainSave, finishDraftFlush),
   ),
   RejectedDraft: AppDef.update('RejectedDraft', ($, event) =>
     event.restoreAutosave === undefined

@@ -18,7 +18,12 @@ import { pageInView } from './settings/system-notifications.ts'
 import { applyWindow, systemDark, systemMotion } from './settings/window-appearance.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { keepRowFocus } from './workspace/row-focus.ts'
-import { loadGroupDrafts, loadNewChatDraft, loadSavedDrafts } from './workspace/saved-drafts.ts'
+import {
+  loadGroupDrafts,
+  loadNewChatDraft,
+  loadSavedDrafts,
+  OwnsDraft,
+} from './workspace/saved-drafts.ts'
 import { loadRoomDrafts } from './workspace/saved-room-drafts.ts'
 import { openedSocketLayer } from './workspace/services/opened-socket.ts'
 import { workspaceRecoveryReports } from './workspace/services/workspace-recovery.ts'
@@ -165,6 +170,7 @@ if (container) {
       workspaceWatches(socket, access),
     ]),
     Effect.provideService(BrowserAccessSignal, access.signal),
+    Effect.provideService(OwnsDraft, access.ownsDraft),
     (app) => Effect.runFork(app, { signal: access.signal }),
   )
 }

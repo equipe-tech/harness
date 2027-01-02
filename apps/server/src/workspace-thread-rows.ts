@@ -3,7 +3,7 @@ import {
   readSavedHistory,
   workspaceWaitSequences,
 } from '@harness/agent-loop/thread-store'
-import { ThreadId } from '@harness/contracts/ids'
+import { RunId, ThreadId } from '@harness/contracts/ids'
 import { RecordedAt, StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import type { ThreadAlertPreviewKey } from '@harness/contracts/workspace-rpc'
 import { firstAcceptedInput } from '@harness/thread-runtime/thread-organization'
@@ -38,6 +38,10 @@ const SavedThread = Schema.Struct({
   readOnly: Schema.NullOr(Schema.BooleanFromBit),
   inheritedFrom: Schema.NullOr(ThreadId),
   inheritedThrough: Schema.NullOr(Schema.Natural),
+  parentCaptain: ThreadRow.fields.captain,
+  runOrders: Schema.NullOr(
+    Schema.fromJsonString(Schema.Struct({ runId: RunId, text: Schema.String })),
+  ),
 })
 
 const activityFields = {
@@ -113,7 +117,8 @@ const threadQueries = (
 
   const threadFields = sql`
     t.id, t.cwd, ${project} AS project, ${projectName} AS projectName, t.model, t.thinking, ${title} AS title,
-    t.read_sequence AS readSequence, t.coordinator, ${columns.sideAccess} AS sideAccess,
+    t.read_sequence AS readSequence, t.coordinator, ${columns.captain} AS captain,
+    ${columns.sideAccess} AS sideAccess,
     ${columns.sideFinishedAt} AS sideFinishedAt, t.archived_at AS archivedAt,
     t.pinned_at AS pinnedAt, ${columns.threadGroup} AS threadGroup, ${columns.lifecycle} AS lifecycle,
     ${columns.position} AS position, ${columns.waits} AS waits
@@ -188,6 +193,7 @@ const threadQueries = (
     execute: (ids) => sql`SELECT ${threadFields}, t.speed, t.account,
       ${columns.resume} AS resume, ${columns.readOnly} AS readOnly,
       ${columns.inheritedFrom} AS inheritedFrom, ${columns.inheritedThrough} AS inheritedThrough,
+      ${columns.parentCaptain} AS parentCaptain, ${columns.runOrders} AS runOrders,
       t.system_prompt AS systemPrompt FROM threads t WHERE t.id IN ${sql.in(ids)}`,
   })
 
@@ -218,7 +224,7 @@ const threadQueries = (
     Result: Schema.Struct({ ...SavedRevision.fields, id: ThreadId, cwd: ThreadRow.fields.cwd }),
     execute: (ids) =>
       sql`SELECT t.id, ${lastSequence} AS sequence, t.read_sequence AS readSequence, t.cwd, t.model, t.thinking,
-        t.speed, t.account, t.archived_at AS archivedAt, t.coordinator,
+        t.speed, t.account, t.archived_at AS archivedAt, t.coordinator, ${columns.captain} AS captain,
         ${columns.sideAccess} AS sideAccess, ${columns.sideFinishedAt} AS sideFinishedAt,
         ${columns.resume} AS resume, ${columns.waits} AS waits,
         t.title AS savedTitle, t.pinned_at AS pinnedAt,

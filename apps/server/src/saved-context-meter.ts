@@ -1,3 +1,4 @@
+import { captainInstructions } from '@harness/agent-loop/captain-role'
 import type { EstimateInput } from '@harness/agent-loop/history-compaction'
 import type { ModelCapability } from '@harness/agent-loop/model-provider'
 import type { ParentThreads } from '@harness/agent-loop/parent-threads'
@@ -5,7 +6,8 @@ import {
   inheritedProjection,
   makeRequestInheritance,
 } from '@harness/agent-loop/request-inheritance'
-import type { ThreadId } from '@harness/contracts/ids'
+import type { CaptainRole } from '@harness/contracts/captain'
+import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { SideChatAccess } from '@harness/contracts/side-chat'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { readThreadMemory } from '@harness/thread-runtime/thread-runtime'
@@ -19,6 +21,9 @@ type InheritingRow = Parameters<typeof contextMeter>[0] & {
   readonly sideAccess?: SideChatAccess | null
   readonly inheritedFrom?: ThreadId | null
   readonly inheritedThrough?: number | null
+  readonly captain?: CaptainRole | null
+  readonly parentCaptain?: CaptainRole | null
+  readonly runOrders?: { readonly runId: RunId; readonly text: string } | null
 }
 
 const heldProjections = 8
@@ -66,6 +71,28 @@ const makeProjections = () => {
   }
 }
 
+const ordersForResponse = (orders: InheritingRow['runOrders'], runId: RunId | undefined) =>
+  orders?.runId === runId ? orders : undefined
+
+const savedCaptainRequest = (
+  row: InheritingRow,
+  history: ReadonlyArray<ThreadEvent>,
+  { tools }: MeterSources,
+) => {
+  const captain = row.captain ?? row.parentCaptain ?? undefined
+
+  if (!captain && !row.runOrders) {
+    return { captain, suffix: '' }
+  }
+
+  const runId = history.findLast((event) => event._tag === 'ResponseEnded')?.runId
+  const pin = ordersForResponse(row.runOrders, runId)
+  const suffix = captainInstructions(captain, pin?.text)
+  const catalog = captain || pin ? tools.captain : undefined
+
+  return { captain, suffix, catalog, runId }
+}
+
 const inheritedEstimate = Effect.fnUntraced(function* (
   id: ThreadId,
   { sideAccess, inheritedFrom, inheritedThrough, systemPrompt }: InheritingRow,
@@ -73,6 +100,8 @@ const inheritedEstimate = Effect.fnUntraced(function* (
   model: ModelCapability,
   parents: ParentThreads['Service'],
   projectionOf: ReturnType<typeof makeProjections>,
+  captain: CaptainRole | undefined,
+  captainRequest: boolean,
 ) {
   if (!inheritedFrom || typeof inheritedThrough !== 'number') {
     return undefined
@@ -82,6 +111,7 @@ const inheritedEstimate = Effect.fnUntraced(function* (
     {
       inherited: { from: inheritedFrom, through: inheritedThrough },
       ...(sideAccess && { sideChat: sideAccess }),
+      ...(captain && { captain }),
     },
     Option.some(model),
     parents,
@@ -93,9 +123,17 @@ const inheritedEstimate = Effect.fnUntraced(function* (
     }),
   )
 
-  const inherited = yield* inheritance?.load(history) ?? Effect.succeed(undefined)
+  if (!inheritance) {
+    return undefined
+  }
 
-  return inheritance && ((source: EstimateInput) => inheritance.measure(inherited, source))
+  const inherited = yield* inheritance.load(history)
+  const owner = captainRequest ? yield* inheritance.toolOwner(inherited) : undefined
+
+  return {
+    owner,
+    estimate: (source: EstimateInput) => inheritance.measure(inherited, source),
+  }
 })
 
 export const savedContextMeter = (
@@ -110,19 +148,48 @@ export const savedContextMeter = (
       Effect.gen(function* () {
         const model = meteredModel(row, history, sources)
 
-        if (!model) {
+        if (!model || row.systemPrompt === null) {
           return undefined
         }
 
+        const { captain, suffix, catalog, runId } = savedCaptainRequest(row, history, sources)
+        const requestRow = { ...row, systemPrompt: row.systemPrompt + suffix }
         const memory = yield* readThreadMemory(sql, id)
 
         const estimate = yield* Effect.option(
-          inheritedEstimate(id, row, history, model, parents, projectionOf),
+          inheritedEstimate(
+            id,
+            requestRow,
+            history,
+            model,
+            parents,
+            projectionOf,
+            captain,
+            catalog !== undefined,
+          ),
         )
 
-        return Option.isNone(estimate)
-          ? undefined
-          : contextMeter(row, history, sources, memory, estimate.value)
+        if (Option.isNone(estimate)) {
+          return undefined
+        }
+
+        const requestTools =
+          catalog && runId
+            ? yield* catalog(captain, {
+                threadId: id,
+                runId,
+                events: history,
+                ...estimate.value?.owner,
+              })
+            : undefined
+
+        return contextMeter(
+          { ...requestRow, requestTools },
+          history,
+          sources,
+          memory,
+          estimate.value?.estimate,
+        )
       }),
     memory: (id: ThreadId, saved: { readonly model: string | null; readonly sequence: number }) => {
       const model = sources.models.find((capability) => capability.id === saved.model)

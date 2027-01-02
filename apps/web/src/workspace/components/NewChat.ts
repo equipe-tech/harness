@@ -10,6 +10,7 @@ import { Command, Component, Subscription } from 'effect/ui'
 
 import { AddProject } from '../../projects/project-commands.ts'
 import { BrowseFolders } from '../../queries/BrowseFolders.ts'
+import { GetCaptainWork } from '../../queries/GetCaptainWork.ts'
 import { GetNewChat } from '../../queries/GetNewChat.ts'
 import { GetProjectCheckout } from '../../queries/GetProjectCheckout.ts'
 import { GetProviderUsage } from '../../queries/GetProviderUsage.ts'
@@ -22,6 +23,13 @@ import {
   failedImage,
   removedImage,
 } from '../attachment-draft.ts'
+import {
+  captainMarker,
+  captainReplacement,
+  chatTarget,
+  endedRefusal,
+  preparedChat,
+} from '../captain-chat.ts'
 import { closedTrigger, nextTrigger } from '../composer-trigger.ts'
 import { editedChips, uploadedChipImage, withChipsOfImages } from '../image-chips.ts'
 import { rejectsReference } from '../mention-support.ts'
@@ -32,7 +40,6 @@ import {
   checkoutPick,
   currentCheckout,
   editScope,
-  projectPick,
   requestedCheckout,
 } from '../new-chat-checkout.ts'
 import {
@@ -44,8 +51,7 @@ import {
   requestedOpenMenu,
 } from '../new-chat-composer.ts'
 import { NewChatDef, NewChatEvents, shownProject } from '../new-chat-definition.ts'
-import type { NewChatUpdate } from '../new-chat-definition.ts'
-import { changedNewChatDraft, newChatDraft, startedDraft } from '../new-chat-draft.ts'
+import { captainMode, changedNewChatDraft, newChatDraft, startedDraft } from '../new-chat-draft.ts'
 import { chatImages, uploadImages } from '../new-chat-images.ts'
 import {
   branchMenu,
@@ -54,13 +60,14 @@ import {
   projectMenu,
   projectSources,
 } from '../new-chat-menus.ts'
+import { availableFolders, movedProject, pickedProject } from '../new-chat-projects.ts'
 import {
   NewChatMessage,
   chatChoices,
   chosenProject,
   closedMenu,
   composerNotice,
-  groupTarget,
+  draftNotSaved,
   initialNewChat,
   listsMentions,
   modelSettings,
@@ -116,55 +123,6 @@ export class CreateThread extends Command.Service<CreateThread>()('workspace/Cre
   )
 }
 
-const availableFolders = (folders: NewChatUpdate['queries']['folders']) =>
-  AsyncResult.isSuccess(folders) && !folders.waiting ? folders.value : []
-
-const pickedProject = NewChatDef.update('PickedProject', ($, { value }) => {
-  if ($.model.group !== undefined) {
-    return $.model
-  }
-
-  if (value === 'add') {
-    return $.evolve({ ...closedMenu, sourceMenu: true })
-  }
-
-  if (value?.startsWith('folder:')) {
-    const path = value.slice('folder:'.length)
-    const folder = availableFolders($.queries.folders).find((entry) => entry.path === path)
-
-    if (!folder) {
-      return $.model
-    }
-
-    if (folder.added) {
-      return $.evolve({
-        ...closedMenu,
-        ...projectPick($.model, shownProject($), folder.project ?? path, $.props.project),
-      })
-    }
-
-    return $.evolve(closedMenu).run(
-      AddProject.make({ path }).pipe(
-        Command.match({
-          onSuccess: (project) => NewChatMessage.AddedProject({ project }),
-          onFailure: ({ reason }) => NewChatMessage.FailedAddProject({ reason }),
-        }),
-      ),
-    )
-  }
-
-  if (value?.startsWith('project:')) {
-    const project = value.slice('project:'.length)
-
-    return $.evolve({
-      ...closedMenu,
-      ...projectPick($.model, shownProject($), project, $.props.project),
-    })
-  }
-
-  return $.evolve(closedMenu)
-})
-
 const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) => {
   const data = $.queries.newChat
   const loaded = $.queries.checkout
@@ -178,19 +136,26 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
   const available = currentCheckout(loaded, project)
   const checkout = requestedCheckout(available, $.model)
 
-  const target = groupTarget($.model, project, $.queries.workspace, data.waiting)
+  const target = chatTarget($.model, project, $.queries)
 
-  if (project === undefined || checkout === undefined || target?.issue) {
+  if (project === undefined || checkout === undefined || target.issue) {
     return $.model
   }
 
-  const input = newChatSubmission(
+  const request = newChatSubmission(
     newInputId,
     $.model,
     chatChoices(data.value, $.props.models, $.queries.usage),
     project,
     checkout,
   )
+
+  const captain = target.captain?.id
+  const { input, held } = preparedChat($.model, request, captain, $.queries.captainWork)
+
+  if (held) {
+    return $.evolve(held)
+  }
 
   const { inputId } = input
   const starting = startingChat(data.value, projectsOf(data.value, $.model), input, available)
@@ -203,37 +168,49 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
     uploadErrors: [],
   })
 
-  if (input.group !== undefined) {
+  if (input.group !== undefined || $.model.captain !== null) {
     return pending.emit(NewChatEvents.Submitted({ inputId, request: input, starting }))
   }
 
-  return pending.emit(NewChatEvents.Submitted({ inputId, starting })).run(
-    CreateThread.make(input).pipe(
-      Command.match({
-        onSuccess: (id) => NewChatMessage.SucceededCreate({ id, inputId }),
-        onFailure: ({ reason }) => NewChatMessage.FailedCreate({ inputId, reason }),
-      }),
-    ),
-  )
+  const settled = {
+    onSuccess: (id: ThreadId) => NewChatMessage.SucceededCreate({ id, inputId }),
+    onFailure: ({ reason }: WorkspaceError) => NewChatMessage.FailedCreate({ inputId, reason }),
+  }
+
+  return pending
+    .emit(NewChatEvents.Submitted({ inputId, starting }))
+    .run(CreateThread.make(input).pipe(Command.match(settled)))
 })
 
 const inputId = () => InputId.make(crypto.randomUUID())
 const submit = () => NewChatMessage.SubmittedDraft({ newInputId: inputId() })
+
+const checkoutPlace = (
+  h: Parameters<typeof captainMarker>[0],
+  model: NewChatModel,
+  loaded: ReturnType<typeof currentCheckout>,
+  checkout: ReturnType<typeof checkoutChoice>,
+) => {
+  if (model.captain !== null) {
+    return captainMarker(h)
+  }
+
+  return loaded && offersBranches(loaded, checkout) && branchMenu(h, loaded, model, checkout)
+}
 
 const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatData) => {
   const project = chosenProject(data, model, h.props.project)
   const loaded = currentCheckout(h.queries.checkout, project)
   const checkout = checkoutChoice(loaded, model)
 
-  const { target, issue } =
-    groupTarget(model, project, h.queries.workspace, h.queries.newChat.waiting) ?? {}
+  const { files, skills, workspace, captainWork } = h.queries
+  const { group, captain, issue } = chatTarget(model, project, h.queries)
 
   const ready = project !== undefined && checkout !== undefined && !issue
   const chosen = newChatModel(data, model)
   const settings = modelSettings(data, chosen)
 
   const { images, area, overlay } = chatImages(h, model, settings.imageInput)
-  const { files, skills, workspace } = h.queries
   const mentionScope = newChatMentionScope(workspace, project, h.props)
   const drawer = newChatDrawer(model, files, skills, h.props.skillsInSlashMenu, mentionScope)
 
@@ -241,9 +218,14 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
     h.p.class('new-chat-greeting').children('What’s next?'),
     composerFrame(h, {
       drawer,
-      label: 'New chat',
+      label: model.captain === null ? 'New chat' : 'New captain',
       live: true,
-      notice: composerNotice(model, h.props.saveFailed, h.queries.checkout, issue),
+      notice: composerNotice(
+        endedRefusal(model, captain, captainWork),
+        h.props.saveFailed,
+        h.queries.checkout,
+        issue,
+      ),
       submit,
       raised: [
         composerImages(h, images),
@@ -275,8 +257,8 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
       ],
       context: composerContext(h, {
         place: [
-          projectMenu(h, data, model, project, availableFolders(h.queries.folders), target),
-          loaded && offersBranches(loaded, checkout) && branchMenu(h, loaded, model, checkout),
+          projectMenu(h, data, model, project, availableFolders(h.queries.folders), group),
+          checkoutPlace(h, model, loaded, checkout),
         ],
         run: [
           modelChoiceMenu(h, data, model, chosen),
@@ -284,6 +266,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
         ],
       }),
     }),
+    captain && captainReplacement(h, captain),
     h.slots.recovery,
     ...projectSources(h, model),
   )
@@ -323,9 +306,9 @@ const updateChat = NewChatDef.update({
   SucceededCreate: ($, { id, inputId }) =>
     $.model.submitted?.inputId === inputId
       ? $.evolve({
-          message: emptyMessage,
           branchName: null,
           existingBranch: null,
+          message: emptyMessage,
           trigger: closedTrigger,
           submitted: null,
           sending: false,
@@ -352,7 +335,7 @@ const updateChat = NewChatDef.update({
     $.model.group !== undefined
       ? $.model
       : $.evolve({
-          ...projectPick($.model, shownProject($), project.path, $.props.project),
+          ...movedProject($, project.path),
           added: (added) => [...added.filter(({ path }) => path !== project.path), project],
           source: null,
           error: null,
@@ -372,8 +355,19 @@ const updateChat = NewChatDef.update({
   PickedModelSettings: ($, { settings }) => {
     const picked = pickedChatSettings($, settings)
 
-    return picked === undefined ? $.model : $.evolve({ settings: picked, error: null })
+    return picked === undefined
+      ? $.model
+      : $.evolve({
+          settings: picked,
+          error: null,
+          ...($.model.captain !== null && { submitted: null }),
+        })
   },
+  RemovedCaptain: ($) =>
+    $.model.captain !== null && !$.model.sending
+      ? $.evolve({ ...captainMode($.model, null), error: null })
+      : $.model,
+  PickedThread: ($, { id }) => $.emit(NewChatEvents.OpenedThread({ id })),
 })
 
 const newChatSubscriptions = NewChatDef.subscriptions(({ model }) => [
@@ -410,12 +404,13 @@ export const NewChatNoDeps = NewChatDef.make({
     const { newChat } = h.queries
 
     if (model.sending && model.starting !== null) {
-      const { starting, images } = model
+      const { starting, images, captain } = model
+      const notice = captain !== null && h.props.saveFailed ? draftNotSaved : undefined
       const { text } = submittedMessage(starting.request, images)
 
       return h.div
         .class('new-chat-sheet')
-        .children(h.slots.header, startingChatView(h, text, starting))
+        .children(h.slots.header, startingChatView(h, text, starting, notice))
     }
 
     if (!AsyncResult.isSuccess(newChat)) {
@@ -445,6 +440,7 @@ export const NewChat = NewChatNoDeps.pipe(
       GetProjectCheckout.layer,
       SearchFiles.layer,
       ListSkills.layer,
+      GetCaptainWork.layer,
       AddProject.layer,
       UploadImage.layer,
     ).pipe(Layer.provide(WorkspaceClient.layer)),

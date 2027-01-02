@@ -2,6 +2,7 @@ import { test } from 'bun:test'
 
 import type { ProjectSummary } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Queue } from 'effect'
+import { KeyValueStore } from 'effect/persistence'
 import { TestClock } from 'effect/testing'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { TestHost } from 'effect/ui/testing'
@@ -34,7 +35,12 @@ test('keeps the name draft through a list refresh until the project disappears',
   await Effect.gen(function* () {
     yield* Queue.offer(projects, [ledger])
 
-    const play = yield* HtmlPlay.make(ProjectsPage, { live: true, project: ledger.path })
+    const play = yield* HtmlPlay.make(ProjectsPage, {
+      live: true,
+      captain: null,
+      project: ledger.path,
+    })
+
     const name = HtmlLocator.label('Name')
     const save = HtmlLocator.role('button', { name: 'Save' })
 
@@ -61,7 +67,7 @@ test('keeps the name draft through a list refresh until the project disappears',
     yield* play.expect(name).toHaveCount(0)
   }).pipe(
     Effect.scoped,
-    Effect.provide([client, TestHost.layer()]),
+    Effect.provide([client, KeyValueStore.layerMemory, TestHost.layer()]),
     Effect.provide(TestClock.layer()),
     Effect.timeout('30 seconds'),
     Effect.runPromise,

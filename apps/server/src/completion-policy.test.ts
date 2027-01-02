@@ -112,6 +112,26 @@ test('protects pinned, opted-out, unseen, queued and unavailable threads indepen
     }),
   ))
 
+test('automatic completion skips an idle appointed captain', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { database, finished, open, saved } = yield* fixture
+      const captain = yield* finished()
+      const ordinary = yield* finished()
+
+      using db = new Database(database)
+
+      db.run("UPDATE threads SET captain = 'Appointed' WHERE id = ?", [captain])
+
+      const { policies } = yield* open(captain)
+
+      yield* policies.update(age)
+
+      expect(yield* policies.sweep()).toEqual([ordinary])
+      expect(saved(captain).lifecycle).toBeNull()
+    }),
+  ))
+
 test('protects untracked files even when hidden by Git configuration and waits for local commits to be pushed', () =>
   scenario(
     Effect.gen(function* () {

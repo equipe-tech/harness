@@ -189,7 +189,7 @@ test('failed discard keeps the orphan and a late retry cannot erase a newer edit
   expect(story.pending[0]?.command.args).toEqual({
     key: 'harness/new-chat-draft/["/atlas","alpha"]',
     draft: null,
-    discard: true,
+    owned: true,
   })
 
   story.fail(SaveNewChatDraft, 'Unsaved')

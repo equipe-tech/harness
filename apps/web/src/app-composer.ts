@@ -47,7 +47,7 @@ import {
 } from './workspace/composer-trigger.ts'
 import type { Trigger } from './workspace/composer-trigger.ts'
 import { editedChips } from './workspace/image-chips.ts'
-import { holdsOnlyBranch } from './workspace/new-chat-draft.ts'
+import { holdsOnlyTarget } from './workspace/new-chat-draft.ts'
 import { steppedPrompt } from './workspace/prompt-history.ts'
 import { idleStop, stopBlocksRun } from './workspace/run-stop-state.ts'
 import { completedSideCommand } from './workspace/side-command.ts'
@@ -300,7 +300,7 @@ export const startedChat = AppDef.update('StartedChat', ($, { project, group }) 
     return $.evolve({ ...opened, chatStart: (start) => start + 1 })
   }
 
-  return holdsOnlyBranch($.model.newChatDraft)
+  return holdsOnlyTarget($.model.newChatDraft)
     ? $.evolve({
         ...opened,
         chatStart: (start) => start + 1,

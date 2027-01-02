@@ -1,9 +1,11 @@
+import type { CaptainRole } from '@harness/contracts/captain'
 import { CellId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Effect, Option, Schema } from 'effect'
 
 import { askTool, workerAskTool } from './ask-tool.ts'
+import { captainAllows, captainRegistry } from './captain-role.ts'
 import { waitToolName } from './cell-collection.ts'
 import type { InvokeCellTool } from './cell-playback.ts'
 import { cellTransportLimit } from './cell-protocol.ts'
@@ -11,9 +13,10 @@ import { durableTools, restartReceipts } from './cell-recovery.ts'
 import type { CellObservation, CellOwner, CodeModeCells } from './code-mode-cells.ts'
 import { accessor, cellCatalog } from './code-mode-declarations.ts'
 import { coordinationNames, coordinationTools } from './coordination-tools.ts'
+import { captainDelegateTool, delegateTool, delegateToolName } from './delegate-tool.ts'
 import type { ModelCapability } from './model-provider.ts'
 import type { CoordinationScope } from './run-authority.ts'
-import { delegateTool, delegateToolName, messageWorkerTool } from './task-delegation.ts'
+import { messageWorkerTool } from './task-delegation.ts'
 import { retiredWaitError, waitThreadName } from './thread-coordination.ts'
 import type { ThreadCoordination } from './thread-coordination.ts'
 import { recallToolName } from './thread-recall.ts'
@@ -202,12 +205,20 @@ export const codeModeCatalog = (
   coordination?: ThreadCoordination['Service'],
   scope: CoordinationScope = 'Full',
   member?: boolean,
+  captain?: CaptainRole,
 ) => {
+  const permitted = ({ name }: Pick<ToolDefinition, 'name'>) => captainAllows(captain, name)
   const extra = models && coordination ? coordinationTools(coordination, scope, member) : undefined
-  const nested = ToolRegistry.make(extra?.nested ?? [])
+  const direct = (extra?.direct ?? []).filter(({ definition }) => permitted(definition))
+
+  const nested = ToolRegistry.make(
+    (extra?.nested ?? []).filter(({ definition }) => permitted(definition)),
+  )
 
   const work = [
-    ...definitions.filter(({ name }) => !threadToolNames.has(name)),
+    ...definitions.filter(
+      (definition) => !threadToolNames.has(definition.name) && permitted(definition),
+    ),
     ...nested.definitions,
   ]
 
@@ -230,10 +241,10 @@ export const codeModeCatalog = (
     ? [
         ...cells,
         askTool,
-        delegateTool(models),
+        captain ? captainDelegateTool(models) : delegateTool(models),
         messageWorkerTool,
         stopWorkerTool,
-        ...(extra ? extra.direct.map(({ definition }) => definition) : []),
+        ...direct.map(({ definition }) => definition),
       ]
     : worker
 
@@ -269,7 +280,7 @@ export const codeModeCatalog = (
     exec,
     workTools,
     directCallError,
-    directTools: extra?.direct ?? [],
+    directTools: direct,
   }
 }
 
@@ -277,7 +288,10 @@ export type LoopCatalog = (delegates: boolean) => ReturnType<typeof codeModeCata
 
 export const loopCatalog = (
   registry: ToolRegistry['Service'],
-  { readOnlyTools }: { readonly readOnlyTools?: boolean | undefined },
+  {
+    readOnlyTools,
+    captain,
+  }: { readonly readOnlyTools?: boolean | undefined; readonly captain?: CaptainRole | undefined },
   models: ReadonlyArray<ModelCapability> | undefined,
   provided: LoopCatalog | undefined,
 ) => {
@@ -286,6 +300,12 @@ export const loopCatalog = (
   }
 
   const cached = provided?.(models !== undefined)
+
+  if (captain) {
+    const { definitions } = captainRegistry(cached?.workTools(registry) ?? registry, captain)
+
+    return codeModeCatalog(definitions, models, undefined, undefined, undefined, captain)
+  }
 
   if (cached && cached.directTools.length === 0) {
     return cached

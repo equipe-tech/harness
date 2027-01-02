@@ -2,6 +2,7 @@ import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect, Option } from 'effect'
 
+import { captainRefusal, captainRegistry } from './captain-role.ts'
 import type { CodeModeCells } from './code-mode-cells.ts'
 import { codeModeCatalog, codeModeTools, loopCatalog } from './code-mode-tools.ts'
 import type { LoopCatalog } from './code-mode-tools.ts'
@@ -24,6 +25,14 @@ type RequestOwner = {
   readonly events: ReadonlyArray<ThreadEvent>
 }
 
+const settingsRefusal = ({ sideChat, captain }: ModelSettings['Service']) => {
+  if (sideChat) {
+    return sideChatRefusal(sideChat, captain)
+  }
+
+  return captain && captainRefusal(captain)
+}
+
 export const responseTools = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   settings: ModelSettings['Service'],
@@ -32,9 +41,9 @@ export const responseTools = Effect.fnUntraced(function* (
   cells: CodeModeCells['Service'],
   render: ToolOutputSpill['Service']['render'],
 ) {
-  const registry = yield* ToolRegistry
+  const registry = captainRegistry(yield* ToolRegistry, settings.captain)
   const directories = yield* ToolWorkingDirectory
-  const refusal = settings.sideChat && sideChatRefusal(settings.sideChat)
+  const refusal = settingsRefusal(settings)
 
   const coordination = models
     ? Option.getOrUndefined(yield* Effect.serviceOption(ThreadCoordination))
@@ -70,7 +79,14 @@ export const responseTools = Effect.fnUntraced(function* (
 
   const extend = (service: ThreadCoordination['Service'], scope: CoordinationScope) => {
     const toolsFor = (member: boolean) => {
-      const catalog = codeModeCatalog(work.definitions, models, service, scope, member)
+      const catalog = codeModeCatalog(
+        work.definitions,
+        models,
+        service,
+        scope,
+        member,
+        settings.captain,
+      )
 
       return bind(catalog, catalog.workTools(registry))
     }

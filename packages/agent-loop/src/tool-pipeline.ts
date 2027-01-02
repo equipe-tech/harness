@@ -82,7 +82,7 @@ export const makeToolPipeline = (
   directories: typeof ToolWorkingDirectory.Service,
   unavailable?: (name: string) => string | undefined,
   worker = false,
-  refusal?: (name: string) => string | undefined,
+  refusal?: (call: ToolInvocation) => string | undefined,
 ) => {
   const runTool = Effect.fnUntraced(function* (
     identity: ToolCallIdentity,
@@ -102,7 +102,7 @@ export const makeToolPipeline = (
       return cancelled
     }
 
-    const refused = refusal?.(call.name)
+    const refused = refusal?.(call)
 
     if (refused !== undefined) {
       return { _tag: 'Failed', message: refused } satisfies ToolOutcome

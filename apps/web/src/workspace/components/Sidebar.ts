@@ -1,3 +1,4 @@
+import type { ThreadId } from '@harness/contracts/ids'
 import type { RoomSummary } from '@harness/contracts/room'
 import type { ThreadAlertPreview, ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
 import { Array as Arr, Clock, Schedule, Stream } from 'effect'
@@ -17,6 +18,7 @@ import { archivingCount } from '../bulk-threads.ts'
 import type { BulkRun } from '../bulk-threads.ts'
 import type { KeptResult } from '../inbox.ts'
 import type { InlineRename } from '../inline-rename.ts'
+import { hasCaptainRole, projectCaptains } from '../project-captain.ts'
 import type { HeadingMenu } from '../sidebar-groups.ts'
 import {
   attentionQueue,
@@ -95,6 +97,7 @@ type Actions<M> = ThreadRowActions<M> & {
   readonly changedProjectOptions: (project: string, open: boolean, context: boolean) => M
   readonly startedProjectRename: ((project: string, name: string) => M) | false
   readonly openedProjectSettings: (project: string) => M
+  readonly startedCaptain: ((project: string) => M) | false
   readonly editedProjectName: (name: string) => M
   readonly submittedProjectName: M
   readonly cancelledProjectRename: M
@@ -154,7 +157,25 @@ const inboxShortcut = <M>(
     )
 }
 
-const projectHeadingActions = <M>(actions: Actions<M>, project: string, name: string) => ({
+const captainAction = <M>(
+  { pickedThread, startedCaptain }: Actions<M>,
+  project: string,
+  captain: ThreadId | undefined,
+) => {
+  if (captain !== undefined) {
+    return { label: 'Open captain', message: pickedThread(captain) }
+  }
+
+  return startedCaptain !== false && { label: 'New captain', message: startedCaptain(project) }
+}
+
+const projectHeadingActions = <M>(
+  actions: Actions<M>,
+  project: string,
+  name: string,
+  captain: ThreadId | undefined,
+) => ({
+  captain: captainAction(actions, project, captain),
   toggled: actions.toggledProject(project),
   startedChat: actions.startedProjectChat !== false && actions.startedProjectChat(project),
   changedMenu: (open: boolean, context: boolean) =>
@@ -241,8 +262,9 @@ const projects = <M>(
   state: SidebarState,
   actions: Actions<M>,
   lists: Lists,
-  rooms: Workspace['rooms'],
+  { rooms, threads: listed }: Workspace,
 ): View.Input<M> => {
+  const captains = projectCaptains(listed)
   const shelves = shelfGroups(h, sidebarShelves(lists, state), actions)
 
   if (groups.length + shelves.length === 0) {
@@ -289,7 +311,7 @@ const projects = <M>(
                       menu: state.projectOptions?.key === key ? state.projectOptions : null,
                       rename: state.projectRename?.target === key ? state.projectRename : null,
                     },
-                    projectHeadingActions(actions, key, name),
+                    projectHeadingActions(actions, key, name, captains.get(key)?.id),
                   ),
           }
         }),
@@ -343,6 +365,9 @@ const archivedList = <M>(
         ? sidebarList(h, { kind: 'flat', threads }, state, actions)
         : h.p.class('search-empty').children('No archived threads.'),
     )
+
+const archivedCaptain = (threads: Workspace['threads'], notice: ArchiveNotice | null) =>
+  notice?.threads.some(({ id }) => hasCaptainRole(threads.find((row) => row.id === id))) === true
 
 const listControls = <M>(
   h: Html.H<M>,
@@ -401,7 +426,7 @@ export const sidebar = <M, R, U>(
         },
         actions,
         lists,
-        shown.rooms,
+        shown,
       ),
     Activity: () =>
       activity(
@@ -444,7 +469,11 @@ export const sidebar = <M, R, U>(
         controls?.notice,
         archiveNotice(
           h,
-          { archiving: archivingCount(state.bulkRuns), notice: state.archiveNotice },
+          {
+            archiving: archivingCount(state.bulkRuns),
+            notice: state.archiveNotice,
+            captain: archivedCaptain(shown.threads, state.archiveNotice),
+          },
           actions.requestedArchiveUndo,
         ),
         h.div

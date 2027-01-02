@@ -98,7 +98,8 @@ test('creates one side chat with the exact place and prompt of its parent', () =
         coordinator: parent,
         archivedAt: null,
         readOnly: false,
-        sideChat: { access: 'ReadOnly', finishedAt: null },
+        captain: null,
+        sideChat: { access: 'ReadOnly', finishedAt: null, captain: null },
         inherited: { from: parent, through: 2 },
       })
 
@@ -131,7 +132,12 @@ test('creates one side chat with the exact place and prompt of its parent', () =
 
       yield* catalog.sideChats.reopen(side)
 
-      expect((yield* find(side))?.sideChat).toEqual({ access: 'Edits', finishedAt: null })
+      expect((yield* find(side))?.sideChat).toEqual({
+        access: 'Edits',
+        finishedAt: null,
+        captain: null,
+      })
+
       expect(yield* catalog.sideChats.setAccess(worker, 'Edits')).toBe(false)
     }),
   ))

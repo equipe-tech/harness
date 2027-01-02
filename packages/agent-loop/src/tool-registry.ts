@@ -86,6 +86,7 @@ export type Tool = {
   readonly definition: ToolDefinition
   readonly readOnly?: boolean
   readonly yieldOnStop?: boolean
+  readonly forCaptain?: Tool
   readonly fileOperations: (input: Schema.Json, nested?: boolean) => ReadonlyArray<FileOperation>
   readonly prepare: (
     input: Schema.Json,

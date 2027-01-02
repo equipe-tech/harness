@@ -4,7 +4,6 @@ import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { PullRequestBadge } from '@harness/contracts/pull-request'
 import {
   ArchiveReceipt,
-  CreateThread,
   ProjectChoice,
   ThreadDeletion,
   ThreadLocation,
@@ -26,6 +25,7 @@ import { UsageView } from './settings/usage-totals.ts'
 import { CommandRemoval, CommandSnapshot, CommandTarget } from './workspace/background-commands.ts'
 import type { CommandList } from './workspace/background-commands.ts'
 import { BulkRun, bulkThreadMessages } from './workspace/bulk-threads.ts'
+import { captainMessages } from './workspace/captain-messages.ts'
 import { CommandPalette, paletteMessages } from './workspace/command-palette.ts'
 import {
   ArchiveChange,
@@ -40,9 +40,11 @@ import { inboxFields, inboxMessages, initialInbox } from './workspace/inbox.ts'
 import { InlineRename } from './workspace/inline-rename.ts'
 import { LifecycleBatch, lifecycleMessages } from './workspace/lifecycle-actions.ts'
 import {
+  Appointment,
   DraftSave,
   GroupDraft,
   NewChatDraft,
+  SubmittedChat,
   restoredGroupDrafts,
 } from './workspace/new-chat-draft.ts'
 import { pullRequestMessages } from './workspace/pull-request-messages.ts'
@@ -88,6 +90,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ...terminalMessages,
   ...sideChatMessages,
   ...roomMessages,
+  ...captainMessages,
   PickedThread: { id: ThreadId, from: Schema.optionalKey(ThreadId) },
   HoveredThread: { id: Schema.NullOr(ThreadId) },
   LeftThreadRow: { id: ThreadId },
@@ -141,7 +144,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   SubmittedChat: {
     inputId: InputId,
     start: Schema.optionalKey(Schema.Natural),
-    request: Schema.optionalKey(CreateThread),
+    request: Schema.optionalKey(SubmittedChat),
     starting: Schema.optionalKey(StartingChat),
   },
   RejectedGroupChat: {
@@ -308,6 +311,7 @@ export const AppModel = Schema.Struct({
   newChatDraft: Schema.NullOr(NewChatDraft),
   newChatRevision: Schema.Natural,
   newChatSave: DraftSave,
+  appointments: Schema.Record(Schema.String, Appointment),
   groupDrafts: Schema.Record(Schema.String, GroupDraft),
   projectMenu: Schema.Boolean,
   projectSource: Schema.NullOr(ProjectSource),
@@ -335,6 +339,7 @@ export const AppModel = Schema.Struct({
   archiveSequence: Schema.Natural,
   lastArchiveSuccess: Schema.Natural,
   archiveNotice: Schema.NullOr(ArchiveNotice),
+  captainArchive: Schema.NullOr(ThreadId),
   threadOptions: Schema.Boolean,
   deletions: Schema.Array(DeletionPrompt),
   commandList: Schema.NullOr(CommandSnapshot),
@@ -430,6 +435,7 @@ export const initialModel = (
   groupDrafts: restoredGroupDrafts(groupDrafts),
   newChatRevision: 0,
   newChatSave: 'Saved',
+  appointments: {},
   projectMenu: false,
   projectSource: null,
   projectOptions: null,
@@ -456,6 +462,7 @@ export const initialModel = (
   archiveSequence: 0,
   lastArchiveSuccess: 0,
   archiveNotice: null,
+  captainArchive: null,
   threadOptions: false,
   deletions: [],
   commandList: null,

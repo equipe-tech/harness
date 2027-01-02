@@ -10,13 +10,13 @@ import type { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Deferred, Effect, Exit, Semaphore } from 'effect'
+import { Deferred, Effect, Exit, Schema, Semaphore } from 'effect'
 import type { Option } from 'effect'
 
 import type { AgentDelivery } from './agent-delivery.ts'
 import type { PublishFetch } from './checkout-fetch.ts'
 import { makeOutcomeDelivery, permanent } from './outcome-delivery.ts'
-import { recordedOutcome, recordedRequest } from './request-intent.ts'
+import { captainDiscarded, recordedOutcome, recordedRequest } from './request-intent.ts'
 import type { Policy } from './request-intent.ts'
 import { nextProgress, observeRequest } from './request-progress.ts'
 import type { ObservedRequest } from './request-progress.ts'
@@ -306,7 +306,9 @@ export const makeRequestDelivery = (
       return yield* finish(delivery, history, outcome)
     }
 
-    yield* inspect(delivery).pipe(
+    const ending = history.some((event) => captainDiscarded(event, request))
+
+    yield* (ending ? cancel(delivery).pipe(Effect.asVoid) : inspect(delivery)).pipe(
       Effect.catchIf(
         (error): error is WorkspaceError =>
           error._tag === 'WorkspaceError' && (permanent(error) || delivery.placementFailures >= 3),
@@ -349,12 +351,39 @@ export const makeRequestDelivery = (
       return 'unchanged'
     }
 
-    const events = yield* store.read(target)
+    const observed = yield* observeRequest(store, target, request).pipe(
+      Effect.catchIf(
+        (error) =>
+          history.some((event) => captainDiscarded(event, request)) &&
+          error.operation === 'read' &&
+          Schema.isSchemaError(error.cause),
+        () => Effect.succeed(undefined),
+      ),
+    )
 
-    if (!submittedInput(events, request)) {
+    if (!observed) {
+      yield* close(delivery, {
+        _tag: 'ThreadRequestClosed',
+        request,
+        status: 'unavailable',
+        reason: 'Unavailable',
+      })
+
+      return 'unchanged'
+    }
+
+    if (!submittedInput(observed.events, request)) {
       yield* close(delivery, { _tag: 'ThreadRequestClosed', request, status: 'cancelled' })
 
       return 'withdrawn'
+    }
+
+    const { state } = observed
+
+    if (state._tag === 'ThreadRequestClosed') {
+      yield* close(delivery, state)
+
+      return 'unchanged'
     }
 
     yield* policy.access(source, target)

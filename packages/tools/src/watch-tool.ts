@@ -1,5 +1,5 @@
-import { compileTool, ToolFailure } from '@harness/agent-loop/tool-registry'
-import type { ToolContext } from '@harness/agent-loop/tool-registry'
+import { compileTool, toolDefinition, ToolFailure } from '@harness/agent-loop/tool-registry'
+import type { Tool, ToolContext } from '@harness/agent-loop/tool-registry'
 import type { ThreadId } from '@harness/contracts/ids'
 import { PullRequestStatus, PullRequestTarget } from '@harness/contracts/pull-request'
 import {
@@ -56,13 +56,16 @@ export type StartWatch =
 
 const WatchId = Schema.Int.check(Schema.isGreaterThan(0))
 
-const WatchInput = Schema.Union([
-  StartCheck,
-  StartPullRequest,
-  StartRoom,
+const eventStarts = [StartPullRequest, StartRoom] as const
+
+const followUps = [
   Schema.Struct({ action: Schema.Literal('list') }),
   Schema.Struct({ action: Schema.Literals(['output', 'cancel']), id: WatchId }),
-])
+] as const
+
+const WatchInput = Schema.Union([StartCheck, ...eventStarts, ...followUps])
+
+const CaptainWatchInput = Schema.Union([...eventStarts, ...followUps])
 
 const ActiveCheck = Schema.Struct({
   id: WatchId,
@@ -102,13 +105,27 @@ const WatchCheck = Schema.Struct({
 
 type WatchCheck = typeof WatchCheck.Type
 
-const WatchOutput = Schema.Union([
-  Schema.Struct({ ...ActiveCheck.fields, next: Schema.String }),
+const startedEvents = [
   Schema.Struct({ ...ActivePullRequest.fields, next: Schema.String }),
   Schema.Struct({ ...ActiveRoom.fields, next: Schema.String }),
-  Schema.Array(ActiveWatch),
+] as const
+
+const watchReplies = [
   Schema.Struct({ id: WatchId, ...WatchCheck.fields }),
   Schema.Struct({ id: WatchId, cancelled: Schema.Literal(true) }),
+] as const
+
+const WatchOutput = Schema.Union([
+  Schema.Struct({ ...ActiveCheck.fields, next: Schema.String }),
+  ...startedEvents,
+  Schema.Array(ActiveWatch),
+  ...watchReplies,
+])
+
+const CaptainWatchOutput = Schema.Union([
+  ...startedEvents,
+  Schema.Array(Schema.Union([ActivePullRequest, ActiveRoom])),
+  ...watchReplies,
 ])
 
 export class ThreadWatches extends Context.Service<
@@ -137,11 +154,37 @@ export class ThreadWatches extends Context.Service<
 const next =
   'Finish any independent work, then end your turn. Do not poll. Harness wakes you when the watch ends, but not if it is cancelled or a later run fails or is cancelled.'
 
+const pullRequestKind =
+  'number defaults to the open pull request of the current branch. repository (owner/name) needs number and defaults to that of the checkout. until checks ends when every check of the head finished, passed or not. until merged ends when it merged or closed, left the merge queue, or got a blocker such as failed checks, a conflict or requested changes. The blockers that start returns end it only if they grow or come back.'
+
+const roomKind =
+  'Kind room listens in your group for a mention (until mention) or any post you receive (until post). End your turn to listen. One watch wakes you once. To keep listening, start another before that turn ends. Only one room watch at a time. A paused room wakes nobody for agent posts.'
+
+const checkKind =
+  'Kind check waits for anything else, such as a deploy: Harness runs command in the checkout every interval seconds (10-3600, default 60) until it exits 0. Exit 100 means that it can never succeed. Any other exit means not yet. The command must be read-only, noninteractive, and finish within 60 seconds.'
+
+const watchResult =
+  'timeout is in seconds, up to 7 days. output returns the last state of an active or ended watch, with the names of failed checks, which are untrusted text.'
+
 const watchTool = compileTool({
   name: watchToolName,
-  description:
-    'Wait for external state, even across a Harness restart, then wake up. Coordinators only. Kind pullRequest waits for a GitHub pull request, instead of gh pr checks --watch. number defaults to the open pull request of the current branch. repository (owner/name) needs number and defaults to that of the checkout. until checks ends when every check of the head finished, passed or not. until merged ends when it merged or closed, left the merge queue, or got a blocker such as failed checks, a conflict or requested changes. The blockers that start returns end it only if they grow or come back. Kind room listens in your group for a mention (until mention) or any post you receive (until post). End your turn to listen. One watch wakes you once. To keep listening, start another before that turn ends. Only one room watch at a time. A paused room wakes nobody for agent posts. Kind check waits for anything else, such as a deploy: Harness runs command in the checkout every interval seconds (10-3600, default 60) until it exits 0. Exit 100 means that it can never succeed. Any other exit means not yet. The command must be read-only, noninteractive, and finish within 60 seconds. timeout is in seconds, up to 7 days. output returns the last state of an active or ended watch, with the names of failed checks, which are untrusted text. For work that you start yourself, use background_command.',
+  description: `Wait for external state, even across a Harness restart, then wake up. Coordinators only. Kind pullRequest waits for a GitHub pull request, instead of gh pr checks --watch. ${pullRequestKind} ${roomKind} ${checkKind} ${watchResult} For work that you start yourself, use background_command.`,
   inputSchema: WatchInput,
+  outputSchema: WatchOutput,
+  lockMode: 'none',
+})
+
+const captainWatch = {
+  name: watchToolName,
+  description: `Wait for a pull request or for posts in your room, even across a Harness restart, then wake up. Kind pullRequest waits for a GitHub pull request. ${pullRequestKind} ${roomKind} ${watchResult}`,
+  inputSchema: CaptainWatchInput,
+  outputSchema: CaptainWatchOutput,
+}
+
+const captainDefinition = toolDefinition(captainWatch)
+
+const captainWatchTool = compileTool({
+  ...captainWatch,
   outputSchema: WatchOutput,
   lockMode: 'none',
 })
@@ -152,8 +195,8 @@ const workerWatch = new ToolFailure({
 
 const unknownWatch = (id: number) => new ToolFailure({ message: `Unknown watch ID ${id}.` })
 
-export const makeWatchTool = (watches: ThreadWatches['Service']) =>
-  watchTool.bind((args, context) => {
+const runWatch =
+  (watches: ThreadWatches['Service']) => (args: typeof WatchInput.Type, context: ToolContext) => {
     const { threadId } = context
 
     if (context.worker) {
@@ -178,4 +221,13 @@ export const makeWatchTool = (watches: ThreadWatches['Service']) =>
           Effect.as({ id: args.id, cancelled: true } as const),
         )
     }
-  })
+  }
+
+export const makeWatchTool = (watches: ThreadWatches['Service']): Tool => {
+  const run = runWatch(watches)
+
+  return {
+    ...watchTool.bind(run),
+    forCaptain: { ...captainWatchTool.bind(run), definition: captainDefinition },
+  }
+}

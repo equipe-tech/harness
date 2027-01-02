@@ -13,6 +13,7 @@ import { roomQueries } from './app-room-queries.ts'
 import type { AppScope, ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { isComposing } from './app-sheet.ts'
 import type { AppModel } from './app-state.ts'
+import { GetCaptainWork } from './queries/GetCaptainWork.ts'
 import { GetCheckoutFiles } from './queries/GetCheckoutFiles.ts'
 import { GetDiffFiles } from './queries/GetDiffFiles.ts'
 import { GetInboxPreviews } from './queries/GetInboxPreviews.ts'
@@ -24,7 +25,7 @@ import { ListProjects } from './queries/ListProjects.ts'
 import { ListSkills } from './queries/ListSkills.ts'
 import { fileSearchDebounce, SearchFiles } from './queries/SearchFiles.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
-import { shownPrompt } from './workspace/deletion-prompts.ts'
+import { shownPrompt, shownThreadPrompt } from './workspace/deletion-prompts.ts'
 import { fileQuery } from './workspace/file-mentions.ts'
 import { unsentSide } from './workspace/side-start.ts'
 import { attentionQueue, sidebarLists } from './workspace/sidebar-order.ts'
@@ -137,6 +138,18 @@ const selectedThread = ({ model, props, queries: { workspace } }: Selection) => 
     : undefined
 }
 
+export const blockedCaptain = (
+  { captainArchive, deletions }: Pick<AppModel, 'captainArchive' | 'deletions'>,
+  workspace: WorkspaceResult,
+) => {
+  const prompt = shownThreadPrompt(deletions)
+  const deleting = prompt?.error === 'CaptainHasWork' ? prompt.id : null
+
+  const thread = listedThread(workspace, captainArchive ?? deleting)
+
+  return thread?.captain === 'Appointed' ? thread : undefined
+}
+
 export const workspaceQueries = {
   workspace: { query: WatchWorkspace, args: () => ({}) },
   ...roomQueries,
@@ -233,6 +246,16 @@ export const workspaceQueries = {
     restore: false as const,
     args: (scope: Selection) =>
       filesArgs(scope, selectedId(scope.queries.workspace, scope.model, scope.props.selected)),
+  },
+  captainWork: {
+    query: GetCaptainWork,
+    dropPrevious: true as const,
+    restore: false as const,
+    args: ({ model, queries }: Selection) => {
+      const captain = blockedCaptain(model, queries.workspace)
+
+      return captain && { id: captain.id }
+    },
   },
   inboxPreviews: {
     query: GetInboxPreviews,

@@ -9,6 +9,7 @@ export const SavedRevision = Schema.Struct({
   resume: Schema.optionalKey(Schema.NullOr(Schema.String)),
   waits: Schema.optionalKey(Schema.NullOr(Schema.String)),
   coordinator: Schema.optionalKey(ThreadRow.fields.coordinator),
+  captain: ThreadRow.fields.captain,
   sideAccess: ThreadRow.fields.sideAccess,
   sideFinishedAt: ThreadRow.fields.sideFinishedAt,
   sequence: Schema.Natural,

@@ -3,10 +3,12 @@ import { sep } from 'node:path'
 import { releaseThreadWaits } from '@harness/agent-loop/background-waits'
 import { archiveHistory } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Data, Effect, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
+import { ensureCaptainIdle } from './captain-work.ts'
 import { authorizeOrganization } from './coordination.ts'
 import { onFindError, onUpdateError } from './thread-catalog-error.ts'
 import type { ThreadCatalogError } from './thread-catalog-error.ts'
@@ -100,6 +102,12 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
   ) {
     if (source !== undefined) {
       yield* authorizeOrganization(sql, source, id)
+
+      const captain = yield* sql`SELECT 1 FROM threads WHERE id = ${id} AND captain = 'Appointed'`
+
+      if (captain.length > 0) {
+        return yield* new WorkspaceError({ reason: 'Unauthorized' })
+      }
     }
 
     if (completedRevision === undefined) {
@@ -121,7 +129,9 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
     ensureCondition: (id: ThreadId, condition: ArchiveCondition) =>
       ensureCondition(id, condition).pipe(
         Effect.mapError((cause) =>
-          cause._tag === 'ThreadDeletionChanged' ? cause : onFindError(cause),
+          cause._tag === 'ThreadDeletionChanged' || cause._tag === 'WorkspaceError'
+            ? cause
+            : onFindError(cause),
         ),
       ),
     withWorkers: (id: ThreadId) => members(id).pipe(Effect.mapError(onFindError)),
@@ -135,6 +145,8 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
         .withTransaction(
           Effect.gen(function* () {
             yield* ensureCondition(id, condition)
+
+            yield* ensureCaptainIdle(sql, id)
 
             yield* ensureEditable(id)
 
@@ -177,6 +189,7 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
         )
         .pipe(
           Effect.mapError((cause) =>
+            cause._tag === 'WorkspaceError' ||
             cause._tag === 'ThreadSettingsOpenRun' ||
             cause._tag === 'ThreadMembersChanged' ||
             cause._tag === 'ThreadDeletionChanged'

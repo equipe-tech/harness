@@ -4,18 +4,31 @@ import { expect, test } from 'bun:test'
 import { savedWatches } from '@harness/agent-loop/background-waits'
 import { savePost } from '@harness/agent-loop/room-posts'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { RunId, ToolCallId } from '@harness/contracts/ids'
-import type { InputId, ThreadId } from '@harness/contracts/ids'
+import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
+import type { ThreadId } from '@harness/contracts/ids'
 import { RoomPostId } from '@harness/contracts/room'
-import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
+import {
+  makeThreadAuthority,
+  ThreadCatalog,
+  threadCatalogLayer,
+} from '@harness/thread-runtime/thread-runtime'
 import { CommandSessions } from '@harness/tools/command-sessions'
 import { Array as Arr, Context, Deferred, Effect, Layer, Queue } from 'effect'
+import { Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
 import { scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { makeBackgroundCompletions } from './background-completions.ts'
 import { deliveryRoom } from './room-delivery.fixture.ts'
-import { createThread, pollUntil, reply, run, serve, threadProject } from './scenario.test-utils.ts'
+import {
+  createThread,
+  pollUntil,
+  reply,
+  run,
+  serve,
+  tagged,
+  threadProject,
+} from './scenario.test-utils.ts'
 import { storedThread } from './thread-attempt.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 
@@ -396,4 +409,95 @@ test('refunding a stale room wake publishes the thread without queueing another 
       Effect.provide(CommandSessions.layerWithEnvironment({ SHELL: '/unsupported' })),
       Effect.provide(TestClock.layer()),
     ),
+  ))
+
+test('discarding a captain watch during completion prevents its append', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, cwd } = yield* threadProject
+      const catalog = Context.get(yield* Layer.build(threadCatalogLayer(database)), ThreadCatalog)
+      const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
+      const sessions = yield* CommandSessions
+      const inputId = InputId.make('plan')
+      const runId = RunId.make('captain-run')
+
+      const first = {
+        _tag: 'InputQueued',
+        inputId,
+        text: 'Plan.',
+        delivery: 'Interrupt',
+        attachments: [],
+        mentions: [],
+      } as const
+
+      yield* catalog.addProject(cwd)
+
+      const id = yield* catalog.captain.appoint({
+        cwd,
+        model: 'stub',
+        thinking: 'low',
+        speed: 'standard',
+        account: null,
+        systemPrompt: '',
+        replaces: undefined,
+        first,
+      })
+
+      yield* store.appendBatch(id, [
+        { _tag: 'InputAccepted', runId, inputId },
+        { _tag: 'RunEnded', runId },
+      ])
+
+      using db = new Database(database)
+
+      db.run(
+        'INSERT INTO background_waits (thread_id, id, run_id, name, ready, watch) VALUES (?, 1, ?, ?, 1, ?)',
+        [
+          id,
+          runId,
+          'Release PR',
+          JSON.stringify({
+            target: {
+              kind: 'pullRequest',
+              owner: 'team',
+              name: 'product',
+              number: 1,
+              until: 'merged',
+              known: { head: '0123456789012345678901234567890123456789', blockers: [] },
+            },
+            startedAt: 0,
+            deadline: 100,
+            outcome: { result: 'met', output: '', finishedAt: 10 },
+          }),
+        ],
+      )
+
+      const changes = makeThreadChanges()
+      const inbox = yield* changes.subscribeWorkspace(() => false, [id])
+
+      const discardDuringCompletion: Statement.Transformer = (statement) =>
+        Effect.sync(() => {
+          const [query] = statement.compile()
+
+          if (query.startsWith('SELECT succeeded AS answer')) {
+            db.run('DELETE FROM background_waits WHERE thread_id = ? AND id = 1', [id])
+          }
+
+          return statement
+        })
+
+      yield* makeBackgroundCompletions(database, sessions.background, {
+        stored: (thread) => storedThread(database, thread),
+        authority: yield* makeThreadAuthority,
+        owned: () => false,
+        withdraw: () => Effect.void,
+        submit: () => Effect.void,
+        changes,
+      }).pipe(Effect.provideService(Statement.CurrentTransformer, discardDuringCompletion))
+
+      yield* inbox.take
+
+      expect(tagged(yield* store.read(id), 'InputQueued')).toMatchObject([{ inputId }])
+      expect(yield* catalog.captainWork.get(id)).toEqual([])
+    }).pipe(Effect.provide(CommandSessions.layer)),
   ))

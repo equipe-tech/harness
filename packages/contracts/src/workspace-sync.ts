@@ -1,6 +1,7 @@
 import { Effect, Schema, TextDiff } from 'effect'
 import { Digest } from 'effect/crypto'
 
+import { CaptainRole } from './captain.ts'
 import { GroupLook, ThreadGroup } from './coordination.ts'
 import { ThreadId } from './ids.ts'
 import { ProviderName } from './provider-account.ts'
@@ -54,6 +55,7 @@ export const ThreadSummary = Schema.Struct({
   runStartedAt: Schema.optionalKey(RecordedAt),
   coordinator: Schema.optionalKey(ThreadId),
   sideChat: Schema.optionalKey(SideChat),
+  captain: Schema.optionalKey(CaptainRole),
   archivedAt: Schema.optionalKey(Schema.Natural),
   pinnedAt: Schema.optionalKey(Schema.Natural),
   position: Schema.optionalKey(Schema.Finite),

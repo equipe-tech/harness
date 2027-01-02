@@ -1,12 +1,14 @@
-# Roll back before thread requests, notices or room posts
+# Roll back before thread requests, notices, room posts or captains
 
-Return to a Harness build older than [thread requests](../adr/0107-coordinate-independent-threads-through-requests.md), [thread notices](../adr/0130-send-one-way-notices-between-threads.md) or [room posts](../adr/0137-share-a-room-between-the-threads-of-a-group.md) after a newer build used the thread database.
-The first event that the older build cannot read is a one-way boundary: the first request, the first notice or the first `RoomPostsRead` event, depending on what the older build supports. The only supported rollback after it restores a backup taken before it.
+Return to a Harness build older than [thread requests](../adr/0107-coordinate-independent-threads-through-requests.md), [thread notices](../adr/0130-send-one-way-notices-between-threads.md), [room posts](../adr/0137-share-a-room-between-the-threads-of-a-group.md) or [captains](../adr/0138-give-each-project-a-captain.md) after a newer build used the thread database.
+The first request, notice or `RoomPostsRead` event that the older build cannot read is a one-way boundary. The only supported rollback after it restores a backup taken before it. A [captain](#captains) is not such a boundary: only its own thread stops working.
 The local user owns the database.
 
 A build that supports notices but not rooms can use a database that has rooms until a thread records `RoomPostsRead`. After that it cannot open that thread. Turning off the room does not remove the event. The room triggers still run on writes by an older build.
 
 A build that supports requests but not notices reads a database with requests. It cannot open a thread that holds `ThreadNoticeQueued`, `ThreadNoticeRead` or `RoomPostsRead`.
+
+A build that supports rooms but not captains can use the database. It cannot open, run or continue the thread of a captain, and it sends no standing orders. Its other threads work.
 
 A build older than requests must not open a database that holds requests, notices or reads of room posts:
 
@@ -18,7 +20,7 @@ A build older than requests must not open a database that holds requests, notice
 - Authorization from the database owner to replace the thread database.
 - The `sqlite3` command and write access to the database directory.
 - The database path: `HARNESS_DATABASE`, or `~/.harness/threads.sqlite` by default.
-- Whether the older build supports thread requests, notices, room posts and room watches. This decides which compatibility check to run.
+- Whether the older build supports thread requests, notices, room posts, room watches and captains. This decides which compatibility check to run.
 - Enough free space for a copy of the database and its `threads.sqlite.attachments` directory.
 
 ## Steps
@@ -47,7 +49,7 @@ Do this before you start the newer build for the first time. Collaboration betwe
 
 ### Check compatibility
 
-Set `DATABASE` to the file to check. Run the room watch check first, then the event check for the build that you return to. Each applicable check must print `0`.
+Set `DATABASE` to the file to check. Run the room watch check first, then the event check for the build that you return to. Each applicable check must print `0`. The count of [captains](#captains) is the exception.
 
 If the older build does not support room watches, check the saved waits of the newer build:
 
@@ -76,6 +78,18 @@ If the count is positive, stay on the newer build. Cancel active room watches in
   ```sh
   sqlite3 "$DATABASE" "SELECT COUNT(*) FROM thread_events WHERE json_valid(payload) AND (json_extract(payload, '$._tag') IN ('ThreadRequested', 'ThreadRequestProgress', 'ThreadNotificationSkipped', 'ThreadRequestClosed', 'ThreadNoticeQueued', 'ThreadNoticeRead', 'RoomPostsRead') OR json_extract(payload, '$.origin') IS NOT NULL)"
   ```
+
+### Captains
+
+The history of a captain starts with `CaptainAppointed`. If the older build does not support captains, count the threads that it cannot open:
+
+```sh
+sqlite3 "$DATABASE" "SELECT COUNT(*) FROM thread_events WHERE sequence = 1 AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'CaptainAppointed' ELSE 0 END"
+```
+
+If the count is positive, first use the newer build to stop the run of each captain, cancel its requests and watches, and discard its queued messages. The older build cannot deliver anything to that thread.
+
+The older build lists a captain but cannot open it. It can mark it completed after inactivity. Reopen it after the upgrade. Do not archive it there, because that ends the appointment for good.
 
 ### Drain requests
 

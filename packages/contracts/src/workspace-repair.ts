@@ -26,6 +26,7 @@ export const CheckoutReport = Schema.Struct({
   fetchFrom: Schema.optionalKey(Schema.NonEmptyString),
   remote: Schema.NullOr(Schema.NonEmptyString),
   alternate: Schema.NullOr(Schema.NonEmptyString),
+  reconnectBlocked: Schema.optionalKey(Schema.Literal('Captain')),
   failure: Schema.NullOr(CheckoutFailure),
   revision: Schema.NonEmptyString,
 })

@@ -1,6 +1,7 @@
 import { basename } from 'node:path'
 
 import { WaitNames } from '@harness/agent-loop/background-waits'
+import { CaptainRole } from '@harness/contracts/captain'
 import { ThreadGroup } from '@harness/contracts/coordination'
 import { ThreadId } from '@harness/contracts/ids'
 import { SideChatAccess } from '@harness/contracts/side-chat'
@@ -25,6 +26,7 @@ export const ThreadRow = Schema.Struct({
   title: Schema.NullOr(Schema.String),
   readSequence: Schema.Natural,
   coordinator: Schema.NullOr(ThreadId),
+  captain: Schema.optionalKey(Schema.NullOr(CaptainRole)),
   sideAccess: Schema.optionalKey(Schema.NullOr(SideChatAccess)),
   sideFinishedAt: Schema.optionalKey(Schema.NullOr(Schema.Natural)),
   archivedAt: Schema.NullOr(Schema.Natural),
@@ -118,6 +120,9 @@ const summaryPlace = ({ pinnedAt, position }: SummaryRow) => ({
   ...(typeof position === 'number' && { position }),
 })
 
+const summaryCaptain = ({ captain, coordinator }: SummaryRow) =>
+  captain && coordinator === null ? { captain } : undefined
+
 export const toProjectedSummary = (
   sources: MeterSources,
   row: SummaryRow,
@@ -132,6 +137,7 @@ export const toProjectedSummary = (
   ...(runStartedAt !== null && { runStartedAt }),
   ...(row.coordinator !== null && { coordinator: row.coordinator }),
   ...rowSideChat(row),
+  ...summaryCaptain(row),
   ...(row.archivedAt !== null && { archivedAt: row.archivedAt }),
   ...summaryPlace(row),
   ...(row.threadGroup && { group: row.threadGroup }),

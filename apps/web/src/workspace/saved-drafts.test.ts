@@ -4,6 +4,7 @@ import { InputId, ThreadId } from '@harness/contracts/ids'
 import { Deferred, Effect, Fiber, Layer } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 
+import { namedImage } from '../../../../packages/agent-loop/src/attachment.fixture.ts'
 import { DraftImage, ImageKey } from './attachment-draft.ts'
 import { ChipTarget } from './message-draft.ts'
 import { blankNewChatDraft } from './new-chat-draft.ts'
@@ -11,6 +12,7 @@ import {
   loadGroupDrafts,
   loadNewChatDraft,
   loadSavedDrafts,
+  saveCaptainDraft,
   SaveDraft,
   savedMessage,
   SaveNewChatDraft,
@@ -139,6 +141,96 @@ test('replacing saved New chat text with only an image chip removes the stored d
   }).pipe(Effect.provide(draftStore), Effect.runPromise)
 
   expect(saved).toEqual(['Earlier text', null])
+})
+
+const chart = namedImage('chart.png', 'a')
+
+const pastedChart = {
+  key: ImageKey.make('pasted'),
+  file: new File(['image'], chart.name, { type: chart.mediaType }),
+}
+
+test.each([
+  ['after its chip moved', [{ start: 13, end: 22 }]],
+  ['after plain text replaced its chip', []],
+])('restores an image %s from the current message and not from the request', async (_, chips) => {
+  const text = 'chart.png or chart.png'
+  const settings = { model: 'sol', thinking: 'low', speed: 'standard' }
+
+  const restored = await Effect.gen(function* () {
+    yield* saveCaptainDraft({
+      ...blankNewChatDraft,
+      project: '/app',
+      captain: {},
+      message: {
+        text,
+        mentions: chips.map((range) => ({ ...range, target: ChipTarget.Image(pastedChart) })),
+      },
+      images: [DraftImage.Uploaded({ ...pastedChart, attachment: chart })],
+      submitted: {
+        ...settings,
+        inputId: InputId.make('first'),
+        text,
+        project: '/app',
+        checkout: { _tag: 'Current' },
+        attachmentIds: [chart.id],
+        mentions: [{ start: 0, end: 9, target: { _tag: 'Image', attachmentId: chart.id } }],
+      },
+    }).effect
+
+    return yield* loadNewChatDraft
+  }).pipe(Effect.provide(draftStore), Effect.runPromise)
+
+  expect(restored?.images).toMatchObject([{ _tag: 'Uploaded', attachment: chart }])
+
+  expect(restored?.message).toMatchObject({
+    text,
+    mentions: chips.map((range) => ({ ...range, target: { _tag: 'Image', attachment: chart } })),
+  })
+})
+
+test('an edited captain draft keeps its uploaded images and chips but not its request', async () => {
+  const waiting = { key: ImageKey.make('waiting'), file: new File(['image'], 'late.png') }
+
+  const restored = await Effect.gen(function* () {
+    yield* saveNewChatDraft({
+      ...blankNewChatDraft,
+      project: '/app',
+      captain: {},
+      message: {
+        text: 'late.png then chart.png',
+        mentions: [
+          { start: 0, end: 8, target: ChipTarget.Image(waiting) },
+          { start: 14, end: 23, target: ChipTarget.Image(pastedChart) },
+        ],
+      },
+      images: [
+        DraftImage.Uploading(waiting),
+        DraftImage.Uploaded({ ...pastedChart, attachment: chart }),
+      ],
+      submitted: {
+        inputId: InputId.make('first'),
+        text: 'chart.png',
+        project: '/app',
+        checkout: { _tag: 'Current' },
+        model: 'sol',
+        thinking: 'low',
+        speed: 'standard',
+        attachmentIds: [chart.id],
+      },
+    }).effect
+
+    return yield* loadNewChatDraft
+  }).pipe(Effect.provide(draftStore), Effect.runPromise)
+
+  expect(restored).toMatchObject({
+    submitted: null,
+    images: [{ _tag: 'Uploaded', attachment: chart }],
+    message: {
+      text: ' then chart.png',
+      mentions: [{ start: 6, end: 15, target: { _tag: 'Image', attachment: chart } }],
+    },
+  })
 })
 
 const save = (store: KeyValueStore.KeyValueStore, thread: string, text: string) =>

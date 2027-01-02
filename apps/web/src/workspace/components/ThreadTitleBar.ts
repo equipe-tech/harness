@@ -2,9 +2,11 @@ import type { PullRequestBadge } from '@harness/contracts/pull-request'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 import type { Html } from 'effect/ui/html'
 
+import { badgeClass } from '#components/Badge'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
 import { arrivalAttributes, FocusArrival } from '../arrival-focus.ts'
+import { captainLabel } from '../project-captain.ts'
 import { waitText } from '../thread-summary.ts'
 import { titlePullRequest } from './PullRequestMark.ts'
 
@@ -33,6 +35,7 @@ const heading = <M>(h: Html.H<M>, { title, summary, detail, arrived = false }: T
 export const threadTitleBar = <M>(h: Html.H<M>, bar: TitleBar<M>) => {
   const { summary, detail, pullRequest } = bar
   const shown = detail ?? summary
+  const role = summary?.captain ?? detail?.captain
 
   return [
     shown &&
@@ -45,7 +48,13 @@ export const threadTitleBar = <M>(h: Html.H<M>, bar: TitleBar<M>) => {
             .class('visually-hidden')
             .children(waitText(shown) ?? threadStatusLabel[shown.status]),
         ),
-    h.div.class('title-text').children(heading(h, bar)),
+    h.div
+      .class('title-text')
+      .children(
+        heading(h, bar),
+        role &&
+          h.span.class(badgeClass({ size: 'sm' }), 'captain-label').children(captainLabel[role]),
+      ),
     pullRequest && titlePullRequest(h, pullRequest.badge, pullRequest.opened),
   ]
 }

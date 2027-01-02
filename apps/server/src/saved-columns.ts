@@ -12,6 +12,8 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
     UNION ALL SELECT name FROM sqlite_schema WHERE type = 'index' AND name IN ('thread_events_lifecycle', 'thread_events_input_receipt', ${workspaceWaitIndex})
     UNION ALL SELECT 'background_waits.watch' FROM pragma_table_info('background_waits') WHERE name = 'watch'
     UNION ALL SELECT 'threads.' || name FROM pragma_table_info('threads')
+    UNION ALL SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'run_orders'
+      AND (SELECT COUNT(*) FROM pragma_table_info('run_orders') WHERE name IN ('thread_id', 'run_id', 'text')) = 3
     UNION ALL SELECT 'thread_events.recorded_at' FROM pragma_table_info('thread_events') WHERE name = 'recorded_at'`.pipe(
     Effect.map((rows) => {
       const names = new Set(rows.map(({ name }) => name))
@@ -29,6 +31,8 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
         lifecycleIndex: names.has('thread_events_lifecycle'),
         receiptIndex: names.has('thread_events_input_receipt'),
         waitIndex: names.has(workspaceWaitIndex),
+        captain: names.has('threads.captain'),
+        runOrders: names.has('run_orders'),
         readOnly: names.has('threads.read_only'),
         sideChats: names.has('threads.inherited_through'),
         recordedAt: names.has('thread_events.recorded_at'),
@@ -67,7 +71,21 @@ export const savedColumns = (
     ),
     heldRoomWait: saved(tables.roomWatches, heldRoomWaitSql('t.id')),
     readOnly: saved(tables.readOnly, 't.read_only'),
-    sideAccess: saved(tables.sideChats, 't.side_access'),
+    captain: saved(tables.captain, 't.captain'),
+    parentCaptain: saved(
+      tables.captain && tables.sideChats,
+      'CASE WHEN t.side_access IS NOT NULL THEN (SELECT p.captain FROM threads p WHERE p.id = t.coordinator) END',
+    ),
+    runOrders: saved(
+      tables.runOrders,
+      "(SELECT json_object('runId', o.run_id, 'text', o.text) FROM run_orders o WHERE o.thread_id = t.id)",
+    ),
+    sideAccess:
+      tables.captain && tables.sideChats
+        ? sql`CASE WHEN t.side_access IS NOT NULL AND EXISTS (
+          SELECT 1 FROM threads p WHERE p.id = t.coordinator AND p.captain IS NOT NULL
+        ) THEN 'ReadOnly' ELSE t.side_access END`
+        : saved(tables.sideChats, 't.side_access'),
     sideFinishedAt: saved(tables.sideChats, 't.side_finished_at'),
     inheritedFrom: saved(tables.sideChats, 't.inherited_from'),
     inheritedThrough: saved(tables.sideChats, 't.inherited_through'),

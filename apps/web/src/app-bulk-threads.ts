@@ -207,16 +207,16 @@ export const bulkThreadUpdates = {
     )
   }),
   FailedArchiveChange: AppDef.update('FailedArchiveChange', ($, { id, reason }) =>
-    $.combine(threadArchiveUpdates.FailedArchiveChange, ($) =>
-      settledArchive(
-        $,
-        settledRun(
-          $.model.bulkRuns,
-          ({ action }, item) => action === 'Archive' && item.id === id,
-          reason,
-        ),
-        $.model.archiveNotice,
-      ),
-    ),
+    $.combine(threadArchiveUpdates.FailedArchiveChange, ($) => {
+      const run = settledRun(
+        $.model.bulkRuns,
+        ({ action }, item) => action === 'Archive' && item.id === id,
+        reason,
+      )
+
+      return run === undefined && reason === 'CaptainHasWork'
+        ? $.evolve({ captainArchive: id })
+        : settledArchive($, run, $.model.archiveNotice)
+    }),
   ),
 }

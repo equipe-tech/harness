@@ -34,10 +34,10 @@ export const threadAttachments = (database: string, fs: FileSystem.FileSystem) =
 
   const validateSubmission = (submission: Submission, imageInput: boolean) =>
     submission.attachmentIds.length === 0 && submission.mentions.length === 0
-      ? Effect.void
+      ? Effect.succeed([])
       : Effect.flatMap(AttachmentStore, (store) =>
           resolveSubmission(submission, imageInput, store, []),
-        ).pipe(Effect.provide(attachmentStore), Effect.mapError(submissionRejection), Effect.asVoid)
+        ).pipe(Effect.provide(attachmentStore), Effect.mapError(submissionRejection))
 
   return { uploadAttachment, validateSubmission }
 }

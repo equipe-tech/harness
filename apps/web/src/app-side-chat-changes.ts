@@ -4,7 +4,7 @@ import { Record } from 'effect'
 import { Command, Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
 
-import { sideParent, sideRunOpen } from './app-chat-thread.ts'
+import { besideCaptain, sideParent, sideRunOpen } from './app-chat-thread.ts'
 import { AppDef } from './app-definition.ts'
 import type { AppUpdate } from './app-definition.ts'
 import { selectedId } from './app-queries.ts'
@@ -73,14 +73,26 @@ const refusedChange = ($: AppUpdate, id: ThreadId, change: SideChatChange) =>
     }),
   })
 
+const allowsEdits = (change: SideChatChange) =>
+  change._tag === 'SetAccess' && change.access === 'Edits'
+
+const captainRefuses = ($: AppUpdate, id: ThreadId, change: SideChatChange) =>
+  allowsEdits(change) && besideCaptain($.queries, sideParent($, id))
+
+const unsentChange = ($: AppUpdate, id: ThreadId, change: SideChatChange) =>
+  change._tag === 'SetAccess' && editableSide($.model.drafts[id] ?? blankDraft)
+    ? editedSide($, id, (side) => ({ ...side, access: change.access }))
+    : $.model
+
 const requestedChange = AppDef.update('RequestedSideChange', ($, { id, change }) => {
   const current = $.model.sideChats.changes[id]
-  const draft = $.model.drafts[id] ?? blankDraft
 
-  if (unsentSide(draft.side)) {
-    return change._tag === 'SetAccess' && editableSide(draft)
-      ? editedSide($, id, (side) => ({ ...side, access: change.access }))
-      : $.model
+  if (captainRefuses($, id, change)) {
+    return $.model
+  }
+
+  if (unsentSide($.model.drafts[id]?.side ?? null)) {
+    return unsentChange($, id, change)
   }
 
   if (current?.error === null || connectedWorkspace($.queries.workspace) === undefined) {

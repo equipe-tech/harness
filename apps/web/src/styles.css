@@ -4126,6 +4126,7 @@ textarea:focus-visible {
 }
 .composer-images {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   padding: var(--composer-media-inset) var(--composer-media-inset) 0;
@@ -4144,6 +4145,22 @@ textarea:focus-visible {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+.composer-image-named {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  width: auto;
+  max-width: 100%;
+  padding: 0 var(--space-6) 0 var(--space-2);
+  color: var(--ink-text-muted);
+  font-size: var(--type-mini-size);
+  line-height: var(--type-mini-leading);
+}
+.composer-image-named > .icon {
+  flex: none;
+  width: var(--badge-icon);
+  height: var(--badge-icon);
 }
 .composer-image-upload {
   position: absolute;

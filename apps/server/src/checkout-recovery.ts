@@ -118,7 +118,7 @@ const reconnect = Effect.fnUntraced(function* (
 ) {
   const { project, cwd, id } = thread
 
-  if (!before.failure || path === cwd || path === project) {
+  if (!before.failure || before.reconnectBlocked || path === cwd || path === project) {
     return yield* conflict()
   }
 

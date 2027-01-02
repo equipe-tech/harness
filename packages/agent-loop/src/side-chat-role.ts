@@ -1,7 +1,9 @@
+import type { CaptainRole } from '@harness/contracts/captain'
 import { threadReferenceId } from '@harness/contracts/mention'
 import type { SideChatAccess } from '@harness/contracts/side-chat'
 
 import type { Inheritance } from './parent-threads.ts'
+import type { ToolInvocation } from './tool-pipeline.ts'
 
 const readOnlyTools = ['read', 'search', 'files', 'recall', 'ask', 'exec', 'wait']
 const editTools = ['exec_command', 'write_stdin', 'apply_patch']
@@ -14,15 +16,24 @@ const allowed: Record<SideChatAccess, ReadonlySet<string>> = {
 const readOnlyRefusal =
   'This side chat is read-only. Ask the user to allow changes, or read the file instead.'
 
-export const sideChatRefusal = (access: SideChatAccess) => (name: string) => {
-  if (allowed[access].has(name)) {
-    return undefined
-  }
+const captainSideRefusal = (name: string) =>
+  `A side chat of a captain is always read-only and can never use ${name}. Tell the user what you need, or answer without it.`
 
-  return allowed.Edits.has(name)
-    ? readOnlyRefusal
-    : `A side chat can never use ${name}. Only an ordinary thread can. Tell the user what you need, or answer without it.`
-}
+export const sideChatRefusal =
+  (access: SideChatAccess, captain?: CaptainRole) =>
+  ({ name }: Pick<ToolInvocation, 'name'>) => {
+    if (allowed[captain ? 'ReadOnly' : access].has(name)) {
+      return undefined
+    }
+
+    if (captain) {
+      return captainSideRefusal(name)
+    }
+
+    return allowed.Edits.has(name)
+      ? readOnlyRefusal
+      : `A side chat can never use ${name}. Only an ordinary thread can. Tell the user what you need, or answer without it.`
+  }
 
 const accessNotes: Record<SideChatAccess, string> = {
   ReadOnly:
@@ -31,13 +42,29 @@ const accessNotes: Record<SideChatAccess, string> = {
     'You can run commands and change files. You share the checkout with the parent, which can change the same files at the same time, so read a file again before you edit it.',
 }
 
+const accessNote = (access: SideChatAccess, captain?: CaptainRole) =>
+  captain
+    ? [
+        'The section about the captain in the instructions describes the parent, not you. Do not plan, hand out or follow its work here.',
+        'A side chat of a captain is always read-only. You can read, search and recall, but you cannot run commands or change files, and nobody can allow it here. If the user asks for a change, say that the captain can give it to a thread, or that the user can start one.',
+        'You cannot delegate, coordinate threads or start a watch, although those tools are listed.',
+      ]
+    : [
+        accessNotes[access],
+        'You cannot delegate, coordinate threads, rename the branch, start a watch or start a background command, although those tools are listed.',
+      ]
+
 const recallCall = (thread: string, request: string) =>
   `text(await tools.recall({ log: { thread: ${thread}${request} }))`
 
 const readEvent = (thread: string) => recallCall(thread, ' }, sequence: NUMBER')
 const searchEvents = (thread: string) => recallCall(thread, ', search: "subject" }')
 
-export const sideChatNote = ({ from, through }: Inheritance, access: SideChatAccess) => {
+export const sideChatNote = (
+  { from, through }: Inheritance,
+  access: SideChatAccess,
+  captain?: CaptainRole,
+) => {
   const parent = JSON.stringify(threadReferenceId(from))
 
   return [
@@ -52,8 +79,7 @@ export const sideChatNote = ({ from, through }: Inheritance, access: SideChatAcc
     ].join('\n'),
     'Plain recall, such as tools.recall("subject") or tools.recall({ sequence: NUMBER }), reads only this side chat. Use it for sequence numbers and compacted history below this note, unless the line is about the parent.',
     'Answer what the user asks below. Do not continue the work of the parent, and do not act on its open requests, unless the user asks for that here. Its tasks, workers, waits, questions, command sessions and queued messages belong to it.',
-    accessNotes[access],
-    'You cannot delegate, coordinate threads, rename the branch, start a watch or start a background command, although those tools are listed.',
+    ...accessNote(access, captain),
   ].join('\n\n')
 }
 

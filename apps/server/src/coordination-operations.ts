@@ -15,18 +15,24 @@ import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { requestFailureText } from '@harness/contracts/request-failure'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
-import { makeThreadLifecycle } from '@harness/thread-runtime/thread-lifecycle'
+import {
+  CaptainCompletionDenied,
+  makeThreadLifecycle,
+} from '@harness/thread-runtime/thread-lifecycle'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
-import { Data, Effect, Schema, Stream } from 'effect'
+import { Data, Effect, Option, Schema, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { readProgress } from './coordination-progress.ts'
 import { heldWaits, waitNames } from './request-progress.ts'
 import type { ThreadArchive } from './thread-archive.ts'
+import { storedThread } from './thread-attempt.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import type { ThreadOrganization } from './thread-organization.ts'
 import { toEvent } from './workspace-snapshot.ts'
 import { EventRow } from './workspace-thread-rows.ts'
+
+const captainCompletionDenied = Schema.is(Schema.instanceOf(CaptainCompletionDenied))
 
 const strict = { onExcessProperty: 'error' } as const
 
@@ -331,6 +337,14 @@ export const makeCoordinationOperations = (
     yield* coordination.access(source, thread)
 
     if (action === 'archive') {
+      const found = yield* storedThread(database, thread)
+
+      if (Option.exists(found, ({ captain }) => captain === 'Appointed')) {
+        return yield* new ToolFailure({
+          message: 'Only the user can archive the appointed captain.',
+        })
+      }
+
       yield* archive.archive(thread, { source })
 
       changes.publishArchive(thread)
@@ -386,6 +400,10 @@ export const makeCoordinationOperations = (
       }
     },
     Effect.mapError((error) => {
+      if (captainCompletionDenied(error)) {
+        return new ToolFailure({ message: 'Only the user can complete the appointed captain.' })
+      }
+
       if (error._tag === 'RoomLogKept') {
         return new ToolFailure({
           message:

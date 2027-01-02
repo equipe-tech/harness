@@ -1,3 +1,6 @@
+import { dirname, join } from 'node:path'
+
+import { BunFileSystem } from '@effect/platform-bun'
 import { MessageThread, StartThread } from '@harness/agent-loop/coordination-tools'
 import type { ThreadRequest } from '@harness/agent-loop/thread-requests'
 import { requestedEvent } from '@harness/agent-loop/thread-store'
@@ -8,11 +11,13 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Checkout, CreateThread, SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import type { makeCoordination } from '@harness/thread-runtime/coordination'
 import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
-import { Effect, Option, Schema, Struct } from 'effect'
+import { Effect, FileSystem, Option, Schema, Struct } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { refusedStart } from './agent-start.ts'
+import { git } from './git-checkout.ts'
 import { jsonDigest } from './json-digest.ts'
+import { optionalInfo } from './optional-path.ts'
 import type { ThreadCreation } from './thread-creation.ts'
 import type { ThreadLookup } from './thread-lookup.ts'
 
@@ -46,6 +51,73 @@ const invalid = () =>
       'Invalid thread request. Supply a task, a valid checkout and a base branch only for a new worktree.',
   })
 
+const gitLayout = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, directory: string) {
+  if (yield* optionalInfo(fs, join(directory, '.git'))) {
+    return true
+  }
+
+  const bare = yield* Effect.forEach(['objects', 'config'], (name) =>
+    optionalInfo(fs, join(directory, name)),
+  )
+
+  if (!bare.every(Boolean)) {
+    return false
+  }
+
+  return Boolean(
+    (yield* optionalInfo(fs, join(directory, 'refs'))) ??
+    (yield* optionalInfo(fs, join(directory, 'HEAD'))),
+  )
+})
+
+const withoutGitDirectory = Effect.fnUntraced(function* (project: string) {
+  const fs = yield* FileSystem.FileSystem
+  let directory = yield* fs.realPath(project)
+
+  while (!(yield* gitLayout(fs, directory))) {
+    const parent = dirname(directory)
+
+    if (parent === directory) {
+      return true
+    }
+
+    directory = parent
+  }
+
+  return false
+}, Effect.provide(BunFileSystem.layer))
+
+const unverifiedCheckout = () =>
+  refusedStart('Harness could not verify whether this folder is outside a Git repository.')
+
+const checkCaptainCheckout = Effect.fnUntraced(function* (
+  thread: SavedThread,
+  project: string,
+  checkout: (typeof StartThread.Type)['checkout'],
+) {
+  if (thread.captain !== 'Appointed' || checkout === 'new') {
+    return
+  }
+
+  return yield* git(project, ['rev-parse', '--absolute-git-dir'], undefined, {
+    LC_ALL: 'C',
+    GIT_DISCOVERY_ACROSS_FILESYSTEM: '1',
+  }).pipe(
+    Effect.matchEffect({
+      onSuccess: () =>
+        Effect.fail(
+          refusedStart('A captain must use checkout: "new" to start a thread in a Git project.'),
+        ),
+      onFailure: () =>
+        withoutGitDirectory(project).pipe(
+          Effect.mapError(unverifiedCheckout),
+          Effect.filterOrFail(Boolean, unverifiedCheckout),
+          Effect.asVoid,
+        ),
+    }),
+  )
+})
+
 const create = Effect.fnUntraced(function* (
   stored: ThreadLookup,
   policy: Policy,
@@ -71,6 +143,9 @@ const create = Effect.fnUntraced(function* (
   }
 
   const thread = found.value
+
+  yield* checkCaptainCheckout(thread, project, input.checkout)
+
   const { group } = input
 
   if (group !== undefined) {
@@ -163,3 +238,8 @@ export const requestSources = (sql: SqlClient.SqlClient) =>
   FROM thread_events AS e INDEXED BY thread_events_requests JOIN threads t ON e.thread_id=t.id
   WHERE ${requestedEvent(sql)}
 `
+
+export const captainDiscarded = (event: ThreadEvent, request: InputId) =>
+  event._tag === 'ThreadNotificationSkipped' &&
+  event.request === request &&
+  event.captainDiscarded === true

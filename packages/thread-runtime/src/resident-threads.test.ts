@@ -91,6 +91,7 @@ const original = {
   account: null,
   archivedAt: null,
   readOnly: false,
+  captain: null,
   sideChat: null,
   inherited: null,
 }
@@ -368,6 +369,7 @@ const saved: SavedThread = {
   coordinator: null,
   archivedAt: null,
   readOnly: false,
+  captain: null,
   sideChat: null,
   inherited: null,
 }

@@ -29,6 +29,7 @@ import {
 } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { captainCheck } from './captain-access.ts'
 import { checkDelay, conclude, isBroken } from './check-watch.ts'
 import type { CheckOutcome } from './check-watch.ts'
 import { knownPullRequest } from './pull-request-judgment.ts'
@@ -204,6 +205,12 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
           })
         }
 
+        if (yield* captainCheck(database, thread)) {
+          yield* store((saved) => saved.cancel(thread, id))
+
+          return forget(thread, id)
+        }
+
         const last = yield* runOnce(found.value, target)
         const now = yield* Clock.currentTimeMillis
 
@@ -321,6 +328,10 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
         return activeWatch(watch)
       }
 
+      if (request.kind === 'check' && (yield* captainCheck(database, threadId))) {
+        return yield* new ToolFailure({ message: 'A captain cannot start a check watch.' })
+      }
+
       const { target, name, reading } = yield* admitted(
         threadId,
         request.kind === 'check'
@@ -371,13 +382,25 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
       }
     })
 
-    const cancel = Effect.fnUntraced(function* (thread: ThreadId, id: number, startedAt?: number) {
-      const cancelled = yield* store((saved) => saved.cancel(thread, id, startedAt)).pipe(
-        Effect.mapError(() => new ToolFailure({ message: 'Could not cancel the watch.' })),
-      )
+    const cancel = Effect.fnUntraced(function* (
+      thread: ThreadId,
+      id: number,
+      startedAt?: number,
+      expectedState?: 'Open' | 'Ended',
+      gate: <A, E>(
+        operation: Effect.Effect<A, E>,
+      ) => Effect.Effect<A | undefined, E | WorkspaceError> = (work) => work,
+    ) {
+      const cancelled = yield* gate(
+        store((saved) => saved.cancel(thread, id, startedAt, expectedState)),
+      ).pipe(Effect.mapError(() => new ToolFailure({ message: 'Could not cancel the watch.' })))
 
       if (cancelled) {
         yield* cancelledWatch(thread, id, cancelled.room ?? undefined)
+
+        if (cancelled.inputId !== null) {
+          host.settled(thread)
+        }
       }
 
       return cancelled !== undefined

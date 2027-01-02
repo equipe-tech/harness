@@ -370,6 +370,8 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
       RoomPostsRead: ({ sequence, room, posts, older, recordedAt }) => {
         pushEntry({ _tag: 'RoomPosts', sequence, room, posts, older }, recordedAt)
       },
+      CaptainAppointed: () => {},
+
       ThreadNotificationSkipped: () => {},
       ParentObserved: () => {},
       ThreadRequestProgress: requests.update,

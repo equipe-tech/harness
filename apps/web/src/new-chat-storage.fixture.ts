@@ -9,6 +9,8 @@ import {
   loadGroupDrafts,
   loadNewChatDraft,
   loadSavedDrafts,
+  OwnsDraft,
+  saveCaptainDraft,
   SaveDraft,
   SaveNewChatDraft,
   saveNewChatDraft,
@@ -21,7 +23,10 @@ export const openTab = (session?: string, workspace?: string) => {
 
   const access = openAccess()
   const store = KeyValueStore.layerStorage(() => access.storage)
-  const layer = SaveNewChatDraft.layer.pipe(Layer.provide(store))
+
+  const layer = SaveNewChatDraft.layer.pipe(
+    Layer.provide([store, Layer.succeed(OwnsDraft, access.ownsDraft)]),
+  )
 
   return {
     ...access,
@@ -44,6 +49,29 @@ export const openTab = (session?: string, workspace?: string) => {
         Effect.provide(layer),
         Effect.runPromise,
       ),
+    appoint: (text: string) => {
+      const project = '/atlas'
+
+      return saveCaptainDraft({
+        ...blankNewChatDraft,
+        project,
+        captain: {},
+        message: { text, mentions: [] },
+        submitted: {
+          inputId: InputId.make('appointed'),
+          text,
+          project,
+          checkout: { _tag: 'Current' },
+          model: 'sol',
+          thinking: 'low',
+          speed: 'standard',
+        },
+      }).effect.pipe(
+        Effect.match({ onSuccess: () => 'Saved', onFailure: (failure) => failure }),
+        Effect.provide(layer),
+        Effect.runPromise,
+      )
+    },
     save: (text: string | null, target?: { readonly project: string; readonly group: string }) =>
       saveNewChatDraft(
         text === null

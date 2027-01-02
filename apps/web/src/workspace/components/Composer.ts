@@ -17,7 +17,7 @@ import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 import { threadStatus } from '#components/ThreadStatus'
 
-import { attachmentIds, isFull, isUploading } from '../attachment-draft.ts'
+import { attachmentIds, hasPreview, isFull, isUploading } from '../attachment-draft.ts'
 import type { DraftImage, FileRejection, ImageKey } from '../attachment-draft.ts'
 import { ComposerField } from '../composer-field.ts'
 import type { Caret } from '../composer-trigger.ts'
@@ -117,13 +117,18 @@ const attachmentPicker = <M>(h: Html.H<M>, controls?: ImageControls<M>) =>
         .on('change', ({ files }) => (files.length === 0 ? undefined : controls?.add(files))),
     )
 
+const imageFace = <M>(h: Html.H<M>, file: File) =>
+  hasPreview(file)
+    ? h.img.attrs({ alt: file.name }).onMount(PreviewImage({ file }))
+    : [icon(h, 'image'), h.span.class('truncate').attr('title', file.name).children(file.name)]
+
 const imageThumbnail = <M>(h: Html.H<M>, image: DraftImage, controls: ImageControls<M>) =>
   h.li
     .key(image.key)
-    .class('composer-image')
+    .class('composer-image', !hasPreview(image.file) && 'composer-image-named')
     .attr('aria-busy', `${image._tag === 'Uploading'}`)
     .children(
-      h.img.attrs({ alt: image.file.name }).onMount(PreviewImage({ file: image.file })),
+      imageFace(h, image.file),
       image._tag === 'Uploading'
         ? h.span.class('composer-image-upload').children(threadStatus(h, 'Running'))
         : h.button

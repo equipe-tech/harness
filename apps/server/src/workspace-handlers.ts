@@ -20,6 +20,7 @@ import { Effect, Layer, Stream } from 'effect'
 import { RateLimiter } from 'effect/persistence'
 
 import { backgroundWatch, deleteBackgroundCommand } from './background-watch.ts'
+import { captainHandlers } from './captain-handlers.ts'
 import { GitHubCliUpdates } from './github-cli-updates.ts'
 import { GitHubConnection, listForGitHubLogin } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
@@ -146,6 +147,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         })
 
         return {
+          ...captainHandlers(creation.captain),
           GetMemory: ({ project }) => memory.read(project),
           ...terminalHandlers(execution.terminals),
           ...sideChatHandlers(sideChats, creation.ensureReady),

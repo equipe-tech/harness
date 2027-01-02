@@ -214,3 +214,31 @@ test('a renamed project keeps its original managed placement across restart and 
     }),
   )
 })
+
+test('recovering an appointed or former captain reports that its checkout cannot reconnect', () =>
+  run(
+    Effect.gen(function* () {
+      const { recovery, thread, fs, cwd, moved, id } = yield* checkout
+
+      yield* fs.rename(cwd, moved)
+
+      expect(yield* recovery.inspect(thread)).not.toHaveProperty('reconnectBlocked')
+
+      for (const captain of ['Appointed', 'Former'] as const) {
+        const restricted = { ...thread, captain }
+        const report = yield* recovery.inspect(restricted)
+
+        expect(report).toMatchObject({ reconnectBlocked: 'Captain' })
+
+        expect(
+          yield* recovery
+            .repair(restricted, {
+              id,
+              revision: report.revision,
+              action: { _tag: 'Reconnect', path: moved },
+            })
+            .pipe(Effect.flip),
+        ).toMatchObject({ reason: 'WorktreeConflict' })
+      }
+    }),
+  ))

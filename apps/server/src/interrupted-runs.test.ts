@@ -3,14 +3,29 @@ import { expect, test } from 'bun:test'
 
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
-import { Deferred, Effect } from 'effect'
+import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import { Context, Deferred, Effect, Layer, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { hold, scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import {
+  assistantText,
+  hold,
+  responseEnded,
+  scriptedProvider,
+  stubModel,
+} from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { makeInterruptedRuns } from './interrupted-runs.ts'
 import { makeCanResume } from './parked-resumption.ts'
-import { appendEvents, run, serve, startedInput, threadProject } from './scenario.test-utils.ts'
+import {
+  appendEvents,
+  run,
+  serve,
+  startedInput,
+  tagged,
+  threadProject,
+} from './scenario.test-utils.ts'
 import { fromPeer } from './thread-requests.events.fixture.ts'
+import { requestServer, runsEnded } from './thread-requests.fixture.ts'
 
 const runId = RunId.make('open')
 
@@ -249,5 +264,93 @@ test('a quit also holds a coordinator that was reading a worker reply', () =>
       yield* append(accepted('second'))
 
       expect(yield* observe()).toMatchObject({ mayWake: true })
+    }),
+  ))
+
+test('startup continues a captain only while its first message waits in a listed project', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, cwd, directory } = yield* threadProject
+      const catalog = Context.get(yield* Layer.build(threadCatalogLayer(database)), ThreadCatalog)
+
+      yield* catalog.addProject(cwd)
+
+      yield* catalog.addProject('/removed')
+
+      yield* catalog.addProject('/stopped')
+
+      const first = {
+        _tag: 'InputQueued',
+        inputId: InputId.make('plan'),
+        text: 'Plan.',
+        delivery: 'Interrupt',
+        attachments: [],
+        mentions: [],
+      } as const
+
+      const appoint = (project: string, inputId: InputId) =>
+        catalog.captain.appoint({
+          cwd: project,
+          model: 'stub',
+          thinking: 'low',
+          speed: 'standard',
+          account: null,
+          systemPrompt: '',
+          replaces: undefined,
+          first: { ...first, inputId },
+        })
+
+      const id = yield* appoint(cwd, first.inputId)
+
+      {
+        using db = new Database(database)
+
+        db.run('DELETE FROM projects WHERE path = ?', [cwd])
+      }
+
+      expect(yield* catalog.hasProject(cwd)).toBe(true)
+
+      const removed = yield* appoint('/removed', InputId.make('removed-plan'))
+      const stopped = yield* appoint('/stopped', InputId.make('stopped-plan'))
+
+      yield* catalog.removeProject('/removed', 100)
+
+      yield* appendEvents(database, stopped, [
+        { _tag: 'InputAccepted', runId, inputId: InputId.make('stopped-plan') },
+        { _tag: 'RunCancelled', runId },
+        { ...first, inputId: InputId.make('waiting'), text: 'Do not run.' },
+      ])
+
+      const provider = scriptedProvider(
+        [() => Stream.make(assistantText('Ready.'), responseEnded())],
+        [{ ...stubModel, contextWindow: 200_000 }],
+      )
+
+      const interrupted = yield* makeInterruptedRuns(database, () => false)
+      const server = yield* requestServer(database, directory, provider)
+
+      const resumed: Array<ThreadId> = []
+
+      yield* interrupted.resume({
+        ...server.execution,
+        continueRun: (thread) =>
+          Effect.sync(() => resumed.push(thread)).pipe(
+            Effect.andThen(server.execution.continueRun(thread)),
+          ),
+      })
+
+      expect(resumed).toEqual([id])
+
+      yield* runsEnded(server, id, 1)
+
+      expect(tagged(yield* server.store.read(id), 'InputAccepted')).toMatchObject([
+        { inputId: first.inputId },
+      ])
+
+      expect(tagged(yield* server.store.read(removed), 'InputAccepted')).toEqual([])
+
+      expect(yield* server.creation.captain.work(stopped)).toEqual([
+        { _tag: 'Input', inputId: InputId.make('waiting'), text: 'Do not run.' },
+      ])
     }),
   ))

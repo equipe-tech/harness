@@ -4,6 +4,7 @@ import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-eve
 import { Effect, Option } from 'effect'
 
 import type { ReadAttachment } from './attachment-store.ts'
+import type { SystemPromptReader } from './captain-role.ts'
 import { ContextExperiments } from './context-memory.ts'
 import type { MemoryReader } from './context-memory.ts'
 import type { InstructionLoader } from './directory-instructions.ts'
@@ -98,14 +99,12 @@ const requestConfiguration = ({
   model,
   thinking,
   speed,
-  systemPrompt,
   inherited,
   sideChat,
 }: ModelSettings['Service']) => ({
   model,
   thinking,
   speed,
-  systemPrompt,
   ...(sideChat && inherited && { cacheThread: inherited.from }),
 })
 
@@ -128,6 +127,7 @@ const observeParent = (
 export const makeModelRequest = (
   store: ThreadStore['Service'],
   settings: ModelSettings['Service'],
+  readSystemPrompt: SystemPromptReader,
   model: Option.Option<ModelCapability>,
   { select, fileOperations, hasRecall }: Effect.Success<ReturnType<typeof responseTools>>,
   readAttachment: ReadAttachment | undefined,
@@ -145,6 +145,7 @@ export const makeModelRequest = (
   ) {
     const opening = withAcceptedInput(history, input, runId)
 
+    const systemPrompt = yield* readSystemPrompt(threadId, runId)
     const { adaptiveCompaction } = yield* ContextExperiments
     const parent = yield* loadParent(inheritance, history)
 
@@ -192,7 +193,7 @@ export const makeModelRequest = (
       {
         events: planned,
         runId,
-        systemPrompt: settings.systemPrompt,
+        systemPrompt,
         tools,
         fileOperations,
         hasRecall,
@@ -227,7 +228,7 @@ export const makeModelRequest = (
 
     const base = {
       ...requestConfiguration(settings),
-      systemPrompt: settings.systemPrompt + recallInstructions(context, hasRecall, guided),
+      systemPrompt: systemPrompt + recallInstructions(context, hasRecall, guided),
       threadId,
       runId,
       responseId: ResponseId.make(crypto.randomUUID()),

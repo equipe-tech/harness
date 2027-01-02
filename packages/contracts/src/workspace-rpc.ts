@@ -6,6 +6,7 @@ import {
   WatchBackgroundCommands,
   WatchBackgroundLog,
 } from './background-command.ts'
+import { captainRpcs } from './captain.ts'
 import { checkoutRpcs } from './checkout-rpc.ts'
 import { GroupThreads, ProjectGroups } from './coordination.ts'
 import { gitHubLiveRpcs, gitHubRpcs } from './github-connection.ts'
@@ -155,6 +156,7 @@ export const threadFailureReadHeader = 'x-harness-thread-failure-read'
 export const threadPatchHeader = 'x-harness-thread-patch'
 
 export {
+  captainsHeader,
   roomPostsHeader,
   threadNoticesHeader,
   threadRequestsHeader,
@@ -303,6 +305,7 @@ export const WorkspaceRpc = RpcGroup.make(
   ...memoryRpcs,
   ...workerLimitRpcs,
   ...sideChatRpcs,
+  ...captainRpcs,
   ...roomRpcs,
   placementRpc,
   Rpc.make('EditThreadGroup', {

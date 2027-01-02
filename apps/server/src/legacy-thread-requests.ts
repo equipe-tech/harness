@@ -4,6 +4,7 @@ import { requestFailureText } from '@harness/contracts/request-failure'
 import { sideChatsHeader } from '@harness/contracts/side-chat'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import {
+  captainsHeader,
   roomPostsHeader,
   threadNoticesHeader,
   threadRequestsHeader,
@@ -149,6 +150,11 @@ const beforeRequests = translation(
 
 const beforeNotices = translation(withoutNotice, ({ _tag }) => noticeEvents.has(_tag))
 
+const beforeCaptains = translation(
+  (entry) => entry,
+  ({ _tag }) => _tag === 'CaptainAppointed',
+)
+
 const beforeRoomPosts = translation(withoutRoomPosts, ({ _tag }) => _tag === 'RoomPostsRead')
 
 const beforeSideChats: Translation = {
@@ -164,6 +170,7 @@ const both = (first: Translation, second: Translation): Translation => ({
 })
 
 const translations = [
+  [captainsHeader, beforeCaptains],
   [threadNoticesHeader, beforeNotices],
   [threadRequestsHeader, beforeRequests],
   [sideChatsHeader, beforeSideChats],

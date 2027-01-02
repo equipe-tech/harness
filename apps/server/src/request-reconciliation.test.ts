@@ -1,16 +1,18 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
-import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { ThreadStore, ThreadStoreError } from '@harness/agent-loop/thread-store'
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
-import { Context, Deferred, Effect, Layer } from 'effect'
+import { Array as Arr, Context, Deferred, Effect, Layer } from 'effect'
 import { TestClock } from 'effect/testing'
 
+import { readOnlyDelivery } from './agent-delivery.ts'
+import { makeRequestDelivery, trackRequest } from './request-delivery.ts'
 import { makeRequestTracker } from './request-reconciliation.ts'
-import { createThread, run, threadProject } from './scenario.test-utils.ts'
+import { createThread, pollUntil, run, tagged, threadProject } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { queuedOutcome, sent as sentTo } from './thread-requests.events.fixture.ts'
 
@@ -230,5 +232,118 @@ test('startup reads the complete history only of senders with unfinished or unre
       )
 
       expect([...read].sort()).toEqual([...unsettled, unreadable].sort())
+    }),
+  ))
+
+const discarded = { ...skipped, captainDiscarded: true } as const
+
+const cancellationServices = {
+  ...readOnlyDelivery,
+  fetchBase: () => Effect.succeedNone,
+  place: () => Effect.die('Unexpected placement'),
+  submitAgent: () => Effect.die('Unexpected submission'),
+  resumeAgent: () => Effect.die('Unexpected resume'),
+}
+
+test('discarded open requests retry transient recipient reads and cancel without delivery', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id: source, cwd } = yield* threadProject
+      const target = yield* createThread(database, cwd)
+      const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
+
+      const events = yield* store.appendBatch(source, [
+        sentTo(runId, target, request, true),
+        discarded,
+      ])
+
+      const intent = Arr.getUnsafe(tagged(events, 'ThreadRequested'), 0)
+      const entry = trackRequest(source, cwd, intent, true)
+      let blocked = true
+
+      const delivery = makeRequestDelivery(
+        {
+          ...store,
+          read: (id) =>
+            Effect.suspend(() =>
+              id === target && blocked
+                ? Effect.fail(
+                    new ThreadStoreError({ operation: 'read', cause: 'Transient read error' }),
+                  )
+                : store.read(id),
+            ),
+        },
+        makeCoordination(database),
+        { ...cancellationServices, changes: makeThreadChanges() },
+      )
+
+      expect(yield* delivery.reconcile(entry).pipe(Effect.flip)).toMatchObject({
+        operation: 'read',
+      })
+
+      expect(tagged(yield* store.read(source), 'ThreadRequestClosed')).toEqual([])
+
+      blocked = false
+
+      yield* delivery.reconcile(entry)
+
+      expect(tagged(yield* store.read(source), 'ThreadRequestClosed')).toMatchObject([
+        { request, status: 'cancelled' },
+      ])
+    }),
+  ))
+
+test('a discarded outcome does not resume a sender still parked at its request wait', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id: source, cwd } = yield* threadProject
+      const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
+
+      const events = yield* store.appendBatch(source, [
+        { _tag: 'InputAccepted', runId, inputId: InputId.make('user') },
+        sent(true),
+        ...wait,
+        closed,
+        discarded,
+      ])
+
+      const delivery = makeRequestDelivery(store, makeCoordination(database), {
+        ...cancellationServices,
+        changes: makeThreadChanges(),
+      })
+
+      const intent = Arr.getUnsafe(tagged(events, 'ThreadRequested'), 0)
+
+      expect(yield* delivery.reconcile(trackRequest(source, cwd, intent, true))).toBe(true)
+    }),
+  ))
+
+test('startup does not restore the wait of a request the user discarded', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id: source, cwd } = yield* threadProject
+      const target = yield* createThread(database, cwd)
+      const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
+
+      yield* store.appendBatch(source, [sentTo(runId, target, request, true), ...wait, discarded])
+
+      yield* makeRequestTracker(database, store, makeCoordination(database), {
+        ...cancellationServices,
+        changes: makeThreadChanges(),
+        agentBusy: () => true,
+      })
+
+      yield* pollUntil(
+        store.read(source),
+        (events) => tagged(events, 'ThreadRequestClosed').length === 1,
+      )
+
+      expect(yield* store.awaitedRequests(source)).toEqual(new Set())
+
+      expect(tagged(yield* store.read(source), 'ThreadRequestClosed')).toMatchObject([
+        { request, status: 'cancelled' },
+      ])
+
+      expect(tagged(yield* store.read(target), 'InputQueued')).toEqual([])
     }),
   ))

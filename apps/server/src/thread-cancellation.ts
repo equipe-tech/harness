@@ -37,6 +37,9 @@ export type RunOwner = {
   readonly cancel: (target: RunTarget) => OwnerOperation
   readonly cancelInput: (inputId: InputId) => OwnerOperation
   readonly withdrawInput: (inputId: InputId) => OwnerOperation
+  readonly withInputGate?: <A, E>(
+    operation: Effect.Effect<A, E>,
+  ) => Effect.Effect<A, E | WorkspaceError>
   readonly steer?: (
     submission: Parameters<AgentLoop['Service']['steer']>[1],
   ) => ReturnType<AgentLoop['Service']['steer']>
@@ -65,12 +68,12 @@ export const registerRunOwner = Effect.fnUntraced(function* (
 ) {
   const cancellations = yield* Semaphore.make(1)
 
-  const currentOwner = <R>(operation: OwnerOperation<R>) =>
-    Effect.suspend((): OwnerOperation<R> =>
+  const currentOwner = <A, E>(operation: Effect.Effect<A, E>) =>
+    Effect.suspend((): Effect.Effect<A, E | WorkspaceError> =>
       owners.get(id) === owner ? operation : Effect.fail(new WorkspaceError({ reason: 'Busy' })),
     )
 
-  const whileOwned = <R>(operation: OwnerOperation<R>) =>
+  const whileOwned = <A, E>(operation: Effect.Effect<A, E>) =>
     cancellations.withPermit(currentOwner(operation))
 
   const owner: RunOwner = {
@@ -78,6 +81,7 @@ export const registerRunOwner = Effect.fnUntraced(function* (
     cancel: (target) => whileOwned(loop.cancel(id, target)),
     cancelInput: (inputId) => whileOwned(loop.cancelInput(id, inputId)),
     withdrawInput: (inputId) => whileOwned(loop.withdrawInput(id, inputId)),
+    withInputGate: (operation) => whileOwned(loop.withInputGate(id, operation)),
     cancelAgent: (target) => whileOwned(loop.cancelAgent(id, target)),
     steer: (submission) =>
       cancellations.withPermit(
@@ -206,7 +210,22 @@ export const makeThreadCancellation = <A>(options: {
       }),
     )
 
+  const withInputGate = <A, E>(id: ThreadId, operation: Effect.Effect<A, E>) =>
+    Effect.suspend(() => {
+      const owner = options.owner(id)
+
+      return owner === undefined
+        ? authority
+            .withOwnership(id, () => Effect.exit(operation))
+            .pipe(
+              Effect.mapError(({ reason }) => new WorkspaceError({ reason })),
+              Effect.flatMap((exit) => exit),
+            )
+        : (owner.withInputGate?.(operation) ?? Effect.fail(new WorkspaceError({ reason: 'Busy' })))
+    })
+
   return {
+    withInputGate,
     queueNotice: (
       id: ThreadId,
       notice: ThreadNotice,

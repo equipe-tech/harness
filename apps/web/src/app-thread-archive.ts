@@ -113,6 +113,7 @@ const archivedThread = AppDef.update(
       $.evolve({
         archives,
         lastArchiveSuccess: Math.max(sequence, lastArchiveSuccess),
+        captainArchive: (current) => (current === id ? null : current),
         archiveNotice: (notice) =>
           sequence > lastArchiveSuccess && archived
             ? {
@@ -229,7 +230,9 @@ export const threadArchiveUpdates = {
   }),
   FailedArchiveChange: AppDef.update('FailedArchiveChange', ($, { id, reason }) =>
     $.combine(recoveredArchive, ($) =>
-      $.evolve({ archives: settledArchives($, id, { error: reason }) }),
+      $.evolve({
+        archives: settledArchives($, id, { error: reason === 'CaptainHasWork' ? null : reason }),
+      }),
     ),
   ),
   RequestedArchiveUndo: requestedArchiveUndo,

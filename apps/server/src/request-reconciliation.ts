@@ -9,16 +9,17 @@ import { submittedInput } from '@harness/agent-loop/thread-projections'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import { ThreadStoreError } from '@harness/agent-loop/thread-store'
 import type { ThreadStore } from '@harness/agent-loop/thread-store'
-import type { RunId, ThreadId } from '@harness/contracts/ids'
+import type { CaptainWork } from '@harness/contracts/captain'
+import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Context, Effect, Layer, Queue, Schedule, Schema, Semaphore } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { waitingForAgent } from './agent-delivery.ts'
 import { makeRequestDelivery, trackRequest } from './request-delivery.ts'
 import type { Delivery, DeliveryServices } from './request-delivery.ts'
-import { recordedRequest, requestSources } from './request-intent.ts'
+import { captainDiscarded, recordedRequest, requestSources } from './request-intent.ts'
 import type { Policy } from './request-intent.ts'
 import { senderSettled, unsettledRequests } from './sender-requests.ts'
 
@@ -105,7 +106,11 @@ const awaitParkedRequests = Effect.fnUntraced(function* (
   for (const { request } of pendingThreadWaits(history)) {
     const intent = recordedRequest(history, request)
 
-    if (intent && !awaited.has(intent.request)) {
+    if (
+      intent &&
+      !awaited.has(intent.request) &&
+      !history.some((event) => captainDiscarded(event, intent.request))
+    ) {
       yield* Effect.flatMap(SqlClient.SqlClient, (writer) =>
         saveRequestWait(writer, source, intent),
       ).pipe(
@@ -250,7 +255,34 @@ export const makeRequestTracker = Effect.fnUntraced(function* (
     Effect.forkScoped,
   )
 
-  return { active, register, cancel }
+  const end = (
+    source: ThreadId,
+    request: InputId,
+    discard: Effect.Effect<CaptainWork | undefined, WorkspaceError>,
+  ) => {
+    const entry = active.get(request)
+
+    if (!entry || entry.source !== source) {
+      return Effect.asVoid(discard)
+    }
+
+    return entry.gate.withPermit(
+      Effect.flatMap(discard, (item) =>
+        item?._tag === 'Request' && item.state !== 'Answered'
+          ? cancel(entry).pipe(
+              Effect.asVoid,
+              Effect.mapError((error) =>
+                error instanceof WorkspaceError
+                  ? error
+                  : new WorkspaceError({ reason: 'Unavailable' }),
+              ),
+            )
+          : Effect.void,
+      ),
+    )
+  }
+
+  return { active, register, cancel, end }
 })
 
 export type RequestTracker = Effect.Success<ReturnType<typeof makeRequestTracker>>

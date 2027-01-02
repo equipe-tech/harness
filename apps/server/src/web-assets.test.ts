@@ -8,7 +8,7 @@ import { Effect, FileSystem } from 'effect'
 import { Headers, HttpServerResponse } from 'effect/http'
 
 import { webAsset, webAssetResponse } from './web-asset.ts'
-import { browserAssets } from './web-assets.ts'
+import { browserAssets, staticAssets, web } from './web-assets.ts'
 
 const text = (asset?: { readonly body: Uint8Array }) => new TextDecoder().decode(asset?.body)
 
@@ -140,4 +140,16 @@ test('a running service keeps one complete web build when an update replaces the
   expect(text(updated.get('./chunks/updated.js'))).toBe('updated()')
 
   expect(updated.has('./chunks/old.js')).toBe(false)
+})
+
+test('the server has every stylesheet that the page links', async () => {
+  const page = await Bun.file(new URL('index.html', web)).text()
+
+  const linked = Array.from(
+    page.matchAll(/rel="stylesheet" href="\/([^"]+)"/gu),
+    ([, name]) => name,
+  )
+
+  expect(linked).toContain('styles.css')
+  expect(linked.filter((name) => !staticAssets.includes(`src/${name}`))).toEqual([])
 })

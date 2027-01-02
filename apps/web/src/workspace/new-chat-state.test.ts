@@ -50,6 +50,7 @@ test('a missing project from a sidebar handoff never falls back to the first pro
 
 test('starts in the current checkout of a repository without commits', () => {
   const model = {
+    captain: null,
     base: null,
     newWorktree: true,
     fromRemote: false,

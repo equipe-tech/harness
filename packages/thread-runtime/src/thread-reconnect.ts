@@ -24,6 +24,7 @@ export const reconnectCheckout = (sql: SqlClient.SqlClient) => {
       WHERE id = ${id} AND coordinator IS NULL
         AND cwd = ${path} AND project IS ${project}
         AND ${nextProject} IS NOT ${nextPath}
+        AND (captain IS NULL OR (cwd = ${nextPath} AND project IS ${nextProject}))
         AND NOT EXISTS (
           SELECT 1 FROM threads worker WHERE worker.coordinator = ${id}
             AND (worker.cwd <> ${path} OR worker.project IS NOT ${project}

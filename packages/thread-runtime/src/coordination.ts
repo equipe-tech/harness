@@ -235,6 +235,27 @@ const peers = (sql: SqlClient.SqlClient, project: string, source: ThreadId) => s
     AND NOT EXISTS (SELECT 1 FROM thread_starts s WHERE s.id = t.id)
 `
 
+const assignStartGroup = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  source: ThreadId,
+  target: ThreadId,
+  sender: { readonly thread_group: string | null; readonly title: string | null } | undefined,
+) {
+  const [recipient] = yield* sql<{ readonly thread_group: string | null }>`
+    SELECT thread_group FROM threads WHERE id = ${target}
+  `
+
+  if (recipient?.thread_group === null) {
+    if (sender?.thread_group) {
+      yield* sql`UPDATE threads SET thread_group = ${sender.thread_group} WHERE id = ${target}`
+    } else {
+      const name = validName(sender?.title) ? sender.title : 'New group'
+
+      yield* assignGroup(sql, [source, target], groupMetadata(name))
+    }
+  }
+})
+
 export const recordStart = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   source: ThreadId,
@@ -242,9 +263,15 @@ export const recordStart = Effect.fnUntraced(function* (
 ) {
   const { project } = yield* access(sql, source, target)
 
-  const [recipient] = yield* sql<{ readonly thread_group: string | null }>`
-    SELECT thread_group FROM threads WHERE id = ${target}
-  `
+  const [sender] = yield* sql<{
+    readonly captain: 'Appointed' | 'Former' | null
+    readonly thread_group: string | null
+    readonly title: string | null
+  }>`SELECT captain, thread_group, title FROM threads WHERE id = ${source}`
+
+  if (sender?.captain === 'Former') {
+    return yield* denied()
+  }
 
   const inserted = yield* sql`
     INSERT INTO coordination_starts(target, project, started_by, granted)
@@ -263,22 +290,13 @@ export const recordStart = Effect.fnUntraced(function* (
     return
   }
 
-  if (recipient?.thread_group === null) {
-    const [sender] = yield* sql<{
-      readonly thread_group: string | null
-      readonly title: string | null
-    }>`
-      SELECT thread_group, title FROM threads WHERE id = ${source}
-    `
+  if (sender?.captain === 'Appointed') {
+    yield* sql`UPDATE threads SET from_captain = 1 WHERE id = ${target}`
 
-    if (sender?.thread_group) {
-      yield* sql`UPDATE threads SET thread_group = ${sender.thread_group} WHERE id = ${target}`
-    } else {
-      const name = validName(sender?.title) ? sender.title : 'New group'
-
-      yield* assignGroup(sql, [source, target], groupMetadata(name))
-    }
+    return
   }
+
+  yield* assignStartGroup(sql, source, target, sender)
 })
 
 const directory = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, source: ThreadId) {
