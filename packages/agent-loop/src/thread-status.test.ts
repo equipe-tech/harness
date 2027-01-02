@@ -82,6 +82,8 @@ const next = event(9, 800, {
 
 const cancelled = event(7, 600, { _tag: 'RunCancelled', runId })
 
+const stoppedAfterEnd = event(9, 800, { _tag: 'RunCancelled', runId, afterEnd: true })
+
 const waitingAlert = { kind: 'Waiting', sequence: 4, count: 1 } as const
 const endedAlert = { kind: 'Done', sequence: 7 } as const
 
@@ -287,6 +289,24 @@ const stopCases: ReadonlyArray<StopCase> = [
     [accepted, cancelled, queued],
     { status: 'Idle' },
     {},
+  ],
+  [
+    'a thread that stopped after a successful end can continue from the stop',
+    [accepted, ended, stoppedAfterEnd],
+    { status: 'Done' },
+    { stopSequence: 9 },
+  ],
+  [
+    'a failed end keeps its own place after a stop',
+    [accepted, failed, stoppedAfterEnd],
+    { status: 'Failed', failure },
+    { stopSequence: 7 },
+  ],
+  [
+    'a stop releases the input that was queued before it',
+    [accepted, failed, queued, stoppedAfterEnd],
+    { status: 'Failed', failure },
+    { stopSequence: 9 },
   ],
   [
     'an unconfirmed run activity cannot continue',

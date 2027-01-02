@@ -428,6 +428,24 @@ test('offers no image picker, paste, or drop on a worker thread opened directly'
   expect(() => view.drop(title, { files: [png('dropped.png')] })).toThrow('accepts "Files"')
 })
 
+test('a thread that the user stopped after its run shows its own notice and can continue', () => {
+  scene({
+    ...thread,
+    stopSequence: 3,
+    timeline: [
+      { _tag: 'Message', sequence: 2, role: 'Assistant', text: 'Done.', final: true, sentAt: null },
+      { _tag: 'ThreadStopped', sequence: 3 },
+    ],
+  })
+    .expectMount(blankEditor)
+    .expect(Locator.text('You stopped this thread.'))
+    .toExist()
+    .expect(Locator.className('run-stop'))
+    .toBeAbsent()
+    .expect(continueRun)
+    .toExist()
+})
+
 for (const limited of [false, true]) {
   test(`continues only the latest cancellation after a ${limited ? 'usage limit' : 'stream'} pause`, () => {
     const pause = {
