@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { savedWaits, savedWatches } from '@harness/agent-loop/background-waits'
+import { savedWaits } from '@harness/agent-loop/background-waits'
 import { projectCallReply } from '@harness/agent-loop/task-delegation'
 import { recoverCells, recoveryEvents } from '@harness/agent-loop/thread-projections'
 import { followRequest } from '@harness/agent-loop/thread-requests'
@@ -92,12 +92,11 @@ const invited = Effect.gen(function* () {
   return { ...room, wait, report, resume }
 })
 
-const approved = Effect.fnUntraced(function* (
+const claimed = Effect.fnUntraced(function* (
   room: Effect.Success<typeof invited>,
   runId = reviewer,
-  interruptedRun?: RunId,
 ) {
-  const { store, source, target, board, plan, asSource, asTarget, wait, reopen } = room
+  const { store, source, target, board, plan, asSource, asTarget, reopen } = room
 
   yield* asSource(
     board.planning(plan('create'), {
@@ -119,79 +118,61 @@ const approved = Effect.fnUntraced(function* (
   }
 
   const { task, attempt } = claim
+  const command = { revision: 4, action: { _tag: 'Recover', task, attempt } } as const
 
-  if (runId === interruptedRun) {
-    yield* interrupted(room, runId)
-  }
+  const recover = (name = 'recover') =>
+    Effect.gen(function* () {
+      const restarted = yield* reopen()
 
-  yield* wait(runId, 44)
-
-  const command = { revision: 5, action: { _tag: 'Recover', task, attempt } } as const
-  const propose = plan('propose')
-  const result = yield* asSource(board.recoverAttempt(propose, command))
-
-  if (result._tag !== 'Confirm') {
-    return yield* Effect.die('Missing question')
-  }
-
-  const questions = [result.question]
-  const identity = { toolCallId: propose.toolCallId, runId: propose.runId }
-
-  const asked = yield* store.append(source, {
-    _tag: 'QuestionAsked',
-    ...identity,
-    team: result.proposal,
-    questions,
-  })
-
-  const reply = { _tag: 'Answered', answers: [{ choices: ['Reopen this task'] }] } as const
-  const text = replyText(questions, reply)
-
-  yield* store.appendBatch(
-    source,
-    [
-      {
-        _tag: 'QuestionAnswered',
-        ...identity,
-        inputId: InputId.make('approve'),
-        text,
-        reply,
-        teamQuestionSequence: asked.sequence,
-      },
-      { _tag: 'ToolCallFinished', ...identity, outcome: { _tag: 'Completed', content: text } },
-    ],
-    undefined,
-    { coordination: { source, peerProposal: result.proposal } },
-  )
-
-  const recover = Effect.gen(function* () {
-    const restarted = yield* reopen()
-
-    return yield* asSource(restarted.recoverAttempt(plan('recover'), command))
-  })
+      return yield* asSource(restarted.recoverAttempt(plan(name), command))
+    })
 
   const held = Effect.gen(function* () {
-    expect(yield* Effect.result(recover)).toMatchObject({
-      _tag: 'Failure',
-      failure: { reason: 'Busy' },
-    })
-
-    const claimAgain = board.planning(
-      plan('reclaim'),
-      { revision: 5, action: { _tag: 'Claim', task } },
-      true,
-    )
-
-    expect(yield* Effect.flip(asSource(claimAgain))).toMatchObject({ reason: 'NotReady' })
+    const failure = yield* Effect.flip(recover())
 
     expect(yield* asSource(board.planning(plan('inspect')))).toMatchObject({
-      revision: 5,
+      revision: 4,
       ready: [],
-      tasks: [{ id: task, state: { _tag: 'Suspended', attempt, run: runId, member: target } }],
+      stopped: [],
+      tasks: [{ id: task, state: { _tag: 'Claimed', attempt, run: runId, member: target } }],
     })
+
+    return failure
   })
 
-  return { recover, held, task, attempt }
+  const approve = Effect.gen(function* () {
+    const { runId: planning, toolCallId: asking } = plan('propose')
+    const result = yield* recover(asking)
+
+    if (result._tag !== 'Confirm') {
+      return yield* Effect.die('Missing question')
+    }
+
+    const questions = [result.question]
+    const identity = { toolCallId: asking, runId: planning }
+
+    const asked = yield* store.append(source, {
+      _tag: 'QuestionAsked',
+      ...identity,
+      team: result.proposal,
+      questions,
+    })
+
+    const reply = { _tag: 'Answered', answers: [{ choices: ['Reopen this task'] }] } as const
+
+    yield* store.append(source, {
+      _tag: 'QuestionAnswered',
+      ...identity,
+      inputId: InputId.make('approve'),
+      text: replyText(questions, reply),
+      reply,
+      teamQuestionSequence: asked.sequence,
+    })
+
+    return result.proposal
+  })
+
+  return { recover, held, approve, task, attempt }
 })
 
 const delegate = Effect.fnUntraced(function* (
@@ -257,28 +238,35 @@ const interrupted = Effect.fnUntraced(function* (
   yield* store.appendBatch(target, [...recoveryEvents(events), ...recoverCells(events)])
 })
 
+const busy = { reason: 'Busy' }
+
 test('a consumed invitation wait still holds the claim through the report and its worker command', () =>
   run(
     Effect.gen(function* () {
       const room = yield* invited
-      const { store, target, report, board, asSource, plan } = room
-      const { held, recover, task, attempt } = yield* approved(room)
+      const { store, target, wait, report, board, asSource, plan } = room
+      const { held, recover, approve, task, attempt } = yield* claimed(room)
 
-      yield* held
+      yield* wait(reviewer, 44)
+
+      expect(yield* held).toMatchObject(busy)
 
       const accept = yield* report(44, first)
 
-      yield* held
+      expect(yield* held).toMatchObject(busy)
 
       yield* accept
 
-      yield* held
+      expect(yield* room.asTarget(held)).toMatchObject(busy)
 
       yield* delegate(room, first)
 
       yield* store.append(target, ended(first))
 
-      yield* held
+      expect(yield* Effect.flip(recover())).toMatchObject({
+        reason: 'Busy',
+        work: ['command 31 of worker "compiler"'],
+      })
 
       yield* store.append(worker, {
         _tag: 'CommandSessionClosed',
@@ -287,20 +275,15 @@ test('a consumed invitation wait still holds the claim through the report and it
         reason: 'Exited',
       })
 
-      expect(yield* recover).toMatchObject({ _tag: 'Opened', receipt: { revision: 6, task } })
+      expect(yield* approve).toMatchObject({ _tag: 'Recover', uncertain: [] })
+
+      expect(yield* recover()).toMatchObject({ _tag: 'Opened', receipt: { revision: 5, task } })
 
       const next = yield* asSource(
-        board.planning(
-          plan('fresh'),
-          {
-            revision: 6,
-            action: { _tag: 'Claim', task },
-          },
-          true,
-        ),
+        board.planning(plan('fresh'), { revision: 5, action: { _tag: 'Claim', task } }, true),
       )
 
-      expect(next).toMatchObject({ revision: 7, task, attempt: expect.any(String) })
+      expect(next).toMatchObject({ revision: 6, task, attempt: expect.any(String) })
       expect('attempt' in next && next.attempt).not.toBe(attempt)
     }),
   ))
@@ -309,96 +292,84 @@ test('a queued report holds the attempt even after the wait row is released, unt
   run(
     Effect.gen(function* () {
       const room = yield* invited
-      const { store, target, report, sql } = room
-      const { held, recover } = yield* approved(room)
+      const { store, target, wait, report, sql } = room
+      const { held, recover } = yield* claimed(room)
+
+      yield* wait(reviewer, 44)
 
       yield* report(44, first)
 
       yield* savedWaits(sql).release(target, [44])
 
-      yield* held
+      expect(yield* held).toMatchObject(busy)
 
       const queued = tagged(yield* store.read(target), 'InputQueued')
       const { inputId } = yield* Effect.fromNullishOr(queued.at(-1))
 
       yield* store.append(target, { _tag: 'InputWithdrawn', inputId })
 
-      expect(yield* recover).toMatchObject({ _tag: 'Opened', receipt: { revision: 6 } })
+      expect(yield* recover()).toMatchObject({ _tag: 'Confirm', proposal: { uncertain: [] } })
     }),
   ))
 
-test.each([reviewer, first, second])(
-  'an unconfirmed launch in %s remains unsafe after two accepted reports have ended',
-  (runId) =>
-    run(
-      Effect.gen(function* () {
-        const room = yield* invited
-
-        const { held } = yield* approved(room, reviewer, runId)
-
-        yield* room.resume(44, first)
-
-        if (runId === first) {
-          yield* interrupted(room, first)
-        }
-
-        yield* room.wait(first, 45)
-
-        yield* room.resume(45, second)
-
-        if (runId === second) {
-          yield* interrupted(room, second)
-        }
-
-        yield* room.store.append(room.target, ended(second))
-
-        yield* held
-      }),
-    ),
-)
-
-test('a claim in a follow-up keeps later waits, but does not own unrelated private effects', () =>
+test('an unconfirmed launch in the claiming run stays in doubt after two accepted reports have ended', () =>
   run(
     Effect.gen(function* () {
       const room = yield* invited
-      const { store, target, sql, wait, resume } = room
+      const { recover } = yield* claimed(room)
+
+      yield* interrupted(room, reviewer)
+
+      yield* room.wait(reviewer, 44)
+
+      yield* room.resume(44, first)
+
+      yield* room.wait(first, 45)
+
+      yield* room.resume(45, second)
+
+      yield* room.store.append(room.target, ended(second))
+
+      expect(yield* recover()).toMatchObject({
+        _tag: 'Confirm',
+        proposal: { uncertain: ['exec_command call, interrupted by a restart'] },
+      })
+    }),
+  ))
+
+test('a claim in a follow-up answers for every later run, but not for work from before it', () =>
+  run(
+    Effect.gen(function* () {
+      const room = yield* invited
+      const { store, target, wait, resume } = room
+
+      yield* interrupted(room, reviewer)
 
       yield* wait(reviewer, 43)
 
       yield* resume(43, first)
 
-      const { held, recover } = yield* approved(room, first)
+      const { held, recover } = yield* claimed(room, first)
+
+      yield* wait(first, 44)
+
+      expect(yield* held).toMatchObject(busy)
 
       yield* resume(44, second)
 
-      const watches = savedWatches(sql)
-
-      yield* watches.save({
-        threadId: target,
-        runId: second,
-        id: 901,
-        name: 'Check build',
-        watch: {
-          target: { kind: 'check', command: 'true', interval: 60 },
-          startedAt: 1,
-          deadline: 4_000_000_000_000,
-        },
-      })
-
       yield* store.append(target, ended(second))
 
-      yield* held
-
-      yield* watches.cancel(target, 901)
+      expect(yield* recover()).toMatchObject({ _tag: 'Confirm', proposal: { uncertain: [] } })
 
       yield* store.appendBatch(target, startedInput(InputId.make('private'), third))
-
-      yield* interrupted(room, third)
 
       yield* delegate(room, third)
 
       yield* store.append(target, ended(third))
 
-      expect(yield* recover).toMatchObject({ _tag: 'Opened', receipt: { revision: 6 } })
+      expect(yield* Effect.flip(recover())).toMatchObject({
+        reason: 'Busy',
+        work: ['command 31 of worker "compiler"'],
+      })
     }),
   ))

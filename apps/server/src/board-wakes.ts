@@ -1,21 +1,20 @@
 import { coordinationCheck } from '@harness/agent-loop/coordination-append'
-import { privateUserInput } from '@harness/agent-loop/run-authority'
+import { parkedWithoutMessage, queuedMessages } from '@harness/agent-loop/run-authority'
 import type { BoardWake } from '@harness/agent-loop/thread-coordination'
-import { pendingInput } from '@harness/agent-loop/thread-projections'
+import { WriterOperation } from '@harness/agent-loop/thread-database'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import { ThreadStoreError } from '@harness/agent-loop/thread-store'
 import type { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { ObjectiveId } from '@harness/contracts/board'
-import type { InputId, RoomId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import type { RoomId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Effect, Schedule } from 'effect'
 import { Latch } from 'effect'
 import { Statement } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
-import { waitingForAgent } from './agent-delivery.ts'
 import type { makeBoardReports } from './board-reports.ts'
 import { pendingBoardReports } from './board-reports.ts'
-import { pendingBoardSignals } from './board-signals.ts'
+import { offerBoardSignals, pendingBoardSignals } from './board-signals.ts'
 import { jsonDigest } from './json-digest.ts'
 import type { BoardChange } from './thread-changes.ts'
 import type { ThreadExecution } from './thread-execution.ts'
@@ -25,12 +24,12 @@ type Candidate = {
   readonly runId: RunId
   readonly toolCallId: ToolCallId
   readonly operation: string
-  readonly state?: 'Consumed' | 'Cancelled'
-  readonly takeover?: InputId | null
+  readonly state?: 'Waiting' | 'Consumed' | 'Cancelled'
 }
 
 const batch = () => ({
   threads: new Set<ThreadId>(),
+  owners: new Set<ThreadId>(),
   issuers: new Set<ThreadId>(),
   rooms: new Set<RoomId>(),
   objectives: new Set<ObjectiveId>(),
@@ -47,10 +46,12 @@ export const makeBoardChanges = () => {
   const recheck = (change: BoardChange) => {
     if (change === 'Retired') {
       pending.retired = true
-    } else if ('issuer' in change) {
-      pending.issuers.add(change.issuer)
+    } else if ('owner' in change) {
+      pending.owners.add(change.owner)
     } else if ('thread' in change) {
       pending.threads.add(change.thread)
+
+      pending.owners.add(change.thread)
 
       if (change.invitations) {
         pending.issuers.add(change.thread)
@@ -84,20 +85,19 @@ const affectedWaits = (sql: SqlClient.SqlClient, affected: Batch | undefined) =>
     return { terminal: sql`1`, signals: sql`1` }
   }
 
-  const { threads, issuers, rooms, objectives, retired } = affected
+  const { threads, owners, issuers, rooms, objectives, retired } = affected
   const waits: Array<Statement.Fragment> = []
 
   if (threads.size) {
     waits.push(
       sql`SELECT operation FROM board_waits WHERE settled=0 AND thread_id IN ${sql.in([...threads])}`,
-      sql`SELECT operation FROM board_waits WHERE state='Waiting' AND until='Review' AND objective IN (
-        SELECT objective FROM board_runs WHERE thread_id IN ${sql.in([...threads])}
-        UNION SELECT objective FROM board_runs WHERE thread_id IN (
-          SELECT coordinator FROM threads WHERE id IN ${sql.in([...threads])}
-        )
-        UNION SELECT objective FROM board_invitations WHERE thread_id IN ${sql.in([...threads])}
-      )`,
     )
+  }
+
+  if (owners.size) {
+    waits.push(sql`SELECT operation FROM board_waits WHERE state='Waiting' AND objective IN (
+      SELECT objective FROM board_tasks WHERE owner IN ${sql.in([...owners])}
+    )`)
   }
 
   if (rooms.size) {
@@ -110,10 +110,6 @@ const affectedWaits = (sql: SqlClient.SqlClient, affected: Batch | undefined) =>
     waits.push(
       sql`SELECT operation FROM board_waits WHERE settled=0 AND objective IN ${sql.in([...objectives])}`,
     )
-  }
-
-  if (retired) {
-    waits.push(sql`SELECT operation FROM board_waits WHERE state='Waiting' AND until='Review'`)
   }
 
   const scope = () => sql`w.operation IN (${sql.join(' UNION ALL ', false)(waits)})`
@@ -131,9 +127,12 @@ const affectedWaits = (sql: SqlClient.SqlClient, affected: Batch | undefined) =>
 }
 
 const followups = (reader: SqlClient.SqlClient, scope: Statement.Fragment) => reader<Candidate>`
-  SELECT w.thread_id AS threadId,w.run_id AS runId,w.tool_call_id AS toolCallId,w.operation,w.state,w.takeover
+  SELECT w.thread_id AS threadId,w.run_id AS runId,w.tool_call_id AS toolCallId,w.operation,w.state
   FROM board_waits w JOIN threads t ON t.id=w.thread_id
-  WHERE w.settled=0 AND w.state<>'Waiting' AND t.coordinator IS NULL AND ${scope}
+  WHERE w.settled=0 AND t.coordinator IS NULL AND ${scope} AND (w.state<>'Waiting' OR EXISTS (
+    SELECT 1 FROM thread_events q WHERE q.thread_id=w.thread_id AND q.sequence>w.sequence
+      AND json_extract(q.payload,'$._tag')='InputQueued'
+  ))
 `
 
 const boardWakeQuery = (
@@ -164,22 +163,13 @@ const boardWakeQuery = (
     typeof wake === 'string'
       ? sql`w.operation=${wake} AND w.state<>'Cancelled'`
       : sql`w.state='Consumed' AND w.tool_call_id=${wake.toolCallId} AND w.sequence=${wake.sequence}
-       AND b.input_id=${wake.inputId} AND w.request IS ${peer?.origin.request ?? null}
+       AND w.request IS ${peer?.origin.request ?? null}
        AND w.operation=${jsonDigest([threadId, runId, wake.toolCallId])}
        AND EXISTS (
          SELECT 1 FROM board_signals s CROSS JOIN (SELECT ${wake.result} AS result)
-         WHERE s.operation=w.operation AND s.state='Consumed' AND s.thread_id=w.thread_id AND w.until<>'Review'
+         WHERE s.operation=w.operation AND s.state='Consumed' AND s.thread_id=w.thread_id
            AND s.objective=w.objective AND CASE WHEN json_valid(result) THEN
              w.until=json_extract(result,'$.until') AND s.task=json_extract(result,'$.task')
-             AND s.revision=json_extract(result,'$.revision') END
-         UNION ALL
-         SELECT 1 FROM board_reviews s JOIN board_reviewers a USING(objective,generation)
-           CROSS JOIN (SELECT ${wake.result} AS result)
-         WHERE s.operation=w.operation AND s.state='Consumed' AND s.reviewer=w.thread_id
-           AND a.reviewer=w.thread_id AND s.objective=w.objective AND s.generation=w.generation
-           AND s.revision=o.revision AND a.sealed_revision IS NULL
-           AND w.until='Review' AND CASE WHEN json_valid(result) THEN
-             w.until=json_extract(result,'$.until') AND s.generation=json_extract(result,'$.generation')
              AND s.revision=json_extract(result,'$.revision') END
        )`
 
@@ -192,7 +182,7 @@ const boardWakeQuery = (
    JOIN threads t ON t.id=w.thread_id
    WHERE w.thread_id=${threadId} AND w.run_id=${runId} AND b.revoked=0
      AND ${identity} AND ${settlement}
-     AND o.paused=0 AND t.read_only=0 AND NOT EXISTS(SELECT 1 FROM thread_starts WHERE id=w.thread_id)
+     AND t.read_only=0 AND NOT EXISTS(SELECT 1 FROM thread_starts WHERE id=w.thread_id)
      AND EXISTS (${sql.unsafe(query, params)})
  `
 }
@@ -279,37 +269,32 @@ export const confirmBoardWake = (
     Effect.mapError((cause) => new ThreadStoreError({ operation: 'read', cause })),
   )
 
-const retire = Effect.fnUntraced(function* (
-  execution: ThreadExecution['Service'],
-  store: ThreadStore['Service'],
-  candidate: Candidate,
-  busy: () => void,
+const wakeForStoppedOwners = Effect.fnUntraced(function* (
+  reader: SqlClient.SqlClient,
+  writer: SqlClient.SqlClient,
+  affected: Batch | undefined,
 ) {
-  const { threadId, runId, toolCallId } = candidate
-  const events = yield* store.read(threadId)
-  const active = projectThreadRun(events)
-  const queued = pendingInput(events).find(privateUserInput)
-
-  if (
-    !active.runId &&
-    active.lastRunId === runId &&
-    queued &&
-    queued.inputId === candidate.takeover
-  ) {
-    return yield* execution.continueRun(threadId)
-  }
-
-  if (active.runId !== runId) {
+  if (affected && !affected.owners.size && !affected.retired) {
     return
   }
 
-  const wake = { board: runId, toolCallId, phase: 'Takeover', busy } as const
+  const waiting = yield* reader<{ readonly objective: ObjectiveId }>`
+    SELECT DISTINCT s.objective FROM board_stopped_tasks s
+    JOIN board_waits w ON w.objective=s.objective AND w.state='Waiting' AND w.until<>'Review'
+    WHERE ${affected && !affected.retired ? reader`s.owner IN ${reader.in([...affected.owners])}` : reader`1`}
+      AND NOT EXISTS (
+        SELECT 1 FROM board_signal_causes c WHERE c.task=s.task AND c.kind='Stop'
+          AND c.occurrence=s.sequence AND c.active=1
+      )
+  `
 
-  if (queued && waitingForAgent(events, wake)) {
-    return yield* execution.resumeAgent(threadId, wake)
+  for (const { objective } of waiting) {
+    yield* writer
+      .withTransaction(offerBoardSignals(writer, objective))
+      .pipe(Effect.provideService(WriterOperation, 'SQL'))
+
+    affected?.objectives.add(objective)
   }
-
-  yield* execution.cancel(threadId, runId)
 })
 
 const retry = Schedule.min([Schedule.exponential('200 millis'), Schedule.spaced('30 seconds')])
@@ -335,6 +320,8 @@ export const startBoardWakes = Effect.fnUntraced(function* (
       changed.recheck(change)
     } else if (released.delete(change.released)) {
       changed.recheck({ thread: change.released })
+    } else if (enabled) {
+      changed.recheck({ owner: change.released })
     }
   })
 
@@ -349,11 +336,36 @@ export const startBoardWakes = Effect.fnUntraced(function* (
       return busy()
     }
 
-    if (state === 'Cancelled') {
-      return yield* retire(execution, store, candidate, busy)
+    const events = yield* store.read(threadId)
+
+    if (projectThreadRun(events).runId !== runId) {
+      return
     }
 
-    if (!enabled || !(yield* boardWakeAccess(reader, threadId, runId, candidate.operation))) {
+    if (queuedMessages(events).length) {
+      return yield* execution.continueRun(threadId, 'Message')
+    }
+
+    if (state === 'Cancelled') {
+      return yield* execution
+        .cancel(threadId, {
+          runId,
+          cause: 'BoardWait',
+          paused: (saved) => parkedWithoutMessage(saved, runId, toolCallId),
+        })
+        .pipe(
+          Effect.catchIf(
+            (error) => error.reason === 'InvalidInput',
+            () => Effect.void,
+          ),
+        )
+    }
+
+    if (
+      state === 'Waiting' ||
+      !enabled ||
+      !(yield* boardWakeAccess(reader, threadId, runId, candidate.operation))
+    ) {
       return
     }
 
@@ -402,6 +414,27 @@ export const startBoardWakes = Effect.fnUntraced(function* (
       }),
     )
 
+  const deliverReports = Effect.fnUntraced(function* (affected: Batch | undefined) {
+    if (!deliver) {
+      return
+    }
+
+    const reports = yield* pendingBoardReports(reader, affected)
+
+    for (const { deliveryId, threadId } of reports) {
+      yield* deliver(deliveryId).pipe(
+        Effect.catch((error) =>
+          Effect.andThen(
+            Effect.logWarning('Could not deliver a Board report.', { error }).pipe(
+              Effect.tap(() => Effect.sync(() => failed.add(threadId))),
+            ),
+            failures.open,
+          ),
+        ),
+      )
+    }
+  })
+
   const dispatch = Effect.fnUntraced(function* (affected: Batch | undefined) {
     if (enabled && (!affected || affected.retired)) {
       const refunds = yield* writer<{ readonly room: RoomId }>`
@@ -413,21 +446,10 @@ export const startBoardWakes = Effect.fnUntraced(function* (
       }
     }
 
-    if (deliver) {
-      const reports = yield* pendingBoardReports(reader, affected)
+    yield* deliverReports(affected)
 
-      for (const { deliveryId, threadId } of reports) {
-        yield* deliver(deliveryId).pipe(
-          Effect.catch((error) =>
-            Effect.andThen(
-              Effect.logWarning('Could not deliver a Board report.', { error }).pipe(
-                Effect.tap(() => Effect.sync(() => failed.add(threadId))),
-              ),
-              failures.open,
-            ),
-          ),
-        )
-      }
+    if (enabled) {
+      yield* wakeForStoppedOwners(reader, writer, affected)
     }
 
     const scope = affectedWaits(reader, affected)

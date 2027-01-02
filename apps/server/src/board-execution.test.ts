@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { ToolCallIdentity } from '@harness/agent-loop/tool-registry'
+import { ObjectiveId } from '@harness/contracts/board'
 import { CellId, InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
@@ -20,11 +21,17 @@ const identity = { threadId, runId, toolCallId }
 const direct = InputId.make('direct')
 const user = startedInput(direct, runId, 'Private instruction')
 const denied = { _tag: 'BoardError', reason: 'Denied' }
+const objective = ObjectiveId.make('board')
+const invited = { ...queued, origin: { ...queued.origin, invitation: objective } }
 
 const scenario = Effect.gen(function* () {
   const store = Context.get(yield* Layer.build(ThreadStore.sqlite(':memory:')), ThreadStore)
   const authority = yield* makeThreadAuthority
-  const execute = makeBoardExecution(store, authority)
+
+  const execute = makeBoardExecution(store, {
+    running: authority.running,
+    commandIds: () => Effect.succeed(undefined),
+  })
 
   return {
     append: (events: ReadonlyArray<ThreadEventData>) => store.appendBatch(threadId, events),
@@ -51,9 +58,12 @@ test('binds the direct input to its live run and the last event without disclosi
         inputId: direct,
         source: null,
         kind: 'User',
-        outstanding: false,
+        directed: true,
+        mayCoordinate: true,
+        decisions: [],
         operation: jsonDigest(['member', 'requested', 'write']),
         sequence: 3,
+        work: expect.any(Function),
       })
 
       const other = RunId.make('other')
@@ -70,22 +80,24 @@ test('binds the direct input to its live run and the last event without disclosi
     }),
   ))
 
-test('identifies the accepted request and distinguishes nested operations in the same run', () =>
+test('identifies the accepted invitation and distinguishes nested operations in the same run', () =>
   run(
     Effect.gen(function* () {
       const { append, live } = yield* scenario
 
-      yield* append([queued, accepted])
+      yield* append([invited, accepted])
 
       const cellId = CellId.make('script')
 
-      expect(yield* live({ ...identity, nested: { cellId, line: 2 } })).toEqual({
+      expect(yield* live({ ...identity, nested: { cellId, line: 2 } })).toMatchObject({
         threadId,
         runId,
         inputId: queued.inputId,
         source: queued.origin.thread,
         kind: 'Invitation',
-        outstanding: false,
+        invitation: { runId, inputId: queued.inputId, origin: invited.origin },
+        directed: false,
+        mayCoordinate: false,
         operation: jsonDigest(['member', 'requested', 'write', 'script', 2]),
         sequence: 2,
       })
@@ -97,7 +109,6 @@ const continuation = {
   inputId: InputId.make('continue'),
   delivery: 'Interrupt',
   continuation: true,
-  mayCoordinate: true,
   attachments: [],
   mentions: [],
   text: '',
@@ -114,61 +125,98 @@ const question = {
   questions: [{ question: 'Where?', field: 'ShortText', options: [] }],
 } as const
 
-const refusals = [
-  { name: 'missing admission', events: [queued] },
+const answered = {
+  _tag: 'QuestionAnswered',
+  runId,
+  toolCallId,
+  inputId: InputId.make('answer'),
+  text: 'Answer',
+} as const
+
+const entries = [
   {
-    name: 'a withdrawn input',
-    events: [queued, { _tag: 'InputWithdrawn', inputId: queued.inputId }, accepted],
+    name: 'a room mention',
+    events: startedInput(InputId.make('room:post'), runId),
+    directed: true,
+    mayCoordinate: true,
   },
-  { name: 'a room delivery', events: startedInput(InputId.make('room:post'), runId) },
-  { name: 'a worker task', events: startedInput(InputId.make('task:call'), runId) },
-  { name: 'a plain continuation with Full scope', events: [continuation, continued] },
   {
-    name: 'background work with Full scope',
+    name: 'background work of a run with the Board',
+    events: [{ ...continuation, background: [], mayCoordinate: true }, continued],
+    directed: false,
+    mayCoordinate: true,
+  },
+  {
+    name: 'an outcome that a run with the Board asked for',
+    events: [{ ...outcome, mayCoordinate: true }, delivered],
+    directed: false,
+    mayCoordinate: true,
+  },
+  {
+    name: 'a user run joined by a continuation',
+    events: [...user, continuation, continued],
+    directed: true,
+    mayCoordinate: true,
+  },
+  {
+    name: 'a user run after an ordinary answer',
+    events: [...user, question, answered],
+    directed: true,
+    mayCoordinate: true,
+  },
+  {
+    name: 'an ordinary request with user steering',
+    events: [queued, accepted, ...user],
+    directed: true,
+    mayCoordinate: false,
+  },
+] satisfies ReadonlyArray<{
+  name: string
+  events: ReadonlyArray<ThreadEventData>
+  directed: boolean
+  mayCoordinate: boolean
+}>
+
+test.each(entries)(
+  'lets a member use the Board after $name',
+  ({ events, directed, mayCoordinate }) =>
+    run(
+      Effect.gen(function* () {
+        const { append, live } = yield* scenario
+
+        yield* append(events)
+
+        expect(yield* live()).toMatchObject({
+          kind: 'User',
+          source: null,
+          directed,
+          mayCoordinate,
+        })
+      }),
+    ),
+)
+
+const refusals = [
+  { name: 'missing admission', events: [invited] },
+  { name: 'a worker task', events: startedInput(InputId.make('task:call'), runId) },
+  { name: 'a worker message', events: startedInput(InputId.make('message:call'), runId) },
+  { name: 'an ordinary request', events: [queued, accepted] },
+  {
+    name: 'an ordinary request with Full scope',
+    events: [{ ...queued, mayCoordinate: true }, accepted],
+  },
+  {
+    name: 'background work of a run without the Board',
     events: [{ ...continuation, background: [] }, continued],
   },
-  { name: 'a user run joined by a continuation', events: [...user, continuation, continued] },
-  { name: 'a request with user steering', events: [queued, accepted, ...user] },
-  { name: 'an outcome with Full scope', events: [{ ...outcome, mayCoordinate: true }, delivered] },
+  { name: 'an outcome that a run without the Board asked for', events: [outcome, delivered] },
   {
-    name: 'a request joined by an outcome',
-    events: [queued, accepted, { ...outcome, mayCoordinate: true }, delivered],
-  },
-  { name: 'a request with a background report', events: [{ ...queued, background: [] }, accepted] },
-  { name: 'a request with Full scope', events: [{ ...queued, mayCoordinate: true }, accepted] },
-  {
-    name: 'a self request',
-    events: [{ ...queued, origin: { ...queued.origin, thread: threadId } }, accepted],
-  },
-  {
-    name: 'a different request ID',
-    events: [{ ...queued, origin: { ...queued.origin, request: direct } }, accepted],
+    name: 'an invitation from the thread itself',
+    events: [{ ...invited, origin: { ...invited.origin, thread: threadId } }, accepted],
   },
   { name: 'a pending question', events: [...user, question] },
-  {
-    name: 'an answered question',
-    events: [
-      ...user,
-      question,
-      {
-        _tag: 'QuestionAnswered',
-        runId,
-        toolCallId,
-        inputId: InputId.make('answer'),
-        text: 'Answer',
-      },
-    ],
-  },
-  {
-    name: 'a pause',
-    events: [
-      queued,
-      accepted,
-      { _tag: 'RunPaused', runId, reason: 'RateLimited', message: 'Paused' },
-    ],
-  },
   { name: 'a user stop', events: [...user, userStops(runId)] },
-  { name: 'an ended request', events: [queued, accepted, ended(runId)] },
+  { name: 'an ended invitation', events: [invited, accepted, ended(runId)] },
 ] satisfies ReadonlyArray<{ name: string; events: ReadonlyArray<ThreadEventData> }>
 
 test.each(refusals)('denies board execution after $name even under live ownership', ({ events }) =>

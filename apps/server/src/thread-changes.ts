@@ -9,7 +9,7 @@ type ThreadChange = 'Durable' | 'Text' | 'Read' | 'Interactive' | 'Branch' | 'Ru
 
 export type BoardChange =
   | { readonly thread: ThreadId; readonly invitations?: boolean }
-  | { readonly issuer: ThreadId }
+  | { readonly owner: ThreadId }
   | { readonly room: RoomId }
   | { readonly objective: ObjectiveId }
   | 'Retired'

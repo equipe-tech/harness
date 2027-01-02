@@ -379,6 +379,26 @@ A watch that a member starts to wake once for a mention or for any post that it 
 **Room budget**:
 The number of times that posts of agents can wake members before the user writes again. The autonomous preset also sets a deadline. A paused room still receives posts.
 
+**Board**:
+The shared plan of a group. It lists the tasks, their owners and their results for every member. A group has one.
+_Avoid_: Objective, kanban, ticket list
+
+**Board task**:
+A piece of shared work on the Board, with an expected result and prerequisites. Creating one is optional. It is not a worker task.
+_Avoid_: Task, when a worker task could be meant
+
+**Task owner**:
+The member that claimed a board task. It keeps the task across runs and messages until it finishes or gives it up.
+_Avoid_: Assignee, attempt
+
+**Stopped task**:
+A board task whose owner is not working and has nothing that will wake it.
+_Avoid_: Blocked task, which has a reason that its former owner recorded
+
+**Guarantee**:
+Criteria that the user asked the result of a team to meet, with one member that checks it and delivers a report. A Board has none by default.
+_Avoid_: Goal, captain
+
 **Addressed post**:
 A post that mentions members. Only they receive it, and every member can look it up.
 

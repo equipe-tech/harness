@@ -1,4 +1,4 @@
-import { pendingPrivateInput, runInputs } from '@harness/agent-loop/run-authority'
+import { pendingPrivateInput, queuedMessages, runInputs } from '@harness/agent-loop/run-authority'
 import { taskContinuation } from '@harness/agent-loop/task-delegation'
 import {
   invitationPrefix,
@@ -93,7 +93,7 @@ const interruptedRun = (
   return failure?.reason !== 'RunInterrupted' ||
     runId === undefined ||
     input === undefined ||
-    startedByThread(events, runId)
+    (startedByThread(events, runId) && !queuedMessages(events).length)
     ? undefined
     : { runId, input }
 }
@@ -140,7 +140,7 @@ const waitingForDelivery = (
   run: { readonly runId: RunId; readonly input: number },
   delegates: boolean,
 ) =>
-  unreadBoardWake(events, run.runId) ||
+  (unreadBoardWake(events, run.runId) && !queuedMessages(events).length) ||
   waitingForAgent(events, { readyRun: run.runId }) ||
   (onlyInvitationReplies(events, run.runId, run.input) && !pendingPrivateInput(events)) ||
   (delegates && taskContinuation(events) === 'Ready')
@@ -238,7 +238,7 @@ export const makeInterruptedRuns = Effect.fnUntraced(function* (
   ) {
     const events = yield* savedEvents(database, id)
 
-    if (agentBusy(id)) {
+    if (agentBusy(id) && !queuedMessages(events).length) {
       return
     }
 
@@ -261,7 +261,7 @@ export const makeInterruptedRuns = Effect.fnUntraced(function* (
 
     yield* Effect.logInfo('Continuing a run that the last server left open.', { id })
 
-    yield* continueRun(id)
+    yield* continueRun(id, queuedMessages(events).length ? 'Message' : undefined)
   })
 
   const resume = (execution: Pick<ThreadExecution['Service'], 'agentBusy' | 'continueRun'>) =>

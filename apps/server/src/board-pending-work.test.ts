@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 
+import { savedWatches } from '@harness/agent-loop/background-waits'
 import { recoverCells, recoveryEvents } from '@harness/agent-loop/thread-projections'
 import type { ThreadStore } from '@harness/agent-loop/thread-store'
 import { BoardPage, BoardReceipt } from '@harness/contracts/board'
@@ -8,7 +9,7 @@ import { Effect, Schema, Stream } from 'effect'
 
 import { responseEnded, toolCall } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { reply, run, tagged, threadProject, startedInput } from './scenario.test-utils.ts'
-import { goal, planningServer, withTeam } from './team-board.fixture.ts'
+import { planningServer, withTeam } from './team-board.fixture.ts'
 import type { reservedBoard } from './team-board.fixture.ts'
 import { ended } from './thread-requests.events.fixture.ts'
 import { completed, runsEnded } from './thread-requests.fixture.ts'
@@ -24,7 +25,7 @@ test('the live Board never commits a result alongside a delegation staged in the
       const { id } = fixture
 
       const server = yield* planningServer(fixture, [
-        () => Stream.make(toolCall('open_team', 'open', goal), responseEnded('ToolUse')),
+        () => Stream.make(toolCall('open_team', 'open', {}), responseEnded('ToolUse')),
         () =>
           Stream.make(
             toolCall('plan_board', 'create', { revision: 1, action: create }),
@@ -226,7 +227,40 @@ const claimBeforeRestart = Effect.fnUntraced(function* ({
   return { objective, runId, attempt, task }
 })
 
-const held = { _tag: 'Failure', failure: { reason: 'Busy' } }
+test('a saved watch does not hold the completion of the claim', () =>
+  withTeam((team) =>
+    Effect.gen(function* () {
+      const { board, plan, source, sql } = team
+      const { runId, attempt, task } = yield* claimBeforeRestart(team)
+
+      expect(
+        yield* savedWatches(sql).save({
+          threadId: source,
+          runId,
+          id: 901,
+          name: 'Check build',
+          watch: {
+            target: { kind: 'check', command: 'true', interval: 60 },
+            startedAt: 1,
+            deadline: 4_000_000_000_000,
+          },
+        }),
+      ).toBe(true)
+
+      const action = { _tag: 'Complete', task, attempt, result: 'Built', evidence: 'Artifact' }
+
+      expect(yield* board.planning(plan('finish'), { revision: 4, action }, true)).toMatchObject({
+        revision: 5,
+        task,
+      })
+    }),
+  ))
+
+const held = {
+  _tag: 'Failure',
+  failure: { reason: 'Uncertain', work: ['exec_command call, interrupted by a restart'] },
+}
+
 const complete = { _tag: 'Success', success: { revision: 5 } }
 
 test.each([
@@ -235,7 +269,10 @@ test.each([
     case: 'background launch',
     name: 'background_command',
     args: { action: 'start', command: 'bun run build' },
-    result: held,
+    result: {
+      _tag: 'Failure',
+      failure: { reason: 'Uncertain', work: ['background_command call, interrupted by a restart'] },
+    },
   },
   {
     case: 'background listing',
@@ -307,7 +344,10 @@ test('a worker run ending after a lost pre-session command cannot release the pa
         true,
       )
 
-      expect(yield* Effect.result(release)).toMatchObject(held)
+      expect(yield* Effect.flip(release)).toMatchObject({
+        reason: 'Uncertain',
+        work: ['exec_command call, interrupted by a restart, in worker "compiler"'],
+      })
 
       expect(yield* board.read(plan('inspect'), objective)).toMatchObject({
         revision: 4,

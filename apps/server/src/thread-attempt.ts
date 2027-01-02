@@ -1,5 +1,5 @@
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
-import { failedBoardNote, pauseBoardWake } from '@harness/agent-loop/run-authority'
+import { failedBoardNote, pauseBoardWake, queuedMessages } from '@harness/agent-loop/run-authority'
 import { inputRun, withdrawSavedInput } from '@harness/agent-loop/run-cancellation'
 import { ThreadReadPolicy } from '@harness/agent-loop/thread-database'
 import { matchInput, sameAnswer, sameAttachmentIds } from '@harness/agent-loop/thread-input'
@@ -55,37 +55,10 @@ export type Attempt =
       readonly _tag: 'Continuation'
       readonly id: ThreadId
       readonly agentWait?: AgentWake | undefined
+      readonly awaits?: 'Message' | undefined
       readonly claim: ContinuationClaim | undefined
       readonly started: Deferred.Deferred<void, WorkspaceError>
     }
-
-export const makeContinuations = (
-  schedule: (attempt: Attempt) => Effect.Effect<void>,
-  attempts: ReadonlyMap<ThreadId, Attempt>,
-) => {
-  const wakes = new Set<ThreadId>()
-
-  const continuation = (id: ThreadId, claim?: ContinuationClaim, agentWait?: AgentWake) => {
-    const started = Deferred.makeUnsafe<void, WorkspaceError>()
-
-    return Effect.as(schedule({ _tag: 'Continuation', id, started, claim, agentWait }), started)
-  }
-
-  const resume = (id: ThreadId): Effect.Effect<void> =>
-    Effect.suspend(() => {
-      if (attempts.has(id)) {
-        wakes.add(id)
-
-        return Effect.void
-      }
-
-      return Effect.asVoid(continuation(id))
-    })
-
-  const wake = (id: ThreadId) => (wakes.delete(id) ? resume(id) : Effect.void)
-
-  return { continuation, resume, wake }
-}
 
 export const threadOf = (attempt: Attempt) =>
   attempt._tag === 'Input' ? attempt.request.id : attempt.id
@@ -270,6 +243,11 @@ const agentWorkReady = Effect.fnUntraced(function* (
 const continuesFinished = (attempt: Attempt, { sideChat }: SavedThread) =>
   attempt._tag === 'Continuation' && typeof sideChat?.finishedAt === 'number'
 
+const messageLeft = (database: string, id: ThreadId, attempt: Attempt) =>
+  attempt._tag === 'Continuation' && attempt.awaits
+    ? Effect.map(savedEvents(database, id), (events) => queuedMessages(events).length > 0)
+    : Effect.succeed(true)
+
 export const prepareAttempt = Effect.fnUntraced(function* (
   database: string,
   thread: SavedThread & { readonly id: ThreadId },
@@ -288,6 +266,7 @@ export const prepareAttempt = Effect.fnUntraced(function* (
 
   const ready =
     !continuesFinished(attempt, thread) &&
+    (yield* messageLeft(database, thread.id, attempt)) &&
     (!agentWork || (yield* agentWorkReady(database, thread.id, attempt)))
 
   if (ready) {

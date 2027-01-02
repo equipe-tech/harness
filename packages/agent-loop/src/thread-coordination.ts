@@ -1,5 +1,6 @@
 import type {
-  BoardGoal,
+  BoardCriteria,
+  BoardOpening,
   BoardProposal,
   BoardReceipt,
   BoardRecover,
@@ -31,13 +32,15 @@ type WaitReply = {
   readonly guard: Extract<AppendGuard, { readonly coordination: unknown }>
 }
 
-export type CoordinationAccess = 'Requests' | 'Room' | 'Board'
+export type CoordinationAccess = 'Requests' | 'Room' | 'Board' | 'Review'
+
+export const reachesBoard = (access: false | CoordinationAccess) =>
+  access === 'Board' || access === 'Review'
 
 export type BoardWake = {
   readonly toolCallId: ToolCallId
   readonly sequence: number
   readonly result: string
-  readonly inputId: InputId
   readonly invitation?: Parameters<InvitationAccess>[1]
   readonly accepted?: InputId
   readonly checkpoint?: {
@@ -104,7 +107,11 @@ export class ThreadCoordination extends Context.Service<
     ) => Effect.Effect<void, ToolFailure>
     readonly openTeam?: (
       identity: ToolCallIdentity,
-      goal: BoardGoal,
+      opening: BoardOpening,
+    ) => Effect.Effect<TeamOpening, ToolFailure>
+    readonly changeCriteria?: (
+      identity: ToolCallIdentity,
+      command: BoardCriteria,
     ) => Effect.Effect<TeamOpening, ToolFailure>
     readonly recoverAttempt?: (
       identity: ToolCallIdentity,
@@ -138,7 +145,7 @@ const authorizedCoordination = Effect.fnUntraced(function* (
     !access ||
     isBoardBoundary(name) ||
     isTeamProposal(name) ||
-    (boardCalls.has(name) && (access !== 'Board' || identity.nested))
+    (boardCalls.has(name) && (!reachesBoard(access) || identity.nested))
   ) {
     return yield* new ToolFailure({ message: 'Thread coordination is unavailable for this run.' })
   }

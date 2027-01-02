@@ -25,6 +25,7 @@ import { makeModelRequest } from './run-request.ts'
 import { hasSiblings, makeResponseRunner, responseFailure } from './run-response.ts'
 import type { Run, Streaming } from './run-response.ts'
 import { makeRunStart } from './run-start.ts'
+import type { BoardDispatch } from './run-start.ts'
 import {
   closeInterruptedRun,
   idle,
@@ -217,11 +218,8 @@ export class AgentLoop extends Context.Service<
             return phase
           })
 
-        const startRun = Effect.fnUntraced(function* (
-          history: ReadonlyArray<ThreadEvent>,
-          takeover?: PendingInput,
-        ) {
-          const input = takeover ? [takeover] : initialRunInput(history, admission)
+        const startRun = Effect.fnUntraced(function* (history: ReadonlyArray<ThreadEvent>) {
+          const input = initialRunInput(history, admission)
 
           if (input.length === 0) {
             return idle
@@ -237,9 +235,10 @@ export class AgentLoop extends Context.Service<
           history: ReadonlyArray<ThreadEvent>,
           decision: ResponseDecision,
           next: RequestStart,
+          joined?: ReadonlyArray<PendingInput>,
         ) {
           const pending = pendingInput(history)
-          const interrupts = pending.filter(({ delivery }) => delivery === 'Interrupt')
+          const interrupts = joined ?? pending.filter(({ delivery }) => delivery === 'Interrupt')
 
           if (interrupts.length > 0 || decision === 'Continue') {
             return yield* openResponse(run, history, interrupts, next)
@@ -283,11 +282,11 @@ export class AgentLoop extends Context.Service<
                 return idle
               }
 
-              const { events, runId, failure, resumed, dispatchWake } = admitted
+              const { events, runId, failure, resumed, dispatchWake, joined } = admitted
               const replied = yield* withReplies(threadId, events)
 
               if (runId === undefined) {
-                return yield* startRun(replied, admitted.takeover)
+                return yield* startRun(replied)
               }
 
               const { history, decision } = yield* recoveredRun(
@@ -304,10 +303,8 @@ export class AgentLoop extends Context.Service<
 
               const run = resumed ? { ...resumed, done } : yield* makeRun(runId, history, done)
 
-              const phase = yield* proceed(run, history, decision, {
-                ...firstRequest,
-                dispatchWake,
-              })
+              const request = { ...firstRequest, dispatchWake }
+              const phase = yield* proceed(run, history, decision, request, joined)
 
               pausedRuns.delete(threadId)
 
@@ -315,6 +312,12 @@ export class AgentLoop extends Context.Service<
             }),
           ),
         )
+
+        const release = Effect.fnUntraced(function* (run: Run, dispatch?: BoardDispatch['retire']) {
+          const next = dispatch && (yield* dispatch)
+
+          return next ? yield* openResponse(run, next.events, next.joined ?? []) : idle
+        })
 
         const recoverOrFail = recoverResponse(store, threadId, openResponse, failRun, accounts)
 
@@ -342,9 +345,7 @@ export class AgentLoop extends Context.Service<
                 if (settled.pendingDispatch || action === 'Park') {
                   control.phase = idle
 
-                  const next = yield* settled.pendingDispatch ?? Effect.succeed(undefined)
-
-                  return next ? yield* startRun(next.events, next.takeover) : idle
+                  return yield* release(run, settled.pendingDispatch)
                 }
 
                 if (Deferred.isDoneUnsafe(run.cancel)) {

@@ -1,25 +1,19 @@
 import { expect, test } from 'bun:test'
 
-import type { BoardAction, BoardError, BoardMutation, BoardReceipt } from '@harness/contracts/board'
-import { InputId } from '@harness/contracts/ids'
-import { Effect } from 'effect'
+import { threadDatabaseWriter } from '@harness/agent-loop/thread-database'
+import type { BoardAction, BoardError, BoardReceipt } from '@harness/contracts/board'
+import { Context, Effect, Layer } from 'effect'
+import { SqlClient } from 'effect/sql'
 
 import { timed } from './room-delivery.fixture.ts'
 import { tagged } from './scenario.test-utils.ts'
-import {
-  directedBoard,
-  goal,
-  privateReference,
-  reservedBoard,
-  startBoard,
-  withTeam,
-} from './team-board.fixture.ts'
+import { privateReference, reservedBoard, startBoard, withTeam } from './team-board.fixture.ts'
 import { sent } from './thread-requests.events.fixture.ts'
 import { projectPair } from './thread-requests.fixture.ts'
 
 const boardError = (reason: BoardError['reason']) => ({ _tag: 'BoardError', reason })
 
-const atRevision = ({ objective, revision }: BoardReceipt, action: BoardAction): BoardMutation => ({
+const atRevision = ({ objective, revision }: BoardReceipt, action: BoardAction) => ({
   objective,
   revision,
   action,
@@ -32,61 +26,24 @@ const fix = {
   needs: [],
 } satisfies BoardAction
 
-test('a solo run opens a room for the original thread only on its own user input', () =>
+test('a solo run opens a room for its own thread, with no agent allowed yet', () =>
   timed(
     Effect.gen(function* () {
       const pair = yield* projectPair
-      const { audience, inputId, board, plan, asSource } = yield* startBoard(pair)
-      const direction = { threadId: pair.source, inputId, audience: yield* audience }
-      const unrelated = { ...direction, inputId: InputId.make('other') }
+      const { board, plan, asSource } = yield* startBoard(pair)
 
-      expect(direction.audience).toBeNull()
+      const sql = Context.get(
+        yield* Layer.build(threadDatabaseWriter(pair.database)),
+        SqlClient.SqlClient,
+      )
 
-      expect(
-        yield* Effect.flip(asSource(board.open(plan('other'), goal, unrelated))),
-      ).toMatchObject(boardError('Denied'))
-
-      yield* asSource(board.open(plan('open'), goal, direction))
-
-      expect(yield* audience).toMatchObject({ members: [pair.source], revision: 1 })
-    }),
-  ))
-
-test('a new room post invalidates approval until the user covers the updated history', () =>
-  timed(
-    Effect.gen(function* () {
-      const {
-        board,
-        direction,
-        audience,
-        plan,
-        asSource,
-        project,
-        group,
-        room,
-        source,
-        target,
-        save,
-      } = yield* directedBoard
-
-      expect(direction.audience).toMatchObject({ project, group, room, sequence: 0, revision: 0 })
-      expect(new Set(direction.audience.members)).toEqual(new Set([source, target]))
-
-      yield* save('Later')
-
-      const stale = asSource(board.open(plan('stale'), goal, direction))
-
-      expect(yield* Effect.flip(stale)).toMatchObject(boardError('Changed'))
-
-      const updated = yield* Effect.fromNullishOr(yield* audience)
-
-      expect(updated).toEqual({ ...direction.audience, sequence: 1 })
-
-      const approved = { ...direction, audience: updated }
-
-      expect(yield* asSource(board.open(plan('open'), goal, approved))).toMatchObject({
-        revision: 1,
+      expect(yield* asSource(board.openTeam(plan('open'), {}))).toMatchObject({
+        _tag: 'Opened',
+        receipt: { revision: 1 },
       })
+
+      expect(yield* sql`SELECT thread_id FROM room_members`.values).toEqual([[pair.source]])
+      expect(yield* sql`SELECT slots FROM team_boards`.values).toEqual([[0]])
     }),
   ))
 
@@ -94,7 +51,7 @@ test('reopening replays exact receipts without redelivery or publishing the priv
   timed(
     Effect.gen(function* () {
       const team = yield* reservedBoard
-      const { board, reopen, direction, opened, invite, reservation, asSource, plan } = team
+      const { board, reopen, opened, invite, reservation, asSource, plan } = team
       const { objective, revision } = reservation
       const create = atRevision(reservation, fix)
       const receipt = yield* asSource(board.mutate(plan('create'), create))
@@ -103,8 +60,11 @@ test('reopening replays exact receipts without redelivery or publishing the priv
 
       expect(opened).toEqual({ objective, revision: 1 })
       expect(revision).toBe(2)
-      expect(yield* asSource(resumed.open(plan('open'), goal, direction))).toEqual(opened)
-      expect(yield* asSource(resumed.invite(plan('invite'), invite))).toEqual(reservation)
+
+      expect(yield* asSource(resumed.invitePeer(plan('invite'), invite, false))).toMatchObject({
+        receipt: reservation,
+      })
+
       expect(yield* asSource(resumed.mutate(plan('create'), create))).toEqual(receipt)
 
       const conflict = { ...create, action: { ...fix, title: 'Different task' } }
@@ -123,7 +83,6 @@ test('reopening replays exact receipts without redelivery or publishing the priv
         objective,
         revision: 3,
         origin: team.source,
-        ...goal,
         tasks: [{ id: task, title: 'Fix import', author: team.source }],
         ready: [task],
       })

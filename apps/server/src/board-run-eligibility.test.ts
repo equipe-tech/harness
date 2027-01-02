@@ -11,18 +11,10 @@ import {
   stubModel,
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { released } from './room-delivery.fixture.ts'
-import { reply, resultOf, run, tagged, threadProject } from './scenario.test-utils.ts'
-import { goal, planningServer } from './team-board.fixture.ts'
-import { completed, names, requestServer, runsEnded } from './thread-requests.fixture.ts'
+import { reply, run, tagged, threadProject } from './scenario.test-utils.ts'
+import { completed, names, requestServer } from './thread-requests.fixture.ts'
 
-const open = () => Stream.make(toolCall('open_team', 'open', goal), responseEnded('ToolUse'))
-
-const clarify = () =>
-  Stream.make(
-    toolCall('ask', 'path', { questions: [{ question: 'Which file?' }] }),
-    responseEnded('ToolUse'),
-  )
+const open = () => Stream.make(toolCall('open_team', 'open', {}), responseEnded('ToolUse'))
 
 const task = {
   revision: 1,
@@ -32,35 +24,6 @@ const task = {
 const plan = () => Stream.make(toolCall('plan_board', 'plan', task), responseEnded('ToolUse'))
 const read = () => Stream.make(toolCall('board'), responseEnded('ToolUse'))
 const input = { inputId: InputId.make('original'), text: 'Plan it.' }
-
-test('an ordinary reply removes planning from the bound run without removing Room tools', () =>
-  run(
-    Effect.gen(function* () {
-      const fixture = yield* threadProject
-      const { id } = fixture
-
-      const server = yield* planningServer(fixture, [open, clarify, plan, reply('Noted.')])
-      const { execution, provider } = server
-
-      yield* execution.submit({ ...input, id })
-
-      yield* released(server, id)
-
-      yield* execution.submit({ id, inputId: InputId.make('reply'), text: 'Private file.' })
-
-      const history = yield* runsEnded(server, id, 1)
-      const answered = provider.requestAt(2)
-
-      expect(tagged(history, 'QuestionAnswered')).toMatchObject([{ toolCallId: 'path' }])
-      expect(answered.runId).toBe(provider.requestAt(1).runId)
-      expect(names(provider.requestAt(1))).toContain('plan_board')
-      expect(names(answered)).toContain('post_room')
-      expect(names(answered)).not.toContain('open_team')
-      expect(names(answered)).not.toContain('board')
-      expect(names(answered)).not.toContain('plan_board')
-      expect(resultOf(provider.requestAt(3), 'plan')?.outcome).toMatchObject({ _tag: 'Failed' })
-    }),
-  ))
 
 test('the live original run reads and updates its bound objective after a provider pause', () =>
   run(

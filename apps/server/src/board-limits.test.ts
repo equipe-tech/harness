@@ -1,14 +1,12 @@
 import { expect, test } from 'bun:test'
 
-import type { BoardAction, BoardMutation } from '@harness/contracts/board'
+import type { BoardAction } from '@harness/contracts/board'
 import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Effect } from 'effect'
 
 import { timed } from './room-delivery.fixture.ts'
 import { startedInput } from './scenario.test-utils.ts'
 import { reservedBoard, withTeam } from './team-board.fixture.ts'
-import { makeTeamBoard } from './team-board.ts'
 import { ended, userStops } from './thread-requests.events.fixture.ts'
 
 const taskRequest: BoardAction = {
@@ -18,33 +16,37 @@ const taskRequest: BoardAction = {
   needs: [],
 }
 
-test('a retry keeps its reserved slot and the ninth invitation cannot consume a revision', () =>
-  withTeam(({ board, plan, review, invite, reservation, target }) =>
+test('invitations spend no start, and a sender without capacity cannot consume a revision', () =>
+  withTeam(({ board, plan, review, invite, reservation, target, sql }) =>
     Effect.gen(function* () {
-      expect(yield* board.invite(plan('invite'), invite)).toEqual(reservation)
+      const { objective, inputId } = reservation
 
-      const { objective } = reservation
-      const ids = new Set([reservation.inputId])
+      expect(yield* board.invitePeer(plan('invite'), invite, false)).toMatchObject({
+        receipt: reservation,
+      })
+
+      const ids = new Set([inputId])
 
       for (let revision = 2; revision <= 8; revision++) {
-        const accepted = yield* board.invite(plan('invite' + revision), {
-          objective,
-          revision,
-          member: target,
-        })
+        const { receipt } = yield* board.invitePeer(
+          plan('invite' + revision),
+          { revision, member: target },
+          true,
+        )
 
-        ids.add(accepted.inputId)
+        ids.add(receipt.inputId)
       }
 
-      const ninth = { objective, revision: 9, member: target }
+      const ninth = { revision: 9, member: target }
 
       expect(ids.size).toBe(8)
+      expect(yield* sql`SELECT slots FROM team_boards`.values).toEqual([[8]])
 
-      expect(yield* Effect.flip(board.invite(review('peer'), ninth))).toMatchObject({
+      expect(yield* Effect.flip(board.invitePeer(review('peer'), ninth, true))).toMatchObject({
         reason: 'Denied',
       })
 
-      expect(yield* Effect.flip(board.invite(plan('overflow'), ninth))).toMatchObject({
+      expect(yield* Effect.flip(board.invitePeer(plan('overflow'), ninth, false))).toMatchObject({
         reason: 'Limit',
       })
 
@@ -95,46 +97,15 @@ test('a member can settle its last claim without buying more mutations or starts
     }),
   ))
 
-test('cancellation requires a matching user decision, not a full scope or an invitation', () =>
-  withTeam(({ board, plan, review, reservation, direction }) =>
-    Effect.gen(function* () {
-      const { objective, revision } = reservation
-      const created = yield* board.mutate(plan('new'), { objective, revision, action: taskRequest })
-
-      const task = yield* Effect.fromNullishOr(created.task)
-      const approval = { ...direction, objective, task, revision: 3 }
-
-      const cancel: BoardMutation = {
-        objective,
-        revision: 3,
-        action: { _tag: 'Cancel', task, reason: 'Different plan' },
-      }
-
-      for (const rejected of [
-        board.mutate(plan('default'), cancel),
-        board.mutate(plan('old'), cancel, { ...approval, revision: 2 }),
-        board.mutate(plan('unrelated'), cancel, { ...approval, inputId: InputId.make('other') }),
-        board.mutate(review('pretend'), cancel, approval),
-      ]) {
-        expect(yield* Effect.flip(rejected)).toMatchObject({ reason: 'Denied' })
-      }
-
-      yield* board.mutate(plan('cancel'), cancel, approval)
-
-      expect(yield* board.read(review('check'), objective)).toMatchObject({
-        revision: 4,
-        tasks: [{ state: { _tag: 'Cancelled', reason: 'Different plan' } }],
-        ready: [],
-      })
-    }),
-  ))
+const refused = (reason: 'Busy' | 'Uncertain', work: string) => ({
+  _tag: 'Failure',
+  failure: { reason, work: [work] },
+})
 
 test('a stopped task stays claimed until its worker has a terminal receipt and leaves execution', () =>
   timed(
     Effect.gen(function* () {
-      const { database, source, plan, store, reservation } = yield* reservedBoard
-      const authority = yield* makeThreadAuthority
-      const board = yield* makeTeamBoard(database, authority)
+      const { source, plan, store, reservation, authority, board } = yield* reservedBoard
       const worker = ThreadId.make('worker')
       const workerRun = RunId.make('compile')
       const toolCallId = ToolCallId.make('delegate')
@@ -172,26 +143,31 @@ test('a stopped task stays claimed until its worker has a terminal receipt and l
           { _tag: 'ToolCallFinished', runId, toolCallId, outcome: { _tag: 'Cancelled' } },
         ])
 
-        const busy = { _tag: 'Failure', failure: { reason: 'Busy' } }
+        const unconfirmed = refused(
+          'Uncertain',
+          'worker "worker", stopped without a confirmed result',
+        )
 
-        expect(yield* Effect.result(release)).toMatchObject(busy)
+        expect(yield* Effect.result(release)).toMatchObject(unconfirmed)
 
         const [queued, accepted] = startedInput(InputId.make('task:delegate'), workerRun, 'Compile')
 
         yield* store.append(worker, queued)
 
-        expect(yield* Effect.result(release)).toMatchObject(busy)
+        expect(yield* Effect.result(release)).toMatchObject(refused('Busy', 'worker "worker"'))
 
         yield* store.append(worker, accepted)
 
-        expect(yield* Effect.result(release)).toMatchObject(busy)
+        expect(yield* Effect.result(release)).toMatchObject(unconfirmed)
 
         yield* store.appendBatch(worker, [
           { _tag: 'CommandSessionOpened', runId: workerRun, sessionId: 1 },
           userStops(workerRun),
         ])
 
-        expect(yield* Effect.result(release)).toMatchObject(busy)
+        expect(yield* Effect.result(release)).toMatchObject(
+          refused('Busy', 'command 1 of worker "worker"'),
+        )
 
         yield* store.append(worker, {
           _tag: 'CommandSessionClosed',
@@ -202,7 +178,7 @@ test('a stopped task stays claimed until its worker has a terminal receipt and l
 
         const stopping = authority.withOwnership(worker, (owner) => owner.trackRun(release))
 
-        expect(yield* Effect.result(stopping)).toMatchObject(busy)
+        expect(yield* Effect.result(stopping)).toMatchObject(refused('Busy', 'worker "worker"'))
 
         const retry = ToolCallId.make('retry')
 
@@ -211,7 +187,7 @@ test('a stopped task stays claimed until its worker has a terminal receipt and l
           { _tag: 'TaskFinished', runId, toolCallId: retry },
         ])
 
-        expect(yield* Effect.result(release)).toMatchObject(busy)
+        expect(yield* Effect.result(release)).toMatchObject(unconfirmed)
 
         expect(yield* board.read(plan('blocked'), objective)).toMatchObject({
           revision: 4,
@@ -319,7 +295,7 @@ test('a dependent stays blocked until both the command and delegated work settle
         reason: 'Exited',
       })
 
-      expect(yield* Effect.flip(finish)).toMatchObject({ reason: 'Busy' })
+      expect(yield* Effect.flip(finish)).toMatchObject({ reason: 'Uncertain' })
 
       yield* store.append(worker, ended(workerRun))
 

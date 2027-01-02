@@ -11,7 +11,7 @@ import {
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { reply, resultOf, run, tagged, threadProject } from './scenario.test-utils.ts'
-import { goal, privateReference, planningServer } from './team-board.fixture.ts'
+import { privateReference, planningServer } from './team-board.fixture.ts'
 import { completed, names, runsEnded } from './thread-requests.fixture.ts'
 import type { Turn } from './thread-requests.fixture.ts'
 
@@ -20,7 +20,7 @@ const turn =
   () =>
     Stream.make(toolCall(name, call, args), responseEnded('ToolUse'))
 
-const open = turn('open_team', 'open', goal)
+const open = turn('open_team', 'open', {})
 const receipt = Schema.decodeUnknownSync(Schema.fromJsonString(BoardReceipt))
 
 const snapshot = Schema.decodeUnknownSync(Schema.fromJsonString(BoardSnapshot), {
@@ -175,7 +175,12 @@ const link: Turn = (request) => {
 
   return turn('plan_board', 'link', {
     revision: 3,
-    action: { _tag: 'Link', task: second.task ?? 'missing', needs: [first.task ?? 'missing'] },
+    action: {
+      _tag: 'Edit',
+      task: second.task ?? 'missing',
+      needs: [first.task ?? 'missing'],
+      reason: 'The fix needs the failing fixture',
+    },
   })(request)
 }
 
@@ -243,7 +248,7 @@ test('the original DM plans dependent work and posts only the shared brief witho
         turn('plan_board', 'first', { revision: 1, action: reproduce }),
         fix,
         turn('plan_board', 'stale', { revision: 2, action: reproduce }),
-        turn('open_team', 'retry', goal),
+        turn('open_team', 'retry', {}),
         turn('board', 'read'),
         turn('post_room', 'post', { text: 'Import reproduction is ready to take.' }),
         reply('Planned.'),
@@ -276,11 +281,10 @@ test('the original DM plans dependent work and posts only the shared brief witho
       expect(opened).toMatchObject({ revision: 1 })
       expect(first).toMatchObject({ revision: 2 })
       expect(second).toMatchObject({ revision: 3 })
-      expect(receipt(completed(last, 'retry'))).toEqual(opened)
+      expect(receipt(completed(last, 'retry'))).toEqual({ ...opened, revision: 3 })
       expect(resultOf(last, 'stale')?.outcome).toMatchObject({ _tag: 'Failed' })
 
       expect(board).toMatchObject({
-        ...goal,
         origin: id,
         objective: opened.objective,
         revision: 3,
@@ -321,73 +325,5 @@ test('an unconfigured server does not advertise or run a forged formation call',
       expect(names(provider.requestAt(0))).not.toContain('open_team')
       expect(resultOf(provider.requestAt(1), 'open')?.outcome).toMatchObject({ _tag: 'Failed' })
       expect(server.rooms.summaries).toEqual([])
-    }),
-  ))
-
-test('a later private run in the same thread cannot borrow the previous Board binding', () =>
-  run(
-    Effect.gen(function* () {
-      const fixture = yield* threadProject
-      const { id } = fixture
-      const turns = [open, reply('Planned.'), turn('board', 'borrow'), reply('Private.')]
-      const server = yield* planningServer(fixture, turns)
-      const { provider } = server
-
-      yield* server.execution.submit({ id, inputId: InputId.make('plan'), text })
-
-      yield* runsEnded(server, id, 1)
-
-      yield* server.execution.submit({
-        id,
-        inputId: InputId.make('private'),
-        text: 'Another question.',
-      })
-
-      yield* runsEnded(server, id, 2)
-
-      expect(names(provider.requestAt(1))).toContain('board')
-      expect(names(provider.requestAt(2))).toContain('post_room')
-      expect(names(provider.requestAt(2))).not.toContain('plan_board')
-      expect(resultOf(provider.requestAt(3), 'borrow')?.outcome).toMatchObject({ _tag: 'Failed' })
-    }),
-  ))
-
-test('a private interruption removes planning tools without disabling ordinary Room access', () =>
-  run(
-    Effect.gen(function* () {
-      const fixture = yield* threadProject
-      const { id } = fixture
-      const streaming = yield* Deferred.make<void>()
-
-      const server = yield* planningServer(fixture, [
-        open,
-        () => hold(streaming),
-        turn('plan_board', 'late', { revision: 1, action: reproduce }),
-        reply('Noted.'),
-      ])
-
-      yield* server.execution.submit({ id, inputId: InputId.make('plan'), text })
-
-      yield* Deferred.await(streaming)
-
-      yield* server.execution.submit({
-        id,
-        inputId: InputId.make('steer'),
-        text: 'Keep this private.',
-      })
-
-      const history = yield* runsEnded(server, id, 1)
-      const { provider } = server
-      const interrupted = provider.requestAt(2)
-
-      expect(tagged(history, 'InputAccepted')).toHaveLength(2)
-      expect(interrupted.runId).toBe(provider.requestAt(1).runId)
-      expect(names(provider.requestAt(1))).toContain('plan_board')
-      expect(names(interrupted)).toContain('post_room')
-      expect(names(interrupted)).toContain('message_thread')
-      expect(resultOf(provider.requestAt(3), 'late')?.outcome).toMatchObject({ _tag: 'Failed' })
-      expect(names(interrupted)).not.toContain('plan_board')
-      expect(names(interrupted)).not.toContain('board')
-      expect(names(interrupted)).not.toContain('open_team')
     }),
   ))

@@ -19,21 +19,24 @@ import {
 import { makeBoardReports, pendingBoardReports } from './board-reports.ts'
 import { timed } from './room-delivery.fixture.ts'
 import { pollUntil, reply, run, serve, tagged } from './scenario.test-utils.ts'
-import { directedBoard, goal, planningServer } from './team-board.fixture.ts'
+import { approveTeam, criteria, directedBoard, planningServer } from './team-board.fixture.ts'
 
 const deliveryId = 'report-1'
 const text = 'Import and build verified.'
 
 const sealed = Effect.gen(function* () {
   const team = yield* directedBoard
-  const { board, asSource, plan, direction, source, store, sql } = team
-  const { objective } = yield* asSource(board.open(plan('open'), goal, direction))
-
-  yield* sql`UPDATE board_reviewers SET sealed_revision=1 WHERE objective=${objective}`
+  const { asSource, plan, source, store, sql } = team
+  const { objective } = yield* asSource(approveTeam(team, plan('open')))
 
   yield* sql`
-    INSERT INTO board_reports(objective, revision, generation, delivery_id, assessment, text)
-    VALUES (${objective}, 1, 1, ${deliveryId}, 'Evidence meets criteria.', ${text})
+    INSERT INTO board_reviewers(objective, criteria, reviewer, generation, sealed_revision)
+    VALUES (${objective}, ${criteria}, ${source}, 1, 1)
+  `
+
+  yield* sql`
+    INSERT INTO board_reports(objective, revision, generation, reviewer, delivery_id, assessment, text)
+    VALUES (${objective}, 1, 1, ${source}, ${deliveryId}, 'Evidence meets criteria.', ${text})
   `
 
   yield* store.append(source, { _tag: 'RunEnded', runId: plan('open').runId })
@@ -97,6 +100,8 @@ test('a reopened resident writer commits one DM event and receipt across racing 
           expect(events.map(({ _tag }) => _tag)).toEqual([
             'InputQueued',
             'InputAccepted',
+            'QuestionAsked',
+            'QuestionAnswered',
             'RunEnded',
             'BoardReportDelivered',
           ])
@@ -107,7 +112,7 @@ test('a reopened resident writer commits one DM event and receipt across racing 
             revision: 1,
             deliveryId,
             text,
-            sequence: 4,
+            sequence: 6,
             recordedAt: expect.any(Number),
           })
 
@@ -129,7 +134,7 @@ test('a reopened resident writer commits one DM event and receipt across racing 
       yield* dispatch(true)
 
       expect(yield* receipts).toEqual([
-        { objective, revision: 1, recipient: source, deliveryId, sequence: 4 },
+        { objective, revision: 1, recipient: source, deliveryId, sequence: 6 },
       ])
 
       expect(yield* sql`SELECT revision FROM board_objectives`.values).toEqual([[1]])
@@ -157,7 +162,7 @@ test('a failed receipt rolls back the append and leaves the saved delivery retry
       yield* deliver(deliveryId)
 
       expect(yield* receipts).toEqual([
-        { objective, revision: 1, recipient: source, deliveryId, sequence: 4 },
+        { objective, revision: 1, recipient: source, deliveryId, sequence: 6 },
       ])
     }),
   ))
@@ -192,11 +197,11 @@ test('the dispatcher retries a failed report receipt on schedule without a refre
       const saved = yield* TestClock.withLive(pollUntil(receipts, (rows) => rows.length > 0))
 
       expect(saved).toEqual([
-        { objective, revision: 1, recipient: source, deliveryId, sequence: 4 },
+        { objective, revision: 1, recipient: source, deliveryId, sequence: 6 },
       ])
 
       expect(tagged(yield* store.read(source), 'BoardReportDelivered')).toMatchObject([
-        { objective, revision: 1, deliveryId, text, sequence: 4 },
+        { objective, revision: 1, deliveryId, text, sequence: 6 },
       ])
 
       expect(yield* pendingBoardReports(sql)).toEqual([])
@@ -235,10 +240,6 @@ test('the writer rechecks current access, disposition and sealed contents withou
         [
           sql`UPDATE threads SET read_only=1 WHERE id=${source}`,
           sql`UPDATE threads SET read_only=0 WHERE id=${source}`,
-        ],
-        [
-          sql`UPDATE board_reviewers SET sealed_revision=2`,
-          sql`UPDATE board_reviewers SET sealed_revision=1`,
         ],
       ] as const
 
@@ -280,13 +281,12 @@ test('departure holds the report and a new reviewer cannot receive the former de
 
       yield* deliver(deliveryId)
 
-      yield* sql`UPDATE board_reviewers SET reviewer=${target}`
+      yield* sql`UPDATE board_reviewers SET reviewer=${target}, generation=2, sealed_revision=2`
 
-      yield* deliver(deliveryId)
-
-      expect(yield* receipts).toEqual([])
-
-      yield* sql`UPDATE board_reports SET generation=2, delivery_id='replacement'`
+      yield* sql`
+        INSERT INTO board_reports(objective, revision, generation, reviewer, delivery_id, assessment, text)
+        VALUES (${objective}, 2, 2, ${target}, 'replacement', 'Evidence meets criteria.', ${text})
+      `
 
       yield* deliver(deliveryId)
 
@@ -295,7 +295,7 @@ test('departure holds the report and a new reviewer cannot receive the former de
       yield* deliver('replacement')
 
       expect(yield* receipts).toEqual([
-        { objective, revision: 1, recipient: target, deliveryId: 'replacement', sequence: 1 },
+        { objective, revision: 2, recipient: target, deliveryId: 'replacement', sequence: 1 },
       ])
 
       expect(tagged(yield* store.read(source), 'BoardReportDelivered')).toEqual([])
@@ -385,8 +385,8 @@ test('an attached follower sees the committed report while unrelated private wor
         )
 
       expect(outputs).toMatchObject([
-        { event: { _tag: 'ToolCallStarted', sequence: 8 } },
-        { event: { _tag: 'BoardReportDelivered', sequence: 9, text } },
+        { event: { _tag: 'ToolCallStarted', sequence: 10 } },
+        { event: { _tag: 'BoardReportDelivered', sequence: 11, text } },
       ])
 
       expect(projectThreadStatus(yield* store.read(source), 0, false)).toEqual(
@@ -433,7 +433,7 @@ test('a late committed signal cannot rewind a newer private draft or repeat the 
 
       yield* Deferred.await(started)
 
-      const outputs = yield* execution.follow({ id: source, after: 3, resume: false }).pipe(
+      const outputs = yield* execution.follow({ id: source, after: 5, resume: false }).pipe(
         Stream.tap((output) => {
           if (output._tag !== 'TextDelta') {
             return Effect.void
@@ -441,7 +441,7 @@ test('a late committed signal cannot rewind a newer private draft or repeat the 
 
           notify()
 
-          expect(execution.tail(source)?.sequence).toBe(6)
+          expect(execution.tail(source)?.sequence).toBe(8)
 
           return signal(finish)
         }),
@@ -452,6 +452,6 @@ test('a late committed signal cannot rewind a newer private draft or repeat the 
         outputs.map((output) =>
           output._tag === 'TextDelta' ? output.text : output.event.sequence,
         ),
-      ).toEqual([4, 5, 6, 'Private', 7, 8, 9])
+      ).toEqual([6, 7, 8, 'Private', 9, 10, 11])
     }),
   ))

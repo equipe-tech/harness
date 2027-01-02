@@ -38,16 +38,9 @@ const settleDeparture = `
   UPDATE board_tasks SET body = json_set(body, '$.state._tag', 'Suspended')
     WHERE owner = OLD.id AND objective IN (${lostObjectives})
       AND json_extract(body, '$.state._tag') = 'Claimed';
-  UPDATE board_objectives SET revision = revision + 1,
-    paused = CASE WHEN id IN (SELECT objective FROM board_reviewers WHERE reviewer=OLD.id)
-      THEN 1 ELSE paused END
-    WHERE room IN (${lostBoard}) AND id NOT IN (
-      SELECT objective FROM board_reviewers WHERE sealed_revision IS NOT NULL
-    );
+  UPDATE board_objectives SET revision = revision + 1 WHERE room IN (${lostBoard});
   UPDATE board_reviewers SET reviewer=NULL, generation=generation+1
-    WHERE reviewer=OLD.id AND objective IN (${lostObjectives});
-  UPDATE board_reviewers SET cause=OLD.id,cause_at=CAST(unixepoch('subsec')*1000 AS INTEGER)
-    WHERE reviewer IS NOT NULL AND sealed_revision IS NULL AND objective IN (${lostObjectives});
+    WHERE reviewer=OLD.id AND sealed_revision IS NULL AND objective IN (${lostObjectives});
   UPDATE team_boards SET revision = revision + 1 WHERE room IN (${lostBoard});`
 
 const membershipColumns = 'id, coordinator, archived_at, thread_group, project, cwd'
@@ -63,7 +56,7 @@ const guardDeparture = `
       AND group_id = ${groupId('OLD')}
   );`
 
-const admission = `CREATE TRIGGER board_membership_insert BEFORE INSERT ON threads
+const admission = `CREATE TRIGGER IF NOT EXISTS board_membership_insert BEFORE INSERT ON threads
 WHEN EXISTS (${replacesHolder}) OR ((${newReader}) AND NOT EXISTS (
   SELECT 1 FROM board_peer_starts p JOIN board_invitations i USING(input_id)
   JOIN board_objectives o ON o.id=i.objective JOIN team_boards b ON b.room=o.room
@@ -71,7 +64,7 @@ WHEN EXISTS (${replacesHolder}) OR ((${newReader}) AND NOT EXISTS (
   WHERE p.state='Placing' AND i.retired=0 AND i.thread_id=NEW.id AND i.input_id=NEW.origin_input
     AND s.request_digest IS NOT NULL AND s.allocation IS NOT NULL AND NEW.read_only=0
     AND b.project=COALESCE(NEW.project,NEW.cwd) AND b.group_id=${groupId('NEW')}
-    AND NEW.origin_group=b.group_id AND o.paused=0
+    AND NEW.origin_group=b.group_id
     AND NOT EXISTS (SELECT 1 FROM threads WHERE id=NEW.id OR origin_input=NEW.origin_input)
 ))
 BEGIN
@@ -84,23 +77,9 @@ const peerStarts = `CREATE TABLE IF NOT EXISTS board_peer_starts (
   state TEXT NOT NULL CHECK(state IN ('Reserved','Placing','Joined'))
 ) STRICT, WITHOUT ROWID`
 
-const pendingPeer = (thread: string) => `
-  SELECT i.input_id FROM threads t JOIN board_peer_starts p ON p.input_id=t.origin_input
-  JOIN board_invitations i USING(input_id)
-  WHERE t.id=${thread} AND i.thread_id=t.id AND p.state='Joined' AND i.retired=0
-    AND NOT EXISTS (SELECT 1 FROM board_runs r WHERE r.thread_id=t.id AND r.input_id=i.input_id)`
-
 const triggers = [
   peerStarts,
-  `CREATE TRIGGER IF NOT EXISTS board_peer_private_input AFTER INSERT ON thread_events
-WHEN CASE WHEN json_valid(NEW.payload) THEN
-  json_extract(NEW.payload,'$._tag') IN ('InputQueued','InputAccepted','QuestionAnswered')
-END
-BEGIN
-  UPDATE board_invitations SET retired=1
-    WHERE input_id IN (${pendingPeer('NEW.thread_id')})
-      AND input_id IS NOT json_extract(NEW.payload,'$.inputId');
-END`,
+  admission,
   `CREATE TRIGGER IF NOT EXISTS board_peer_settings AFTER UPDATE OF model,thinking,speed,account,cwd,origin_input ON threads
 WHEN OLD.model IS NOT NEW.model OR OLD.thinking IS NOT NEW.thinking OR OLD.speed IS NOT NEW.speed
   OR OLD.account IS NOT NEW.account OR OLD.cwd IS NOT NEW.cwd OR OLD.origin_input IS NOT NEW.origin_input
@@ -188,27 +167,7 @@ END`,
 export const installBoardMembership = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   yield* installBoardReservations(sql)
 
-  const [legacy] = yield* sql`
-    SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name IN ('board_membership_leave','board_membership_delete')
-      AND instr(sql,'board_reviewers')=0
-  `
-
-  if (legacy) {
-    yield* sql`DROP TRIGGER IF EXISTS board_membership_leave`
-
-    yield* sql`DROP TRIGGER IF EXISTS board_membership_delete`
-  }
-
   for (const trigger of triggers) {
     yield* sql.unsafe(trigger)
-  }
-
-  const [current] =
-    yield* sql`SELECT sql FROM sqlite_schema WHERE type='trigger' AND name='board_membership_insert'`
-
-  if (current?.sql !== admission) {
-    yield* sql`DROP TRIGGER IF EXISTS board_membership_insert`
-
-    yield* sql.unsafe(admission)
   }
 })

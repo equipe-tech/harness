@@ -152,7 +152,6 @@ export const failureCopy = {
   OpenRun: 'Another run or command is using this checkout. Choose a new worktree or stop it first.',
   InheritorOpenRun: 'Could not start the thread. Try again.',
   DeletionChanged: 'Could not start the thread. Try again.',
-  TeamProposalChanged: 'Could not start the thread. Try again.',
   ServerOutdated:
     'The Harness server is older than this page and cannot start this chat. Update the server, then send again.',
 }

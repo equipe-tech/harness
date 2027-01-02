@@ -1,11 +1,5 @@
 import { savePost } from '@harness/agent-loop/room-posts'
-import type {
-  AttemptId,
-  BoardAction,
-  BoardRecover,
-  BoardTaskId,
-  BoardWait,
-} from '@harness/contracts/board'
+import type { BoardAction, BoardRecover, BoardTaskId, BoardWait } from '@harness/contracts/board'
 import { InputId } from '@harness/contracts/ids'
 import type { RunId } from '@harness/contracts/ids'
 import { replyText } from '@harness/contracts/question'
@@ -15,7 +9,7 @@ import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect } from 'effect'
 import type { Scope } from 'effect'
 
-import { admitBoardSignal, refreshBoardSignals } from './board-signals.ts'
+import { admitBoardSignal, offerBoardSignals } from './board-signals.ts'
 import { reservedBoard, withTeam } from './team-board.fixture.ts'
 import { userStops } from './thread-requests.events.fixture.ts'
 
@@ -57,38 +51,44 @@ export const suspendedWork = Effect.fnUntraced(function* (
 
   yield* store.appendBatch(target, history(runId))
 
-  const command: BoardRecover = { revision: 6, action: { _tag: 'Recover', task, attempt } }
   const read = asSource(board.read(plan('inspect'), objective))
-  const propose = plan('propose')
-  const proposal = yield* asSource(board.recoverAttempt(propose, command))
+  const { revision: current } = yield* read
+  const command: BoardRecover = { revision: current, action: { _tag: 'Recover', task, attempt } }
 
-  if (proposal._tag !== 'Confirm') {
-    return yield* Effect.die('Expected a confirmation question')
-  }
+  const recover = (input = command, id = 'recover') =>
+    asSource(board.recoverAttempt(plan(id), input))
 
-  const questions = [proposal.question]
+  const answer = Effect.fnUntraced(function* (
+    reply: QuestionReply = approval,
+    id: string = 'answer',
+  ) {
+    const { runId: planning, toolCallId } = plan('ask-' + id)
+    const proposal = yield* recover(command, toolCallId)
 
-  const asked = yield* store.append(source, {
-    _tag: 'QuestionAsked',
-    runId: propose.runId,
-    toolCallId: propose.toolCallId,
-    questions,
-    team: proposal.proposal,
-  })
+    if (proposal._tag !== 'Confirm') {
+      return yield* Effect.die('Expected a confirmation question')
+    }
 
-  const answer = (reply: QuestionReply = approval) =>
-    store.append(source, {
+    const questions = [proposal.question]
+
+    const asked = yield* store.append(source, {
+      _tag: 'QuestionAsked',
+      runId: planning,
+      toolCallId,
+      questions,
+      team: proposal.proposal,
+    })
+
+    return yield* store.append(source, {
       _tag: 'QuestionAnswered',
-      runId: propose.runId,
-      toolCallId: propose.toolCallId,
-      inputId: InputId.make('answer'),
+      runId: planning,
+      toolCallId,
+      inputId: InputId.make(id),
       teamQuestionSequence: asked.sequence,
       text: replyText(questions, reply),
       reply,
     })
-
-  const recover = (input = command, id = 'recover') =>
-    asSource(board.recoverAttempt(plan(id), input))
+  })
 
   return { ...signals(team), answer, command, read, recover, attempt, runId, task }
 })
@@ -97,7 +97,7 @@ const signals = (team: Team) => {
   const { board, sql, plan, review, reservation } = team
   const { objective } = reservation
 
-  const register = (sequence: number, wait: BoardWait, listener = review, attempt?: AttemptId) =>
+  const register = (sequence: number, wait: BoardWait, listener = review) =>
     sql.withTransaction(
       Effect.gen(function* () {
         const operation = 'wait-' + sequence
@@ -106,12 +106,12 @@ const signals = (team: Team) => {
 
         yield* sql`
           INSERT INTO board_waits
-            (operation, thread_id, run_id, tool_call_id, objective, until, task, attempt, sequence, state)
+            (operation, thread_id, run_id, tool_call_id, objective, until, task, sequence, state)
           VALUES (${operation}, ${threadId}, ${runId}, ${toolCallId}, ${objective}, ${wait.until},
-            ${wait.task ?? null}, ${attempt ?? null}, ${sequence}, 'Waiting')
+            ${wait.task ?? null}, ${sequence}, 'Waiting')
         `
 
-        yield* refreshBoardSignals(sql, objective)
+        yield* offerBoardSignals(sql, objective)
 
         return { operation, threadId, runId, toolCallId }
       }),

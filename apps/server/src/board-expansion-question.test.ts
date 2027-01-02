@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test'
 
-import { ObjectiveId } from '@harness/contracts/board'
 import type { BoardExpansion, BoardProposal } from '@harness/contracts/board'
 import { InputId, RoomId, ThreadId } from '@harness/contracts/ids'
 import type { Checkout } from '@harness/contracts/workspace-rpc'
@@ -31,30 +30,33 @@ const peer = (id: string, title: string, text: string, checkout: Checkout): Plac
 
 const shared = peer('peer-1', 'Investigator', 'Reproduce the failure', { _tag: 'Current' })
 
-const proposal = (...placements: BoardExpansion['placements']): BoardProposal => ({
-  inputId: InputId.make('team-request'),
-  goal: 'Repair the import',
-  criteria: 'The build passes',
+const proposal: BoardProposal = {
+  _tag: 'Peers',
   audience: {
     project: '/work/harness',
     group: 'group-1',
     room: RoomId.make('room-1'),
     members: [source],
-    sequence: 12,
-    revision: 4,
   },
-  expansion: {
-    objective: ObjectiveId.make('imports'),
-    command: { revision: 2, peers: [{ title: 'Investigator', task: 'Look', checkout: 'current' }] },
-    placements,
-  },
-})
+}
 
-const ask = (...placements: BoardExpansion['placements']) =>
-  Effect.runSync(teamQuestion(proposal(...placements), 'Import', readers))
+const questionFor = (placements: BoardExpansion['placements']) =>
+  teamQuestion(proposal, {
+    name: 'Import',
+    readers,
+    expansion: {
+      command: {
+        revision: 2,
+        peers: [{ title: 'Investigator', task: 'Look', checkout: 'current' }],
+      },
+      placements,
+    },
+  })
+
+const ask = (...placements: BoardExpansion['placements']) => Effect.runSync(questionFor(placements))
 
 const refusal = (...placements: BoardExpansion['placements']) =>
-  Effect.runSync(Effect.flip(teamQuestion(proposal(...placements), 'Import', readers))).reason
+  Effect.runSync(Effect.flip(questionFor(placements))).reason
 
 const parsed = (preview = '') => Result.getOrThrow(MarkdownParser.parseMarkdown(preview)).blocks
 
@@ -64,7 +66,7 @@ const codeLines = (preview: string | undefined) =>
 const instructionLines = (text: string) =>
   codeLines(ask(peer('peer-1', 'Tester', text, { _tag: 'Current' })).preview)
 
-test('one choice covers every new peer, its first message and everything it can read', () => {
+test('one choice covers every new agent, its first message, its access and the later ones', () => {
   const local = peer('peer-2', 'Reviewer', 'Check the change', {
     _tag: 'NewWorktree',
     base: 'main',
@@ -90,22 +92,18 @@ test('one choice covers every new peer, its first message and everything it can 
     { label: 'Do not start them' },
   ])
 
-  expect(question.question).toContain('Start 3 new peers in the group "Import"?')
-  expect(question.question).toContain('this objective and the whole room, past and future')
-  expect(question.preview).toContain('up to post 12,')
-
-  expect(question.preview).toContain(
-    'group board is at revision 4 and this objective is at revision 2',
-  )
-
-  expect(question.preview).toContain('no peer starts and this question stays open')
+  expect(question.question).toContain('Start 3 new agents now')
+  expect(question.question).toContain('in the group "Import"')
+  expect(question.question).toContain('the whole board and room, past and future')
+  expect(question.question).toContain('You cannot take back what it has read.')
+  expect(question.preview).toContain('adds 8 new agents to what this group can start, now or later')
+  expect(question.preview).toContain('You are asked again when a start needs more')
   expect(question.preview).toContain('not a copy of this conversation')
-  expect(question.preview).toContain('does not mean that the peer has started')
+  expect(question.preview).toContain('does not mean that the agent has started')
 
   expect(codeLines(question.preview)).toEqual([
     'Peer 1 of 3',
     '| "Investigator"',
-    '| ID "peer-1"',
     '| Works on the shared files in "/work/harness"',
     '| Model "opus"',
     '| Thinking "high", speed "standard"',
@@ -114,7 +112,6 @@ test('one choice covers every new peer, its first message and everything it can 
     '| Reproduce the failure',
     'Peer 2 of 3',
     '| "Reviewer"',
-    '| ID "peer-2"',
     '| New worktree from "main"',
     '| New branch "fix/import"',
     '| Model "opus"',
@@ -124,7 +121,6 @@ test('one choice covers every new peer, its first message and everything it can 
     '| Check the change',
     'Peer 3 of 3',
     '| "Tester"',
-    '| ID "peer-3"',
     '| New worktree from "origin/main"',
     '| Fetched first from "https://github.com/owner/importer.git"',
     '| New branch with an automatic name',
@@ -134,10 +130,6 @@ test('one choice covers every new peer, its first message and everything it can 
     'Instructions for peer 3',
     '| Run the suite',
     '| Report failures',
-    'Goal',
-    '| Repair the import',
-    'Criteria',
-    '| The build passes',
     'Group',
     '| "Import"',
     'Current reader 1 of 1',
@@ -152,7 +144,7 @@ test('a long path and a long instruction keep their own line breaks', () => {
   const { preview } = ask(peer('peer-1', 'Investigator', text, { _tag: 'Worktree', path }))
 
   expect(codeLines(preview)).toContain(`| Works on the shared files in "${path}"`)
-  expect(codeLines(preview).join('\n')).toContain(`| ${text.replace('\n', '\n| ')}\nGoal`)
+  expect(codeLines(preview).join('\n')).toContain(`| ${text.replace('\n', '\n| ')}\nGroup`)
 })
 
 test('peer text cannot leave its lines, forge another peer or hide a character', () => {
@@ -174,15 +166,12 @@ test('peer text cannot leave its lines, forge another peer or hide a character',
     'Paragraph',
     'Paragraph',
     'Paragraph',
-    'Paragraph',
-    'Paragraph',
     'CodeBlock',
   ])
 
-  expect(lines.slice(0, lines.indexOf('Goal'))).toEqual([
+  expect(lines.slice(0, lines.indexOf('Group'))).toEqual([
     'Peer 1 of 1',
     String.raw`| "Review\"\u{202e}"`,
-    '| ID "p\\n```"',
     String.raw`| Works on the shared files in "/work/a\"\nModel \"safe\""`,
     '| Model "opus"',
     '| Thinking "high", speed "standard"',
@@ -192,16 +181,6 @@ test('peer text cannot leave its lines, forge another peer or hide a character',
     '| ```' + String.raw`\u{d}`,
     String.raw`| # Done\u{d}Peer 2 of 2\u{200b}`,
   ])
-})
-
-test('the access shown is one objective and the room now, and other objectives only by invitation', () => {
-  const { preview } = ask(shared)
-
-  expect(preview).toContain('can read this objective with all its tasks and the whole room')
-  expect(preview).toContain('cannot read the other objectives of the group')
-  expect(preview).toContain('invite the peer to another objective')
-  expect(preview).toContain('without asking you again')
-  expect(preview).not.toContain('whole board')
 })
 
 test('an account is never promised, whether it is chosen or preferred', () => {

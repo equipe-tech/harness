@@ -8,6 +8,8 @@ export const peer = ThreadId.make('peer')
 
 export const userStops = (runId: RunId) => ({ _tag: 'RunCancelled', runId }) as const
 
+export const systemStops = (runId: RunId) => ({ ...userStops(runId), cause: 'BoardWait' }) as const
+
 export const fails = (
   runId: RunId,
   reason: 'OutputLimitReached' | 'BillingRestricted' | 'AccountChanged' = 'OutputLimitReached',
@@ -79,3 +81,6 @@ export const startedTests = (runId: RunId, sessionId: number, name = 'Tests'): T
     lastLine: '',
   },
 })
+
+export const withdrawn = (request: InputId) =>
+  ({ _tag: 'ThreadRequestClosed', request, status: 'cancelled' }) as const

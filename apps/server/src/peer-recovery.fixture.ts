@@ -3,7 +3,8 @@ import { join } from 'node:path'
 import { residentDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import type { BoardExpansion, BoardStart } from '@harness/contracts/board'
 import { InputId, ThreadId } from '@harness/contracts/ids'
-import { replyText } from '@harness/contracts/question'
+import type { RunId } from '@harness/contracts/ids'
+import type { ThreadEventData } from '@harness/contracts/thread-event'
 import type { CreateThread } from '@harness/contracts/workspace-rpc'
 import { Effect, FileSystem } from 'effect'
 
@@ -17,7 +18,6 @@ import { commit } from './worktree-placement.fixture.ts'
 
 const title = 'Analyst'
 const task = 'Claim the import task on the Board.'
-const decision = { _tag: 'Answered', answers: [{ choices: ['Start these peers'] }] } as const
 
 const reviewer = {
   title: 'Reviewer',
@@ -95,48 +95,17 @@ export const approvedStart = Effect.fnUntraced(function* (
   sibling?: 'reviewer',
 ) {
   const room = yield* opened
-  const { board, source, store, objective, asSource, plan } = room
+  const { board, asSource, plan } = room
   const { peer, placement } = yield* analystPlacement(room, fresh, remote)
   const { target, create } = placement
   const extra = sibling ? [yield* reviewPlacement(create)] : []
   const command: BoardStart = { revision: 1, peers: [peer, ...(sibling ? [reviewer] : [])] }
 
-  const expansion: BoardExpansion = {
-    objective,
-    command,
-    placements: [placement, ...extra],
-  }
-
-  const proposed = plan('propose')
-  const { runId, toolCallId } = proposed
-  const result = yield* asSource(board.startPeers(proposed, command, true, expansion))
-
-  if (result._tag !== 'Confirm') {
-    return yield* Effect.die('Missing expansion question')
-  }
-
-  const questions = [result.question]
-
-  const question = yield* store.append(source, {
-    _tag: 'QuestionAsked',
-    runId,
-    toolCallId,
-    questions,
-    team: result.proposal,
-  })
-
-  yield* store.append(source, {
-    _tag: 'QuestionAnswered',
-    runId,
-    toolCallId,
-    inputId: InputId.make('decision'),
-    text: replyText(questions, decision),
-    reply: decision,
-    teamQuestionSequence: question.sequence,
-  })
+  const expansion: BoardExpansion = { command, placements: [placement, ...extra] }
+  const reservation = plan('reserve')
 
   const confirm = (capacity = true) =>
-    asSource(board.startPeers(plan('reserve'), command, capacity))
+    asSource(board.startPeers(reservation, command, capacity, expansion))
 
   return {
     ...room,
@@ -145,13 +114,14 @@ export const approvedStart = Effect.fnUntraced(function* (
     create,
     confirm,
     command,
-    runId,
+    runId: reservation.runId,
     placements: expansion.placements,
   }
 })
 
 export const saveStart = Effect.fnUntraced(function* (
   team: Effect.Success<ReturnType<typeof approvedStart>>,
+  end: (runId: RunId) => ThreadEventData = ended,
 ) {
   const { confirm, source, store, runId } = team
 
@@ -163,7 +133,7 @@ export const saveStart = Effect.fnUntraced(function* (
 
   const { intent } = result.dispatches[0]
 
-  yield* store.append(source, ended(runId))
+  yield* store.append(source, end(runId))
 
   const admission = peerAdmission({ source, intent })
 
@@ -171,6 +141,12 @@ export const saveStart = Effect.fnUntraced(function* (
 })
 
 export const reserveStart = (fresh = false) => Effect.flatMap(approvedStart(fresh), saveStart)
+
+export const leaveGroup = ({
+  sql,
+  source,
+}: Pick<Effect.Success<typeof opened>, 'sql' | 'source'>) =>
+  sql`UPDATE threads SET thread_group=NULL WHERE id=${source}`
 
 type Reservation = Effect.Success<ReturnType<typeof saveStart>>
 

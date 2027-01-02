@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
-import { revisesPeers } from '@harness/agent-loop/run-authority'
 import { Effect, FileSystem } from 'effect'
 
 import { opened } from './board-dispatch.fixture.ts'
@@ -15,7 +14,9 @@ import { commit } from './worktree-placement.fixture.ts'
 const tracking = 'refs/remotes/origin/main'
 
 const propose = Effect.fnUntraced(function* (address: string) {
-  const { project, source, database, directory, plan } = yield* opened
+  const { project, source, sql, database, directory, plan } = yield* opened
+
+  yield* sql`UPDATE team_boards SET slots=0`
 
   const { authority, coordination } = yield* requestServer(
     database,
@@ -47,43 +48,23 @@ const propose = Effect.fnUntraced(function* (address: string) {
   return yield* authority.withOwnership(source, (owner) => owner.trackRun(command))
 })
 
-test('the proposal binds the effective fetch URL without userinfo and a different destination counts as a revision', () =>
+test('the question names the effective fetch URL without the user or password in it', () =>
   run(
     Effect.gen(function* () {
       const result = yield* propose(
         'https://reader:fixture-pass@EXAMPLE.invalid:8443/Case/Repo.git',
       )
 
-      if (result._tag !== 'Confirm' || !result.proposal.expansion) {
+      if (result._tag !== 'Confirm') {
         return yield* Effect.die('Expected a peer proposal')
       }
 
-      const {
-        proposal,
-        proposal: { audience, expansion },
-      } = result
-
-      const [placement] = expansion.placements
-      const prior = { action: 'Revise', proposal } as const
-      const repository = 'https://example.invalid:8443/Case/Repo.git'
-
       expect(JSON.stringify(result)).not.toContain('fixture-pass')
       expect(JSON.stringify(result)).not.toContain('reader:')
-      expect(placement.repository).toBe(repository)
-      expect(revisesPeers(prior, expansion, audience)).toBe(false)
 
-      expect(
-        revisesPeers(
-          prior,
-          {
-            ...expansion,
-            placements: [
-              { ...placement, repository: 'https://example.invalid:8443/case/Repo.git' },
-            ],
-          },
-          audience,
-        ),
-      ).toBe(true)
+      expect(result.question.preview).toContain(
+        '| Fetched first from "https://example.invalid:8443/Case/Repo.git"',
+      )
     }),
   ))
 
@@ -177,7 +158,7 @@ test('a saved remote approval without a repository fails closed before a new che
       const { sql } = team
       const before = yield* git(project, ['rev-parse', tracking])
 
-      yield* sql`UPDATE board_operations SET command=json_remove(command, '$[1].expansion.placements[0].repository')
+      yield* sql`UPDATE board_operations SET command=json_remove(command, '$[1].placements[0].repository')
         WHERE id IN (SELECT operation FROM board_peer_starts)`
 
       yield* git(project, [...commit, '--allow-empty', '-m', 'Unapproved'])

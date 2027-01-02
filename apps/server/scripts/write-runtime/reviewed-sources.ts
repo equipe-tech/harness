@@ -41,7 +41,7 @@ export const boundaries = {
   'packages/thread-runtime/src/run-observation.ts':
     '7fd9692c1c1fd437819303f4f30d78c23dd47ef94b662ea28e8e5e1d3ec0a98a',
   'packages/agent-loop/src/thread-store.ts':
-    '6ff01848888cf7e4b32368b99ada9f1981a60ad0a8ac4aecfecf46e5f48d5ef9',
+    '70ad4a340a0d0f2424fe1ec851e041f195b6fe22ea1203e3e862c91d2e4932f8',
 }
 
 const locations = new Set(['start', 'end', 'loc', 'trailingComma', 'parenStart'])

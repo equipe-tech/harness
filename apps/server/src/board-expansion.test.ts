@@ -13,7 +13,7 @@ import {
 import { answer, pendingQuestion } from './board-consent.fixture.ts'
 import { turn, opening, plan, peers, proposed } from './board-expansion.fixture.ts'
 import { resultOf, pollUntil, run, threadProject, tagged, reply } from './scenario.test-utils.ts'
-import { goal, privateReference } from './team-board.fixture.ts'
+import { privateReference } from './team-board.fixture.ts'
 import { requestServer, names, completed, runsEnded } from './thread-requests.fixture.ts'
 import type { Turn } from './thread-requests.fixture.ts'
 
@@ -34,16 +34,12 @@ test('a solo DM asks once about the exact future readers before starting either 
 
 const repeat = turn('start_peers', 'confirm', proposed)
 
-test('one exact approval starts both peers once and retries find the same reservations', () =>
+test('one approval starts both peers once and a repeated call cannot start them again', () =>
   run(
     Effect.gen(function* () {
-      const { id, store, decide, history, provider } = yield* opening(
+      const { id, store, decide, provider } = yield* opening(
         repeat,
         turn('start_peers', 'retry', proposed),
-      )
-
-      const choices = yield* Effect.fromNullishOr(
-        tagged(history, 'QuestionAsked')[0]?.team?.expansion?.placements,
       )
 
       yield* decide('Start these peers')
@@ -53,14 +49,18 @@ test('one exact approval starts both peers once and retries find the same reserv
         (events) => tagged(events, 'RunEnded').length === 1,
       )
 
-      expect(tagged(events, 'ThreadRequested').map((event) => event.target)).toEqual(
-        choices.map((peer) => peer.target),
-      )
+      const started = tagged(events, 'ThreadRequested')
+
+      expect(started).toMatchObject([
+        { title: 'Investigator', text: 'Reproduce the import failure' },
+        { title: 'Reviewer', text: 'Check the change' },
+      ])
 
       const requests = provider.requests.filter((request) => request.threadId === id)
       const retry = yield* Effect.fromNullishOr(requests.at(-1))
 
-      expect(completed(retry, 'confirm')).toBe(completed(retry, 'retry'))
+      expect(resultOf(retry, 'confirm')?.outcome._tag).toBe('Completed')
+      expect(resultOf(retry, 'retry')?.outcome._tag).toBe('Failed')
 
       const final = yield* pollUntil(
         store.read(id),
@@ -72,11 +72,11 @@ test('one exact approval starts both peers once and retries find the same reserv
         { status: 'completed' },
       ])
 
-      for (const { target, create } of choices) {
+      for (const { target, text, request } of started) {
         const peer = yield* store.read(target)
 
         expect(tagged(peer, 'InputQueued')).toMatchObject([
-          { text: create.text, origin: { thread: id, kind: 'Request', request: create.inputId } },
+          { text, origin: { thread: id, kind: 'Request', request } },
         ])
 
         expect(tagged(peer, 'InputAccepted')).toHaveLength(1)
@@ -85,48 +85,95 @@ test('one exact approval starts both peers once and retries find the same reserv
     }),
   ))
 
-test('after approval replaying the exact solo opening returns its original receipt', () =>
+const readReceipt = Schema.decodeUnknownSync(Schema.fromJsonString(BoardReceipt))
+
+const sevenAfter =
+  (settled: Deferred.Deferred<void>): Turn =>
+  (request) =>
+    Stream.unwrap(Deferred.await(settled).pipe(Effect.as(seven(request))))
+
+const seven: Turn = (request) =>
+  turn('start_peers', 'seven', {
+    revision: readReceipt(completed(request, 'confirm')).revision,
+    peers: Array.from({ length: 7 }, (_, index) => ({
+      title: 'Agent ' + index,
+      task: 'Take a task',
+      checkout: 'current',
+    })),
+  })(request)
+
+test('an approval counts once, so a batch above what is left asks the user again', () =>
   run(
     Effect.gen(function* () {
-      const server = yield* opening(turn('open_team', 'replay', goal))
+      const settled = yield* Deferred.make<void>()
+      const server = yield* opening(repeat, sevenAfter(settled))
+      const { id, store, decide, execution } = server
+
+      yield* decide('Start these peers')
+
+      yield* pollUntil(
+        store.read(id),
+        (events) => tagged(events, 'ThreadRequestClosed').length === 2,
+      )
+
+      yield* Deferred.succeed(settled, undefined)
+
+      const events = yield* pollUntil(
+        store.read(id),
+        (events) => tagged(events, 'QuestionAsked').length === 2 && !execution.agentBusy(id),
+      )
+
+      const [, again] = tagged(events, 'QuestionAsked')
+
+      expect(again?.questions[0]?.question).toContain('Start 7 new agents now')
+
+      expect(tagged(events, 'ThreadRequested').map(({ title }) => title)).toEqual([
+        'Investigator',
+        'Reviewer',
+      ])
+    }),
+  ))
+
+test('opening again after the approval returns the Board that the team already has', () =>
+  run(
+    Effect.gen(function* () {
+      const server = yield* opening(turn('open_team', 'replay', {}))
       const { id, decide, provider } = server
 
       yield* decide('Start these peers')
 
       const events = yield* runsEnded(server, id, 1)
 
-      expect(completed(provider.requestAt(4), 'replay')).toBe(
-        completed(provider.requestAt(1), 'open'),
-      )
+      expect(readReceipt(completed(provider.requestAt(4), 'replay'))).toEqual({
+        ...readReceipt(completed(provider.requestAt(1), 'open')),
+        revision: 2,
+      })
 
       expect(tagged(events, 'QuestionAsked')).toHaveLength(1)
     }),
   ))
 
-test.each([
-  { name: 'declining', choice: 'Do not start them', call: repeat },
-  {
-    name: 'changing a peer',
-    choice: 'Start these peers',
-    call: turn('start_peers', 'confirm', { ...proposed, peers: [...peers].reverse() }),
-  },
-])('$name never starts the batch or prompts twice', ({ choice, call }) =>
+test('an agent can adjust the batch after the approval without a second question', () =>
   run(
     Effect.gen(function* () {
-      const server = yield* opening(call)
+      const server = yield* opening(
+        turn('start_peers', 'confirm', { ...proposed, peers: [...peers].reverse() }),
+      )
+
       const { id, decide } = server
 
-      yield* decide(choice)
+      yield* decide('Start these peers')
 
       const events = yield* runsEnded(server, id, 1)
 
       expect(tagged(events, 'QuestionAsked')).toHaveLength(1)
-      expect(tagged(events, 'ThreadRequested')).toHaveLength(0)
-    }),
-  ),
-)
 
-const readReceipt = Schema.decodeUnknownSync(Schema.fromJsonString(BoardReceipt))
+      expect(tagged(events, 'ThreadRequested')).toMatchObject([
+        { title: 'Reviewer' },
+        { title: 'Investigator' },
+      ])
+    }),
+  ))
 
 const contest = Effect.gen(function* () {
   const both = yield* Deferred.make<void>()

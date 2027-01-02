@@ -12,7 +12,13 @@ import { dispatched, opened, reviewer } from './board-dispatch.fixture.ts'
 import { jsonDigest } from './json-digest.ts'
 import { makeCanResume, parkedResumption } from './parked-resumption.ts'
 import { pollUntil, reply, run, startedInput, tagged } from './scenario.test-utils.ts'
-import { ended, startedTests, userStops } from './thread-requests.events.fixture.ts'
+import {
+  ended,
+  sent,
+  startedTests,
+  systemStops,
+  userStops,
+} from './thread-requests.events.fixture.ts'
 import {
   attemptOutcomes,
   completed,
@@ -24,7 +30,9 @@ import {
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(BoardSnapshot))
 
 const recover = Effect.fnUntraced(
-  function* (room: Effect.Success<typeof dispatched>) {
+  function* (
+    room: Pick<Effect.Success<typeof dispatched>, 'database' | 'directory' | 'source' | 'target'>,
+  ) {
     const { database, directory, source, target } = room
 
     const provider = conversation(
@@ -201,18 +209,15 @@ test('a matching private input ID remains private and cannot turn into an invita
   ))
 
 test.each([
-  { reason: 'source account', admitted: 0, withdrawn: 1 },
-  { reason: 'source stop', admitted: 0, withdrawn: 1 },
   { reason: 'recipient stop', admitted: 0, withdrawn: 1 },
   { reason: 'retirement', admitted: 0, withdrawn: 1 },
   { reason: 'disabled coordination', admitted: 0, withdrawn: 1 },
-  { reason: 'pause', admitted: 0, withdrawn: 1 },
   { reason: 'revoked binding', admitted: 1, withdrawn: 0 },
 ])('recovery refuses a saved peer after $reason', ({ reason, admitted, withdrawn }) =>
   run(
     Effect.gen(function* () {
       const room = yield* dispatched
-      const { target, source, identity, receipt, accepted, store, sql, allow } = room
+      const { target, receipt, accepted, store, sql, allow } = room
 
       yield* store.append(target, receipt)
 
@@ -221,20 +226,8 @@ test.each([
           yield* sql`UPDATE board_invitations SET retired=1`
 
           break
-        case 'pause':
-          yield* sql`UPDATE board_objectives SET paused=1`
-
-          break
         case 'disabled coordination':
           yield* allow(false)
-
-          break
-        case 'source account':
-          yield* store.append(source, { _tag: 'ProviderAccountChanged', runId: identity.runId })
-
-          break
-        case 'source stop':
-          yield* store.append(source, userStops(identity.runId))
 
           break
         case 'recipient stop':
@@ -258,6 +251,70 @@ test.each([
     }),
   ),
 )
+
+test.each([
+  { reason: 'the user stops the agent that invited it', member: 'source', end: userStops },
+  { reason: 'Harness ends an earlier wait of the peer', member: 'target', end: systemStops },
+  {
+    reason: 'that agent changes its account',
+    member: 'source',
+    end: (runId: RunId) => ({ _tag: 'ProviderAccountChanged', runId }) as const,
+  },
+] as const)('recovery delivers a saved peer after $reason', ({ member, end }) =>
+  run(
+    Effect.gen(function* () {
+      const room = yield* dispatched
+      const { target, identity, receipt, store } = room
+
+      yield* store.append(target, receipt)
+
+      yield* store.append(room[member], end(identity.runId))
+
+      const { events, peer } = yield* recover(room)
+
+      expect(tagged(events, 'ThreadRequestClosed')).toMatchObject([{ status: 'completed' }])
+      expect(tagged(peer, 'InputAccepted')).toHaveLength(1)
+      expect(tagged(peer, 'InputWithdrawn')).toEqual([])
+    }),
+  ),
+)
+
+test('a request that waits in the queue of a member is withdrawn when the user stopped that member', () =>
+  run(
+    Effect.gen(function* () {
+      const room = yield* opened
+      const { source, target, store, identity } = room
+      const inputId = InputId.make('question')
+      const runId = RunId.make('private')
+
+      const queued = {
+        _tag: 'InputQueued',
+        inputId,
+        text: 'question',
+        origin: { thread: source, request: inputId, kind: 'Request' },
+        delivery: 'FollowUp',
+        attachments: [],
+        mentions: [],
+      } as const
+
+      yield* store.appendBatch(source, [
+        sent(identity.runId, target, 'question', false),
+        ended(identity.runId),
+      ])
+
+      yield* store.appendBatch(target, [
+        queued,
+        ...startedInput(InputId.make('dm'), runId),
+        userStops(runId),
+      ])
+
+      const { events, peer, provider } = yield* recover(room)
+
+      expect(tagged(events, 'ThreadRequestClosed')).toMatchObject([{ status: 'cancelled' }])
+      expect(tagged(peer, 'InputWithdrawn')).toMatchObject([{ inputId }])
+      expect(provider.requests).toEqual([])
+    }),
+  ))
 
 test.each(['inline', 'resident'])(
   'the %s writer denies acceptance without its exclusive queued receipt and rechecks eligibility at both writes',
@@ -283,11 +340,11 @@ test.each(['inline', 'resident'])(
 
           expect(yield* accept).toEqual([])
 
-          yield* sql`UPDATE board_objectives SET paused = 1`
+          yield* sql`UPDATE threads SET read_only=1 WHERE id=${target}`
 
           expect(yield* enqueue).toEqual([])
 
-          yield* sql`UPDATE board_objectives SET paused = 0`
+          yield* sql`UPDATE threads SET read_only=0 WHERE id=${target}`
 
           expect(yield* enqueue).toHaveLength(1)
           expect(yield* enqueue).toEqual([])

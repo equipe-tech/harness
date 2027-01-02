@@ -5,7 +5,7 @@ import { Effect, Stream } from 'effect'
 
 import { turn } from './board-expansion.fixture.ts'
 import { reply, run, tagged, threadProject } from './scenario.test-utils.ts'
-import { goal, planningServer } from './team-board.fixture.ts'
+import { planningServer } from './team-board.fixture.ts'
 import { names, runsEnded } from './thread-requests.fixture.ts'
 
 const parked = Effect.gen(function* () {
@@ -13,7 +13,7 @@ const parked = Effect.gen(function* () {
   const { id } = fixture
 
   const server = yield* planningServer(fixture, [
-    turn('open_team', 'open', goal),
+    turn('open_team', 'open', {}),
     turn('wait_board', 'listen', { until: 'Ready' }),
     reply('Private reply.'),
   ])
@@ -60,7 +60,7 @@ test('a ready signal immediately resumes the same run once and the agent must re
       const { id } = fixture
 
       const server = yield* planningServer(fixture, [
-        turn('open_team', 'open', goal),
+        turn('open_team', 'open', {}),
         turn('plan_board', 'add', {
           revision: 1,
           action: { _tag: 'Create', title: 'Build', expected: 'Artifact', needs: [] },
@@ -105,25 +105,43 @@ test('a ready signal immediately resumes the same run once and the agent must re
     }),
   ))
 
-test('a private DM breaks an idle wait and starts a fresh run, not a Board continuation', () =>
+test('a private DM ends an idle wait and reaches the model once in the run that waited', () =>
   run(
     Effect.gen(function* () {
       const server = yield* parked
       const { execution, id, provider } = server
+      const inputId = InputId.make('private')
 
-      yield* execution.submit({ id, inputId: InputId.make('private'), text: 'Change of plan.' })
+      yield* execution.submit({ id, inputId, text: 'Change of plan.' })
 
       const events = yield* runsEnded(server, id, 1)
-      const [first, second] = tagged(events, 'InputAccepted')
+      const { runId } = provider.requestAt(1)
 
-      expect(tagged(events, 'RunCancelled')).toMatchObject([{ runId: first?.runId }])
+      expect(tagged(events, 'RunCancelled')).toEqual([])
+
+      expect(tagged(events, 'InputAccepted')).toMatchObject([
+        { inputId: 'plan', runId },
+        { inputId, runId },
+      ])
 
       expect(tagged(events, 'ToolCallFinished').at(-1)).toMatchObject({
         toolCallId: 'listen',
-        outcome: { _tag: 'Cancelled' },
+        runId,
+        outcome: {
+          _tag: 'Completed',
+          content:
+            '{"interrupted":"The user sent a message, so this wait ended without a signal."}',
+        },
       })
 
-      expect(second?.runId).not.toBe(first?.runId)
-      expect(names(provider.requestAt(2))).not.toContain('work_board')
+      expect(provider.requests).toHaveLength(3)
+      expect(provider.requestAt(2).runId).toBe(runId)
+      expect(names(provider.requestAt(2))).toContain('work_board')
+
+      expect(
+        provider
+          .requestAt(2)
+          .messages.flatMap((entry) => (entry._tag === 'UserMessage' ? [entry.text] : [])),
+      ).toEqual(['Wait for available work.', 'Change of plan.'])
     }),
   ))

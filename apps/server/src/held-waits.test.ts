@@ -40,6 +40,7 @@ import {
   fails,
   fromPeer,
   peerCancels,
+  systemStops,
   queuedOutcome,
   sent,
   startedTests,
@@ -294,6 +295,12 @@ const histories: ReadonlyArray<Case> = [
   {
     name: 'a request run that its sender cancelled',
     saved: () => [...waited, ...requestRun, peerCancels(incoming)],
+    ...continues,
+    accepted: ['follow-up', 'next'],
+  },
+  {
+    name: 'a request run that Harness ended',
+    saved: () => [...waited, ...requestRun, systemStops(incoming)],
     ...continues,
     accepted: ['follow-up', 'next'],
   },

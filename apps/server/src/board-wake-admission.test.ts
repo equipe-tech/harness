@@ -2,12 +2,15 @@ import { expect, test } from 'bun:test'
 
 import { ObjectiveId } from '@harness/contracts/board'
 import { CellId, InputId, ResponseId, ToolCallId } from '@harness/contracts/ids'
+import type { ThreadId } from '@harness/contracts/ids'
 import { Effect, Stream } from 'effect'
 
 import { scriptedProvider, stop } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { sequenced } from '../../../packages/agent-loop/src/thread-events.test-utils.ts'
 import { accepted, deliveryFixture, queued } from './agent-delivery.fixture.ts'
 import { waitingForAgent } from './agent-delivery.ts'
+import { dispatched, reviewer } from './board-dispatch.fixture.ts'
+import { charged, parkReady, readyPeer } from './board-wake-dispatch.fixture.ts'
 import { makeInterruptedRuns } from './interrupted-runs.ts'
 import {
   appendEvents,
@@ -18,7 +21,8 @@ import {
   threadProject,
 } from './scenario.test-utils.ts'
 import { planningServer } from './team-board.fixture.ts'
-import { runsEnded } from './thread-requests.fixture.ts'
+import { ended } from './thread-requests.events.fixture.ts'
+import { completed, runsEnded } from './thread-requests.fixture.ts'
 
 const { runId } = accepted
 const toolCallId = ToolCallId.make('listen')
@@ -54,7 +58,7 @@ const receipt = {
   outcome: { _tag: 'Completed', content: 'Ready.' },
 } as const
 
-test('startup leaves a consumed user Board wake to the dispatcher without blocking a private DM', () =>
+test('startup leaves a consumed user Board wake to the dispatcher and a private DM joins its run', () =>
   run(
     Effect.gen(function* () {
       const fixture = yield* threadProject
@@ -75,10 +79,157 @@ test('startup leaves a consumed user Board wake to the dispatcher without blocki
 
       yield* runsEnded(server, id, 1)
 
+      expect(server.provider.requestAt(0).runId).toBe(runId)
+
       expect(server.provider.requestAt(0).messages.at(-1)).toMatchObject({
         _tag: 'UserMessage',
         text: 'Change plans.',
       })
+    }),
+  ))
+
+test('a restart answers the DM that was saved before a coordination disable revoked the paid wait', () =>
+  run(
+    Effect.gen(function* () {
+      const { source, target, store, identity, database, directory, allow } = yield* charged
+      const inputId = InputId.make('dm')
+
+      yield* store.append(source, ended(identity.runId))
+
+      yield* store.append(target, {
+        _tag: 'InputQueued',
+        inputId,
+        text: 'Change plans.',
+        delivery: 'Interrupt',
+        attachments: [],
+        mentions: [],
+      })
+
+      yield* allow(false)
+
+      const runs = yield* makeInterruptedRuns(database, () => false)
+
+      const server = yield* planningServer({ id: target, database, directory }, [
+        reply('Private reply.'),
+      ])
+
+      yield* runs.resume(server.execution)
+
+      const history = yield* runsEnded(server, target, 1)
+
+      expect(
+        tagged(history, 'InputAccepted').filter((event) => event.inputId === inputId),
+      ).toHaveLength(1)
+
+      expect(server.provider.requests).toHaveLength(1)
+
+      expect(server.provider.requestAt(0).messages.at(-1)).toMatchObject({
+        _tag: 'UserMessage',
+        text: 'Change plans.',
+      })
+    }),
+  ))
+
+const waitingPeer = Effect.gen(function* () {
+  const room = yield* dispatched
+  const identity = { threadId: room.target, runId: reviewer, toolCallId }
+
+  yield* room.store.appendBatch(room.target, [room.receipt, room.accepted])
+
+  yield* room.asTarget(parkReady(room, identity))
+
+  return room
+})
+
+test.each([
+  { stage: 'no signal', room: waitingPeer, notice: 'interrupted', ended: false },
+  { stage: 'already ended for it', room: waitingPeer, notice: 'interrupted', ended: true },
+  { stage: 'a pending signal', room: readyPeer, notice: 'interrupted', ended: false },
+  { stage: 'a consumed signal', room: charged, notice: '"cause":"Ready"', ended: false },
+])(
+  'a restart answers once the DM that an invited peer received while its wait had $stage',
+  ({ room, notice, ended: closed }) =>
+    run(
+      Effect.gen(function* () {
+        const { source, target, store, identity, database, directory } = yield* room
+        const inputId = InputId.make('dm')
+
+        yield* store.append(source, ended(identity.runId))
+
+        yield* store.append(target, {
+          _tag: 'InputQueued',
+          inputId,
+          text: 'Change plans.',
+          delivery: 'Interrupt',
+          attachments: [],
+          mentions: [],
+        })
+
+        if (closed) {
+          yield* store.append(target, {
+            _tag: 'ToolCallFinished',
+            runId: reviewer,
+            toolCallId,
+            outcome: { _tag: 'Completed', content: '{"interrupted":"By the user."}' },
+          })
+        }
+
+        const runs = yield* makeInterruptedRuns(database, () => false)
+
+        const server = yield* planningServer({ id: target, database, directory }, [
+          reply('Private reply.'),
+        ])
+
+        yield* runs.resume(server.execution)
+
+        const history = yield* runsEnded(server, target, 1)
+
+        expect(
+          tagged(history, 'InputAccepted').filter((event) => event.inputId === inputId),
+        ).toMatchObject([{ runId: reviewer }])
+
+        expect(server.provider.requests).toHaveLength(1)
+        expect(completed(server.provider.requestAt(0), 'listen')).toContain(notice)
+
+        expect(server.provider.requestAt(0).messages.at(-1)).toMatchObject({
+          _tag: 'UserMessage',
+          text: 'Change plans.',
+        })
+      }),
+    ),
+)
+
+test('a saved message continues its run even while the recovery of the invitation holds the agent', () =>
+  run(
+    Effect.gen(function* () {
+      const { target, store, database } = yield* waitingPeer
+      const continued: Array<[ThreadId, 'Message' | undefined]> = []
+
+      yield* store.appendBatch(target, [
+        {
+          _tag: 'InputQueued',
+          inputId: InputId.make('dm'),
+          text: 'Change plans.',
+          delivery: 'Interrupt',
+          attachments: [],
+          mentions: [],
+        },
+        {
+          _tag: 'ToolCallFinished',
+          runId: reviewer,
+          toolCallId,
+          outcome: { _tag: 'Completed', content: '{"interrupted":"By the user."}' },
+        },
+      ])
+
+      const runs = yield* makeInterruptedRuns(database, () => false)
+
+      yield* runs.resume({
+        agentBusy: () => true,
+        continueRun: (id, awaits) => Effect.sync(() => continued.push([id, awaits])),
+      })
+
+      expect(continued).toEqual([[target, 'Message']])
     }),
   ))
 

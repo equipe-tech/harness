@@ -25,10 +25,18 @@ export const retainedSessions = (events: ReadonlyArray<ThreadEvent>): RetainedSe
   return sessions
 }
 
-const cancellationNote = (sessions: ReadonlyArray<number>) =>
-  sessions.length === 0
-    ? 'The user cancelled the run. Tools may have partly run, and command sessions may still be running.'
-    : `The user cancelled the run. Tools may have partly run. The run left command sessions ${sessions.join(', ')} running. Use write_stdin to poll or stop them.`
+const cancellationNote = (
+  { cause }: Extract<ThreadEvent, { _tag: 'RunCancelled' }>,
+  sessions: ReadonlyArray<number>,
+) => {
+  const reason = cause
+    ? 'Harness ended the run because its Board wait could not continue.'
+    : 'The user cancelled the run.'
+
+  return sessions.length === 0
+    ? reason + ' Tools may have partly run, and command sessions may still be running.'
+    : `${reason} Tools may have partly run. The run left command sessions ${sessions.join(', ')} running. Use write_stdin to poll or stop them.`
+}
 
 type Report = NonNullable<Extract<ThreadEvent, { _tag: 'InputQueued' }>['background']>[number]
 
@@ -215,7 +223,7 @@ export const runNote = (event: ThreadEvent, sessions: RetainedSessions) => {
   }
 
   if (event._tag === 'RunCancelled') {
-    return note(event.runId, cancellationNote(sessions.get(event.runId) ?? []))
+    return note(event.runId, cancellationNote(event, sessions.get(event.runId) ?? []))
   }
 
   if (event._tag === 'CellOutputLost') {

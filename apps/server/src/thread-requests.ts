@@ -137,6 +137,10 @@ const makeSubmissions = (
         return receipt(prior)
       }
 
+      if (board && !('create' in event)) {
+        yield* board.checkMemberStopped(event.target).pipe(Effect.mapError(planningFailure))
+      }
+
       yield* checkLimits(history, event.runId, capacity(source, project))
 
       return yield* Effect.uninterruptible(
@@ -284,8 +288,19 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
   const policy = makeCoordination(database)
   const changes = makeBoardChanges()
 
-  const board = yield* makeTeamBoard(database, authority, (change) =>
-    Effect.sync(() => changes.recheck(change)),
+  const ready = yield* Deferred.make<{
+    readonly handoff: (id: ThreadId, deliveryId: string | undefined) => void
+    readonly execute: ThreadCoordination['Service']['execute']
+    readonly planning: ReturnType<typeof boardPlanning> | undefined
+    readonly startPeers: ReturnType<typeof peerProposals>
+    readonly commandIds: ThreadExecution['Service']['commandIds']
+  }>()
+
+  const board = yield* makeTeamBoard(
+    database,
+    authority,
+    (change) => Effect.sync(() => changes.recheck(change)),
+    (thread) => Effect.flatMap(Deferred.await(ready), ({ commandIds }) => commandIds(thread)),
   )
 
   const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
@@ -299,13 +314,6 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
     yield* Layer.build(threadDatabaseWriter(database)),
     SqlClient.SqlClient,
   )
-
-  const ready = yield* Deferred.make<{
-    readonly handoff: (id: ThreadId, deliveryId: string | undefined) => void
-    readonly execute: ThreadCoordination['Service']['execute']
-    readonly planning: ReturnType<typeof boardPlanning> | undefined
-    readonly startPeers: ReturnType<typeof peerProposals>
-  }>()
 
   const service = ThreadCoordination.of({
     allowed: coordinationAccess(reader, teamPlanning),
@@ -342,15 +350,19 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
         Effect.flatMap(Deferred.await(ready), ({ planning }) =>
           planning ? planning.recoverAttempt(identity, command) : Effect.fail(unavailable()),
         ),
+      changeCriteria: (identity, command) =>
+        Effect.flatMap(Deferred.await(ready), ({ planning }) =>
+          planning ? planning.changeCriteria(identity, command) : Effect.fail(unavailable()),
+        ),
       startPeers: (identity, command) =>
         Effect.flatMap(Deferred.await(ready), ({ startPeers }) => startPeers(identity, command)),
       canResumeInvitation: (thread, peer) =>
         invitationAccess(Layer.succeed(SqlClient.SqlClient, reader), () =>
           changes.recheck({ thread }),
         )(thread, peer),
-      openTeam: (identity, goal) =>
+      openTeam: (identity, opening) =>
         Effect.flatMap(Deferred.await(ready), ({ planning }) =>
-          planning ? planning.openTeam(identity, goal) : Effect.fail(unavailable()),
+          planning ? planning.openTeam(identity, opening) : Effect.fail(unavailable()),
         ),
     }),
     wait: (source, request) =>
@@ -405,6 +417,7 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
     const deliver = teamPlanning ? yield* makeBoardReports(database, execution) : undefined
 
     yield* Deferred.succeed(ready, {
+      commandIds: execution.commandIds,
       handoff: (id, deliveryId) => {
         if (deliver && deliveryId) {
           execution.changes.deliverBeforeRelease(

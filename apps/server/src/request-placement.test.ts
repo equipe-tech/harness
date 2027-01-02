@@ -10,7 +10,7 @@ import { accepted, queued } from './agent-delivery.fixture.ts'
 import { git } from './git-checkout.ts'
 import { makeRequestDelivery, trackRequest } from './request-delivery.ts'
 import { createThread, reply, run, tagged } from './scenario.test-utils.ts'
-import { directedBoard, goal } from './team-board.fixture.ts'
+import { directedBoard, approveTeam } from './team-board.fixture.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { sent } from './thread-requests.events.fixture.ts'
 import { projectPair, requestServer, scripted } from './thread-requests.fixture.ts'
@@ -51,8 +51,7 @@ test.each([
       Effect.gen(function* () {
         const team = yield* directedBoard
 
-        const { database, project, store, policy, group, asSource, board, plan, direction, sql } =
-          team
+        const { database, project, store, policy, group, asSource, plan, sql } = team
 
         const { creation, execution, catalog } = yield* team.server()
         const source = explicit ? yield* createThread(database, project) : team.target
@@ -82,9 +81,7 @@ test.each([
         const record = (step: string) => Effect.sync(() => calls.push(step))
 
         const open = (at: string) =>
-          stage === at
-            ? asSource(board.open(plan('open'), goal, direction)).pipe(Effect.orDie)
-            : Effect.void
+          stage === at ? asSource(approveTeam(team, plan('open'))).pipe(Effect.orDie) : Effect.void
 
         const { prefetch, reconcile } = makeRequestDelivery(store, policy, {
           ...execution,
@@ -136,8 +133,7 @@ test.each([
       Effect.gen(function* () {
         const team = yield* directedBoard
 
-        const { database, directory, project, policy, board, asSource, plan, direction, store } =
-          team
+        const { database, directory, project, policy, asSource, plan, store } = team
 
         const source = team.target
         const target = ThreadId.make('recipient')
@@ -179,9 +175,7 @@ test.each([
           Effect.succeedNone,
         )
 
-        const audience = yield* team.audience
-
-        yield* asSource(board.open(plan('open'), goal, { ...direction, audience }))
+        yield* asSource(approveTeam(team, plan('open')))
 
         if (receipt === 'archived') {
           yield* catalog.archives.archive(target, 1)

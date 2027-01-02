@@ -3,28 +3,31 @@ import { roomBudget, roomPaused } from '@harness/agent-loop/room-wakes'
 import type { BoardTaskId, BoardWait, ObjectiveId } from '@harness/contracts/board'
 import type { RoomId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Clock, Effect } from 'effect'
-import type { SqlClient, SqlError } from 'effect/sql'
+import type { SqlClient, SqlError, Statement } from 'effect/sql'
 
-import { refreshBoardCauses } from './board-signal-causes.ts'
+import { refreshBoardCauses, signalKinds } from './board-signal-causes.ts'
 import type { SignalMutation } from './board-signal-causes.ts'
 
 type Sql = SqlClient.SqlClient
 
+const kindCheck = `kind TEXT NOT NULL CHECK (kind IN (${signalKinds.map((kind) => `'${kind}'`).join(',')}))`
+
 const retireBlockedHelp = (event: 'INSERT' | 'UPDATE') => `
   CREATE TRIGGER IF NOT EXISTS board_blocked_help_${event.toLowerCase()} AFTER ${event} ON board_signals
-  WHEN NEW.state='Blocked' AND NEW.kind='Complete' AND NEW.operation IS NOT NULL
+  WHEN NEW.state='Blocked' AND NEW.kind IN ('Complete','Cancel') AND NEW.operation IS NOT NULL
   BEGIN
     UPDATE board_waits SET state='Cancelled'
-    WHERE operation=NEW.operation AND state='Waiting' AND until='Help' AND task=NEW.task;
+    WHERE operation=NEW.operation AND state='Waiting' AND task=NEW.task;
   END`
 
 export const boardSignalSchema = [
   `CREATE TABLE IF NOT EXISTS board_signal_causes (
     objective TEXT NOT NULL REFERENCES board_objectives(id),
     task TEXT NOT NULL REFERENCES board_tasks(id),
-    kind TEXT NOT NULL CHECK (kind IN ('Ready','Block','Resolution','Complete')),
+    ${kindCheck},
     actor TEXT NOT NULL,
     revision INTEGER NOT NULL,
+    occurrence INTEGER NOT NULL,
     active INTEGER NOT NULL CHECK (active IN (0,1)),
     PRIMARY KEY (objective,task,kind)
   ) STRICT, WITHOUT ROWID`,
@@ -34,11 +37,12 @@ export const boardSignalSchema = [
     revision INTEGER NOT NULL,
     thread_id TEXT NOT NULL,
     task TEXT NOT NULL REFERENCES board_tasks(id),
-    kind TEXT NOT NULL CHECK (kind IN ('Ready','Block','Resolution','Complete')),
+    ${kindCheck},
+    occurrence INTEGER NOT NULL,
     actor TEXT NOT NULL,
     operation TEXT REFERENCES board_waits(operation),
     state TEXT NOT NULL CHECK (state IN ('Pending','Blocked','Consumed')),
-    PRIMARY KEY (objective,revision,thread_id,task,kind)
+    PRIMARY KEY (objective,revision,thread_id,task,kind,occurrence)
   ) STRICT, WITHOUT ROWID`,
   `CREATE INDEX IF NOT EXISTS board_pending_signal ON board_signals(operation) WHERE state='Pending'`,
   `CREATE INDEX IF NOT EXISTS board_blocked_revision ON board_signals(objective,revision,thread_id) WHERE state='Blocked'`,
@@ -47,25 +51,27 @@ export const boardSignalSchema = [
   retireBlockedHelp('UPDATE'),
   `CREATE VIEW IF NOT EXISTS board_signal_targets AS
     SELECT w.operation, w.objective, w.thread_id, w.run_id, w.tool_call_id, w.sequence,
-      w.until, c.task, c.kind, c.actor, c.revision
+      w.until, c.task, c.kind, c.actor, c.revision, c.occurrence
     FROM board_waits w JOIN board_signal_causes c ON c.objective=w.objective
     WHERE w.state='Waiting' AND w.sequence>0 AND c.active=1 AND (w.task IS NULL OR w.task=c.task)
       AND CASE w.until
-        WHEN 'Ready' THEN c.kind='Ready'
-        WHEN 'Help' THEN CASE WHEN w.task IS NULL THEN c.kind='Block' AND c.actor<>w.thread_id
-          ELSE c.kind IN ('Resolution','Complete') END
+        WHEN 'Ready' THEN c.kind='Ready' OR (w.task IS NOT NULL AND c.kind IN ('Complete','Cancel','Stop'))
+        WHEN 'Help' THEN CASE WHEN w.task IS NULL THEN c.kind IN ('Block','Stop') AND c.actor<>w.thread_id
+          ELSE c.kind IN ('Resolution','Complete','Cancel','Stop') END
+        WHEN 'Review' THEN c.kind='Review'
       END
       AND NOT EXISTS (SELECT 1 FROM board_signals WHERE operation=w.operation AND state='Consumed')
       AND NOT EXISTS (
         SELECT 1 FROM board_signals b WHERE b.objective=w.objective AND b.revision=c.revision
-          AND b.thread_id=w.thread_id AND b.state='Blocked'
+          AND b.occurrence=c.occurrence AND b.thread_id=w.thread_id AND b.state='Blocked'
       )`,
   `CREATE VIEW IF NOT EXISTS board_pending_signals AS
     SELECT t.*, o.room FROM board_signal_targets t
     JOIN board_signals s ON s.operation=t.operation AND s.objective=t.objective
       AND s.thread_id=t.thread_id AND s.revision=t.revision AND s.task=t.task AND s.kind=t.kind
+      AND s.occurrence=t.occurrence
     JOIN board_objectives o ON o.id=t.objective
-    WHERE s.state='Pending' AND o.paused=0`,
+    WHERE s.state='Pending'`,
   `CREATE TRIGGER IF NOT EXISTS board_retire_signals AFTER UPDATE OF state ON board_waits
     WHEN NEW.state<>'Waiting'
     BEGIN
@@ -75,51 +81,73 @@ export const boardSignalSchema = [
     WHEN NEW.active=0
     BEGIN
       DELETE FROM board_signals WHERE objective=OLD.objective AND revision=OLD.revision
-        AND task=OLD.task AND kind=OLD.kind AND state='Pending';
+        AND task=OLD.task AND kind=OLD.kind AND occurrence=OLD.occurrence AND state='Pending';
     END`,
 ] as const
 
-const blockedAtChange = (
-  sql: Sql,
-  objective: ObjectiveId,
-  change: SignalMutation,
-  now: number,
-) => sql`
-  INSERT INTO board_signals(objective, revision, thread_id, task, kind, actor, state)
-  SELECT o.id, c.revision, m.thread_id, c.task, c.kind, c.actor, 'Blocked'
+const blockedAtChange = (sql: Sql, objective: ObjectiveId, revision: number, now: number) => sql`
+  INSERT INTO board_signals(objective, revision, thread_id, task, kind, occurrence, actor, state)
+  SELECT o.id, c.revision, m.thread_id, c.task, c.kind, c.occurrence, c.actor, 'Blocked'
   FROM board_objectives o JOIN room_members m ON m.room=o.room
   JOIN board_signal_causes c ON c.objective=o.id AND c.active=1
   CROSS JOIN (SELECT ${now} AS instant) clock
-  WHERE o.id=${objective} AND c.revision=${change.revision}
+  WHERE o.id=${objective} AND c.revision=${revision} AND c.kind<>'Stop'
     AND EXISTS (SELECT 1 FROM room_wakes)
     AND ${sql.literal(roomWakePairFull('m.thread_id', 'c.actor', 'clock.instant'))}
-  ON CONFLICT(objective,revision,thread_id,task,kind) DO NOTHING
+  ON CONFLICT DO NOTHING
+`
+
+const offerSignals = (
+  sql: Sql,
+  objective: ObjectiveId,
+  now: number,
+  scope: Statement.Fragment = sql`1`,
+) => sql`
+  INSERT INTO board_signals(objective, revision, thread_id, task, kind, occurrence, actor, operation, state)
+  SELECT t.objective, t.revision, t.thread_id, t.task, t.kind, t.occurrence, t.actor, t.operation,
+    CASE WHEN ${sql.literal(roomWakePairFull('t.thread_id', 't.actor', 'clock.instant'))}
+      THEN 'Blocked' ELSE 'Pending' END
+  FROM board_signal_targets t CROSS JOIN (SELECT ${now} AS instant) clock
+  WHERE t.objective=${objective} AND ${scope}
+  ON CONFLICT DO NOTHING
 `
 
 export const refreshBoardSignals = Effect.fnUntraced(function* (
   sql: Sql,
   objective: ObjectiveId,
-  change?: SignalMutation,
+  change: SignalMutation,
 ) {
-  if (!(yield* refreshBoardCauses(sql, objective, change))) {
-    return
+  if (yield* refreshBoardCauses(sql, objective, change)) {
+    const now = yield* Clock.currentTimeMillis
+
+    yield* offerSignals(sql, objective, now, sql`t.revision=${change.revision}`)
+
+    yield* blockedAtChange(sql, objective, change.revision, now)
   }
+})
 
-  const now = yield* Clock.currentTimeMillis
-
-  yield* sql`
-    INSERT INTO board_signals(objective, revision, thread_id, task, kind, actor, operation, state)
-    SELECT t.objective, t.revision, t.thread_id, t.task, t.kind, t.actor, t.operation,
-      CASE WHEN ${sql.literal(roomWakePairFull('t.thread_id', 't.actor', 'clock.instant'))}
-        THEN 'Blocked' ELSE 'Pending' END
-    FROM board_signal_targets t CROSS JOIN (SELECT ${now} AS instant) clock
-    WHERE t.objective=${objective} ${change ? sql`AND t.revision=${change.revision}` : sql``}
-    ON CONFLICT(objective,revision,thread_id,task,kind) DO NOTHING
+const retireStops = (sql: Sql, objective: Statement.Fragment) => sql`
+    UPDATE board_signal_causes SET active=0
+    WHERE objective=(${objective}) AND kind='Stop' AND active=1 AND NOT EXISTS (
+      SELECT 1 FROM board_stopped_tasks s
+      WHERE s.task=board_signal_causes.task AND s.sequence=occurrence
+    )
   `
 
-  if (change) {
-    yield* blockedAtChange(sql, objective, change, now)
-  }
+export const offerBoardSignals = Effect.fnUntraced(function* (sql: Sql, objective: ObjectiveId) {
+  yield* retireStops(sql, sql`SELECT ${objective}`)
+
+  yield* sql`
+    INSERT INTO board_signal_causes(objective, task, kind, actor, revision, occurrence, active)
+    SELECT s.objective, s.task, 'Stop', s.owner, o.revision, s.sequence, 1
+    FROM board_stopped_tasks s JOIN board_objectives o ON o.id=s.objective
+    WHERE s.objective=${objective}
+    ON CONFLICT(objective, task, kind) DO UPDATE SET actor=excluded.actor,
+      revision=excluded.revision, occurrence=excluded.occurrence, active=1
+      WHERE active=0 OR occurrence<>excluded.occurrence
+  `
+
+  yield* offerSignals(sql, objective, yield* Clock.currentTimeMillis)
 })
 
 type Pending = {
@@ -135,11 +163,7 @@ export const pendingBoardSignals = Effect.fnUntraced(function* (
 ): Effect.fn.Return<ReadonlyArray<Pending>, SqlError.SqlError> {
   const rows = yield* sql<Pending & { readonly room: RoomId }>`
     SELECT DISTINCT room, operation, thread_id AS threadId, run_id AS runId, tool_call_id AS toolCallId
-    FROM (
-      SELECT room,operation,thread_id,run_id,tool_call_id,sequence FROM board_pending_signals
-      UNION ALL
-      SELECT room,operation,thread_id,run_id,tool_call_id,sequence FROM board_pending_reviews
-    ) w WHERE ${scope} ORDER BY sequence, operation
+    FROM board_pending_signals w WHERE ${scope} ORDER BY sequence, operation
   `
 
   const pending: Array<Pending> = []
@@ -158,16 +182,17 @@ export const pendingBoardSignals = Effect.fnUntraced(function* (
 
 type Signal = {
   readonly until: BoardWait['until']
-  readonly task?: BoardTaskId
-  readonly generation?: number
+  readonly task: BoardTaskId
+  readonly cause: string
   readonly revision: number
 }
 
-type Charge = Signal & {
+type Charge = Omit<Signal, 'cause'> & {
   readonly room: RoomId
   readonly kind: string
   readonly threadId: ThreadId
   readonly sequence: number
+  readonly occurrence: number
   readonly actor: ThreadId
 }
 
@@ -177,6 +202,8 @@ export const admitBoardSignal = Effect.fnUntraced(function* (
 ): Effect.fn.Return<Signal | undefined, SqlError.SqlError> {
   const now = yield* Clock.currentTimeMillis
 
+  yield* retireStops(sql, sql`SELECT objective FROM board_waits WHERE operation=${operation}`)
+
   yield* sql`
     UPDATE board_signals AS s SET state='Blocked'
     FROM (SELECT ${now} AS instant) clock
@@ -184,21 +211,9 @@ export const admitBoardSignal = Effect.fnUntraced(function* (
       AND ${sql.literal(roomWakePairFull('s.thread_id', 's.actor', 'clock.instant'))}
   `
 
-  yield* sql`
-    UPDATE board_reviews AS s SET state='Blocked'
-    FROM (SELECT ${now} AS instant) clock
-    WHERE s.state='Pending' AND EXISTS (
-      SELECT 1 FROM board_pending_reviews r WHERE r.operation=${operation} AND r.objective=s.objective
-        AND r.generation=s.generation AND r.revision=s.revision
-    ) AND ${sql.literal(roomWakePairFull('s.reviewer', 's.actor', 'clock.instant'))}
-  `
-
   const [signal] = yield* sql<Charge>`
-    SELECT until, task, kind, revision, room, thread_id AS threadId, sequence, actor,NULL AS generation
+    SELECT until, task, kind, revision, room, thread_id AS threadId, sequence, actor, occurrence
     FROM board_pending_signals WHERE operation=${operation}
-    UNION ALL
-    SELECT until,NULL,'Review',revision,room,thread_id,sequence,actor,generation
-    FROM board_pending_reviews WHERE operation=${operation}
     ORDER BY revision, task LIMIT 1
   `
 
@@ -206,19 +221,12 @@ export const admitBoardSignal = Effect.fnUntraced(function* (
     return
   }
 
-  const { until, task, revision, threadId, sequence, room, actor } = signal
+  const { until, task, revision, threadId, sequence, room, actor, kind: cause, occurrence } = signal
 
-  const [consumed] = yield* until === 'Review'
-    ? sql`
-    UPDATE board_reviews SET state='Consumed',operation=${operation}
-      WHERE objective=(SELECT objective FROM board_waits WHERE operation=${operation})
-        AND revision=${revision} AND generation=${signal.generation ?? null} AND state='Pending'
-      RETURNING operation
-  `
-    : sql`
+  const [consumed] = yield* sql`
     UPDATE board_signals SET state='Consumed'
-    WHERE operation=${operation} AND revision=${revision} AND task=${task ?? null}
-      AND kind=${signal.kind} AND state='Pending'
+    WHERE operation=${operation} AND revision=${revision} AND task=${task}
+      AND kind=${cause} AND occurrence=${occurrence} AND state='Pending'
     RETURNING operation
   `
 
@@ -231,10 +239,5 @@ export const admitBoardSignal = Effect.fnUntraced(function* (
     VALUES (${threadId}, ${-sequence}, ${room}, ${actor}, ${revision}, ${now})
   `
 
-  return {
-    until,
-    revision,
-    ...(task && { task }),
-    ...(signal.generation && { generation: signal.generation }),
-  }
+  return { until, task, cause, revision }
 })

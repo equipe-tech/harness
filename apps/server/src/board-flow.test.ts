@@ -9,11 +9,10 @@ import { startQaServer } from '../../../dev/scripts/qa-server.ts'
 import { ServerClient } from '../../cli/src/server-client.ts'
 import { qaPlatform } from './qa-workspace.fixture.ts'
 import { tagged } from './scenario.test-utils.ts'
-import { goal } from './team-board.fixture.ts'
 
 const solo = ThreadId.make('outside')
 const grouped = ThreadId.make('member-1')
-const open = 'open_team ' + JSON.stringify(goal)
+const open = 'open_team ' + JSON.stringify({})
 
 const task = {
   revision: 1,
@@ -141,7 +140,6 @@ describe.skipIf(process.platform !== 'darwin')(
       expect(tagged(planned, 'RunEnded')).toHaveLength(2)
 
       expect(board).toMatchObject({
-        ...goal,
         revision: 2,
         origin: solo,
         tasks: [{ author: solo, title: 'Reproduce', state: { _tag: 'Open' } }],
@@ -160,7 +158,6 @@ describe.skipIf(process.platform !== 'darwin')(
       expect(tagged(confirmed, 'RunEnded')).toHaveLength(1)
 
       expect(readBoard(confirmed)).toMatchObject({
-        ...goal,
         revision: 1,
         origin: grouped,
         tasks: [],

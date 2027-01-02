@@ -73,15 +73,15 @@ export const resumeDetail = (
   }
 }
 
+export const quotaResumeTable = `CREATE TABLE IF NOT EXISTS thread_quota_resumes (
+  thread_id TEXT PRIMARY KEY NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+  job TEXT NOT NULL
+) STRICT, WITHOUT ROWID`
+
 export const makeQuotaResumeStore = Effect.fnUntraced(function* (database: string) {
   const sql = Context.get(yield* Layer.build(threadDatabaseWriter(database)), SqlClient.SqlClient)
 
-  yield* sql`
-    CREATE TABLE IF NOT EXISTS thread_quota_resumes (
-      thread_id TEXT PRIMARY KEY NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-      job TEXT NOT NULL
-    ) STRICT, WITHOUT ROWID
-  `
+  yield* sql.unsafe(quotaResumeTable)
 
   const paused = (id: string, stopSequence: number) => sql`
     EXISTS (

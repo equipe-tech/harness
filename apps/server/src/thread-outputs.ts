@@ -428,6 +428,8 @@ export const executionObserver = (
           'InputWithdrawn',
           'QuestionAnswered',
           'RunEnded',
+          'RunCancelled',
+          'ProviderAccountChanged',
           'TaskFinished',
           'CommandSessionClosed',
         ].includes(output.event._tag)
@@ -435,11 +437,7 @@ export const executionObserver = (
         changes.recheckBoard({ thread: output.threadId })
       }
 
-      if (
-        ['RunCancelled', 'ProviderAccountChanged', 'ThreadRequestClosed'].includes(
-          output.event._tag,
-        )
-      ) {
+      if (output.event._tag === 'ThreadRequestClosed') {
         changes.recheckBoard({ thread: output.threadId, invitations: true })
       }
 

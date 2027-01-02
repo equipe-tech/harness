@@ -38,8 +38,8 @@ const recover =
     const { revision, tasks } = snapshot(completed(request, 'inspect'))
     const task = tasks[0]
 
-    if (task?.state._tag !== 'Suspended') {
-      throw new Error('The peer must have suspended the task')
+    if (task?.state._tag !== 'Claimed') {
+      throw new Error('The peer must still hold the task')
     }
 
     return turn('work_board', id, {
@@ -52,7 +52,7 @@ const finish: Turn = (request) => {
   const { task, attempt } = receipt(completed(request, 'fresh'))
 
   return turn('work_board', 'complete', {
-    revision: 9,
+    revision: 8,
     action: {
       _tag: 'Complete',
       task: task ?? '',
@@ -80,14 +80,14 @@ const proposed = Effect.fnUntraced(function* (room: Effect.Success<typeof delive
     recover('ask'),
     recover('reopen'),
     turn('board', 'released', {}),
-    turn('invite_peer', 'again', { revision: 7, member: target }),
+    turn('invite_peer', 'again', { revision: 6, member: target }),
     reply('Invited again.'),
   ]
 
   const peer = [
     turn('work_board', 'first', { revision: 4, action: { _tag: 'Claim' } }),
     reply('Stopping.'),
-    turn('work_board', 'fresh', { revision: 8, action: { _tag: 'Claim' } }),
+    turn('work_board', 'fresh', { revision: 7, action: { _tag: 'Claim' } }),
     finish,
     turn('board', 'finished', {}),
     reply('Done.'),
@@ -127,7 +127,7 @@ const proposed = Effect.fnUntraced(function* (room: Effect.Success<typeof delive
 
   expect(tagged(dispatched, 'ThreadRequestClosed')).toMatchObject([{ status: 'completed' }])
 
-  const first = yield* runsEnded(server, target, 1)
+  yield* runsEnded(server, target, 1)
 
   yield* Deferred.succeed(stopped, undefined)
 
@@ -142,7 +142,7 @@ const proposed = Effect.fnUntraced(function* (room: Effect.Success<typeof delive
   const choice = { _tag: 'Answered', answers: [{ choices: ['Reopen this task'] }] } as const
   const submission = { ...answer(source, question, choice), inputId: InputId.make('release') }
 
-  return { server, submission, first, sent }
+  return { server, submission, sent }
 })
 
 test('work_board requires a targeted user choice and the same peer can finish in a fresh run', () =>
@@ -152,9 +152,8 @@ test('work_board requires a targeted user choice and the same peer can finish in
       const { database, source, target } = room
 
       yield* Effect.gen(function* () {
-        const { server, submission, first, sent } = yield* proposed(room)
+        const { server, submission, sent } = yield* proposed(room)
         const { provider, execution } = server
-        const old = yield* Effect.fromNullishOr(tagged(first, 'InputAccepted')[0])
 
         const peer = yield* Effect.fromNullishOr(
           provider.requests.filter((request) => request.threadId === target).at(-1),
@@ -170,22 +169,21 @@ test('work_board requires a targeted user choice and the same peer can finish in
           JSON.stringify(peer.tools.find(({ name }) => name === 'work_board')?.inputSchema),
         ).not.toContain('"Recover"')
 
-        expect(asked?.team?.recovery).toEqual({
-          objective,
+        expect(asked?.team).toEqual({
+          _tag: 'Recover',
           task,
           attempt,
           member: target,
-          run: old.runId,
-          revision: 6,
           title: 'Build',
           expected: 'Artifact',
+          uncertain: [],
         })
 
         expect(
           yield* room.sql`SELECT owner, json_extract(body,'$.state._tag') FROM board_tasks ORDER BY position`
             .values,
         ).toEqual([
-          [target, 'Suspended'],
+          [target, 'Claimed'],
           [null, 'Open'],
         ])
 
@@ -207,11 +205,12 @@ test('work_board requires a targeted user choice and the same peer can finish in
           runId: asked?.runId,
         })
 
-        expect(receipt(completed(planner, 'reopen'))).toEqual({ objective, revision: 7, task })
+        expect(receipt(completed(planner, 'reopen'))).toEqual({ objective, revision: 6, task })
 
         expect(snapshot(completed(planner, 'released'))).toMatchObject({
-          revision: 7,
+          revision: 6,
           ready: [task],
+          stopped: [],
         })
 
         const events = yield* runsEnded(server, target, 2)
@@ -227,7 +226,7 @@ test('work_board requires a targeted user choice and the same peer can finish in
         expect(fresh.attempt).not.toBe(attempt)
 
         expect(done).toMatchObject({
-          revision: 10,
+          revision: 9,
           ready: [done.tasks[1]?.id],
           tasks: [
             {
@@ -244,27 +243,5 @@ test('work_board requires a targeted user choice and the same peer can finish in
           ],
         })
       }).pipe(Effect.provide(residentDatabaseWorkers(database)))
-    }),
-  ))
-
-test('a changed attempt keeps the recovery question open and records no approval', () =>
-  run(
-    Effect.gen(function* () {
-      const room = yield* deliveryRoom
-      const { server, submission } = yield* proposed(room)
-
-      yield* room.sql`UPDATE board_tasks SET body = json_set(body, '$.state.attempt', 'replacement') WHERE owner IS NOT NULL`
-
-      expect(yield* Effect.flip(server.execution.submit(submission))).toMatchObject({
-        reason: 'TeamProposalChanged',
-      })
-
-      const history = yield* server.store.read(room.source)
-
-      expect(tagged(history, 'QuestionAnswered')).toHaveLength(1)
-
-      expect((yield* pendingQuestion(room, server)).toolCallId).toEqual(
-        submission.answer.toolCallId,
-      )
     }),
   ))

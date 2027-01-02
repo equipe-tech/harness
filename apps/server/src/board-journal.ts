@@ -1,73 +1,49 @@
 import { BoardError, BoardReceipt, BoardTask, boardLimits } from '@harness/contracts/board'
-import type { BoardInvitation, BoardMutation, ObjectiveId } from '@harness/contracts/board'
-import { InputId } from '@harness/contracts/ids'
-import type { RoomId } from '@harness/contracts/ids'
-import { Clock, Effect, Schema } from 'effect'
+import type { BoardAction, ObjectiveId } from '@harness/contracts/board'
+import { Effect, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
-import { accessObjective } from './board-access.ts'
-import { checkWorkerWithdrawals } from './board-execution.ts'
+import { accessBoard, activeGuarantee } from './board-access.ts'
 import type { BoardExecution } from './board-execution.ts'
 import { refreshBoardSignals } from './board-signals.ts'
-import { changeBoardTask } from './board-tasks.ts'
+import { changeBoardTask, heldAttempt } from './board-tasks.ts'
 
 type Sql = SqlClient.SqlClient
 
 const receiptFromJson = Schema.decodeUnknownEffect(Schema.fromJsonString(BoardReceipt))
 
-type SavedOperation = {
-  readonly id: string
-  readonly command: string
-  readonly receipt: string
-}
-
-const formation = (sql: Sql, actor: BoardExecution) =>
-  sql<SavedOperation>`
-    SELECT p.id, p.command, p.receipt FROM board_operations p
-    JOIN board_objectives o ON o.id = p.objective
-    WHERE o.origin = ${actor.threadId} AND o.input_id = ${actor.inputId}
-      AND p.actor = o.origin AND p.run_id = ${actor.runId}
-      AND json_extract(p.command, '$[0]') = 'Open'
-    LIMIT 1
-  `.pipe(Effect.map(([row]) => row))
+export const savedOperation = (sql: Sql, { operation }: BoardExecution) =>
+  sql<{ readonly command: string; readonly receipt: string }>`
+    SELECT command, receipt FROM board_operations WHERE id = ${operation}
+  `.pipe(
+    Effect.flatMap(([saved]) =>
+      saved
+        ? Effect.map(receiptFromJson(saved.receipt), (receipt) => ({ ...saved, receipt }))
+        : Effect.succeed(undefined),
+    ),
+  )
 
 export const recordedBoardChange = Effect.fnUntraced(function* (
   sql: Sql,
   actor: BoardExecution,
   command: string,
-  forming: boolean,
 ) {
-  const [bound] = yield* sql<SavedOperation>`
-    SELECT id, command, receipt FROM board_operations
-    WHERE id = COALESCE(
-      (SELECT operation FROM board_formation_replays WHERE id = ${actor.operation}),
-      ${actor.operation}
-    )
-  `
+  const saved = yield* savedOperation(sql, actor)
 
-  const operation = bound ?? (forming ? yield* formation(sql, actor) : undefined)
-
-  if (!operation) {
+  if (!saved) {
     return
   }
 
-  const receipt = yield* receiptFromJson(operation.receipt)
+  yield* accessBoard(sql, actor)
 
-  yield* accessObjective(sql, actor, receipt.objective)
-
-  if (command !== operation.command) {
-    return yield* new BoardError({ reason: 'Conflict' })
-  }
-
-  if (!bound) {
-    yield* sql`
-      INSERT INTO board_formation_replays(id, operation)
-      VALUES (${actor.operation}, ${operation.id})
-    `
-  }
-
-  return receipt
+  return command === saved.command ? saved.receipt : yield* new BoardError({ reason: 'Conflict' })
 })
+
+export const bindBoardRun = (sql: Sql, actor: BoardExecution, objective: ObjectiveId) => sql`
+  INSERT INTO board_runs(thread_id, run_id, objective, input_id, revoked)
+  VALUES (${actor.threadId}, ${actor.runId}, ${objective}, ${actor.inputId}, 0)
+  ON CONFLICT DO NOTHING
+`
 
 export const recordBoardChange = Effect.fnUntraced(function* (
   sql: Sql,
@@ -91,10 +67,7 @@ export const recordBoardChange = Effect.fnUntraced(function* (
     return yield* new BoardError({ reason: 'Unavailable' })
   }
 
-  yield* sql`
-    UPDATE board_reviewers SET cause=${actor.threadId}, cause_at=${yield* Clock.currentTimeMillis}
-    WHERE objective=${receipt.objective} AND sealed_revision IS NULL
-  `
+  yield* bindBoardRun(sql, actor, receipt.objective)
 
   return receipt
 })
@@ -112,13 +85,11 @@ export const checkBoardBudget = Effect.fnUntraced(function* (sql: Sql, actor: Bo
 
 export const advanceBoard = Effect.fnUntraced(function* (
   sql: Sql,
-  { objective, revision }: Pick<BoardMutation, 'objective' | 'revision'>,
+  { objective, revision }: Pick<BoardReceipt, 'objective' | 'revision'>,
 ) {
   const [advanced] = yield* sql`
     UPDATE board_objectives SET revision = revision + 1
-    WHERE id = ${objective} AND revision = ${revision} AND EXISTS (
-      SELECT 1 FROM board_reviewers WHERE objective=${objective} AND sealed_revision IS NULL
-    ) RETURNING id
+    WHERE id = ${objective} AND revision = ${revision} RETURNING id
   `
 
   if (!advanced) {
@@ -126,54 +97,6 @@ export const advanceBoard = Effect.fnUntraced(function* (
   }
 
   return { objective, revision: revision + 1 }
-})
-
-export const reserveMember = Effect.fnUntraced(function* (
-  sql: Sql,
-  actor: BoardExecution,
-  input: BoardInvitation,
-) {
-  const { origin, room, paused } = yield* accessObjective(sql, actor, input.objective)
-
-  if (paused || actor.kind !== 'User' || actor.threadId !== origin || input.member === origin) {
-    return yield* new BoardError({ reason: 'Denied' })
-  }
-
-  const [eligible] = yield* sql`
-    SELECT 1 FROM room_members m JOIN threads t ON t.id = m.thread_id
-    WHERE m.room = ${room} AND t.id = ${input.member} AND t.read_only = 0
-      AND NOT EXISTS (SELECT 1 FROM thread_starts WHERE id = t.id)
-  `
-
-  if (!eligible) {
-    return yield* new BoardError({ reason: 'Denied' })
-  }
-
-  const receipt = yield* advanceBoard(sql, input)
-  const inputId = InputId.make('invitation:' + actor.operation)
-
-  yield* reserveInvitation(sql, inputId, input, origin)
-
-  return { ...receipt, inputId }
-})
-
-export const reserveInvitation = Effect.fnUntraced(function* (
-  sql: Sql,
-  inputId: InputId,
-  input: Pick<BoardInvitation, 'member' | 'objective'>,
-  origin: BoardExecution['threadId'],
-) {
-  const [reserved] = yield* sql`
-    INSERT INTO board_invitations(input_id, objective, thread_id, source, retired)
-    SELECT ${inputId}, ${input.objective}, ${input.member}, ${origin}, 0
-    WHERE (SELECT count(*) FROM board_invitations WHERE objective = ${input.objective})
-      < ${boardLimits.starts}
-    RETURNING input_id
-  `
-
-  if (!reserved) {
-    return yield* new BoardError({ reason: 'Limit' })
-  }
 })
 
 const decodeTasks = Schema.decodeUnknownEffect(
@@ -190,94 +113,89 @@ export const savedBoardTasks = (sql: Sql, objective: ObjectiveId) =>
     Effect.map((rows) => rows.map(({ body }) => body)),
   )
 
-export const requireBoardSettlement = Effect.fnUntraced(function* (
+export const storeTasks = Effect.fnUntraced(function* (
   sql: Sql,
-  actor: BoardExecution,
-) {
-  const [pending] = yield* sql`
-    SELECT 1 FROM background_waits WHERE thread_id = ${actor.threadId} AND run_id = ${actor.runId}
-    LIMIT 1
-  `
-
-  yield* checkWorkerWithdrawals(sql, actor)
-
-  if (actor.outstanding || pending) {
-    return yield* new BoardError({ reason: 'Busy' })
-  }
-})
-
-const foldWaitRetirements = Effect.fnUntraced(function* (
-  sql: Sql,
+  { threadId, sequence }: Pick<BoardExecution, 'threadId' | 'sequence'>,
   { objective, revision }: Pick<BoardReceipt, 'objective' | 'revision'>,
+  before: ReadonlyArray<BoardTask>,
+  changes: ReadonlyArray<BoardTask>,
 ) {
-  const [extra] = yield* sql<{ readonly room: RoomId; readonly suspensions: number }>`
-    SELECT room, revision - ${revision} AS suspensions FROM board_objectives
-    WHERE id = ${objective} AND revision > ${revision}
+  const after = new Map(before.map((task) => [task.id, task]))
+
+  for (const task of changes) {
+    const held = heldAttempt(task)
+    const started = held && !before.some((prior) => heldAttempt(prior)?.attempt === held.attempt)
+
+    yield* sql`
+      INSERT INTO board_tasks(id, objective, position, body, owner, since)
+      VALUES (${task.id}, ${objective}, ${before.length}, ${JSON.stringify(task)},
+        ${held?.member ?? null}, ${started ? sequence : null})
+      ON CONFLICT(id) DO UPDATE SET body = excluded.body, owner = excluded.owner,
+        since = CASE WHEN excluded.owner IS NULL THEN NULL ELSE COALESCE(excluded.since, since) END
+    `
+
+    after.set(task.id, task)
+  }
+
+  yield* refreshBoardSignals(sql, objective, {
+    actor: threadId,
+    revision,
+    before,
+    after: [...after.values()],
+  })
+})
+
+const requireSettlement = Effect.fnUntraced(function* (
+  sql: Sql,
+  actor: BoardExecution,
+  objective: ObjectiveId,
+  action: BoardAction,
+) {
+  const [held] = yield* sql<{ readonly since: number }>`
+    SELECT since FROM board_tasks WHERE owner = ${actor.threadId} AND objective = ${objective}
   `
 
-  if (extra) {
-    yield* sql`UPDATE board_objectives SET revision = ${revision} WHERE id = ${objective}`
+  if (!held || (action._tag !== 'Claim' && !('attempt' in action))) {
+    return
+  }
 
-    yield* sql`UPDATE team_boards SET revision = revision - ${extra.suspensions} WHERE room = ${extra.room}`
+  const { open, uncertain } = yield* actor.work(sql, held.since)
+
+  if (open.length) {
+    return yield* new BoardError({ reason: 'Busy', work: open })
+  }
+
+  if (uncertain.length && action._tag !== 'Claim') {
+    return yield* new BoardError({ reason: 'Uncertain', work: uncertain })
   }
 })
 
-export const storeTask = Effect.fnUntraced(function* (
+export const applyBoardAction = Effect.fnUntraced(function* (
   sql: Sql,
   actor: BoardExecution,
-  receipt: Pick<BoardReceipt, 'objective' | 'revision'>,
-  tasks: ReadonlyArray<BoardTask>,
-  task: BoardTask,
+  revision: number,
+  action: BoardAction,
 ) {
-  const { state } = task
-  const owner = state._tag === 'Claimed' || state._tag === 'Suspended' ? state.member : null
+  const board = yield* accessBoard(sql, actor)
+  const { objective } = board
 
-  yield* sql`
-    INSERT INTO board_tasks(id, objective, position, body, owner)
-    VALUES (${task.id}, ${receipt.objective}, ${tasks.length}, ${JSON.stringify(task)}, ${owner})
-    ON CONFLICT(id) DO UPDATE SET body = excluded.body, owner = excluded.owner
-  `
-
-  yield* refreshBoardSignals(sql, receipt.objective, {
-    actor: actor.threadId,
-    revision: receipt.revision,
-    tasks,
-    task,
-  })
-
-  if (state._tag === 'Completed' || state._tag === 'Cancelled') {
-    yield* foldWaitRetirements(sql, receipt)
+  if (action._tag === 'Create' && action.guaranteed && !activeGuarantee(board)) {
+    return yield* new BoardError({ reason: 'InvalidInput' })
   }
+
+  const receipt = yield* advanceBoard(sql, { objective, revision })
+  const tasks = yield* savedBoardTasks(sql, objective)
+  const changes = yield* changeBoardTask(tasks, action, actor)
+
+  yield* requireSettlement(sql, actor, objective, action)
+
+  yield* storeTasks(sql, actor, receipt, tasks, changes)
+
+  const [task] = changes
 
   return {
     ...receipt,
     task: task.id,
-    ...(state._tag === 'Claimed' && { attempt: state.attempt }),
+    ...(task.state._tag === 'Claimed' && { attempt: task.state.attempt }),
   }
-})
-
-export const applyBoardMutation = Effect.fnUntraced(function* (
-  sql: Sql,
-  actor: BoardExecution,
-  input: BoardMutation,
-  directedByUser: boolean,
-) {
-  const { objective, action } = input
-
-  const { paused } = yield* accessObjective(sql, actor, objective)
-
-  if (paused && !('attempt' in action)) {
-    return yield* new BoardError({ reason: 'Denied' })
-  }
-
-  const receipt = yield* advanceBoard(sql, input)
-  const tasks = yield* savedBoardTasks(sql, objective)
-  const [held] = yield* sql`SELECT 1 FROM board_tasks WHERE owner = ${actor.threadId}`
-  const task = yield* changeBoardTask(tasks, action, { ...actor, directedByUser, busy: !!held })
-
-  if ('attempt' in action) {
-    yield* requireBoardSettlement(sql, actor)
-  }
-
-  return yield* storeTask(sql, actor, receipt, tasks, task)
 })

@@ -3,27 +3,28 @@ import { expect, test } from 'bun:test'
 import { savedWatches } from '@harness/agent-loop/background-waits'
 import { savePost } from '@harness/agent-loop/room-posts'
 import type { ToolCallIdentity } from '@harness/agent-loop/tool-registry'
-import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import type { RoomId } from '@harness/contracts/ids'
+import { InputId, ResponseId, RunId } from '@harness/contracts/ids'
+import type { RoomId, ThreadId } from '@harness/contracts/ids'
 import { RoomPostId } from '@harness/contracts/room'
-import { Clock, Deferred, Effect, FileSystem } from 'effect'
+import { Clock, Deferred, Effect, Stream } from 'effect'
 import { Statement } from 'effect/sql'
 
-import { dispatched, reviewer } from './board-dispatch.fixture.ts'
+import { responseEnded, toolCall } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { reviewer } from './board-dispatch.fixture.ts'
+import { charged, dispatchBarrier, recovery, savedProgress } from './board-wake-dispatch.fixture.ts'
+import { makeBoardChanges, startBoardWakes } from './board-wakes.ts'
+import { makeInterruptedRuns } from './interrupted-runs.ts'
 import { deliveryRoom } from './room-delivery.fixture.ts'
-import {
-  createThread,
-  pollUntil,
-  reply,
-  run,
-  serve,
-  startedInput,
-  tagged,
-} from './scenario.test-utils.ts'
-import { goal, planningServer, startBoard } from './team-board.fixture.ts'
-import { names, runsEnded, scripted } from './thread-requests.fixture.ts'
+import { createThread, pollUntil, reply, run, startedInput, tagged } from './scenario.test-utils.ts'
+import { approveTeam, planningServer, startBoard } from './team-board.fixture.ts'
+import { runsEnded } from './thread-requests.fixture.ts'
+
+const interrupted =
+  '{"interrupted":"The user sent a message, so this wait ended without a signal."}'
 
 type Room = Effect.Success<typeof deliveryRoom>
+
+type Board = Effect.Success<ReturnType<typeof startBoard>>['board']
 
 type Server = Effect.Success<ReturnType<typeof planningServer>>
 
@@ -33,18 +34,13 @@ const draft = {
   text: 'Review my draft.',
   attachments: [],
   mentions: [],
-  delivery: 'FollowUp',
+  delivery: 'Interrupt',
 } as const
 
-const park = Effect.fnUntraced(function* (
-  { store }: Room,
-  board: Effect.Success<typeof dispatched>['board'],
-  wait: ToolCallIdentity,
-  until: 'Ready' | 'Help',
-) {
+const park = Effect.fnUntraced(function* ({ store }: Room, board: Board, wait: ToolCallIdentity) {
   const { threadId, runId, toolCallId } = wait
   const responseId = ResponseId.make('waiting')
-  const condition = { until }
+  const condition = { until: 'Ready' } as const
 
   yield* store.append(threadId, {
     _tag: 'ItemCompleted',
@@ -64,13 +60,25 @@ const park = Effect.fnUntraced(function* (
   })
 })
 
-const ready = Effect.fnUntraced(function* (fixture: Room, source: ThreadId) {
-  const { sql } = fixture
-  const { plan, asSource, board, audience, inputId } = yield* startBoard({ ...fixture, source })
-  const direction = { threadId: source, inputId, audience: yield* audience }
-  const { objective } = yield* asSource(board.open(plan('open'), goal, direction))
+const openSolo = (board: Board, identity: ToolCallIdentity) =>
+  Effect.flatMap(board.openTeam(identity, {}), (opened) =>
+    opened._tag === 'Opened'
+      ? Effect.succeed(opened.receipt)
+      : Effect.die('Expected a Board without a question'),
+  )
 
-  yield* asSource(
+const ready = Effect.fnUntraced(function* (fixture: Room, source: ThreadId, signalled = true) {
+  const { sql } = fixture
+  const session = yield* startBoard({ ...fixture, source })
+  const { plan, asSource, board } = session
+
+  const { objective } = yield* asSource(
+    source === fixture.source
+      ? approveTeam({ ...session, store: fixture.store }, plan('open'))
+      : openSolo(board, plan('open')),
+  )
+
+  const create = asSource(
     board.mutate(plan('create'), {
       objective,
       revision: 1,
@@ -80,12 +88,21 @@ const ready = Effect.fnUntraced(function* (fixture: Room, source: ThreadId) {
 
   const wait = plan('listen')
 
-  yield* asSource(park(fixture, board, wait, 'Ready'))
+  if (signalled) {
+    yield* create
+  }
+
+  yield* asSource(park(fixture, board, wait))
 
   const [pending] = yield* sql<{ room: RoomId; groupId: string }>`
-    SELECT s.room,b.group_id AS groupId FROM board_pending_signals s
-    JOIN team_boards b USING(room) WHERE s.thread_id=${source}
+    SELECT b.room,b.group_id AS groupId FROM board_waits w
+    JOIN board_objectives o ON o.id=w.objective JOIN team_boards b USING(room)
+    WHERE w.thread_id=${source}
   `
+
+  expect(yield* sql`SELECT 1 FROM board_pending_signals WHERE thread_id=${source}`).toHaveLength(
+    signalled ? 1 : 0,
+  )
 
   return {
     ...wait,
@@ -94,172 +111,233 @@ const ready = Effect.fnUntraced(function* (fixture: Room, source: ThreadId) {
   }
 })
 
-const failCheckout = (fixture: Room, wait: Effect.Success<ReturnType<typeof ready>>) =>
-  Effect.gen(function* () {
-    const { source, database, directory, project } = fixture
-    const fs = yield* FileSystem.FileSystem
-    const provider = scripted(reply('Unexpected turn.'))
-    const execution = yield* serve(database, provider, directory)
+type Wait = Effect.Success<ReturnType<typeof ready>>
 
-    yield* fs.rename(project, project + '-moved')
+const queueDraft = Effect.fnUntraced(function* (
+  { store, source }: Room,
+  { runId, toolCallId, charge }: Wait,
+  stage: string,
+) {
+  if (stage === 'charged') {
+    expect(yield* charge).toBe(true)
+  }
 
-    const wake = execution.resumeAgent(source, {
-      board: wait.runId,
-      toolCallId: wait.toolCallId,
-      phase: 'Takeover',
+  yield* store.append(source, draft)
+
+  if (stage === 'interrupted') {
+    yield* store.append(source, {
+      _tag: 'ToolCallFinished',
+      runId,
+      toolCallId,
+      outcome: { _tag: 'Completed', content: interrupted },
     })
+  }
 
-    expect(yield* Effect.flip(wake)).toMatchObject({ reason: 'WorkingDirectoryMissing' })
-    expect(provider.requests).toEqual([])
+  if (stage === 'paused') {
+    yield* store.append(source, {
+      _tag: 'RunPaused',
+      reason: 'InvalidRequest',
+      runId,
+      message: 'WorkingDirectoryMissing',
+    })
+  }
+})
 
-    yield* fs.rename(project + '-moved', project)
-  }).pipe(Effect.scoped)
+const joinedOnce = Effect.fnUntraced(function* (
+  { source, sql }: Room,
+  server: Server,
+  { runId, toolCallId }: Wait,
+  stage: string,
+) {
+  const history = yield* runsEnded(server, source, 1)
+  const request = server.provider.requestAt(0)
 
-test.each(['parked', 'revoked', 'previously paused'])(
-  'a failed takeover of a %s wait runs the saved DM on restart after checkout restoration',
+  expect(server.provider.requests).toHaveLength(1)
+  expect(request.runId).toBe(runId)
+  expect(request.messages.at(-1)).toMatchObject({ _tag: 'UserMessage', text: draft.text })
+  expect(tagged(history, 'RunCancelled')).toEqual([])
+
+  expect(tagged(history, 'InputAccepted')).toMatchObject([
+    { runId },
+    { inputId: draft.inputId, runId },
+  ])
+
+  expect(tagged(history, 'ToolCallFinished')).toMatchObject([
+    {
+      runId,
+      toolCallId,
+      outcome: {
+        _tag: 'Completed',
+        content: stage === 'charged' ? expect.stringContaining('"cause":"Ready"') : interrupted,
+      },
+    },
+  ])
+
+  expect(yield* sql`SELECT settled FROM board_waits`.values).toEqual([[1]])
+})
+
+test.each(['parked', 'charged', 'interrupted', 'paused'])(
+  'sending a saved DM again after a restart joins the %s run once',
   (stage) =>
     run(
       Effect.gen(function* () {
         const fixture = yield* deliveryRoom
-        const { store, source, sql } = fixture
-        const wait = yield* ready(fixture, source)
-        const { runId, toolCallId } = wait
-        const { inputId } = draft
+        const wait = yield* ready(fixture, fixture.source)
 
-        if (stage === 'revoked') {
-          yield* fixture.allow(false)
-        }
+        yield* queueDraft(fixture, wait, stage)
 
-        yield* store.append(source, draft)
+        const server = yield* planningServer(fixture, [reply('Reviewed.')])
 
-        if (stage === 'previously paused') {
-          yield* store.append(source, {
-            _tag: 'RunPaused',
-            reason: 'InvalidRequest',
-            runId,
-            message: 'WorkingDirectoryMissing',
-          })
-        } else {
-          yield* failCheckout(fixture, wait)
-        }
+        yield* server.execution.submit({
+          id: fixture.source,
+          inputId: draft.inputId,
+          text: draft.text,
+        })
 
-        expect(yield* sql`SELECT takeover,settled FROM board_waits`.values).toEqual([[inputId, 0]])
-
-        const server = yield* planningServer(fixture, [reply('Private review.')])
-        const history = yield* runsEnded(server, source, 1)
-        const request = server.provider.requestAt(0)
-
-        expect(server.provider.requests).toHaveLength(1)
-        expect(request.runId).not.toBe(runId)
-        expect(names(request)).not.toContain('work_board')
-        expect(tagged(history, 'RunCancelled')).toMatchObject([{ runId }])
-
-        expect(tagged(history, 'ToolCallFinished')).toMatchObject([
-          { runId, toolCallId, outcome: { _tag: 'Cancelled' } },
-        ])
-
-        expect(tagged(history, 'InputAccepted')).toMatchObject([
-          { runId },
-          { inputId, runId: request.runId },
-        ])
-
-        expect(yield* sql`SELECT settled FROM board_waits`.values).toEqual([[1]])
+        yield* joinedOnce(fixture, server, wait, stage)
       }),
     ),
 )
 
-const dispatchBarrier = () => {
-  const marker = ThreadId.make('dispatch-barrier')
-  let started = Deferred.makeUnsafe<void>()
+test.each(['unsignalled', 'parked', 'charged', 'interrupted'])(
+  'a restart delivers the DM that was saved for a %s run',
+  (stage) =>
+    run(
+      Effect.gen(function* () {
+        const fixture = yield* deliveryRoom
+        const { database, source } = fixture
+        const wait = yield* ready(fixture, source, stage !== 'unsignalled')
 
-  const probe: Statement.Transformer = (statement) => {
-    const [query, params] = statement.compile()
+        yield* queueDraft(fixture, wait, stage)
 
-    if (params.includes(marker) && query.includes('FROM board_waits w JOIN threads')) {
-      Deferred.doneUnsafe(started, Effect.void)
-    }
+        const runs = yield* makeInterruptedRuns(database, () => false)
+        const server = yield* planningServer(fixture, [reply('Reviewed.')])
 
-    return Effect.succeed(statement)
-  }
+        yield* runs.resume(server.execution)
 
-  const pass = Effect.fnUntraced(function* ({ execution }: Server) {
-    started = Deferred.makeUnsafe<void>()
+        yield* joinedOnce(fixture, server, wait, stage)
+      }),
+    ),
+)
 
-    execution.changes.recheckBoard({ thread: marker })
-
-    yield* Deferred.await(started)
-  })
-
-  return { probe, drain: (server: Server) => Effect.replicateEffect(pass(server), 2) }
-}
-
-test('a failed issuer takeover closes its parked peer without waiting for another change', () =>
+test('a revoked wait does not cancel the run that answered a DM and asks the user', () =>
   run(
     Effect.gen(function* () {
-      const fixture = yield* dispatched
-      const { source, target, project, store, sql, board, objective, plan } = fixture
-      const { asSource, asTarget } = fixture
-      const peer = { threadId: target, runId: reviewer, toolCallId: ToolCallId.make('peer') }
-      const fs = yield* FileSystem.FileSystem
-
-      yield* store.appendBatch(target, [fixture.receipt, fixture.accepted])
-
-      yield* asSource(
-        board.mutate(plan('create'), {
-          objective,
-          revision: 2,
-          action: { _tag: 'Create', title: 'Review', expected: 'Report', needs: [] },
-        }),
-      )
-
-      yield* asTarget(
-        board.mutate(
-          { ...peer, toolCallId: ToolCallId.make('claim') },
-          {
-            objective,
-            revision: 3,
-            action: { _tag: 'Claim' },
-          },
+      const room = yield* recovery(Effect.void, undefined, () =>
+        Stream.make(
+          toolCall('ask', 'path', { questions: [{ question: 'Which file?' }] }),
+          responseEnded('ToolUse'),
         ),
       )
 
-      yield* asTarget(park(fixture, board, peer, 'Help'))
+      const { target, store, database, directory, execution, withdraw, released } = room
 
-      yield* asSource(park(fixture, board, plan('issuer'), 'Help'))
+      yield* withdraw
 
-      yield* store.append(source, { ...draft, delivery: 'Interrupt' })
+      yield* execution.submit({ id: target, inputId: draft.inputId, text: draft.text })
 
-      yield* fs.rename(project, project + '-moved')
+      const asked = yield* released
 
-      const { probe, drain } = dispatchBarrier()
+      expect(asked.at(-1)).toMatchObject({ _tag: 'QuestionAsked', runId: reviewer })
 
-      const server = yield* planningServer(fixture, []).pipe(
+      const { probe, started, drain } = dispatchBarrier()
+
+      const server = yield* planningServer({ id: target, database, directory }, []).pipe(
         Effect.provideService(Statement.CurrentTransformer, probe),
       )
 
-      yield* pollUntil(
-        store.read(source),
-        (history) =>
-          tagged(history, 'RunCancelled').length === 1 && !server.execution.agentBusy(source),
-      )
+      yield* started
 
       yield* drain(server)
 
-      expect(
-        yield* sql`SELECT state,settled,json_extract(body,'$.state._tag') FROM board_waits
-        JOIN board_tasks ON owner=thread_id WHERE thread_id=${target}`.values,
-      ).toEqual([['Cancelled', 1, 'Suspended']])
+      yield* pollUntil(store.read(target), () => !server.execution.agentBusy(target))
 
-      expect((yield* store.read(target)).slice(-2)).toMatchObject([
-        { _tag: 'ToolCallFinished', toolCallId: peer.toolCallId, outcome: { _tag: 'Cancelled' } },
-        { _tag: 'RunCancelled', runId: reviewer },
+      expect(yield* store.read(target)).toEqual(asked)
+    }),
+  ))
+
+test.each([
+  { stage: 'saved', ended: [] },
+  { stage: 'running', ended: [{ runId: reviewer }] },
+])(
+  'a message that is $stage when the dispatcher retires its wait does not lose its run',
+  ({ stage, ended }) =>
+    run(
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        const retired = yield* Deferred.make<void>()
+
+        const room = yield* recovery(Effect.void, undefined, () =>
+          Stream.unwrap(
+            Deferred.succeed(started, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.as(reply('Reviewed.')()),
+            ),
+          ),
+        )
+
+        const { execution, target, store, sql, withdraw } = room
+
+        yield* withdraw
+
+        const arrive =
+          stage === 'saved'
+            ? Effect.orDie(store.append(target, draft))
+            : Effect.andThen(
+                execution.submit({ id: target, inputId: draft.inputId, text: draft.text }),
+                Deferred.await(started),
+              )
+
+        const cancel: typeof execution.cancel = (id, target) =>
+          arrive.pipe(
+            Effect.andThen(execution.cancel(id, target)),
+            Effect.ensuring(Deferred.succeed(retired, undefined)),
+          )
+
+        yield* startBoardWakes(
+          sql,
+          sql,
+          { ...execution, cancel },
+          makeBoardChanges(),
+          true,
+          store,
+          undefined,
+        )
+
+        yield* Deferred.await(retired)
+
+        yield* Deferred.succeed(release, undefined)
+
+        const history = yield* pollUntil(store.read(target), () => !execution.agentBusy(target))
+
+        expect(tagged(history, 'RunCancelled')).toEqual([])
+        expect(tagged(history, 'RunEnded')).toMatchObject(ended)
+      }),
+    ),
+)
+
+test('a run that lost access before a crash in its first response ends after the restart', () =>
+  run(
+    Effect.gen(function* () {
+      const { target, store, database, directory, allow } = yield* charged
+
+      yield* allow(false)
+
+      yield* store.appendBatch(target, savedProgress(reviewer, 'partial'))
+
+      const server = yield* planningServer({ id: target, database, directory }, [])
+
+      const history = yield* pollUntil(
+        store.read(target),
+        (events) => tagged(events, 'RunCancelled').length > 0,
+      )
+
+      expect(tagged(history, 'RunCancelled')).toMatchObject([
+        { runId: reviewer, cause: 'BoardWait' },
       ])
 
       expect(server.provider.requests).toEqual([])
-
-      expect(
-        yield* sql`SELECT takeover,settled FROM board_waits WHERE thread_id=${source}`.values,
-      ).toEqual([['private', 0]])
     }),
   ))
 
@@ -426,7 +504,7 @@ test('after startup, unrelated input and a budget reset skip unaffected budgets 
 
       expect(yield* paid.charge).toBe(true)
 
-      yield* sql`UPDATE board_objectives SET paused=1 WHERE room=${paid.room}`
+      yield* sql`UPDATE threads SET read_only=1 WHERE id=${paid.threadId}`
 
       yield* sql`INSERT INTO room_budgets(room,preset,deadline)
         VALUES (${first.room},'autonomous',0),(${second.room},'autonomous',0)`

@@ -109,7 +109,7 @@ test('a queued Continue and the saved Board receipt survive server restart toget
     }),
   ))
 
-test('a stop while preparing Continue retires the admitted run rather than replaying it', () =>
+test('a withdrawal while preparing Continue retires the admitted run rather than replaying it', () =>
   run(
     Effect.gen(function* () {
       const preparing = yield* Deferred.make<void>()
@@ -119,13 +119,13 @@ test('a stop while preparing Continue retires the admitted run rather than repla
         Effect.andThen(Deferred.await(proceed)),
       )
 
-      const { submit, released, cancel, provider, turns, debit } = yield* recovery(gate)
+      const { submit, released, withdraw, provider, turns, debit } = yield* recovery(gate)
 
       yield* submit
 
       yield* Deferred.await(preparing)
 
-      yield* cancel
+      yield* withdraw
 
       yield* Deferred.succeed(proceed, undefined)
 
@@ -157,7 +157,7 @@ test('cancelling a charged run retires its queued continuation with it', () =>
     }),
   ))
 
-test('stopping the issuer after admission and during request preparation prevents dispatch', () =>
+test('withdrawing the invitation after admission and during request preparation prevents dispatch', () =>
   run(
     Effect.gen(function* () {
       const preparing = yield* Deferred.make<void>()
@@ -167,13 +167,13 @@ test('stopping the issuer after admission and during request preparation prevent
         Effect.andThen(Deferred.await(proceed)),
       )
 
-      const { resume, released, cancel, sql, provider, turns, debit } = yield* recovery(gate)
+      const { resume, released, withdraw, sql, provider, turns, debit } = yield* recovery(gate)
 
       yield* resume
 
       yield* Deferred.await(preparing)
 
-      yield* cancel
+      yield* withdraw
 
       expect(yield* sql`SELECT state FROM board_waits`.values).toEqual([['Cancelled']])
 
@@ -224,12 +224,12 @@ test.each(['submit', 'restart'])(
     ),
 )
 
-test('Continue does not save an input when the issuing run has stopped', () =>
+test('Continue does not save an input when the invitation was withdrawn', () =>
   run(
     Effect.gen(function* () {
-      const { cancel, submit, released, provider, debit } = yield* recovery()
+      const { withdraw, submit, released, provider, debit } = yield* recovery()
 
-      yield* cancel
+      yield* withdraw
 
       expect(yield* Effect.flip(submit)).toMatchObject({ reason: 'InvalidInput' })
 
@@ -259,14 +259,14 @@ test('an indirect input id cannot smuggle a queued continuation into a paid wake
     }),
   ))
 
-test('a saved Continue cannot bypass a stopped invitation or block retirement', () =>
+test('a saved Continue cannot bypass a withdrawn invitation or block retirement', () =>
   run(
     Effect.gen(function* () {
-      const { target, store, cancel, resume, released, provider, debit } = yield* recovery()
+      const { target, store, withdraw, resume, released, provider, debit } = yield* recovery()
 
       yield* store.append(target, continuation)
 
-      yield* cancel
+      yield* withdraw
 
       yield* resume
 
@@ -279,34 +279,45 @@ test('a saved Continue cannot bypass a stopped invitation or block retirement', 
     }),
   ))
 
-test('private input takes over without accepting or carrying a previously queued Board Continue', () =>
+test('a private message enters the paid run once together with an earlier Board Continue', () =>
   run(
     Effect.gen(function* () {
-      const { store, target, execution, released, provider } = yield* recovery()
+      const { store, target, execution, released, provider, debit } = yield* recovery()
+      const privateInput = InputId.make('dm')
 
       yield* store.append(target, continuation)
-
-      const privateInput = InputId.make('dm')
 
       yield* execution.submit({ id: target, inputId: privateInput, text: 'Work in private.' })
 
       const events = yield* released
 
       expect(pendingInput(events)).toEqual([])
-      expect(tagged(events, 'RunCancelled')).toMatchObject([{ runId: reviewer }])
-      expect(tagged(events, 'InputWithdrawn')).toMatchObject([{ inputId }])
+      expect(tagged(events, 'RunCancelled')).toEqual([])
+      expect(tagged(events, 'InputWithdrawn')).toEqual([])
 
       expect(tagged(events, 'InputAccepted')).toMatchObject([
         { runId: reviewer },
-        { inputId: privateInput },
+        { inputId, runId: reviewer },
+        { inputId: privateInput, runId: reviewer },
       ])
 
-      expect(provider.requestAt(0).runId).not.toBe(reviewer)
-      expect(provider.requestAt(0).messages.at(-1)).toMatchObject({ text: 'Work in private.' })
+      const request = provider.requestAt(0)
+
+      expect(provider.requests).toHaveLength(1)
+      expect(request.runId).toBe(reviewer)
+      expect(completed(request, wake.toolCallId)).toContain('"until":"Ready"')
+
+      expect(
+        request.messages.filter(
+          (entry) => entry._tag === 'UserMessage' && entry.text === 'Work in private.',
+        ),
+      ).toHaveLength(1)
+
+      expect(yield* debit).toEqual([[1]])
     }),
   ))
 
-test('only a verified Board Continue preserves the original invitation, not ordinary Continue or private input', () =>
+test('only a verified Board Continue preserves the original invitation and private input brings the access of the user', () =>
   run(
     Effect.gen(function* () {
       const { store, target, accepted, receipt, charge } = yield* readyPeer
@@ -342,7 +353,14 @@ test('only a verified Board Continue preserves the original invitation, not ordi
 
       expect(status(later)).toMatchObject({ status: 'taken_over' })
       expect(invitationRun(later, reviewer)?.takeover).toBe(10)
-      expect(planningOrigin(later, target, reviewer)).toBeUndefined()
+
+      expect(planningOrigin(later, target, reviewer)).toMatchObject({
+        inputId: receipt.inputId,
+        kind: 'User',
+        source: null,
+        directed: true,
+        mayCoordinate: false,
+      })
     }),
   ))
 

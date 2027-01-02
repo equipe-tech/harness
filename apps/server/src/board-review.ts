@@ -1,85 +1,73 @@
 import { eventWriter } from '@harness/agent-loop/event-writer'
 import type { ToolCallIdentity } from '@harness/agent-loop/tool-registry'
 import { BoardError, BoardSnapshot } from '@harness/contracts/board'
-import type { BoardReview, ObjectiveId } from '@harness/contracts/board'
+import type { BoardReview, BoardTaskId } from '@harness/contracts/board'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
-import { accessObjective } from './board-access.ts'
+import { accessBoard, activeGuarantee } from './board-access.ts'
+import type { TeamBoard } from './board-access.ts'
 import type { BoardExecution } from './board-execution.ts'
-import {
-  recordBoardChange,
-  recordedBoardChange,
-  requireBoardSettlement,
-  savedBoardTasks,
-} from './board-journal.ts'
-import { readyBoardTasks } from './board-tasks.ts'
+import { retireReview } from './board-guarantee.ts'
+import { recordBoardChange, recordedBoardChange, savedBoardTasks } from './board-journal.ts'
+import { readyBoardTasks, reviewedTask } from './board-tasks.ts'
 import { guardBoardCall } from './board-waits.ts'
 import { jsonDigest } from './json-digest.ts'
 
 type Sql = SqlClient.SqlClient
 
-const reviewable = (sql: Sql, objective: ObjectiveId) =>
-  sql`
-    SELECT 1 FROM board_review_ready WHERE objective=${objective}
-  `.pipe(Effect.map((rows) => rows.length > 0))
+const reviewState = (
+  { criteria, reviewer, generation, sealed }: TeamBoard,
+  reviewed: BoardTaskId | undefined,
+) => {
+  if (criteria === null || generation === null) {
+    return
+  }
 
-export const boardSnapshot = Effect.fnUntraced(function* (
-  sql: Sql,
-  actor: BoardExecution,
-  objective: ObjectiveId,
-) {
-  const { revision, origin, goal, criteria, paused, reviewer, generation, sealed } =
-    yield* accessObjective(sql, actor, objective)
+  const status = sealed !== null ? 'Sealed' : reviewed ? 'Ready' : 'Working'
 
+  return { criteria, reviewer, generation, status }
+}
+
+export const boardSnapshot = Effect.fnUntraced(function* (sql: Sql, actor: BoardExecution) {
+  const board = yield* accessBoard(sql, actor)
+  const { objective, revision, origin } = board
   const tasks = yield* savedBoardTasks(sql, objective)
+  const review = reviewState(board, reviewedTask(tasks))
 
-  const status =
-    sealed !== null ? 'Sealed' : (yield* reviewable(sql, objective)) ? 'Ready' : 'Working'
+  const stopped = yield* sql<{ readonly task: BoardTaskId }>`
+    SELECT task FROM board_stopped_tasks WHERE objective=${objective}
+  `
 
   return yield* Schema.decodeUnknownEffect(BoardSnapshot)({
     objective,
     revision,
     origin,
-    goal,
-    criteria,
     tasks,
-    review: { reviewer, generation, status },
-    paused: paused === 1,
-    ready: paused || sealed !== null ? [] : readyBoardTasks(tasks),
+    ...(review && { review }),
+    ready: readyBoardTasks(tasks),
+    stopped: stopped.map(({ task }) => task),
   })
 })
 
 const seal = Effect.fnUntraced(function* (
   sql: Sql,
-  actor: BoardExecution,
-  objective: ObjectiveId,
-  decision: BoardReview,
+  { threadId }: BoardExecution,
+  { objective }: TeamBoard,
+  { revision, generation, assessment, report }: BoardReview,
 ) {
-  const { revision, generation, assessment, report } = decision
-
-  const [sealed] = yield* sql`
-    UPDATE board_reviewers SET sealed_revision=${revision}
-      WHERE objective=${objective} AND reviewer=${actor.threadId} AND generation=${generation}
-        AND sealed_revision IS NULL AND EXISTS (
-          SELECT 1 FROM board_review_ready WHERE objective=${objective} AND revision=${revision}
-        )
-      RETURNING objective
-  `
-
-  if (!sealed) {
+  if (!reviewedTask(yield* savedBoardTasks(sql, objective))) {
     return yield* new BoardError({ reason: 'NotReady' })
   }
 
-  yield* sql`
-    UPDATE board_waits SET state='Cancelled'
-    WHERE objective=${objective} AND settled=0 AND state<>'Cancelled'
-  `
+  yield* sql`UPDATE board_reviewers SET sealed_revision=${revision} WHERE objective=${objective}`
+
+  yield* retireReview(sql, objective)
 
   const [saved] = yield* sql<{ readonly deliveryId: string }>`
-    INSERT INTO board_reports(objective,revision,generation,delivery_id,assessment,text)
-      VALUES(${objective},${revision},${generation},${crypto.randomUUID()},${assessment},${report})
+    INSERT INTO board_reports(objective,revision,generation,reviewer,delivery_id,assessment,text)
+      VALUES(${objective},${revision},${generation},${threadId},${crypto.randomUUID()},${assessment},${report})
       RETURNING delivery_id AS deliveryId
   `
 
@@ -94,44 +82,35 @@ export const reviewObjective = Effect.fnUntraced(function* (
   sql: Sql,
   actor: BoardExecution,
   identity: ToolCallIdentity,
-  objective: ObjectiveId,
   decision: BoardReview,
   end: Extract<ThreadEventData, { _tag: 'ResponseEnded' }>,
 ) {
-  const current = yield* accessObjective(sql, actor, objective)
+  const board = yield* accessBoard(sql, actor)
 
-  if (
-    identity.nested ||
-    actor.kind !== 'User' ||
-    current.reviewer !== actor.threadId ||
-    current.paused
-  ) {
+  if (identity.nested || board.reviewer !== actor.threadId) {
     return yield* new BoardError({ reason: 'Denied' })
   }
 
+  const { objective } = board
   const { revision, generation } = decision
-
-  if (current.revision !== revision || current.generation !== generation) {
-    return yield* new BoardError({ reason: 'Changed' })
-  }
 
   const command = JSON.stringify(['Review', jsonDigest(decision)])
 
-  if (yield* recordedBoardChange(sql, actor, command, false)) {
-    return
+  if (yield* recordedBoardChange(sql, actor, command)) {
+    return { objective }
   }
 
-  if (current.sealed !== null) {
+  if (!activeGuarantee(board)) {
     return yield* new BoardError({ reason: 'Conflict' })
   }
 
-  yield* requireBoardSettlement(sql, actor)
-
-  yield* savedBoardTasks(sql, objective)
+  if (board.revision !== revision || board.generation !== generation) {
+    return yield* new BoardError({ reason: 'Changed' })
+  }
 
   yield* guardBoardCall(sql, actor, identity, decision, end)
 
-  const deliveryId = yield* seal(sql, actor, objective, decision)
+  const deliveryId = yield* seal(sql, actor, board, decision)
 
   const receipt = yield* recordBoardChange(sql, actor, command, { objective, revision })
   const write = eventWriter(sql)
@@ -149,5 +128,5 @@ export const reviewObjective = Effect.fnUntraced(function* (
 
   yield* write(threadId, end)
 
-  return deliveryId
+  return { objective, deliveryId }
 })

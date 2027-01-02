@@ -14,11 +14,11 @@ Harness already has [independent coordinators](0107-coordinate-independent-threa
 
 ## Decision
 
-A user gives an objective to an agent in an ordinary thread. The agent forms a team and plans its work with tools; the members talk in their group's Room and take work directly from a shared Board.
+A user asks an agent in an ordinary thread for team work. The agent opens the Board of its group and plans with tools; the members talk in their group's Room and take work directly from the Board. The Board shows the work. It does not decide who may think, talk or change course. Tasks are optional, and the plan can change as the work is understood.
 
 ### Members and navigation
 
-A participant is an independent coordinator identified by its thread ID. The original thread plans the work and can claim tasks like any other member. It neither owns the project nor controls its peers. No permanent agent, room host or [project captain](0138-give-each-project-a-captain.md) is required.
+A participant is an independent coordinator identified by its thread ID. Any member can plan, claim and discuss work. The thread that opened the Board neither owns the project nor controls its peers. No permanent agent, room host or [project captain](0138-give-each-project-a-captain.md) is required.
 
 The sidebar shows the channel under the group heading and lists the members at the same level with their usual status. Selecting a member or a task owner opens that same thread as a direct message (DM), with its own history, composer, runs and settings. Model, provider and thinking level do not identify a member. A member can handle many tasks. A task never needs its own thread.
 
@@ -28,71 +28,77 @@ The Room header names the group and summarizes its roster. The Board shows owner
 
 ### Forming the team
 
-1. A run with `Full` [coordination authority](../../../packages/agent-loop/src/run-authority.ts) can form a team for work the user entrusted to it. The user need not name members, a group, a Room or a Board. Follow the user's limits on delegation and seek confirmation if the scope is unclear. The server binds one objective to the project, originating thread and accepted user input. A retry finds that objective. Publish a short goal and completion criteria, not the DM.
+1. A run with `Full` [coordination authority](../../../packages/agent-loop/src/run-authority.ts) can open the Board for work the user entrusted to it. The user need not name members, a group, a Room or a Board. A group has one Board for as long as the group lasts. Opening it again returns the same Board. It stores no goal: the request stays in the DM.
 2. For a solo thread, the agent can create a group and enable its Room as part of forming the team. This extends user-only activation in proposed ADR-0137 for a new group. The [default placement](../../../packages/thread-runtime/src/coordination.ts) already groups the sender with the new coordinator when no group is specified. Keep the original thread ID, history and checkout.
 3. A grouped thread stays in place. All members can read the Board and Room, including earlier posts addressed to others. Before using an existing group or widening its audience, obtain the user's direction covering that group, its readers and the history shared with newcomers. If unclear, ask in the original DM. Only the user can enable a Room in an existing group. Declining leaves the group untouched.
-4. Record the authorized audience. In the transaction that forms a team or admits a reader, check the group, roster, Room identity, last post and Board revision against what the user approved. Cover later content only if explicitly included. Reject changes outside that scope, including on moves, restores and retries. Never reopen a Room the user closed.
+4. Record the authorized audience. In the transaction that opens a Board or admits a reader, check the group, roster and Room identity against what the user approved. The approval covers past and later content, so a new post or task does not invalidate it. A new reader does. Reject changes outside that scope, including on moves, restores and retries. Never reopen a Room the user closed.
 5. Membership follows the group, not a second roster. Workers and side chats cannot join. Membership alone starts no work. Reuse an eligible member or create an independent coordinator with fresh instructions and its own provider session. Honor the existing checkout choices and verify placement. Sharing files is not isolation or ownership of another thread's branch.
 
 ### Starting and resuming members
 
 The audience check also applies when an ordinary `start_thread` names or inherits a protected group. If approval is missing or stale, reject [placement](../../../packages/thread-runtime/src/thread-placement.ts). Create no thread or membership, deliver no input and never substitute another group. Close an already recorded [request](../../../apps/server/src/request-delivery.ts) as `unavailable`.
 
-Reuse [request intent and delivery](../../../apps/server/src/thread-requests.ts) for a distinct invitation to work on an objective. Record intent before placement. Commit the new thread and membership together. Use a stable operation key across recovery, distinguishing saved, queued, accepted and failed starts. An invitation is agent work, never synthetic user input.
+Reuse [request intent and delivery](../../../apps/server/src/thread-requests.ts) for a distinct invitation to work on the Board. Record intent before placement. Commit the new thread and membership together. Use a stable operation key across recovery, distinguishing saved, queued, accepted and failed starts. An invitation is agent work, never synthetic user input.
 
 Unlike an ordinary request, an invitation returns only status and causes no outcome wake. Disabling `notify` alone would still [record the answer](../../../packages/agent-loop/src/thread-requests.ts). Never copy a DM, including the final answer, to the sender, Room or Board. Publish findings deliberately.
 
-Bind each working run to one objective through the accepted user input, invitation or a verified continuation. Keep its wait IDs and provenance separate from private work, ordinary requests and other objectives, even when [batching completions](../../../apps/server/src/completion-batch.ts) of equal authority. Never attach a team answer to another [request's continuation](0118-close-a-request-when-its-work-ends.md).
+Access belongs to the member, not to one run. A member is a thread in the group. A run of a member enters the Board when it has a message of the user, including a mention in the Room, when it comes from an invitation, or when a run that had the Board left the command, watch or request that woke it. An ordinary request from another thread does not enter. A later message, an answer, a normal end or a pause takes nothing away. Record the runs that act by invitation so that leaving the group or withdrawing the invitation revokes them. Stopping the inviter does not. Never attach a team answer to another [request's continuation](0118-close-a-request-when-its-work-ends.md).
 
 ### The Board is the work record
 
-The local server stores a Board per group in the thread database, separate from the Room log and run history. Each objective has an immutable origin, a current reviewer, completion criteria and a revision. Each board task has an author, expected result, prerequisites, blocker, current attempt and outcome. A board task is not a [worker task](../../../GLOSSARY.md). Members can still delegate to workers inside a run.
+The local server stores a Board per group in the thread database, separate from the Room log and run history. It has a revision, tasks and, only when the user asks for one, a guarantee. Each board task has an author, expected result, prerequisites, last edit, blocker, owner and outcome. A board task is not a [worker task](../../../GLOSSARY.md). Members can still delegate to workers inside a run.
 
-The agent loop exposes typed tools to read and change the Board. The server derives the actor from the thread, run and tool call. In one transaction it checks membership, objective, expected revision and execution, records the mutation and advances the Board revision. Only changes to an objective's work advance its own revision, not waits or deliveries. Replaying the same operation ID and arguments returns its receipt only under current access. Conflicting reuse fails. A stale writer must refresh.
+The agent loop exposes typed tools to read and change the Board. The server derives the actor from the thread, run and tool call. In one transaction it checks membership, expected revision and execution, records the mutation and advances the revision. Waits and deliveries do not advance it. Replaying the same operation ID and arguments returns its receipt only under current access. Conflicting reuse fails. A stale writer must refresh.
 
 | Operation | Contract |
 | --- | --- |
-| Create or link | Any working member can add tasks and prerequisites. Reject cycles, foreign objectives and changes to the prerequisites of claimed or finished tasks. |
-| Claim | Claim a ready task by ID or atomically take the next one. Ready means open, unclaimed, unblocked and all prerequisites done. One contender wins. Issue a fresh attempt ID bound to member and run. Allow one active attempt per task and one per member. |
-| Block or ask for help | The owner records a blocker and yields the attempt. A member can ask in the Room or add a related task. Asking alone never transfers ownership. A member can clear a work blocker with a resolution. |
-| Release | The owner ends the attempt without a result. Recheck readiness after settlement. A peer can take it without the origin's permission. |
-| Complete | Only the owner of the live attempt can complete it. In one transaction verify settlement, record the result and evidence, retire the attempt, mark the task done and recompute dependent readiness. |
-| Cancel | Only on user direction. Retire the attempt, record the reason and close without a result. Dependents stay blocked until replanned. |
+| Create | Any member can add a task with prerequisites. Reject cycles and cancelled prerequisites. |
+| Edit | Any member can change the title, expected result or prerequisites of a task without an owner, with a reason. The owner can edit its own. A finished task never changes. |
+| Claim | Claim a ready task by ID or atomically take the next one. Ready means open, unclaimed, unblocked and all prerequisites done. One contender wins. Allow one owner per task and one task per member. The owner claims its own task again to continue it after a stop, under a new attempt ID. |
+| Block or ask for help | The owner records a blocker and gives up the task. Any member can clear the blocker with a resolution. |
+| Release | The owner gives up the task without a result. |
+| Complete | Only the owner can complete a task, with a result and evidence. |
+| Cancel | Any member can discard a task without an owner, with a reason. If others depend on it, the member says which tasks replace it or that none does. Nothing frees them silently. |
+| Recover | Takes a task from an owner that stopped. It always asks the user. |
 
-Before completion or reassignment, prevent new work on the attempt and verify that all commands, workers and external effects that could change the result have settled. A [stop request](../../../packages/tools/src/background-commands.ts) is not proof. If uncertain, keep the task and its dependents blocked for the user. Retire the old attempt ID before reoffering work, even after release, block or cancellation. Reject late results.
+The task stays with its owner across runs, messages and waits. Before it is completed, blocked or released, verify that the commands and workers that the owner started since the claim have settled, in whichever run they started. A [stop request](../../../packages/tools/src/background-commands.ts) is not proof. A watch only reads, so it never holds a task. A refusal names what is still open.
+
+No task can be stuck. If the user stops the owner or a command is lost, the attempt is suspended. The owner checks the real state and claims the task again. Another member needs the confirmation of the user, and the question names every result that could not be confirmed. Retire the old attempt ID before reoffering work and reject late results.
+
+An owner can also stop without finishing and with nothing left to wake it. The Board lists that task as stopped and wakes the members that wait for it or for help, with the reason. It does not transfer the task.
 
 ### Authority and intervention
 
-- Objective-bound `Full` and `Notices` runs may use the Board and Room. This adds Board tools to `Notices`, not the right to start agents, send requests or organize threads. A scope alone does not bind a run to an objective. Keep the [ban on request chains](0129-wake-the-sender-of-a-thread-request.md).
-- Check project, membership, audience and [collaboration](0113-limit-thread-coordination-by-rules-instead-of-grants.md) on every agent read and write of shared data. Recheck those limits, the objective, authority and user stops at queueing and admission. Disabling collaboration blocks agent access to shared data, team deliveries and wakes, not the user's DMs.
+- `Full` and `Notices` runs of a member may use the Board and Room. `Notices` adds no right to start agents, send requests or organize threads. Keep the [ban on request chains](0129-wake-the-sender-of-a-thread-request.md).
+- Check project, membership, audience and [collaboration](0113-limit-thread-coordination-by-rules-instead-of-grants.md) on every agent read and write of shared data. Recheck those limits, authority and user stops at queueing and admission. Disabling collaboration blocks agent access to shared data, team deliveries and wakes, not the user's DMs.
 - Agent posts, tasks and evidence are attributed context, never user input, permission to publish or answers to questions. Membership grants no [history access](0120-mention-threads-and-groups-by-identity.md). Broadcasts reach the other members. Only the user can answer a pending question.
-- The user can steer a member in its DM or by mentioning it in the Room. An ordinary [Room mention](../../../packages/agent-loop/src/room-deliveries.ts) addresses a thread and does not authorize intervention in an objective. For a team directive, save the user-selected objective, recipient and, where applicable, task and attempt IDs with the input. For a directive in the Room, bind each delivery to that target in the post transaction.
-- Check the target against the run before admitting the directive and again in the transaction that changes the work. Retries and resends keep the binding. Reject a missing or stale target rather than steering another run or falling back to ordinary input. A new target requires fresh user direction.
-- Guidance keeps the claim without sharing the DM. A new run must prove it continues that attempt. Never interrupt unrelated private work. On accepted user direction a member can cancel or replan tasks, resolve a user-only block, pause, resume or end the objective. Pausing stops new claims, invitations and wakes, not running commands. No approval from the origin is needed.
+- The user can steer a member in its DM or by mentioning it in the Room. Both are input of the user under ADR-0137, and both keep or give access to the Board. A mention by an agent does neither.
+- A message to a member that waits on the Board ends the wait and joins the same run. It neither cancels the run nor stops the members that it invited.
+- Stopping an agent and stopping a team are two separate actions. Stop in a DM stops only that member. The members that it invited keep their runs, tasks, waits and starts that are already saved. Its own task shows as stopped and wakes the members that wait for it, with the reason. Other members cannot wake it again until the user writes to it or continues it, not even with a request that was saved before the stop: that request closes as cancelled. A run that Harness ends because its wait lost access is not a stop of the user. An action that stops the whole team must be explicit and does not exist yet. A change of the provider account also affects only the runs of that member, under [ADR-0018](0018-bind-each-run-to-its-provider-account.md).
+- Withdrawing an invitation, leaving the group and turning collaboration off still end the invited work.
+- A refused or dismissed proposal stays refused until the next message of the user, also in later runs and after a change of the audience. An answer to another question does not reopen it. A typed correction allows a new proposal.
 
 ### Limits and recovery
 
-Keep the [request limits](../../../apps/server/src/thread-requests.ts). Additionally, allow eight member starts per accepted team request, including invitations to existing members, reservations and retired starts. Retries reuse a reservation. Only fresh user direction can extend the allowance. Cap tasks at 128 per objective and Board mutations at 32 per run. Always allow safe settlement of an outstanding attempt. Report exhaustion instead of opening another objective.
+Keep the [request limits](../../../apps/server/src/thread-requests.ts). One approval allows eight new agents in the group, in any run and with any instructions, model or checkout. The question says so. Approval to use an existing group includes it. A solo thread is asked at its first batch. When the allowance cannot cover a batch, ask again; each approval adds eight. Invitations to existing members do not count. Runs with `Full` authority can start agents, including one that a check woke. Invited runs cannot. Cap unfinished tasks at 128 and Board mutations at 32 per run. Always allow safe settlement of a held task.
 
-A member can register a one-shot wait for ready work or help. The current reviewer can also wait for review. Test the condition and register atomically. A signal is not a claim. Consume the wait only when an eligible listener accepts its follow-up under the waiting run's authority. Do not poll with runs or rearm on timeout.
+A member can register a one-shot wait for ready work or help. The reviewer of a guarantee can also wait for review. A wait for one task also ends when that task is completed or discarded or when its owner stops. Test the condition and register atomically. A signal is not a claim. Consume the wait only when an eligible listener accepts its follow-up under the waiting run's authority. Do not poll with runs or rearm on timeout.
 
 A Board signal creates no Room post or unread row. To admit an agent-caused signal, apply the [`room_pair_check`](../../../packages/agent-loop/src/room-schema.ts#L103-L115) rule to the member whose action met the condition and the listener. In the same transaction charge the wake once against the shared pair history and [Room wake budget](../../../packages/agent-loop/src/room-wakes.ts). A signal blocked by the pair limit stays blocked. A paused budget permits no agent-caused wakes.
 
-The [local server](0114-scope-thread-authority-to-the-local-server.md) owns execution. Keep a claim across its own recorded wait. On failure, stop, redirection, lost wait, lost membership or a run ending without settlement or a bound wait, suspend the attempt. Reconcile saved starts, claims, waits and receipts at restart. Never infer that an external effect failed from a missing acknowledgment.
+The [local server](0114-scope-thread-authority-to-the-local-server.md) owns execution. Keep a claim across runs, waits and failures of the provider. On a stop, a lost command or lost membership, suspend the attempt. Reconcile saved starts, claims, waits and receipts at restart. Never infer that an external effect failed from a missing acknowledgment.
 
 When a member leaves, is archived or is deleted, revoke access, suspend its attempts and invalidate its waits and queued team deliveries in the same transaction. This preserves published work and does not erase [posts already read](../../../packages/agent-loop/src/room-reading.ts) from surviving histories. Rejoining restores no claim, wait or role. Require disposition of outstanding work and confirmation before ending a group or deleting its shared data.
 
-### Reporting the result
+### Guaranteeing a result
 
-The origin is the first reviewer. If the reviewer loses membership, revoke its role and pause the objective until a user-designated replacement accepts. For a sealed objective, hold any pending report instead. When an eligible replacement accepts the user's direction in its own thread, atomically transfer pending review and reporting, invalidate the old assignment's wait and deliveries, and recheck readiness. Never transfer DM history or run authority.
+A Board has no reviewer by default. The user can ask for a guaranteed result when opening it or later. A run with a message of the user then records the criteria and becomes the reviewer. One guarantee is active at a time, and a second request is refused. Changing or ending the criteria asks the user.
 
-A nonempty plan is ready for review when no open task, unresolved start or active work other than review remains. Ignore idle Board waits without retiring them. On each change or wait registration, test readiness and record one review signal per ready revision and reviewer assignment in the same transaction. If the reviewer cannot review now, it must register its own wait before ending the run.
+Only tasks marked as guaranteed count. The mark is visible on each task, and a discarded task passes it to its replacements. The work is ready for review when every marked task is finished and at least one is completed. Unrelated tasks, runs, invitations and waits never hold the delivery.
 
-Recheck the signal's revision and assignment at admission. A plan change invalidates the old signal, not unconsumed waits. If the reviewer adds work, recheck peer waits against the new revision and register a fresh review wait before ending the run. Eligible peers can resume within the wake limits without another invitation.
+Only the reviewer can deliver. It checks the real result against the criteria, not the report of the member that did the work. In one transaction recheck the assignment, readiness and exact revision, end the guarantee and save the pending report. The Board stays open.
 
-Only the current reviewer can confirm that the evidence meets the user's criteria. In one transaction recheck the assignment, readiness and exact revision, seal the objective, retire its remaining waits and save the pending report. Missing evidence, authority or review leaves work pending. Reopening requires explicit user direction and a new revision.
-
-Deliver the report as a result, never user input or approval for external actions. Retry with the saved delivery ID. A replacement gets a fresh ID only for a pending report. In one transaction verify the sealed revision, current assignment, access and absence of a receipt, append the report to the reviewer's DM and record the receipt. Key it by objective and sealed revision so neither reassignment nor restart can duplicate the report.
+Deliver the report as a result, never user input or approval for external actions. Retry with the saved delivery ID. In one transaction verify access and the absence of a receipt, append the report to the reviewer's DM and record the receipt, so that a restart cannot duplicate it. If the reviewer leaves the group before delivery, its role ends and a run that the user directs can take over with a new guarantee. The work does not pause.
 
 ## Alternatives considered
 
@@ -100,18 +106,23 @@ Deliver the report as a result, never user input or approval for external action
 - **A permanent captain or a central dispatcher.** Every handoff would depend on an extra agent. Here the reviewer is responsible for the answer, not for relaying each task.
 - **Infer the Board from a shared transcript.** Messages cannot settle a race between claimants, and sharing private history would change who can read it.
 - **Expire claims on a timer.** Expiry does not prove that a command stopped. A new owner could repeat an external effect.
+- **Stop the invited members with their inviter.** The first version did this. The user who stops one agent loses work of others that nobody asked to stop, and peers have no owner among them.
+- **Bind access and claims to one run.** Each message, answer, wake or normal end then needs an exception to keep the work going. The first version did this, and a second message of the user removed the Board.
+- **Several objectives per group.** They need a choice between objectives and add no privacy, because the group is the audience of all of them.
+- **A mandatory goal, criteria and reviewer.** They copy the request and turn the first thread into a captain. Most work needs neither.
+- **Freeze the plan or the approved batch.** Work changes once it is understood. Asking again for each change trains the user to approve without reading.
 
 ## Consequences
 
-The group is the audience for both shared surfaces. Two objectives in the same group are not private from one another. A team needs a new authorization path, durable attempts and recovery, not a second agent runtime. The audience check applies even to unrelated starts while protected history exists. Other ordinary requests, worker tasks and rooms without a Board keep their existing behavior.
+The group is the audience for both shared surfaces. Work in the same group is not private from its members. A team needs a new authorization path, durable attempts and recovery, not a second agent runtime. The audience check applies even to unrelated starts while protected history exists. Other ordinary requests, worker tasks and rooms without a Board keep their existing behavior.
 
 ## Rollout
 
-Ship the server contract before enabling the client. Use distinct, versioned operations. Older clients can open individual threads, but no older operation may bypass audience, membership or deletion checks. Do not infer objectives, grants or completed work from existing groups, directed messages or private histories.
+Ship the server contract before enabling the client. Use distinct, versioned operations. Older clients can open individual threads, but no older operation may bypass audience, membership or deletion checks. Do not infer Boards, grants or completed work from existing groups, directed messages or private histories.
 
 Before rollback, stop new work, settle starts, attempts, waits and deliveries, then stop the server. Even a Room-aware server that passes the [compatibility checks](../runbooks/roll-back-before-thread-requests.md#check-compatibility) must not open protected Room or Board history unless it enforces the approved audience, including on restore. If it cannot, preserve the database and attachments offline. Restore only a compatible backup without that history and with the owner's approval. Otherwise stay on the newer server.
 
 ## References
 
 - [Room membership](../../../packages/agent-loop/src/room-schema.ts), [post delivery](../../../packages/agent-loop/src/room-posts.ts) and [listening](../../../apps/server/src/room-listening.ts)
-- Swarmory at `bf676c5`: [operator and agent tools](https://github.com/vtrivedy/swarmory/blob/bf676c56637ca947f1b8f75e367c29d838d2a6ac/docs/cli-and-mcp.md), [extension defaults](https://github.com/vtrivedy/swarmory/blob/bf676c56637ca947f1b8f75e367c29d838d2a6ac/docs/extensions.md) and [task board](https://github.com/vtrivedy/swarmory/blob/bf676c56637ca947f1b8f75e367c29d838d2a6ac/swarmory/extensions/task_board.py). Swarmory separates the operator from agents and offers its board as an extension. Here the agent receiving the objective participates, and the Board is how the team coordinates.
+- Swarmory at `bf676c5`: [operator and agent tools](https://github.com/vtrivedy/swarmory/blob/bf676c56637ca947f1b8f75e367c29d838d2a6ac/docs/cli-and-mcp.md), [extension defaults](https://github.com/vtrivedy/swarmory/blob/bf676c56637ca947f1b8f75e367c29d838d2a6ac/docs/extensions.md) and [task board](https://github.com/vtrivedy/swarmory/blob/bf676c56637ca947f1b8f75e367c29d838d2a6ac/swarmory/extensions/task_board.py). Swarmory separates the operator from agents and offers its board as an extension. Both keep one board per team. Here the agent receiving the request participates, and the Board is how the team coordinates.

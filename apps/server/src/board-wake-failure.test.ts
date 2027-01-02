@@ -76,7 +76,7 @@ const pauseCases = {
 }
 
 test.each(['acceptance', 'checkout', 'submission'] as const)(
-  'a failed %s is acknowledged once and cannot replay after the issuer stops',
+  'a failed %s is acknowledged once and cannot replay after the withdrawal',
   (stage) =>
     run(
       Effect.gen(function* () {
@@ -89,9 +89,7 @@ test.each(['acceptance', 'checkout', 'submission'] as const)(
           resume,
           released,
           submit,
-          store,
-          source,
-          identity,
+          withdraw,
           paused,
         } = yield* pauseCases[stage]
 
@@ -99,9 +97,7 @@ test.each(['acceptance', 'checkout', 'submission'] as const)(
 
         expect(yield* released).toEqual(paused)
 
-        yield* execution.cancel(source, identity.runId)
-
-        expect((yield* store.read(source)).at(-1)?._tag).toBe('RunCancelled')
+        yield* withdraw
 
         expect(yield* submit).toBe(inputId)
 
@@ -297,23 +293,27 @@ test.each(['acceptance', 'checkout', 'submission'] as const)(
     ),
 )
 
-test('private work after failed acceptance does not resume the invited run', () =>
+test('a private message after a failed acceptance joins the paused run even after the withdrawal', () =>
   run(
     Effect.gen(function* () {
-      const { execution, target, provider, debit, cancel, released } = yield* failed
+      const { execution, target, provider, debit, withdraw, released } = yield* failed
+      const inputId = InputId.make('private')
 
-      yield* cancel
+      yield* withdraw
 
-      yield* execution.submit({
-        id: target,
-        inputId: InputId.make('private'),
-        text: 'New direction',
-      })
+      yield* execution.submit({ id: target, inputId, text: 'New direction' })
 
       const history = yield* released
 
-      expect(tagged(history, 'RunCancelled')).toMatchObject([{ runId: reviewer }])
-      expect(provider.requestAt(0).runId).not.toBe(reviewer)
+      expect(tagged(history, 'RunCancelled')).toEqual([])
+
+      expect(tagged(history, 'InputAccepted')).toMatchObject([
+        { runId: reviewer },
+        { runId: reviewer, inputId },
+      ])
+
+      expect(provider.requests).toHaveLength(1)
+      expect(provider.requestAt(0).runId).toBe(reviewer)
       expect(provider.requestAt(0).messages.at(-1)).toMatchObject({ text: 'New direction' })
       expect(yield* debit).toEqual([[1]])
     }),
@@ -382,6 +382,41 @@ test.each(['w.settled=0', 'w.settled=1'])(
       }),
     ),
 )
+
+test('a private message during a dispatch storage outage joins the paid run without its signal check', () =>
+  run(
+    Effect.gen(function* () {
+      const { execution, submit, target, released, provider, debit } = yield* recovery()
+      const checking = yield* Deferred.make<void>()
+      const direct = InputId.make('private')
+
+      const probe = fault('w.settled=1', () => {
+        Deferred.doneUnsafe(checking, Effect.void)
+
+        return true
+      })
+
+      yield* submit.pipe(Effect.provideService(Statement.CurrentTransformer, probe))
+
+      yield* Deferred.await(checking)
+
+      yield* execution.submit({ id: target, inputId: direct, text: 'New direction' })
+
+      const events = yield* released
+
+      expect(tagged(events, 'RunCancelled')).toEqual([])
+
+      expect(tagged(events, 'InputAccepted')).toMatchObject([
+        { runId: reviewer },
+        { runId: reviewer, inputId },
+        { runId: reviewer, inputId: direct },
+      ])
+
+      expect(provider.requests).toHaveLength(1)
+      expect(provider.requestAt(0).messages.at(-1)).toMatchObject({ text: 'New direction' })
+      expect(yield* debit).toEqual([[1]])
+    }),
+  ))
 
 test('stop can cancel an accepted Continue during a dispatch storage outage', () =>
   run(

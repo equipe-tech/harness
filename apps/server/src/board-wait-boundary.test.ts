@@ -111,7 +111,7 @@ test('a request closing across the wait boundary preserves authorization, unlike
         threadId: source,
         operation: 'wait',
         sequence: latest.sequence,
-        outstanding: false,
+        work: () => Effect.die('Unexpected work check'),
       }
 
       yield* store.append(source, {

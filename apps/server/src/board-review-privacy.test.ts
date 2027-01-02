@@ -10,7 +10,7 @@ import { pendingBoardReports } from './board-reports.ts'
 import { run } from './scenario.test-utils.ts'
 
 const report = 'Privatereport'
-const digest = 'bb647d461150157228120ca9559ea41fa8d7a1255df36667fd37e416ccf030ab'
+const digest = '0ba471bcec3aae473ceeb7a978a4d6b9d0aac7a3a31e8ade3280cf6ab402e8eb'
 const all = () => Effect.succeed('all' as const)
 const files = () => []
 
@@ -18,7 +18,7 @@ test('the stored review binds the exact decision without recording either privat
   run(
     Effect.gen(function* () {
       const { source, store, sql, call, review, reopen, database } = yield* readyReport
-      const args = { report, generation: 1, assessment: 'Privateassessment', revision: 4 }
+      const args = { report, generation: 1, assessment: 'Privateassessment', revision: 5 }
 
       const item = yield* ThreadStore.use((writer) => writer.append(source, call(args))).pipe(
         Effect.provide(ThreadStore.sqlite(database)),
@@ -124,7 +124,7 @@ const deletion = Effect.gen(function* () {
     expect(yield* store.read(source)).toEqual([])
 
     expect(yield* sql`SELECT reviewer,sealed_revision FROM board_reviewers`.values).toEqual([
-      [null, 4],
+      [source, 5],
     ])
 
     expect(yield* sql`SELECT * FROM board_report_receipts`).toEqual([])
@@ -158,7 +158,6 @@ test('departure holds a pending report until permanent deletion of the former re
       yield* reopen()
 
       expect(yield* pendingBoardReports(sql)).toEqual([])
-      expect(yield* sql`SELECT reviewer FROM board_reviewers`.values).toEqual([[null]])
       expect(yield* sql`SELECT text FROM board_reports`.values).toEqual([[report]])
 
       yield* remove

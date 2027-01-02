@@ -97,7 +97,7 @@ const record = Effect.fnUntraced(function* (
   }
 
   const [bound] = yield* sql`
-    SELECT 1 FROM board_runs WHERE thread_id = ${thread} AND run_id = ${runId} AND revoked = 0
+    SELECT 1 FROM room_members JOIN team_boards USING(room) WHERE thread_id = ${thread}
   `
 
   if (!bound) {

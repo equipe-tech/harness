@@ -5,7 +5,7 @@ import type { Schema } from 'effect'
 import { responseEnded, toolCall } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { answer, pendingQuestion } from './board-consent.fixture.ts'
 import { reply, threadProject } from './scenario.test-utils.ts'
-import { goal, planningServer, privateReference } from './team-board.fixture.ts'
+import { planningServer, privateReference } from './team-board.fixture.ts'
 import type { Turn } from './thread-requests.fixture.ts'
 
 export const turn =
@@ -22,7 +22,7 @@ export const proposed = { revision: 2, peers }
 const start = turn('start_peers', 'propose', proposed)
 
 export const plan = [
-  turn('open_team', 'open', goal),
+  turn('open_team', 'open', {}),
   turn('plan_board', 'create', {
     revision: 1,
     action: { _tag: 'Create', title: 'Reproduce', expected: 'Failing fixture', needs: [] },

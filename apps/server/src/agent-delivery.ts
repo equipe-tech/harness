@@ -1,14 +1,6 @@
 import type { AgentLoop } from '@harness/agent-loop/agent-loop'
-import {
-  boardContinuation,
-  pauseBoardWake,
-  privateUserInput,
-} from '@harness/agent-loop/run-authority'
-import {
-  exclusiveAgentRun,
-  inputRun,
-  recordRunCancellation,
-} from '@harness/agent-loop/run-cancellation'
+import { boardContinuation, pauseBoardWake } from '@harness/agent-loop/run-authority'
+import { exclusiveAgentRun, inputRun } from '@harness/agent-loop/run-cancellation'
 import type { AgentRequester } from '@harness/agent-loop/run-cancellation'
 import {
   pendingBoardWait,
@@ -53,7 +45,7 @@ export type AgentWake =
   | {
       readonly board: RunId
       readonly toolCallId: ToolCallId
-      readonly phase?: 'Consumed' | 'Takeover'
+      readonly phase?: 'Consumed'
       readonly busy?: () => void
     }
 
@@ -185,22 +177,8 @@ const matchesWake = (events: ReadonlyArray<ThreadEvent>, runId: RunId, wake: Age
     return boardContinuation(events, runId) !== undefined && matchesSignal(events, runId, wake)
   }
 
-  if (hasQueuedUserInput(events)) {
-    return board?.phase === 'Takeover' && acceptsTakeover(events, runId, board)
-  }
-
-  return matchesSignal(events, runId, wake)
+  return !hasQueuedUserInput(events) && matchesSignal(events, runId, wake)
 }
-
-const acceptsTakeover = (
-  events: ReadonlyArray<ThreadEvent>,
-  runId: RunId,
-  wake: Extract<AgentWake, { board: RunId }>,
-) =>
-  wake.board === runId &&
-  pendingInput(events).some(privateUserInput) &&
-  (pendingBoardWait(events)?.toolCallId === wake.toolCallId ||
-    unreadWake(events, runId, wake.toolCallId))
 
 const matchesSignal = (events: ReadonlyArray<ThreadEvent>, runId: RunId, wake: AgentWake) => {
   if (wake === 'Pending') {
@@ -243,7 +221,6 @@ export const pauseFailedWait = (
   id: ThreadId,
   error: WorkspaceError,
   wake: AgentWake,
-  onCancelled: () => void,
 ) =>
   Effect.flatMap(ThreadStore, (store) =>
     Effect.gen(function* () {
@@ -255,14 +232,6 @@ export const pauseFailedWait = (
       }
 
       const board = boardWake(wake)
-
-      if (board?.phase === 'Takeover') {
-        return yield* recordRunCancellation(store, id, runId, history).pipe(
-          Effect.tap((saved) => (Option.isSome(saved) ? Effect.sync(onCancelled) : Effect.void)),
-          Effect.asVoid,
-          Effect.uninterruptible,
-        )
-      }
 
       const pause = waitFailure(runId, error)
 

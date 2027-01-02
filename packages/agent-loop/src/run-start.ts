@@ -2,14 +2,15 @@ import type { InputId, ThreadId, RunId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect, Option, Result } from 'effect'
 
-import { boardAuthorityHistory, boardDispatchReceipt } from './board-continuation.ts'
+import { boardDispatchReceipt } from './board-continuation.ts'
 import { appendHistory } from './history-lineage.ts'
 import {
+  answersMessage,
   boardContinuation,
   invitationRun,
   makeRunAdmission,
-  privateUserInput,
-  runInputs,
+  planningOrigin,
+  queuedMessages,
 } from './run-authority.ts'
 import { recordRunCancellation } from './run-cancellation.ts'
 import { recoverRun, runStartReader } from './run-recovery.ts'
@@ -23,7 +24,7 @@ import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
 
 type RunStart = {
   readonly events: ReadonlyArray<ThreadEvent>
-  readonly takeover?: PendingInput
+  readonly joined?: ReadonlyArray<PendingInput>
   readonly dispatchWake?: BoardDispatch
 }
 
@@ -36,41 +37,58 @@ export type BoardDispatch = {
 
 type BoardCall = NonNullable<ReturnType<typeof pendingBoardWait>>
 
-const wakeOrigin = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
-  const inputs = runInputs(boardAuthorityHistory(events, runId), runId)
-  const [first] = inputs
+const interruptedWait = JSON.stringify({
+  interrupted: 'The user sent a message, so this wait ended without a signal.',
+})
 
-  if (inputs.length !== 1 || first?._tag !== 'InputQueued') {
-    return
-  }
-
-  const invitation = invitationRun(events, runId)
-
-  if (invitation ? invitation.takeover === undefined : privateUserInput(first)) {
-    return { inputId: first.inputId, ...(invitation && { invitation }) }
-  }
-}
-
-const retireWake = Effect.fnUntraced(function* (
+const releaseWake = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   threadId: ThreadId,
   runId: RunId,
 ) {
-  const history = yield* store.readForRun(threadId)
+  const events = yield* store.readForRun(threadId)
 
-  if (projectThreadRun(history).runId === runId) {
-    const takeover = pendingInput(history).find(privateUserInput)
-    const closed = yield* recordRunCancellation(store, threadId, runId, history)
+  if (projectThreadRun(events).runId === runId) {
+    const joined = queuedMessages(events)
 
-    if (takeover && Option.isSome(closed)) {
-      return { events: closed.value.events, takeover }
+    if (joined.length || answersMessage(events, runId)) {
+      return { events, joined }
     }
+
+    yield* recordRunCancellation(store, threadId, runId, events, { cause: 'BoardWait' })
   }
 })
 
-const wakeIdentity = (events: ReadonlyArray<ThreadEvent>, runId: RunId): BoardWake | undefined => {
+const joinMessages = Effect.fnUntraced(function* (
+  store: ThreadStore['Service'],
+  threadId: ThreadId,
+  events: ReadonlyArray<ThreadEvent>,
+  joined: ReadonlyArray<PendingInput>,
+  wait: BoardCall | undefined,
+) {
+  if (!wait) {
+    return { events, joined }
+  }
+
+  const { runId, toolCallId } = wait
+
+  yield* store.append(threadId, {
+    _tag: 'ToolCallFinished',
+    runId,
+    toolCallId,
+    outcome: { _tag: 'Completed', content: interruptedWait },
+  })
+
+  return { events: yield* store.readForRun(threadId), joined }
+})
+
+const wakeIdentity = (
+  events: ReadonlyArray<ThreadEvent>,
+  threadId: ThreadId,
+  runId: RunId,
+): BoardWake | undefined => {
   const wake = boardDispatchReceipt(events, runId)
-  const origin = wakeOrigin(events, runId)
+  const origin = planningOrigin(events, threadId, runId)
 
   if (!wake || !origin || typeof wake.result !== 'string') {
     return
@@ -84,11 +102,13 @@ const wakeIdentity = (events: ReadonlyArray<ThreadEvent>, runId: RunId): BoardWa
     checkpoint,
   } = wake
 
+  const invitation = origin.kind === 'Invitation' ? invitationRun(events, runId) : undefined
+
   return {
     toolCallId,
     sequence,
     result,
-    ...origin,
+    ...(invitation && { invitation }),
     ...(accepted && { accepted }),
     ...(paused && { paused }),
     ...(checkpoint && { checkpoint }),
@@ -102,7 +122,7 @@ export const admitBoardWake = (
   runId: RunId,
 ) => {
   const confirm = coordination?.confirmBoardWake
-  const identity = wakeIdentity(events, runId)
+  const identity = wakeIdentity(events, threadId, runId)
 
   return confirm && identity
     ? Effect.scoped(confirm(threadId, runId, identity))
@@ -126,8 +146,8 @@ const dispatchBoard = Effect.fnUntraced(function* (
   continuation?: InputId,
 ): Effect.fn.Return<RunStart | undefined, ThreadStoreError> {
   const confirm = coordination?.confirmBoardWake
-  const identity = wakeIdentity(events, runId)
-  const retire = retireWake(store, threadId, runId)
+  const identity = wakeIdentity(events, threadId, runId)
+  const retire = releaseWake(store, threadId, runId)
 
   if (!confirm || !identity) {
     return yield* retire
@@ -194,7 +214,7 @@ const resumedBoard = Effect.fnUntraced(function* (
 
   if (Result.isFailure(result)) {
     if (pending?.sequence === sequence) {
-      yield* recordRunCancellation(store, threadId, runId, events)
+      yield* recordRunCancellation(store, threadId, runId, events, { cause: 'BoardWait' })
     }
 
     return
@@ -220,10 +240,10 @@ export const makeRunStart = Effect.fnUntraced(function* (
     wait: BoardCall | undefined,
   ): Effect.fn.Return<RunStart | undefined, ThreadStoreError> {
     const pending = pendingInput(events)
-    const takeover = pending.find(privateUserInput)
+    const joined = queuedMessages(events)
 
-    if (takeover) {
-      return yield* retireWake(store, threadId, runId)
+    if (joined.length) {
+      return yield* joinMessages(store, threadId, events, joined, wait)
     }
 
     const continuation = boardContinuation(events, runId)
@@ -274,7 +294,7 @@ export const makeRunStart = Effect.fnUntraced(function* (
       return
     }
 
-    const { events, takeover, dispatchWake } = start
+    const { events, joined, dispatchWake } = start
     const { runId, failure } = projectThreadRun(events)
     const paused = pausedRuns.get(threadId)
     const resumed = paused?.id === runId ? paused : undefined
@@ -285,7 +305,7 @@ export const makeRunStart = Effect.fnUntraced(function* (
       runId,
       failure,
       resumed,
-      takeover,
+      joined,
       dispatchWake,
     }
   })

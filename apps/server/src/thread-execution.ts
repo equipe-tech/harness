@@ -2,10 +2,11 @@ import { homedir } from 'node:os'
 
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
+import type { RunTarget } from '@harness/agent-loop/run-cancellation'
 import type { ThreadCoordination } from '@harness/agent-loop/thread-coordination'
 import { ReaderPriority, serverDatabase } from '@harness/agent-loop/thread-database'
 import type { Submission } from '@harness/agent-loop/thread-input'
-import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { Mention } from '@harness/contracts/mention'
 import type { ThreadSettingsError, UpdateThreadSettings } from '@harness/contracts/thread-settings'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -53,7 +54,6 @@ import { makeRequestWaitCancellation } from './request-wait-cancellation.ts'
 import { threadAttachments } from './thread-attachments.ts'
 import {
   attemptReads,
-  makeContinuations,
   pauseFailedRetry,
   prepareAttempt,
   refusesWait,
@@ -67,6 +67,7 @@ import { cancelAgentWork, makeThreadCancellation, registerRunOwner } from './thr
 import type { RunOwner } from './thread-cancellation.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import type { ThreadChanges } from './thread-changes.ts'
+import { makeContinuations } from './thread-continuations.ts'
 import { makeThreadEnvironment } from './thread-environment.ts'
 import type { EnvironmentAccess } from './thread-environment.ts'
 import { makeThreadFollow } from './thread-follow.ts'
@@ -103,7 +104,7 @@ export class ThreadExecution extends Context.Service<
         request: SubmitThreadInput,
         reopen: Parameters<typeof submitReply>[3],
       ) => ReturnType<typeof submitReply>
-      readonly cancel: (id: ThreadId, runId: RunId) => Effect.Effect<void, WorkspaceError>
+      readonly cancel: (id: ThreadId, target: RunTarget) => Effect.Effect<void, WorkspaceError>
       readonly stop: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
       readonly setQuotaResume: (request: SetQuotaResume) => Effect.Effect<void, WorkspaceError>
       readonly continueWithModel: (
@@ -114,6 +115,7 @@ export class ThreadExecution extends Context.Service<
       readonly updateSettings: (
         request: UpdateThreadSettings,
       ) => Effect.Effect<void, WorkspaceError | ThreadSettingsError>
+      readonly commandIds: CommandSessions['Service']['sessionIds']
       readonly closeCommandSessions: (ids: ReadonlyArray<ThreadId>) => Effect.Effect<void>
       readonly releaseTaskWorktrees: (coordinator: ThreadId) => Effect.Effect<void>
       readonly summarizeInheritance: (
@@ -121,7 +123,7 @@ export class ThreadExecution extends Context.Service<
         thread: Pick<SavedThread, 'inherited'>,
       ) => Effect.Effect<InheritanceSummary | undefined, WorkspaceError>
       readonly releasePausedRun: (id: ThreadId) => Effect.Effect<void>
-      readonly continueRun: (id: ThreadId) => Effect.Effect<void>
+      readonly continueRun: (id: ThreadId, awaits?: 'Message') => Effect.Effect<void>
       readonly inTurn: Effect.Success<typeof makeThreadTurns>
       readonly withIdleCheckout: CommandSessions['Service']['withIdleCheckout']
       readonly activeRuns: Effect.Effect<number>
@@ -278,9 +280,7 @@ export const threadExecutionLayer = <E>(
             return current._tag === 'Continuation' &&
               current.agentWait &&
               refusesWait(current, error)
-              ? pauseFailedWait(database, id, error, current.agentWait, () =>
-                  changes.recheckBoard({ issuer: id }),
-                )
+              ? pauseFailedWait(database, id, error, current.agentWait)
               : Effect.void
           }),
           Effect.scoped,
@@ -480,6 +480,7 @@ export const threadExecutionLayer = <E>(
         cancelInput: (id, inputId) => cancel(tasks.cancelInput(id, inputId)),
         follow,
         updateSettings,
+        commandIds: environment.commandIds,
         closeCommandSessions: environment.closeCommandSessions,
         releaseTaskWorktrees: environment.taskWorktrees.release,
         summarizeInheritance: environment.summarizeInheritance,

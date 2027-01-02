@@ -6,7 +6,7 @@ import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Layer, Option } from 'effect'
 
 import { appendEvents, run, startedInput } from './scenario.test-utils.ts'
-import { directedBoard, goal } from './team-board.fixture.ts'
+import { directedBoard, approveTeam } from './team-board.fixture.ts'
 import { ThreadDeletion, threadDeletionLayer } from './thread-deletion.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { worktreeReclaimLayer } from './worktree-reclaim.ts'
@@ -17,12 +17,11 @@ const answer = RunId.make('answer')
 const setup = Effect.gen(function* () {
   const team = yield* directedBoard
 
-  const { asSource, source, board, plan, direction, database, policy, group, project, target } =
-    team
+  const { asSource, source, plan, database, policy, group, project, target } = team
 
   const { execution, authority, catalog } = yield* team.server()
 
-  yield* asSource(board.open(plan('open'), goal, direction))
+  yield* asSource(approveTeam(team, plan('open')))
 
   yield* catalog.sideChats.create({
     id: side,

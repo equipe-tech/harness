@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test'
 
 import { ProviderError } from '@harness/agent-loop/model-provider'
-import { ResponseId } from '@harness/contracts/ids'
+import { InputId, ResponseId } from '@harness/contracts/ids'
 import { Deferred, Duration, Effect, Stream } from 'effect'
 
 import { assistantText } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { reviewer } from './board-dispatch.fixture.ts'
-import { charged, inputId, parkReady, recovery } from './board-wake-dispatch.fixture.ts'
+import { charged, inputId, parkReady, recovery, wake } from './board-wake-dispatch.fixture.ts'
 import { pollUntil, run, tagged } from './scenario.test-utils.ts'
 
 const partial = Effect.fnUntraced(function* (full: boolean) {
@@ -144,3 +144,78 @@ test.each([false, true])(
       }),
     ),
 )
+
+const dm = {
+  _tag: 'InputQueued',
+  inputId: InputId.make('dm'),
+  text: 'New direction',
+  delivery: 'Interrupt',
+  attachments: [],
+  mentions: [],
+} as const
+
+const answeredOnce = Effect.fnUntraced(function* (
+  { released, provider, debit }: Effect.Success<ReturnType<typeof recovery>>,
+  requests: number,
+) {
+  const events = yield* released
+
+  expect(tagged(events, 'InputAccepted')).toMatchObject([
+    { runId: reviewer },
+    { runId: reviewer, inputId: dm.inputId },
+  ])
+
+  expect(tagged(events, 'RunCancelled')).toEqual([])
+  expect(tagged(events, 'RunEnded')).toMatchObject([{ runId: reviewer }])
+  expect(provider.requests).toHaveLength(requests)
+  expect(provider.requests.at(-1)?.messages.at(-1)).toMatchObject({ text: dm.text })
+  expect(yield* debit).toEqual([[1]])
+})
+
+test('a message that arrives as the first paid response fails is answered by its retry', () =>
+  run(
+    Effect.gen(function* () {
+      const paid = yield* charged
+      const { store, target } = paid
+
+      const offline = new ProviderError({
+        reason: 'TransportFailed',
+        message: 'offline',
+        retryAfter: Duration.zero,
+      })
+
+      const room = yield* recovery(Effect.void, paid, () =>
+        Stream.unwrap(Effect.as(Effect.orDie(store.append(target, dm)), Stream.fail(offline))),
+      )
+
+      yield* room.resume
+
+      yield* answeredOnce(room, 2)
+    }),
+  ))
+
+test('a message that arrives with a notice while the paid request is prepared is answered', () =>
+  run(
+    Effect.gen(function* () {
+      const preparing = yield* Deferred.make<void>()
+      const proceed = yield* Deferred.make<void>()
+
+      const room = yield* recovery(
+        Deferred.succeed(preparing, undefined).pipe(Effect.andThen(Deferred.await(proceed))),
+      )
+
+      const { store, target, execution } = room
+
+      yield* execution.resumeAgent(target, wake)
+
+      yield* Deferred.await(preparing)
+
+      yield* store.append(target, dm)
+
+      yield* Effect.forkScoped(execution.signalRead(target), { startImmediately: true })
+
+      yield* Deferred.succeed(proceed, undefined)
+
+      yield* answeredOnce(room, 1)
+    }),
+  ))

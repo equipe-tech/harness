@@ -83,7 +83,7 @@ export class InvalidMentions extends Data.TaggedError('InvalidMentions') {}
 class ContinuationRejected extends Data.TaggedError('ContinuationRejected') {}
 
 class DeferredInputRefused extends Data.TaggedError('DeferredInputRefused')<{
-  readonly reason: 'QuestionOpen' | 'Stopped' | 'DeliveryChanged' | 'BoardWait'
+  readonly reason: 'QuestionOpen' | 'Stopped' | 'DeliveryChanged'
 }> {}
 
 export type InputRejection =
@@ -358,14 +358,7 @@ const deferredAppend = Effect.fnUntraced(function* (
   threadId: ThreadId,
   question: PendingQuestion | undefined,
   { room, requestedAt }: NonNullable<Submission['deferred']>,
-  events: ReadonlyArray<ThreadEvent>,
 ) {
-  const { runId } = projectThreadRun(events)
-
-  if (pendingBoardWait(events) || (runId && boardDispatchReceipt(events, runId))) {
-    return yield* new DeferredInputRefused({ reason: 'BoardWait' })
-  }
-
   if (question !== undefined) {
     return yield* new DeferredInputRefused({ reason: 'QuestionOpen' })
   }
@@ -412,7 +405,7 @@ export const commitThreadInput = Effect.fnUntraced(function* (
   const question = projectPendingQuestion(events)
 
   const append = submission.deferred
-    ? yield* deferredAppend(store, threadId, question, submission.deferred, events)
+    ? yield* deferredAppend(store, threadId, question, submission.deferred)
     : store.append
 
   if (submission.continuation === true) {

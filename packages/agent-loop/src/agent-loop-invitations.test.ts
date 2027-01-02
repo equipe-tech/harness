@@ -103,11 +103,26 @@ test('a Full run with Board access saves an invitation before processing the nex
 })
 
 test.each([
-  { name: 'a request', origin: {} },
-  { name: 'an invitation', origin: { invitation: ObjectiveId.make('review') } },
+  {
+    name: 'an invitation',
+    does: 'can claim the next Board task',
+    origin: { invitation: ObjectiveId.make('review') },
+    tools: ['board', 'work_board'],
+    expected: [
+      { name: 'board', args: {} },
+      { name: 'work_board', args: { revision: 4, action: { _tag: 'Claim' } } },
+    ],
+  },
+  {
+    name: 'an ordinary request',
+    does: 'cannot reach the Board',
+    origin: {},
+    tools: [],
+    expected: [],
+  },
 ])(
-  'a Notices run from $name can claim the next Board task but cannot invite or start peers',
-  async ({ origin }) => {
+  'a run from $name $does and never invites or starts peers',
+  async ({ origin, tools, expected }) => {
     const calls: Array<Call> = []
 
     const provider = scriptedProvider([
@@ -145,17 +160,14 @@ test.each([
 
     const names = provider.requestAt(0).tools.map(({ name }) => name)
 
-    expect(names).toContain('board')
-    expect(names).toContain('work_board')
-    expect(names).not.toContain('invite_peer')
-    expect(names).not.toContain('start_peers')
+    expect(
+      names.filter((name) => ['board', 'work_board', 'invite_peer', 'start_peers'].includes(name)),
+    ).toEqual([...tools])
+
     expect(outcome(events, 'chain')).toMatchObject({ _tag: 'Failed' })
     expect(outcome(events, 'notice-invite')).toMatchObject({ _tag: 'Failed' })
 
-    expect(calls).toEqual([
-      { name: 'board', args: {} },
-      { name: 'work_board', args: { revision: 4, action: { _tag: 'Claim' } } },
-    ])
+    expect(calls).toEqual([...expected])
   },
 )
 
@@ -357,8 +369,17 @@ test('Full Board work forwards task and attempt evidence and never reports a ref
 })
 
 test('the server peer question parks alone and the approved retry returns only its saved receipt', async () => {
-  const inputId = InputId.make('plan')
   const calls: Array<Call> = []
+
+  const proposal = {
+    _tag: 'Peers',
+    audience: {
+      room: RoomId.make('room'),
+      project: '/project',
+      group: 'group',
+      members: [thread],
+    },
+  } as const
 
   const service = ThreadCoordination.of({
     allowed: () => Effect.succeed('Board'),
@@ -377,20 +398,7 @@ test('the server peer question parks alone and the approved retry returns only i
       return Effect.succeed({
         _tag: 'Confirm',
         question: peerQuestion,
-        proposal: {
-          inputId,
-          goal: 'Repair imports',
-          criteria: 'Imports pass',
-          audience: {
-            room: RoomId.make('room'),
-            project: '/project',
-            group: 'group',
-            members: [thread],
-            sequence: 0,
-            revision: 4,
-          },
-          expansion,
-        },
+        proposal,
       })
     },
   })
@@ -410,7 +418,7 @@ test('the server peer question parks alone and the approved retry returns only i
   const respond = Effect.gen(function* () {
     const loop = yield* AgentLoop
 
-    yield* loop.submit(thread, 'Start a reviewer.', 'Interrupt', inputId)
+    yield* loop.submit(thread, 'Start a reviewer.', 'Interrupt', InputId.make('plan'))
 
     const parked = yield* runAndRead
     const pending = yield* Effect.fromNullishOr(projectPendingQuestion(parked))
@@ -418,7 +426,7 @@ test('the server peer question parks alone and the approved retry returns only i
     expect(pending).toMatchObject({
       toolCallId: 'propose',
       questions: [peerQuestion],
-      team: { expansion: { placements: [{ target: 'reviewer' }] } },
+      team: proposal,
     })
 
     expect(outcome(parked, 'sibling')).toMatchObject({ _tag: 'Failed' })
@@ -441,31 +449,16 @@ test('the server peer question parks alone and the approved retry returns only i
     yield* loop.run(thread)
   })
 
-  await roomScenario((sql, store) => {
-    const approvals = ThreadStore.of({
-      ...store,
-      appendBatch: (id, events, options, guard) => {
-        if (events[0]?._tag !== 'QuestionAnswered') {
-          return store.appendBatch(id, events, options, guard)
-        }
-
-        expect(guard).toMatchObject({
-          coordination: { source: thread, peerProposal: { inputId, expansion } },
-        })
-
-        return store.appendBatch(id, events, options, { coordination: { source: thread } })
-      },
-    })
-
-    return sql`INSERT INTO threads (id, cwd) VALUES (${thread}, '/project')`.pipe(
+  await roomScenario((sql, store) =>
+    sql`INSERT INTO threads (id, cwd) VALUES (${thread}, '/project')`.pipe(
       Effect.andThen(respond),
       Effect.provide(
-        loopLayer(provider.layer, [], Layer.succeed(ThreadStore, approvals)).pipe(
+        loopLayer(provider.layer, [], Layer.succeed(ThreadStore, store)).pipe(
           Layer.provide([TaskDelegation.layer(), Layer.succeed(ThreadCoordination, service)]),
         ),
       ),
-    )
-  })
+    ),
+  )
 
   expect(calls).toEqual([
     { name: 'board', args: {} },

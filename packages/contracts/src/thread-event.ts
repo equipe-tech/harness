@@ -150,6 +150,7 @@ export const ThreadEventData = Schema.Union([
     continuation: Schema.optionalKey(Schema.Literal(true)),
     mayCoordinate: Schema.optionalKey(Schema.Literal(true)),
     mayNotify: Schema.optionalKey(Schema.Literal(true)),
+    mayUseBoard: Schema.optionalKey(Schema.Literal(true)),
     model: Schema.optionalKey(Schema.NonEmptyString),
     background: Schema.optionalKey(
       Schema.Array(
@@ -364,7 +365,11 @@ export const ThreadEventData = Schema.Union([
     failedBoardNote: Schema.optionalKey(InputId),
     pendingEnd: Schema.optionalKey(Schema.Literal('CommandSessionClosure')),
   }),
-  Schema.TaggedStruct('RunCancelled', { runId: RunId, source: Schema.optionalKey(ThreadId) }),
+  Schema.TaggedStruct('RunCancelled', {
+    runId: RunId,
+    source: Schema.optionalKey(ThreadId),
+    cause: Schema.optionalKey(Schema.Literal('BoardWait')),
+  }),
   Schema.TaggedStruct('RunEnded', {
     runId: RunId,
     failure: Schema.optionalKey(RunFailure),

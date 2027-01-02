@@ -1,18 +1,19 @@
 import { expect } from 'bun:test'
 
 import { BunServices } from '@effect/platform-bun'
-import { InputId, ResponseId, ToolCallId } from '@harness/contracts/ids'
+import { InputId, ResponseId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { RunId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, Layer, Stream } from 'effect'
+import { Context, Deferred, Effect, Layer, Stream } from 'effect'
+import type { Statement } from 'effect/sql'
 
 import { scriptedProvider, stop } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { dispatched, reviewer } from './board-dispatch.fixture.ts'
 import { makeInterruptedRuns } from './interrupted-runs.ts'
 import { pollUntil } from './scenario.test-utils.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
-import { userStops } from './thread-requests.events.fixture.ts'
+import { userStops, withdrawn } from './thread-requests.events.fixture.ts'
 import { makeThreadRequests } from './thread-requests.ts'
 
 const toolCallId = ToolCallId.make('listen')
@@ -132,9 +133,10 @@ export const recovery = Effect.fnUntraced(function* (
   const resume = execution.resumeAgent(target, wake)
   const submit = execution.submit({ id: target, inputId, text: '', continuation: true })
   const cancel = store.append(source, userStops(identity.runId))
+  const withdraw = store.append(source, withdrawn(room.receipt.inputId))
   const debit = sql`SELECT count(*) FROM room_wakes WHERE id<0`.values
 
-  return { ...room, execution, provider, turns, resume, submit, released, cancel, debit }
+  return { ...room, execution, provider, turns, resume, submit, released, cancel, withdraw, debit }
 })
 
 export const fullWake = Effect.fnUntraced(function* (room: Effect.Success<typeof charged>) {
@@ -221,3 +223,37 @@ export const restartWake = Effect.fnUntraced(function* (
 
   return { ...room, id, runId, released: pollUntil(store.read(id), () => !execution.agentBusy(id)) }
 })
+
+export const dispatchBarrier = () => {
+  const marker = ThreadId.make('dispatch-barrier')
+  const first = Deferred.makeUnsafe<void>()
+  let reached = Deferred.makeUnsafe<void>()
+
+  const probe: Statement.Transformer = (statement) => {
+    const [query, params] = statement.compile()
+
+    if (query.includes('FROM board_waits w JOIN threads')) {
+      Deferred.doneUnsafe(params.includes(marker) ? reached : first, Effect.void)
+    }
+
+    return Effect.succeed(statement)
+  }
+
+  const pass = Effect.fnUntraced(function* ({
+    execution,
+  }: {
+    readonly execution: Pick<ThreadExecution['Service'], 'changes'>
+  }) {
+    reached = Deferred.makeUnsafe<void>()
+
+    execution.changes.recheckBoard({ thread: marker })
+
+    yield* Deferred.await(reached)
+  })
+
+  return {
+    probe,
+    started: Deferred.await(first),
+    drain: (server: Parameters<typeof pass>[0]) => Effect.replicateEffect(pass(server), 2),
+  }
+}

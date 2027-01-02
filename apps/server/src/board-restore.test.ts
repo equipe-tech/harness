@@ -7,7 +7,7 @@ import { Context, Effect, FileSystem, Layer, Option } from 'effect'
 import { installBoardSchema } from './board-schema.ts'
 import { createBranch, git } from './git-checkout.ts'
 import { archivedAndCleaned, run } from './scenario.test-utils.ts'
-import { directedBoard, goal } from './team-board.fixture.ts'
+import { directedBoard, approveTeam } from './team-board.fixture.ts'
 import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { commit } from './worktree-placement.fixture.ts'
@@ -15,7 +15,7 @@ import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 
 const archived = Effect.fnUntraced(function* (mode: string) {
   const team = yield* directedBoard
-  const { project, directory, group, board, asSource, plan, direction } = team
+  const { project, directory, group, asSource, plan } = team
   const { authority, execution, catalog } = yield* team.server()
   const fs = yield* FileSystem.FileSystem
   const root = join(yield* fs.realPath(directory), 'worktrees')
@@ -45,9 +45,7 @@ const archived = Effect.fnUntraced(function* (mode: string) {
 
   const { archives } = catalog
 
-  const open = yield* Effect.cached(
-    asSource(board.open(plan('open'), goal, direction)).pipe(Effect.orDie),
-  )
+  const open = yield* Effect.cached(asSource(approveTeam(team, plan('open'))).pipe(Effect.orDie))
 
   const services = yield* Layer.build(
     threadArchiveLayer(authority).pipe(
@@ -144,7 +142,7 @@ test('reopening the catalog drops abandoned reservations but holds admission thr
 
       yield* installBoardSchema(sql)
 
-      const open = sql`INSERT INTO team_boards(room, project, group_id, revision) VALUES (${room}, ${project}, ${group}, 0)`
+      const open = sql`INSERT INTO team_boards(room, project, group_id, revision, slots) VALUES (${room}, ${project}, ${group}, 0, 8)`
 
       yield* Effect.scoped(
         Effect.gen(function* () {

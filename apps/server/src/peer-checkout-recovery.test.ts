@@ -5,9 +5,14 @@ import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/threa
 import type { PeerAdmission } from '@harness/thread-runtime/thread-runtime'
 import { Effect, FileSystem, Option } from 'effect'
 
-import { post } from './board-consent.fixture.ts'
 import { branchExists, createBranch, git } from './git-checkout.ts'
-import { approvedStart, recoveredStart, reserveStart, saveStart } from './peer-recovery.fixture.ts'
+import {
+  approvedStart,
+  leaveGroup,
+  recoveredStart,
+  reserveStart,
+  saveStart,
+} from './peer-recovery.fixture.ts'
 import { makeRequestDelivery, trackRequest } from './request-delivery.ts'
 import type { DeliveryServices } from './request-delivery.ts'
 import { createThread, run, tagged } from './scenario.test-utils.ts'
@@ -59,7 +64,7 @@ const lock = ({ project, path, token }: Effect.Success<ReturnType<typeof allocat
 const allocated = Effect.flatMap(reserveStart(true), allocate)
 const locked = allocated.pipe(Effect.tap(lock))
 
-const interrupted = locked.pipe(Effect.tap(({ team }) => post(team, 'Changed before recovery')))
+const interrupted = locked.pipe(Effect.tap(({ team }) => leaveGroup(team)))
 
 const pending = Effect.gen(function* () {
   const approved = yield* approvedStart(true, true)
@@ -133,7 +138,7 @@ test('cancellation before reconciliation releases the interrupted branch and che
       const { source, store, request } = team
       const { cancel, reconcile } = delivery()
 
-      yield* post(team, 'Changed before withdrawal')
+      yield* leaveGroup(team)
 
       expect(yield* entry.gate.withPermit(cancel(entry))).toBe('withdrawn')
       expect(yield* entry.gate.withPermit(reconcile(entry))).toBe(true)
@@ -172,7 +177,7 @@ test('a denial after branch allocation but before checkout releases the branch w
     Effect.gen(function* () {
       const { team, fs, project, path } = yield* allocated
 
-      yield* post(team, 'Changed before checkout')
+      yield* leaveGroup(team)
 
       const { origin } = yield* recoveredStart(team)
 

@@ -8,7 +8,6 @@ import { Context, Effect, Layer } from 'effect'
 import { Statement } from 'effect/sql'
 
 import { appendEvents, run, startedInput, threadProject } from './scenario.test-utils.ts'
-import { goal } from './team-board.fixture.ts'
 import { makeThreadRequests } from './thread-requests.ts'
 
 const unavailableJournal: Statement.Transformer = (statement, sql) =>
@@ -56,7 +55,7 @@ test('formation and replay return committed receipts when journal inspection is 
         const { cursor } = yield* Effect.fromNullishOr(yield* storage.workspaceChanges())
 
         const open = board
-          .open(identity, goal, { threadId, inputId, audience: null })
+          .openTeam(identity, {})
           .pipe(
             Effect.provideService(Statement.CurrentTransformer, unavailableJournal),
             Effect.result,
@@ -67,7 +66,12 @@ test('formation and replay return committed receipts when journal inspection is 
           const replay = yield* open
 
           expect(yield* storage.reader`SELECT count(*) FROM board_objectives`.values).toEqual([[1]])
-          expect(formed).toMatchObject({ _tag: 'Success', success: { revision: 1 } })
+
+          expect(formed).toMatchObject({
+            _tag: 'Success',
+            success: { _tag: 'Opened', receipt: { revision: 1 } },
+          })
+
           expect(replay).toEqual(formed)
           expect((yield* storage.workspaceChanges(cursor))?.cursor.epoch).toBe(cursor.epoch)
         })
@@ -97,11 +101,7 @@ test('a fresh resident writer recovers the original objective and the same commi
         const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
 
         const work = Effect.gen(function* () {
-          const { objective } = yield* board.open(call('form'), goal, {
-            threadId,
-            inputId,
-            audience: null,
-          })
+          yield* board.openTeam(call('form'), {})
 
           expect(
             yield* reader`
@@ -110,20 +110,23 @@ test('a fresh resident writer recovers the original objective and the same commi
           `.values,
           ).toEqual([[1]])
 
-          const created = yield* board.mutate(call('create'), {
-            objective,
+          const created = yield* board.planning(call('create'), {
             revision: 1,
             action: { _tag: 'Create', title: 'Review', expected: 'Report', needs: [] },
           })
 
-          const claim = yield* board.mutate(call('claim'), {
-            objective,
-            revision: 2,
-            action: { _tag: 'Claim' },
-          })
+          const claim = yield* board.planning(
+            call('claim'),
+            { revision: 2, action: { _tag: 'Claim' } },
+            true,
+          )
+
+          if (!('task' in created) || !('attempt' in claim)) {
+            return yield* Effect.die('Expected receipts')
+          }
 
           const before = yield* store.readForRun(threadId)
-          const snapshot = yield* board.read(call('inspect'), objective)
+          const snapshot = yield* board.planning(call('inspect'))
 
           expect(yield* store.readForRun(threadId)).toBe(before)
 
