@@ -259,6 +259,8 @@
   gap: var(--space-1);
   min-width: 0;
   max-height: 30dvh;
+  margin: calc(-1 * var(--space-1));
+  padding: var(--space-1);
   overflow-y: auto;
   scrollbar-width: thin;
 }
