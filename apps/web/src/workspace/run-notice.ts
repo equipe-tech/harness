@@ -48,7 +48,7 @@ type StopState = { readonly runId: RunId | null; readonly error: Reason | null }
 type NoticeThread = Pick<ThreadDetail, 'runId'>
 
 const stateNotice = (thread: NoticeThread, draft: DraftState, stop: StopState) => {
-  if (stop.error !== null && stop.runId === (thread.runId ?? null)) {
+  if (stop.error !== null && (stop.runId === null || stop.runId === thread.runId)) {
     return stopError[stop.error] ?? 'Could not stop the run. Try again.'
   }
 

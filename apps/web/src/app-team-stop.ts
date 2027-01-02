@@ -111,7 +111,7 @@ export const teamStopUpdates = {
       failure: null,
       unconfirmed: [],
       complete: true,
-      stopped: false,
+      stopped: 'No' as const,
     }
 
     return $.evolve({
@@ -129,7 +129,9 @@ export const teamStopUpdates = {
     evolved($, scope, {
       complete: result.complete,
       stopped:
-        result.complete && result.members.every(({ result: state }) => state.endsWith('Stopped')),
+        result.complete && result.members.every(({ result: state }) => state.endsWith('Stopped'))
+          ? 'Confirmed'
+          : 'No',
       unconfirmed: result.members.flatMap(({ thread, result: state }) =>
         state === 'Unconfirmed' ? [thread] : [],
       ),

@@ -114,7 +114,7 @@ const TeamStop = Schema.Struct({
   failure: Schema.NullOr(RoomReason),
   unconfirmed: Schema.Array(ThreadId),
   complete: Schema.Boolean,
-  stopped: Schema.Boolean,
+  stopped: Schema.Literals(['No', 'Confirmed', 'SeenIdle']),
 })
 
 export type TeamStop = typeof TeamStop.Type

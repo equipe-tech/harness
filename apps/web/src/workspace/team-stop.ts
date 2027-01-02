@@ -42,6 +42,14 @@ export const teamStopNotice = (
   )
 }
 
+const seenStopped = (stopped: TeamStop['stopped'], active: boolean): TeamStop['stopped'] => {
+  if (stopped === 'Confirmed' && !active) {
+    return 'SeenIdle'
+  }
+
+  return stopped === 'SeenIdle' && active ? 'No' : stopped
+}
+
 export const settledTeamStop = (
   key: string,
   stop: TeamStop,
@@ -51,13 +59,18 @@ export const settledTeamStop = (
   const ids = new Set(working.map(({ id }) => id))
   const unconfirmed = stop.unconfirmed.filter((id) => ids.has(id))
 
-  const failed =
-    stop.failure !== null &&
-    working.some(({ project, group }) => group && roomKey({ project, group: group.id }) === key)
+  const active = working.some(
+    ({ project, group }) => group && roomKey({ project, group: group.id }) === key,
+  )
 
-  return unconfirmed.length === stop.unconfirmed.length && failed === (stop.failure !== null)
+  const failure = active ? stop.failure : null
+  const stopped = seenStopped(stop.stopped, active)
+
+  return unconfirmed.length === stop.unconfirmed.length &&
+    failure === stop.failure &&
+    stopped === stop.stopped
     ? stop
-    : { ...stop, unconfirmed, failure: failed ? stop.failure : null }
+    : { ...stop, unconfirmed, failure, stopped }
 }
 
 const onlyWaits = ({ status, waitingFor }: ThreadSummary) =>
@@ -69,7 +82,7 @@ export const staleMemberStops = (stops: AppModel['stops'], threads: Workspace['t
   )
 
   return failed.flatMap(([id]) =>
-    threads.some((thread) => thread.id === id && onlyWaits(thread)) ? [] : [id],
+    threads.some((thread) => thread.id === id && works(thread)) ? [] : [id],
   )
 }
 

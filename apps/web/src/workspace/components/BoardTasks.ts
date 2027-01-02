@@ -127,7 +127,7 @@ const taskRow = (h: H, { view, people, task, detail }: Rows, row: BoardTaskRow, 
 }
 
 const sectionNote = (name: OpenLabel, tasks: ReadonlyArray<BoardTaskRow>, people: BoardPeople) =>
-  name === 'Stopped' &&
+  sectionNotes[name] !== undefined &&
   !tasks.some(({ state }) => 'member' in state && people.members.has(state.member))
     ? 'The owner left. Ask a member to take over.'
     : sectionNotes[name]

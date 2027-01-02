@@ -192,9 +192,9 @@ test('a blocked task says why in its row until its details say it in full', () =
     .toExist()
 })
 
-const stoppedFor = (member: ThreadId) =>
+const stoppedFor = (member: ThreadId, stopped: 'ByUser' | 'Unexpected' = 'Unexpected') =>
   opened({
-    open: [boardTask('Ship it', { _tag: 'Suspended', member }, { stopped: 'Unexpected' })],
+    open: [boardTask('Ship it', { _tag: 'Suspended', member }, { stopped })],
   })
 
 test('a stopped task never sends the user to an owner that left', () => {
@@ -207,6 +207,10 @@ test('a stopped task never sends the user to an owner that left', () => {
     .toExist()
     .expect(Locator.text(/^Write to the owner/u))
     .toBeAbsent()
+
+  stoppedFor(ThreadId.make('gone'), 'ByUser')
+    .expect(Locator.text('The owner left. Ask a member to take over.'))
+    .toExist()
 })
 
 test('a guarantee comes after the tasks and only when the Board has one', () => {

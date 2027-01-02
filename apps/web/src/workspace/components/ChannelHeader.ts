@@ -93,7 +93,7 @@ export const teamStopButton = (h: H, view: RoomView): RoomPart => {
 
 export const teamStopStatus = (h: H, view: RoomView): RoomPart => {
   const { room, stop, sending, notice } = heldStop(view)
-  const settled = sending ? 'Stopping the team' : stop?.stopped && 'Team stopped'
+  const settled = sending ? 'Stopping the team' : stop && stop.stopped !== 'No' && 'Team stopped'
 
   return (
     room !== undefined &&

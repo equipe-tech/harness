@@ -20,6 +20,7 @@ import { PanelWidth } from './workspace/components/PanelFrame.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
 import { StopTeam } from './workspace/room-commands.ts'
 import { roomKey } from './workspace/room-panel.ts'
+import { staleMemberStops } from './workspace/team-stop.ts'
 import { GetThreadLocation } from './workspace/thread-organization.ts'
 import { openedChannel } from './workspace/worker-panel.ts'
 
@@ -121,6 +122,14 @@ test('a stop answers at once, asks only once and shows nothing more when everyon
     .toHaveText('Team stopped')
     .expect(again)
     .toBeAbsent()
+    .subscription('settled-stops', AppMessage.SettledStops())
+    .expect(status)
+    .toHaveText('Team stopped')
+    .loaded('workspace', team(running, idleWeb))
+    .expectMount(returnsFocus)
+    .subscription('settled-stops', AppMessage.SettledStops())
+    .expect(status)
+    .toHaveText('')
 })
 
 test('a member that the user wrote to again is not a failure', () => {
@@ -234,7 +243,7 @@ test('only a member of a team with a Board can be stopped while it waits', () =>
     .toBeEnabled()
 })
 
-test('a failed member stop says why, and only while the member still waits', () => {
+test('a failed member stop says why until the member is no longer working', () => {
   const failure = Locator.text('Could not stop the run. Try again.')
 
   direct(waiting)
@@ -244,6 +253,10 @@ test('a failed member stop says why, and only while the member still waits', () 
     .toExist()
     .click(stopRun)
     .resolve(StopTeam, answer([[waiting, 'Unconfirmed']]))
+    .expect(failure)
+    .toExist()
+    .loaded('workspace', team(running))
+    .loaded('thread', { ...threadDetail(running), runId: RunId.make('woken') })
     .expect(failure)
     .toExist()
     .loaded('workspace', team(idle))
@@ -257,6 +270,15 @@ test('a failed member stop says why, and only while the member still waits', () 
     .toBeAbsent()
     .expect(stopRun)
     .toBeEnabled()
+})
+
+test('the error of a member stop is stale only once the member no longer works', () => {
+  const stops = { [apiMember.id]: { runId: null, sending: false, error: 'Unavailable' as const } }
+
+  expect(staleMemberStops(stops, [waiting])).toEqual([])
+  expect(staleMemberStops(stops, [running])).toEqual([])
+  expect(staleMemberStops(stops, [idle])).toEqual([apiMember.id])
+  expect(staleMemberStops(stops, [])).toEqual([apiMember.id])
 })
 
 const waitingStory = () =>

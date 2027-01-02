@@ -129,6 +129,7 @@ button.board-person {
 .board-reason {
   display: -webkit-box;
   flex-basis: 100%;
+  margin-block-end: var(--space-1);
   padding-inline: var(--board-indent) var(--space-2);
   overflow: hidden;
   overflow-wrap: anywhere;
