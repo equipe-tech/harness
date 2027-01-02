@@ -5421,8 +5421,15 @@ textarea:focus-visible {
 }
 
 .model-selector > .icon,
+.model-stack > .icon,
 .model-details-header > .icon {
   color: var(--ink-text);
+}
+.model-stack {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-0-5);
 }
 .model-speed {
   display: grid;

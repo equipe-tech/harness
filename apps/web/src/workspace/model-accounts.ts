@@ -78,6 +78,12 @@ const modelAccount = (
   )
 }
 
+export const isSignedOut = (
+  accounts: ReadonlyArray<PickerAccount>,
+  choice: ModelChoice,
+  selected: string | null,
+) => modelAccount(accounts, choice, selected)?.health?.status === 'SignedOut'
+
 export const draftQuota = (data: NewChat, choice: ModelChoice, selected: string | null) => {
   const account = modelAccount(data.accounts, choice, selected)
 

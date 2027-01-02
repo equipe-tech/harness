@@ -35,7 +35,7 @@ export const newChatQueries = {
     restore: false as const,
     dropPrevious: true as const,
     args: ({ model }: { readonly model: NewChatModel }) =>
-      model.open === 'Model' && !model.sending ? {} : undefined,
+      (model.open === 'Model' || model.fanout !== null) && !model.sending ? {} : undefined,
   },
   folders: {
     query: BrowseFolders,

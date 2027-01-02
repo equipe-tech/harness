@@ -218,10 +218,16 @@ const submitButton = <M>(
     .disabled(disabled)
     .children(icon(h, name))
 
-export const sendButton = <M>(h: Html.H<M>, send: Send) =>
+const sendLabel = (models: number | null | undefined) =>
+  models ? `Send to ${models} ${models === 1 ? 'model' : 'models'}` : 'Send message'
+
+export const sendButton = <M>(
+  h: Html.H<M>,
+  { models, ...send }: Send & { readonly models?: number | null },
+) =>
   submitButton(h, send, {
     look: 'send',
-    label: 'Send message',
+    label: sendLabel(models),
     busyLabel: 'Sending message',
     name: 'send',
   })

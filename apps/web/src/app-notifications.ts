@@ -7,6 +7,7 @@ import { Command, Component, Subscription } from 'effect/ui'
 import { viewedCoordinator, viewedSideChat } from './app-attention.ts'
 import { AppDef } from './app-definition.ts'
 import { dismissedUpdateToast, openedUpdateToast } from './app-desktop-update.ts'
+import { dismissedFanoutToast, openedFanoutToast } from './app-model-fanout.ts'
 import { listedThread } from './app-queries.ts'
 import { openedSettings } from './app-settings.ts'
 import { openThread } from './app-sheet.ts'
@@ -26,6 +27,7 @@ import {
   threadAlerts,
   threadStatuses,
 } from './settings/thread-alerts.ts'
+import { fanoutAlertPrefix } from './workspace/model-fanouts.ts'
 import { activeCoordinator, isArchived, isSideChat } from './workspace/thread-summary.ts'
 import { connectedWorkspace } from './workspace/workspace-connection.ts'
 
@@ -181,6 +183,10 @@ const dismissed = AppDef.update('DismissedAlert', ($, message) => {
     return dismissedUpdateToast($, message)
   }
 
+  if (key.startsWith(fanoutAlertPrefix)) {
+    return dismissedFanoutToast($, message)
+  }
+
   if (!$.model.openAlerts.some((open) => open.key === key)) {
     return $.model
   }
@@ -195,6 +201,10 @@ const opened = AppDef.update('OpenedAlert', ($, message) => {
 
   if (isUpdateToast(key)) {
     return openedUpdateToast($, message)
+  }
+
+  if (key.startsWith(fanoutAlertPrefix)) {
+    return openedFanoutToast($, message)
   }
 
   if (key.startsWith('quota:')) {

@@ -27,9 +27,11 @@ import { AppDef, dispatchAppUpdates } from './app-definition.ts'
 import { desktopUpdateUpdates } from './app-desktop-update.ts'
 import { enteredDraftUpdates } from './app-entered-draft.ts'
 import { pullRequestMergeDialog } from './app-environment.ts'
+import { AnnounceFanout } from './app-fanout-toast.ts'
 import { inboxUpdates } from './app-inbox.ts'
 import { shellLayoutUpdates } from './app-layout.ts'
 import { ChangeThreadLifecycle, lifecycleUpdates } from './app-lifecycle.ts'
+import { fanoutUpdates } from './app-model-fanout.ts'
 import { content, navigation } from './app-navigation.ts'
 import { acceptedGroupChat } from './app-new-chat-drafts.ts'
 import { notificationUpdates } from './app-notifications.ts'
@@ -206,6 +208,7 @@ export const AppNoDeps = AppDef.make({
       ),
     ListedCreatedThread: ($, { id }) =>
       $.evolve({ created: (created) => (created === id ? null : created) }),
+    ...fanoutUpdates,
     ...sidebarViewUpdates,
     UpdatedSidebarTime: ($, { now }) => $.evolve({ sidebarNow: now }),
     ...paletteUpdates,
@@ -403,7 +406,7 @@ export const AppNoDeps = AppDef.make({
         roomLossDialog(h, state, workspace),
         appProjectDialog(h, model),
         appPalette(h, { model, props: h.props, queries: h.queries }),
-        model.preferences.inAppNotifications &&
+        (model.preferences.inAppNotifications || model.announcesFanouts) &&
           notificationToasts(
             h,
             (key) => AppMessage.OpenedAlert({ key }),
@@ -459,6 +462,7 @@ export const App = AppNoDeps.pipe(
       roomCommandLayer,
       SaveShellLayout.layer,
       SaveNewChatDraft.layer,
+      AnnounceFanout.layer,
       ...threadOrganizationLayers,
       ...pullRequestLayers,
       ...sideChatLayers,

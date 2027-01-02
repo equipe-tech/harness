@@ -140,6 +140,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0134](0134-keep-the-display-on-while-agents-work.md) | Keep the display on while agents work | Accepted |
 | [0137](0137-share-a-room-between-the-threads-of-a-group.md) | Share a room between the threads of a group | Proposed |
 | [0138](0138-give-each-project-a-captain.md) | Give each project a captain that plans and delegates | Proposed |
+| [0167](0167-send-one-prompt-to-several-models.md) | Send one prompt to several models with one start per model | Accepted |
 | [0141](0141-show-the-images-an-agent-viewed.md) | Show the images an agent viewed | Accepted |
 
 ## When to write an ADR
