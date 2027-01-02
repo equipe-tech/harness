@@ -14,7 +14,10 @@ class InheritedHistoryMissing extends Data.TaggedError('InheritedHistoryMissing'
 }> {}
 
 type HistorySource = {
-  readonly read: (id: ThreadId) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>
+  readonly read: (
+    id: ThreadId,
+    through: number,
+  ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>
   readonly linkOf: (
     id: ThreadId,
   ) => Effect.Effect<Option.Option<Inheritance | null>, ThreadStoreError>
@@ -59,7 +62,7 @@ export const inheritedHistories = ({ read, linkOf }: HistorySource) => {
       return undefined
     }
 
-    const complete = yield* read(from)
+    const complete = yield* read(from, through)
     const events = historyPrefix(complete, windowStart(complete, through + 1))
 
     if ((events.at(-1)?.sequence ?? 0) < through) {

@@ -39,6 +39,7 @@ import { FinishedList } from './workspace/finished-fold.ts'
 import { inboxFields, inboxMessages, initialInbox } from './workspace/inbox.ts'
 import { InlineRename } from './workspace/inline-rename.ts'
 import { LifecycleBatch, lifecycleMessages } from './workspace/lifecycle-actions.ts'
+import { MessageEdit, messageEditMessages } from './workspace/message-edit.ts'
 import {
   DraftSave,
   GroupDraft,
@@ -89,6 +90,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ...terminalMessages,
   ...sideChatMessages,
   ...threadForkMessages,
+  ...messageEditMessages,
   ...roomMessages,
   PickedThread: { id: ThreadId, from: Schema.optionalKey(ThreadId) },
   HoveredThread: { id: Schema.NullOr(ThreadId) },
@@ -346,6 +348,7 @@ export const AppModel = Schema.Struct({
   workerPanel: WorkerPanel,
   sideChats: SideChatState,
   forks: ThreadForks,
+  messageEdit: Schema.NullOr(MessageEdit),
   rooms: RoomPanel,
   terminals: TerminalPanel,
   pullRequestBadges: Schema.Record(Schema.String, PullRequestBadge),
@@ -468,6 +471,7 @@ export const initialModel = (
   workerPanel: closedWorkerPanel,
   sideChats: initialSideChats,
   forks: {},
+  messageEdit: null,
   rooms: initialRooms(roomDrafts),
   terminals: emptyTerminalPanel,
   pullRequestBadges: {},

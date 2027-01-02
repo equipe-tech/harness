@@ -11,6 +11,7 @@ import { namedSources } from './app-commands.ts'
 import type { MentionSources } from './app-commands.ts'
 import { renderDraft } from './app-draft-controls.ts'
 import type { ChatMentions } from './app-draft-controls.ts'
+import { editControl } from './app-edit-control.ts'
 import type { Triage } from './app-inbox-view.ts'
 import { newChat } from './app-new-chat.ts'
 import { questionArea } from './app-question.ts'
@@ -324,6 +325,7 @@ export const chatView = (
       pending,
       retry,
       fork: forkControl(data, state, workspace),
+      edit: editControl(data, state, workspace, retained),
       inherited: loadedInheritance(inherited),
     }),
     !side && turnRail(h, data, display),

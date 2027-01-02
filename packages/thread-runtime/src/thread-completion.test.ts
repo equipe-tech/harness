@@ -84,7 +84,12 @@ test('standalone completion checks owed outcomes before the wait table exists', 
 
       using db = new Database(filename)
 
-      db.exec('DROP TRIGGER request_waits_track; DROP TABLE request_waits;')
+      db.exec(`
+        DROP TRIGGER thread_rewinds_track;
+        DROP TABLE thread_rewinds;
+        DROP TRIGGER request_waits_track;
+        DROP TABLE request_waits;
+      `)
 
       expect((yield* change(complete(plain, 2))).state).toBe('Completed')
       expect(yield* Effect.flip(change(complete(id, 4)))).toMatchObject({ reason: 'OpenRun' })
@@ -102,6 +107,30 @@ test('standalone completion checks owed outcomes before the wait table exists', 
       settle.run(id, 6, JSON.stringify({ _tag: 'RunEnded', runId: wake }))
 
       expect((yield* change(complete(id, 6))).state).toBe('Completed')
+    }),
+  ))
+
+test('a request of a replaced message no longer keeps the sender open', () =>
+  run(
+    Effect.gen(function* () {
+      const { id, peer, store, change } = yield* fixture
+      const request = requested(InputId.make('review'), yield* peer())
+
+      yield* store.appendBatch(id, [queued, accepted, request, ended])
+
+      expect(yield* Effect.flip(change(complete(id, 4)))).toMatchObject({ reason: 'OpenRun' })
+
+      const edited = { inputId: InputId.make('edited'), runId: RunId.make('edited-run') }
+
+      yield* store.appendBatch(id, [
+        { _tag: 'HistoryRewound', first: 2, inputId },
+        { _tag: 'InputWithdrawn', inputId },
+        { ...queued, inputId: edited.inputId },
+        { _tag: 'InputAccepted', ...edited },
+        { _tag: 'RunEnded', runId: edited.runId },
+      ])
+
+      expect((yield* change(complete(id, 9))).state).toBe('Completed')
     }),
   ))
 

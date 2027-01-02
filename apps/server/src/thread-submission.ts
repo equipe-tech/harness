@@ -25,7 +25,7 @@ type JoinRun<E> = (
 
 type InputOptions<E> = Pick<
   Extract<Attempt, { readonly _tag: 'Input' }>,
-  'model' | 'hold' | 'priority' | 'steered' | 'deferred'
+  'model' | 'hold' | 'priority' | 'steered' | 'deferred' | 'replaces'
 > & { readonly join?: JoinRun<E> }
 
 class RunSettling extends Data.TaggedError('RunSettling') {}
@@ -46,10 +46,12 @@ export const clientSubmission =
   (
     request: SubmitThreadInput,
     mentions?: ReadonlyArray<Mention>,
-    { deferred }: Pick<Submission, 'deferred'> = {},
+    { deferred, replaces }: Pick<Submission, 'deferred' | 'replaces'> = {},
   ) =>
     Effect.suspend(() => {
-      const immediate = request.continuation === true || request.answer !== undefined
+      const immediate =
+        request.continuation === true || request.answer !== undefined || replaces !== undefined
+
       let steered = request.steers === true
 
       const steerRun = Effect.fnUntraced(function* (thread: SavedThread) {
@@ -77,6 +79,7 @@ export const clientSubmission =
             ? submit(request, undefined, mentions, {
                 priority: 'Command',
                 deferred,
+                replaces,
                 steered,
                 join,
                 hold: immediate ? undefined : holds(request.id),

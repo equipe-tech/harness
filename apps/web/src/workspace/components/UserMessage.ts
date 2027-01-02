@@ -20,6 +20,8 @@ import { gitHubLink } from './GitHubLink.ts'
 import { mentionChip } from './MentionChip.ts'
 import type { mentionParts } from './MentionChip.ts'
 import { groupMention, threadMention } from './MentionTargets.ts'
+import { editButton } from './MessageEdit.ts'
+import type { EditControl } from './MessageEdit.ts'
 import { messageTime } from './MessageTime.ts'
 import { SentImageMention, SentImages } from './SentImages.ts'
 import type { PickThread } from './ThreadLink.ts'
@@ -239,6 +241,14 @@ const queuedText = <M>(h: Html.H<M>, delivery: Exclude<QueuedDelivery, 'Stacked'
   return delivery === null ? ['Queued'] : ['Sends at ', messageTime(h, delivery)]
 }
 
+const editFrom = <M>(
+  h: Html.H<M>,
+  thread: ThreadId,
+  { inputId }: Message,
+  edit: EditControl<M>['requested'] | undefined,
+  busy: boolean,
+) => edit && inputId && editButton(h, busy, edit({ thread, inputId }))
+
 export const userMessage = <M>(
   h: Html.H<M>,
   entry: Message,
@@ -247,6 +257,8 @@ export const userMessage = <M>(
   sentAt: number | null,
   delivery?: QueuedDelivery,
   pick?: PickThread<M>,
+  edit?: EditControl<M>['requested'],
+  editBusy = false,
 ) => {
   const { text, sequence, attachments = [] } = entry
   const queued = delivery !== undefined
@@ -254,8 +266,10 @@ export const userMessage = <M>(
   const hasBubble = attachments.length === 0 || hasText || Boolean(entry.mentions?.length)
   const limit = hasText ? previewEnd(text) : undefined
 
+  const editAction = editFrom(h, thread, entry, edit, editBusy)
+
   const actions = (toggle?: View.Input<M>) =>
-    (hasText || sentAt !== null || queued) &&
+    (hasText || sentAt !== null || queued || editAction) &&
     h.div.class('message-actions user-message-actions').children(
       toggle,
       queued
@@ -267,6 +281,7 @@ export const userMessage = <M>(
           key: `copy-${thread}-${sequence}`,
           props: { text: copiedText(text, entry.mentions ?? []), label: 'Copy prompt' },
         }),
+      editAction,
     )
 
   const render = (fold?: Disclosure<M>) => {

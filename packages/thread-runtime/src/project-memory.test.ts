@@ -433,6 +433,29 @@ test('a decision needs a visible source and disappears on source change, archive
     expect(cleared.version).not.toBe(saved.version)
   }).pipe(Effect.scoped, Effect.runPromise))
 
+test('a decision survives an edit after its source and disappears when the edit removes it', () =>
+  Effect.gen(function* () {
+    const { memory, save, store, lookup } = yield* setup
+    const query = { memory: { kind: 'Decision', query: 'delivery' } }
+
+    const decision: MemoryNote = {
+      kind: 'Decision',
+      topic: 'Delivery',
+      text: 'Use dock six.',
+      source: { thread: source, sequence: 1, revision: 0 },
+    }
+
+    yield* save(yield* memory.read(project), decision)
+
+    yield* store.append(source, { _tag: 'HistoryRewound', first: 3, inputId })
+
+    expect(yield* lookup(query)).toMatchObject({ notes: [{ topic: 'Delivery' }] })
+
+    yield* store.append(source, { _tag: 'HistoryRewound', first: 1, inputId })
+
+    expect(yield* lookup(query)).toEqual({ notes: [] })
+  }).pipe(Effect.scoped, Effect.runPromise))
+
 test('a filtered session page keeps the other results when one thread cannot be read', () =>
   Effect.gen(function* () {
     const { catalog, lookup, configure, filename, thread } = yield* setup

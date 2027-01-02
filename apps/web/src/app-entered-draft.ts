@@ -33,7 +33,7 @@ const sideDraft = ($: AppUpdate, id: ThreadId) => {
   const draft = $.model.drafts[id]
   const thread = openThread(chatThread($, id), id)
 
-  return draft && thread && asksBeside(thread, draft.message) ? draft : undefined
+  return draft && thread && asksBeside(thread, draft) ? draft : undefined
 }
 
 const askedBeside = ($: AppUpdate, id: ThreadId, draft: ThreadDraft) => {

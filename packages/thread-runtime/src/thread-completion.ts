@@ -1,6 +1,7 @@
 import { holdsThread } from '@harness/agent-loop/background-waits'
 import { wakesOnOutcome } from '@harness/agent-loop/outcome-wakes'
 import { owesOutcome, tracksRequestWaits } from '@harness/agent-loop/request-waits'
+import { activeEvents } from '@harness/agent-loop/thread-rewinds'
 import { lifecycleEvent, requestedEvent, settlementEvents } from '@harness/agent-loop/thread-store'
 import type { RunId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -78,12 +79,18 @@ const unfinishedWork = (
   LIMIT 1
 `
 
-const openRequests = (sql: SqlClient.SqlClient, id: ThreadId, settled: Statement.Fragment) => sql`
+const openRequests = (
+  sql: SqlClient.SqlClient,
+  id: ThreadId,
+  settled: Statement.Fragment,
+  active: Statement.Fragment,
+) => sql`
   WITH intents AS MATERIALIZED (
     SELECT thread_id, json_extract(payload, '$.request') AS request
     FROM thread_events INDEXED BY thread_events_requests
     WHERE ${requestedEvent(sql)}
       AND (thread_id = ${id} OR json_extract(payload, '$.target') = ${id})
+      AND ${active}
   )
   SELECT 1 FROM intents WHERE (thread_id, request) NOT IN (
     SELECT thread_id, json_extract(payload, '$.request') FROM ${settled}
@@ -101,7 +108,7 @@ const pendingRequests = Effect.fnUntraced(function* (
 ) {
   return (
     (wakes && (yield* owesOutcome(sql, id, settled))) ||
-    (yield* openRequests(sql, id, settled)).length > 0
+    (yield* openRequests(sql, id, settled, yield* activeEvents(sql))).length > 0
   )
 })
 

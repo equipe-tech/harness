@@ -104,6 +104,7 @@ const eventLine = (now: () => number) =>
       TaskFinished: () => undefined,
       ProviderAccountBound: () => undefined,
       ProviderAccountChanged: () => 'Provider account changed.',
+      HistoryRewound: () => 'Conversation returned to before an edited message.',
       HistoryCompacted: () => 'History compacted.',
       InheritedHistoryCompacted: () => undefined,
       AttachmentsWithheld: () => undefined,

@@ -70,6 +70,7 @@ import { cancelAgentWork, makeThreadCancellation, registerRunOwner } from './thr
 import type { RunOwner } from './thread-cancellation.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import type { ThreadChanges } from './thread-changes.ts'
+import { makeThreadEdits } from './thread-edits.ts'
 import { makeThreadEnvironment } from './thread-environment.ts'
 import type { EnvironmentAccess } from './thread-environment.ts'
 import { makeThreadFollow } from './thread-follow.ts'
@@ -105,6 +106,7 @@ export class ThreadExecution extends Context.Service<
         request: SubmitThreadInput,
         reopen: Parameters<typeof submitReply>[3],
       ) => ReturnType<typeof submitReply>
+      readonly edit: ReturnType<typeof makeThreadEdits>
       readonly cancel: (id: ThreadId, runId: RunId) => Effect.Effect<void, WorkspaceError>
       readonly stop: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
       readonly setQuotaResume: (request: SetQuotaResume) => Effect.Effect<void, WorkspaceError>
@@ -455,6 +457,23 @@ export const threadExecutionLayer = <E>(
           command(
             submitReply(database, stored, request, reopen, submitFromClient(request), submissions),
           ),
+        edit: makeThreadEdits({
+          database,
+          stored,
+          isLive: authority.isLive,
+          cancel: (id, target) => cancel(tasks.cancel(id, target)),
+          submit: (request, replaces, resume) =>
+            command(
+              submitReply(
+                database,
+                stored,
+                request,
+                () => resume,
+                submitFromClient(request, undefined, { replaces }),
+                submissions,
+              ),
+            ),
+        }),
         cancel: (id, runId) => cancel(tasks.cancel(id, runId)),
         inTurn: yield* makeThreadTurns,
         stop: makeThreadStop({

@@ -19,6 +19,7 @@ export const readOnlyExecution = {
   submit: readOnly,
   signalRead: () => Effect.void,
   submitReply: readOnly,
+  edit: readOnly,
   cancel: readOnly,
   stop: readOnly,
   setQuotaResume: readOnly,

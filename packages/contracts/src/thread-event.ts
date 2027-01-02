@@ -346,6 +346,7 @@ export const ThreadEventData = Schema.Union([
     excerpts: Schema.Array(SummaryExcerpt),
     dropped: Schema.Natural,
   }),
+  Schema.TaggedStruct('HistoryRewound', { first: ThreadSequence, inputId: InputId }),
   Schema.TaggedStruct('AttachmentsWithheld', { runId: RunId, through: ThreadSequence }),
   Schema.TaggedStruct('InstructionsLoaded', {
     runId: RunId,

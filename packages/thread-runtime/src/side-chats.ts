@@ -1,3 +1,4 @@
+import { activeEvents } from '@harness/agent-loop/thread-rewinds'
 import { ThreadId } from '@harness/contracts/ids'
 import { SideChatAccess } from '@harness/contracts/side-chat'
 import type { ThreadSettings } from '@harness/contracts/thread-settings'
@@ -82,6 +83,7 @@ export const unsummarizedInheritors = (sql: SqlClient.SqlClient) => {
       return found.map((thread) => thread.id)
     }
 
+    const active = yield* activeEvents(sql)
     const reading: Array<ThreadId> = []
 
     for (const thread of found) {
@@ -89,6 +91,7 @@ export const unsummarizedInheritors = (sql: SqlClient.SqlClient) => {
         SELECT 1 FROM thread_events WHERE thread_id = ${thread.id}
           AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'InheritedHistoryCompacted'
             AND json_extract(payload, '$.firstKept') > ${thread.through} END
+          AND ${active}
         LIMIT 1
       `
 

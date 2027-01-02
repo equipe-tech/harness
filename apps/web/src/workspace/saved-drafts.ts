@@ -219,7 +219,7 @@ const savedText = (thread: ThreadId, message: MessageDraft, side: ThreadDraft['s
   ...(side && { side }),
 })
 
-export const savedDraft = (
+const savedReply = (
   thread: ThreadId,
   { message, submission, sending, awaitingEcho, outbox, images, side }: ThreadDraft,
 ): SavedDraft => {
@@ -247,6 +247,9 @@ export const savedDraft = (
     ...(submission.stopSequence !== null && { stopSequence: submission.stopSequence }),
   }
 }
+
+export const savedDraft = (thread: ThreadId, draft: ThreadDraft): SavedDraft =>
+  draft.edit ? savedText(thread, draft.edit.aside.message, draft.side) : savedReply(thread, draft)
 
 const storedDrafts = (store: KeyValueStore.KeyValueStore) =>
   KeyValueStore.toSchemaStore(KeyValueStore.prefix(store, savedDraftPrefix), StoredDraft)

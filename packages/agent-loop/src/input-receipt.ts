@@ -2,6 +2,7 @@ import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { SqlClient } from 'effect/sql'
 
+import { rewindsHistory } from './active-history.ts'
 import type { CachedHistory } from './history-retention.ts'
 import { receiptEvent } from './thread-event-filters.ts'
 import { submittedInput } from './thread-projections.ts'
@@ -60,7 +61,7 @@ export const heldReceipt = (events: ReadonlyArray<ThreadEvent>, inputId: InputId
   const last = events.at(-1)
 
   if (!prior || !last) {
-    return []
+    return rewindsHistory(events) ? undefined : []
   }
 
   if (prior._tag === 'InputQueued' && last.sequence - prior.sequence > settlementWindow) {
@@ -68,6 +69,10 @@ export const heldReceipt = (events: ReadonlyArray<ThreadEvent>, inputId: InputId
   }
 
   const next = settlement(events, prior)
+
+  if (next?._tag === 'InputWithdrawn' && rewindsHistory(events)) {
+    return undefined
+  }
 
   return next ? [prior, next] : [prior]
 }

@@ -1,3 +1,4 @@
+import type { AttachmentId } from '@harness/contracts/input-attachment'
 import { writtenReferences } from '@harness/contracts/mention'
 import type { Mention } from '@harness/contracts/mention'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
@@ -9,7 +10,9 @@ import { Caret } from './composer-trigger.ts'
 import { withInertReferences, withoutTargets } from './demoted-chips.ts'
 import { ChipTarget, emptyMessage, sameMessage } from './message-draft.ts'
 import type { MessageDraft } from './message-draft.ts'
+import type { ThreadDraft } from './thread-draft.ts'
 import { isUserMessage } from './turns.ts'
+import type { Message } from './turns.ts'
 
 export const HistoryStep = Schema.Literals(['Previous', 'Next'])
 
@@ -19,15 +22,24 @@ export const PromptRecall = Schema.Struct({ sequence: Schema.Int, caret: Caret, 
 
 type PromptRecall = typeof PromptRecall.Type
 
+type SentImages = ThreadDraft['images']
+
 type SentChip = Chip<ChipTarget | 'Image' | 'Gone' | 'Written'>
+
+const sentImage = (images: SentImages, id: AttachmentId) => {
+  const image = images.find((other) => other._tag === 'Uploaded' && other.attachment.id === id)
+
+  return image && ChipTarget.Image({ key: image.key, file: image.file })
+}
 
 const sentChip = (
   { start, end, target }: Mention,
   workers: ReadonlyArray<ThreadSummary>,
+  images: SentImages,
 ): ReadonlyArray<SentChip> => {
   switch (target._tag) {
     case 'Image':
-      return [{ start, end, target: 'Image' }]
+      return [{ start, end, target: sentImage(images, target.attachmentId) ?? 'Image' }]
     case 'File':
       return [{ start, end, target: ChipTarget.File({ path: target.path }) }]
     case 'Skill':
@@ -59,6 +71,7 @@ const recallable = (
   text: string,
   mentions: ReadonlyArray<Mention>,
   workers: ReadonlyArray<ThreadSummary>,
+  images: SentImages = [],
 ): MessageDraft => {
   const written = writtenReferences(text, mentions).map(({ start, end }): SentChip => ({
     start,
@@ -66,7 +79,7 @@ const recallable = (
     target: 'Written',
   }))
 
-  const chips = [...mentions.flatMap((mention) => sentChip(mention, workers)), ...written]
+  const chips = [...mentions.flatMap((mention) => sentChip(mention, workers, images)), ...written]
   const sent = { text, mentions: chips.toSorted((first, second) => first.start - second.start) }
   const named = withoutTargets(sent, (target) => target === 'Gone')
   const kept = withInertReferences(withoutChips(named, (target) => target === 'Image'))
@@ -78,6 +91,12 @@ const recallable = (
     ),
   }
 }
+
+export const sentMessage = (
+  { text, mentions = [] }: Message,
+  workers: ReadonlyArray<ThreadSummary>,
+  images: SentImages,
+) => recallable(text, mentions, workers, images)
 
 type PromptEntry = { readonly sequence: number; readonly message: MessageDraft }
 

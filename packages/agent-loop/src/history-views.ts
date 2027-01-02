@@ -1,5 +1,6 @@
 import type { ThreadId } from '@harness/contracts/ids'
 
+import { rewindsHistory } from './active-history.ts'
 import { completeEvents } from './complete-history.ts'
 import { followHistory } from './history-lineage.ts'
 import { continues, extendHistory, newerHistory, projectHistory } from './history-prefix.ts'
@@ -95,9 +96,10 @@ export const makeHistoryViews = (capacity: number) => {
     run: RunRead | undefined,
     publish: boolean,
   ) => {
-    const cached = reopensArchive(held.archive, tail.events)
-      ? undefined
-      : restoreHistory(withPrefix(id, held))
+    const cached =
+      rewindsHistory(tail.events) || reopensArchive(held.archive, tail.events)
+        ? undefined
+        : restoreHistory(withPrefix(id, held))
 
     if (!cached) {
       return undefined

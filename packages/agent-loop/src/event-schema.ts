@@ -32,6 +32,7 @@ import {
   requestedEvent,
 } from './thread-event-filters.ts'
 import { installLifecycleEvents } from './thread-lifecycle-events.ts'
+import { installThreadRewinds, threadRewindsReady } from './thread-rewinds.ts'
 import { installWorkspaceState, workspaceStateReady } from './thread-workspace-state.ts'
 import { installWorkspaceJournal, workspaceJournalCoverage } from './workspace-change-journal.ts'
 import { workspaceWaitIndex } from './workspace-thread-waits.ts'
@@ -85,6 +86,7 @@ const storageChecks = [
   cellStorageReady,
   retainedOutputsReady,
   searchStorageReady,
+  threadRewindsReady,
 ]
 
 const needsEventMigration = Effect.fnUntraced(function* (reader: SqlClient.SqlClient) {
@@ -200,6 +202,8 @@ const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
       yield* installRetainedOutputs(sql)
 
       yield* installHistoryRevisions(sql)
+
+      yield* installThreadRewinds(sql)
 
       yield* installSearchStorage(sql)
 

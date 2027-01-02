@@ -376,6 +376,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
       ThreadRequestClosed: requests.update,
       ProviderAccountBound: () => {},
       ProviderAccountChanged: () => {},
+      HistoryRewound: () => {},
       HistoryCompacted: (event) => {
         openWork(event).steps.push({ _tag: 'Compaction', sequence: event.sequence })
       },

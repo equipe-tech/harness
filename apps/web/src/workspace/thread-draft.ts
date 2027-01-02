@@ -11,6 +11,7 @@ import { Schema } from 'effect'
 
 import { attachmentDraftFields, emptyAttachments, isUploading } from './attachment-draft.ts'
 import { closedTrigger, Trigger } from './composer-trigger.ts'
+import { DraftEdit } from './draft-edit.ts'
 import { emptyMessage, MessageDraft } from './message-draft.ts'
 import { PromptRecall } from './prompt-history.ts'
 import { SideStart } from './side-start.ts'
@@ -60,6 +61,7 @@ const Outbox = Schema.Union([
 
 export const ThreadDraft = Schema.Struct({
   side: Schema.NullOr(SideStart),
+  edit: Schema.NullOr(DraftEdit),
   outbox: Schema.NullOr(Outbox),
   message: MessageDraft,
   trigger: Trigger,
@@ -76,6 +78,7 @@ export type ThreadDraft = typeof ThreadDraft.Type
 
 export const blankDraft: ThreadDraft = {
   side: null,
+  edit: null,
   message: emptyMessage,
   outbox: null,
   trigger: closedTrigger,

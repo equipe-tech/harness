@@ -1,10 +1,13 @@
 import { responseForkPoint } from '@harness/agent-loop/fork-point'
+import { threadDatabaseReader } from '@harness/agent-loop/thread-database'
+import { readRewoundHistory } from '@harness/agent-loop/thread-rewinds'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ForkThread, InheritedConversation } from '@harness/contracts/thread-fork'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer, Option } from 'effect'
+import { SqlClient } from 'effect/sql'
 
 import { inheritedConversation, inheritedEvents } from './inherited-conversation.ts'
 import { catalogThread, listedProject } from './project-folders.ts'
@@ -29,6 +32,14 @@ const invalid = () => new WorkspaceError({ reason: 'InvalidInput' })
 
 export const threadForksLayer = (database: string) => {
   const events = (id: ThreadId) => savedEvents(database, id).pipe(Effect.mapError(unavailable))
+
+  const eventsAt = (id: ThreadId, through: number) =>
+    SqlClient.SqlClient.pipe(
+      Effect.flatMap((sql) => readRewoundHistory(sql, id, through)),
+      Effect.provide(threadDatabaseReader(database)),
+      Effect.mapError(unavailable),
+      Effect.flatMap((kept) => (kept ? Effect.succeed(kept) : events(id))),
+    )
 
   return Layer.effect(
     ThreadForks,
@@ -73,7 +84,10 @@ export const threadForksLayer = (database: string) => {
 
         return (
           inherited.from === response.thread &&
-          responseForkPoint(yield* events(response.thread), response.sequence) === inherited.through
+          responseForkPoint(
+            yield* eventsAt(response.thread, inherited.through),
+            response.sequence,
+          ) === inherited.through
         )
       })
 
@@ -85,12 +99,15 @@ export const threadForksLayer = (database: string) => {
           return thread.inherited ?? (yield* invalid())
         }
 
-        const history = yield* events(response.thread)
+        const inheritedThrough =
+          response.thread === id
+            ? undefined
+            : (yield* inheritedLink(thread, response.thread)).through
 
         const visible =
-          response.thread === id
-            ? history
-            : inheritedEvents(history, (yield* inheritedLink(thread, response.thread)).through)
+          inheritedThrough === undefined
+            ? yield* events(id)
+            : inheritedEvents(yield* eventsAt(response.thread, inheritedThrough), inheritedThrough)
 
         const through = responseForkPoint(visible, response.sequence)
 
@@ -143,7 +160,7 @@ export const threadForksLayer = (database: string) => {
 
       return ThreadForks.of({
         fork: (request) => execution.inTurn(request.id, fork(request)),
-        inherited: (id) => inheritedConversation({ linkOf, events }, id),
+        inherited: (id) => inheritedConversation({ linkOf, events: eventsAt }, id),
       })
     }),
   )

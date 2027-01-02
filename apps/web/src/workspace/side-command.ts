@@ -2,6 +2,7 @@ import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 
 import { applyEdit, slicedChips } from './chip-text.ts'
 import type { MessageDraft } from './message-draft.ts'
+import type { ThreadDraft } from './thread-draft.ts'
 import { hasParent } from './thread-summary.ts'
 
 const command = /^\/(?:btw|side)(?=\s|$)/iu
@@ -24,8 +25,10 @@ const questionStart = (text: string, from = 0): number => {
     : end + (separator.exec(rest)?.[0].length ?? 0)
 }
 
-export const asksBeside = (thread: ThreadDetail, { text }: MessageDraft) =>
-  !hasParent(thread) && !thread.starting && command.test(text)
+export const asksBeside = (
+  thread: ThreadDetail,
+  { message, edit }: Pick<ThreadDraft, 'message' | 'edit'>,
+) => edit === null && !hasParent(thread) && !thread.starting && command.test(message.text)
 
 export const completedSideCommand = (name: string, question: MessageDraft): MessageDraft =>
   applyEdit(

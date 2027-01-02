@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 
+import { appendReplacement } from '@harness/agent-loop/message-replacement'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
@@ -8,7 +9,7 @@ import { Context, Effect, Layer, Queue } from 'effect'
 import { Statement } from 'effect/sql'
 
 import { makeBackgroundCompletions } from './background-completions.ts'
-import { pollUntil, run, threadProject } from './scenario.test-utils.ts'
+import { pollUntil, run, startedInput, threadProject } from './scenario.test-utils.ts'
 import { storedThread } from './thread-attempt.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 
@@ -99,6 +100,52 @@ test('a later successful run cannot authorize a cancelled or failed run’s cont
       ])
 
       expect(history.filter((event) => event._tag === 'InputQueued')).toEqual([])
+    }).pipe(Effect.provide(layer)),
+  ))
+
+test('a command of a replaced message finishes without a follow-up', () =>
+  run(
+    Effect.gen(function* () {
+      const { id, start, store, sessions, resumed, release } = yield* heldThread
+      const inputId = InputId.make('replaced')
+      const runId = RunId.make('replaced-run')
+
+      yield* store.appendBatch(id, startedInput(inputId, runId))
+
+      yield* start(runId, 'resume')
+
+      yield* store.append(id, { _tag: 'RunEnded', runId })
+
+      yield* appendReplacement(
+        store,
+        id,
+        { inputId, latest: inputId },
+        {
+          _tag: 'InputQueued',
+          inputId: InputId.make('edited'),
+          text: 'Edited',
+          delivery: 'Interrupt',
+          attachments: [],
+          mentions: [],
+        },
+      )
+
+      yield* store.appendBatch(id, [
+        { _tag: 'InputAccepted', inputId: InputId.make('edited'), runId: RunId.make('edited-run') },
+        { _tag: 'RunEnded', runId: RunId.make('edited-run') },
+      ])
+
+      const before = yield* store.read(id)
+
+      release()
+
+      yield* pollUntil(
+        Effect.sync(() => sessions.background.exits.get(id)?.size ?? 0),
+        (waiting) => waiting === 0,
+      )
+
+      expect(yield* store.read(id)).toEqual(before)
+      expect(yield* Queue.size(resumed)).toBe(0)
     }).pipe(Effect.provide(layer)),
   ))
 

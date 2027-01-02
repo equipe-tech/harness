@@ -9,7 +9,10 @@ import { projectWork } from './timeline.ts'
 
 type Lineage = {
   readonly linkOf: (id: ThreadId) => Effect.Effect<Inheritance | null | undefined, WorkspaceError>
-  readonly events: (id: ThreadId) => Effect.Effect<ReadonlyArray<ThreadEvent>, WorkspaceError>
+  readonly events: (
+    id: ThreadId,
+    through: number,
+  ) => Effect.Effect<ReadonlyArray<ThreadEvent>, WorkspaceError>
 }
 
 type Segment = InheritedConversation[number]
@@ -45,7 +48,7 @@ export const inheritedConversation = Effect.fnUntraced(function* (
       break
     }
 
-    const { timeline } = projectWork(inheritedEvents(yield* events(from), through))
+    const { timeline } = projectWork(inheritedEvents(yield* events(from, through), through))
     const accepted = timeline.filter((entry) => !('queued' in entry && entry.queued === true))
     const { shown, prompts, cut } = latestPrompts(accepted, room)
 

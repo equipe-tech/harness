@@ -4,6 +4,7 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Array as Arr, Effect, Option, Schema, SchemaIssue } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
 
+import { activeRows } from './active-history.ts'
 import { compressReply, shareReplies } from './history-compression.ts'
 import { parseEventPayload } from './stored-tool-output.ts'
 import type { StoredPayload } from './stored-tool-output.ts'
@@ -204,6 +205,12 @@ export const readHistoryRows = Effect.fnUntraced(function* (
   return tail.read()
 })
 
+export const readActiveHistory = (
+  saved: ReadonlyArray<SavedRow>,
+  after: number,
+  textAllowance?: number,
+) => readHistoryRows(after === 0 ? activeRows(saved) : saved, after, textAllowance)
+
 export const readSavedHistory = (
   sql: SqlClient.SqlClient,
   recordedAt: Statement.Fragment = sql`recorded_at`,
@@ -214,5 +221,5 @@ export const readSavedHistory = (
       FROM thread_events WHERE thread_id = ${threadId} ORDER BY sequence
     `
 
-    return (yield* readHistoryRows(rows, 0)).events
+    return (yield* readActiveHistory(rows, 0)).events
   })

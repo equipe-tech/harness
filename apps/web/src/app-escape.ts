@@ -53,6 +53,7 @@ const openLayers = (model: AppModel) => [
   model.threadOptions,
   model.threadMenu !== null,
   model.modelMenu !== null,
+  model.messageEdit !== null,
   shownPrompt(model.deletions) !== null,
   showsRoomLoss(model.rooms.loss),
   onScreenRoom(model) !== null && (model.rooms.menu !== null || model.rooms.turningOff !== null),

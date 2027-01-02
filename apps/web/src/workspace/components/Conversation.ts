@@ -10,6 +10,7 @@ import type { Html } from 'effect/ui/html'
 import type { WorkDisplay } from '../../settings/preferences.ts'
 import { conversationPages, pageEntries, visibleStep } from '../conversation-pages.ts'
 import type { ConversationEntry } from '../conversation-pages.ts'
+import { editableMessage } from '../draft-edit.ts'
 import { quotaPaused } from '../quota-pause.ts'
 import { retryWait, runActivity, runActivityMark } from '../run-activity.ts'
 import { recordedStop, runStopText, unrecordedStopText } from '../run-stop.ts'
@@ -27,6 +28,7 @@ import { CodeWraps } from './CodeBlock.ts'
 import type { ForkControl } from './ForkButton.ts'
 import { HistoryWindow } from './HistoryWindow.ts'
 import { inheritedConversation } from './InheritedConversation.ts'
+import type { EditControl } from './MessageEdit.ts'
 import { messageTime } from './MessageTime.ts'
 import { roomPostsRow } from './RoomPostsRow.ts'
 import { foldedThrough, RunFoldPause, runFoldRow, RunFolds, shownFolds } from './RunFold.ts'
@@ -88,6 +90,7 @@ type Participants<M> = {
   readonly workers: Workers
   readonly links: ThreadLinks<M> | undefined
   readonly fork?: ForkControl<M> | undefined
+  readonly edit?: EditControl<M> | undefined
 }
 
 const noWorkers: Workers = []
@@ -124,6 +127,9 @@ const assistantView = <M>(
     fork?.busy,
   )
 
+const editOf = <M>(entry: Message, { edit }: Participants<M>) =>
+  [editableMessage(entry) ? edit?.requested : undefined, edit?.busy] as const
+
 const messageView = <M>(
   h: Html.H<M>,
   entry: Message | Extract<TimelineEntry, { _tag: 'ThreadRequest' | 'ThreadNotice' }>,
@@ -151,6 +157,7 @@ const messageView = <M>(
     sentAt,
     queuedDelivery(entry, thread),
     participants.links?.pick,
+    ...editOf(entry, participants),
   )
 }
 
@@ -426,6 +433,7 @@ export const conversation = <M>(
     summary,
     links,
     fork,
+    edit,
     inherited,
     pending,
     retry,
@@ -436,6 +444,7 @@ export const conversation = <M>(
     readonly summary?: ThreadSummary | undefined
     readonly links?: ThreadLinks<M>
     readonly fork?: ForkControl<M> | undefined
+    readonly edit?: EditControl<M> | undefined
     readonly inherited?: InheritedConversation | undefined
     readonly pending?: Pending | undefined
     readonly retry?: StopRetry<M> | undefined
@@ -454,7 +463,7 @@ export const conversation = <M>(
       const content = contentView(
         h,
         thread,
-        { workers, links, fork },
+        { workers, links, fork, edit },
         workDisplay,
         pending,
         retry,

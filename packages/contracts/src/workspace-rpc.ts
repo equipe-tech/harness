@@ -23,7 +23,7 @@ import {
   GitHubRepositoryList,
   GitHubRepositoryQuery,
 } from './github-repositories.ts'
-import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from './ids.ts'
+import { ResponseId, RunId, ThreadId, ToolCallId } from './ids.ts'
 import {
   AttachmentContent,
   AttachmentId,
@@ -54,6 +54,7 @@ import { WorkspaceRecovery } from './server-trace.ts'
 import { GetThreadAlertPreviews } from './thread-alert-preview.ts'
 import { ArchiveCompletedThread, ArchiveThread, UnarchiveThread } from './thread-archive.ts'
 import { ThreadDeletion, WorktreeOutcome } from './thread-deletion.ts'
+import { threadInputRpcs } from './thread-edit.ts'
 import { RecordedAt, ThreadEvent, ThreadSequence } from './thread-event.ts'
 import { InheritedFrom, inheritingThreadRpcs } from './thread-fork.ts'
 import { CreateThread, CreateThreadInGroup, SubmitThreadInput } from './thread-input.ts'
@@ -156,6 +157,7 @@ export const threadFailureReadHeader = 'x-harness-thread-failure-read'
 export const threadPatchHeader = 'x-harness-thread-patch'
 
 export {
+  historyRewindsHeader,
   roomPostsHeader,
   threadNoticesHeader,
   threadRequestsHeader,
@@ -304,6 +306,7 @@ export const WorkspaceRpc = RpcGroup.make(
   ...memoryRpcs,
   ...workerLimitRpcs,
   ...inheritingThreadRpcs,
+  ...threadInputRpcs,
   ...roomRpcs,
   placementRpc,
   Rpc.make('EditThreadGroup', {
@@ -352,11 +355,6 @@ export const WorkspaceRpc = RpcGroup.make(
   }),
   Rpc.make('RevealMessageFile', {
     payload: { id: ThreadId, path: Schema.String },
-    error: WorkspaceError,
-  }),
-  Rpc.make('SubmitThreadInput', {
-    payload: SubmitThreadInput,
-    success: InputId,
     error: WorkspaceError,
   }),
   Rpc.make('CancelThreadRun', {

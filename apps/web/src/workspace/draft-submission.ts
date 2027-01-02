@@ -22,7 +22,9 @@ type Request = {
 }
 
 const draftContinuation = (draft: ThreadDraft, { thread, busy, stopping }: Request) =>
-  thread === undefined || hasInputContent(draft.message.text, draft.images.length)
+  thread === undefined ||
+  draft.edit !== null ||
+  hasInputContent(draft.message.text, draft.images.length)
     ? undefined
     : runContinuation(thread, draft, { saving: busy, stopping })
 

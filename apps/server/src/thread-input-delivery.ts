@@ -27,6 +27,8 @@ const rejectInput = <A>(submission: Effect.Effect<A, ThreadStoreError | InputRej
         reason === 'DeliveryChanged'
           ? Effect.fail(new WorkspaceError({ reason: 'NotFound' }))
           : invalidInput(),
+      ReplacementRefused: ({ reason }) =>
+        reason === 'RunOpen' ? Effect.fail(new WorkspaceError({ reason: 'Busy' })) : invalidInput(),
       AttachmentError: (error) => Effect.fail(attachmentRejection(error)),
     }),
   )
@@ -50,11 +52,13 @@ export const submitInput = (
     mentions,
     model,
     deferred,
+    replaces,
   }: {
     readonly account: string | undefined
     readonly mentions: ReadonlyArray<Mention>
     readonly model: string | undefined
     readonly deferred?: Submission['deferred']
+    readonly replaces?: Submission['replaces']
   },
 ) =>
   rejectInput(
@@ -72,6 +76,7 @@ export const submitInput = (
           undefined,
           undefined,
           deferred,
+          replaces,
         ),
   )
 
