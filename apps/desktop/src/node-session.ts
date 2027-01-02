@@ -8,6 +8,7 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Exit, Fiber, FiberMap, FiberSet, RcMap, Semaphore, Stream } from 'effect'
 
 import { WorkspaceTransport } from '../../web/src/workspace/services/EnvironmentConnection.ts'
+import { wakeSignal } from './connection-supervisor.ts'
 import { manageNodes } from './node-management.ts'
 import { nodeEvent, readNodeRequest } from './node-pipe.ts'
 import { prepareProject } from './node-projects.ts'
@@ -20,7 +21,11 @@ type Operation = Extract<DesktopNodeRequest, { readonly generation: string }>
 
 type Route = (request: Operation) => Effect.Effect<void>
 
-type Registration = { readonly attempt: number; revision?: string }
+type Registration = {
+  readonly attempt: number
+  revisions: ReadonlyArray<string>
+  readonly wake: Effect.Success<typeof wakeSignal>['wake']
+}
 
 const failure = (request: Operation, reason: string): DesktopNodeEvent => {
   const { key, id, generation } = request
@@ -151,20 +156,39 @@ const desktopSession = Effect.fnUntraced(function* (directory: string, send: Emi
       FiberSet.run(controls),
     )
 
-  const connect = (id: EnvironmentId, attempt: number) => {
-    const entry: Registration = { attempt }
+  const connect = Effect.fnUntraced(function* (id: EnvironmentId, attempt: number) {
+    const { wakes, wake } = yield* wakeSignal
+    const registration: Registration = { attempt, revisions: [], wake }
+    let verified = false
+    let shown = ''
 
-    const state = (state: DesktopNodeState['state'], reason?: string) =>
-      Effect.suspend(() =>
-        send({
+    const state = (
+      state: DesktopNodeState['state'],
+      reason?: string,
+      generation: string = crypto.randomUUID(),
+    ) =>
+      Effect.suspend(() => {
+        const status = `${state}:${reason}`
+
+        if (shown === status) {
+          return Effect.void
+        }
+
+        shown = status
+
+        verified ||= state === 'Online'
+
+        return send({
           _tag: 'State',
           id,
           attempt,
           state,
-          generation: crypto.randomUUID(),
+          generation,
           ...(reason && { reason }),
-        }),
-      )
+        })
+      })
+
+    const searching = Effect.suspend(() => state(verified ? 'Reconnecting' : 'Connecting'))
 
     const ready = Effect.gen(function* () {
       const generation = crypto.randomUUID()
@@ -174,25 +198,32 @@ const desktopSession = Effect.fnUntraced(function* (directory: string, send: Emi
 
       online.set(id, route)
 
-      yield* send({ _tag: 'State', id, generation, attempt, state: 'Online' })
+      yield* state('Online', undefined, generation)
 
       return yield* lost
     })
 
-    return Effect.sync(() => active.set(id, entry)).pipe(
-      Effect.andThen(state('Connecting')),
-      Effect.andThen(
-        nodes.projects(id, Effect.never, (revision) => {
-          entry.revision = revision
+    active.set(id, registration)
 
-          return { online: ready, reconnecting: state('Reconnecting') }
+    return yield* searching.pipe(
+      Effect.andThen(
+        nodes.hold(id, {
+          wakes,
+          claim: (...revisions) => {
+            registration.revisions = revisions
+          },
+          online: ready,
+          retrying: ({ reason }) =>
+            verified || reason === 'Conflict' ? searching : state('Offline', reason),
+          exhausted: ({ reason }) => state('Offline', reason),
+          resuming: searching,
         }),
       ),
       Effect.catch(({ reason }) => state(terminal(reason), reason)),
       Effect.catchDefect(() => state('Unavailable')),
       Effect.ensuring(Effect.sync(() => active.delete(id))),
     )
-  }
+  })
 
   const disconnect = (id: EnvironmentId, attempt: number, reason?: string) =>
     change(
@@ -219,40 +250,45 @@ const desktopSession = Effect.fnUntraced(function* (directory: string, send: Emi
       }),
     )
 
-  const list = (key: string) =>
-    Effect.gen(function* () {
-      const records = yield* nodes.registrations
+  const list = (key: string, requested: number) =>
+    nodes
+      .registrations((records) => {
+        const revisions = new Map(
+          records.map(({ environment, revision }) => [environment.id, revision]),
+        )
 
-      const revisions = new Map(
-        records.map(({ environment, revision }) => [environment.id, revision]),
-      )
+        const retired = Array.from(active).flatMap(([id, { attempt, revisions: held }]) => {
+          const current = revisions.get(id)
+          const outdated = held.length > 0 && current !== undefined && !held.includes(current)
 
-      const retirements: Array<Fiber.Fiber<void>> = []
+          return attempt <= requested && (current === undefined || outdated)
+            ? [{ id, attempt, reason: outdated ? 'Unavailable' : 'NotFound' }]
+            : []
+        })
 
-      for (const [id, { attempt, revision }] of active) {
-        const current = revisions.get(id)
-
-        if (!current || (revision && revision !== current)) {
-          const job = yield* disconnect(id, attempt, current ? 'Unavailable' : 'NotFound')
-
-          retirements.push(job)
-        }
-      }
-
-      yield* FiberSet.run(
-        listings,
-        Effect.flatMap(Fiber.awaitAll(retirements), (results) =>
-          results.every(Exit.isSuccess)
-            ? send({ _tag: 'Listed', key, ids: Array.from(revisions.keys()) })
-            : send({ _tag: 'ListFailed', key }),
+        return { ids: Array.from(revisions.keys()), retired }
+      })
+      .pipe(
+        Effect.flatMap(({ ids, retired }) =>
+          Effect.forEach(retired, ({ id, attempt, reason }) =>
+            disconnect(id, attempt, reason),
+          ).pipe(
+            Effect.flatMap(Fiber.awaitAll),
+            Effect.flatMap((results) =>
+              results.every(Exit.isSuccess)
+                ? send({ _tag: 'Listed', key, ids })
+                : send({ _tag: 'ListFailed', key }),
+            ),
+          ),
         ),
+        Effect.catch(() => send({ _tag: 'ListFailed', key })),
+        FiberSet.run(listings),
       )
-    }).pipe(Effect.catch(() => send({ _tag: 'ListFailed', key })))
 
   const dispatch = (request: DesktopNodeRequest) => {
     switch (request._tag) {
       case 'List':
-        return list(request.key)
+        return list(request.key, latest)
       case 'Connect': {
         if (request.attempt <= latest) {
           return Effect.void
@@ -272,6 +308,16 @@ const desktopSession = Effect.fnUntraced(function* (directory: string, send: Emi
       }
       case 'Disconnect':
         return disconnect(request.id, request.attempt)
+      case 'Wake':
+        return Effect.sync(() => {
+          for (const [id, { wake }] of active) {
+            if (request.verify) {
+              wake('Returned')
+            } else if (!online.has(id)) {
+              wake('Focused')
+            }
+          }
+        })
       default:
         return online.get(request.id)?.(request) ?? send(failure(request, 'Unavailable'))
     }

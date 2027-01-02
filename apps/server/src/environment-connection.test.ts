@@ -3,7 +3,7 @@ import { beforeAll, expect, test } from 'bun:test'
 import { InputId } from '@harness/contracts/ids'
 import { environmentPath } from '@harness/contracts/workspace-environment'
 import { workspaceRpcPath } from '@harness/contracts/workspace-rpc'
-import { Effect, Fiber, Option, Stream } from 'effect'
+import { Effect, Exit, Fiber, Option, Stream } from 'effect'
 
 import { workspaceFailure } from '../../web/src/workspace/services/WorkspaceClient.ts'
 import { upload } from './attachments.fixture.ts'
@@ -29,6 +29,136 @@ const submit = (connection: Connection, text: string) =>
 
     return { receipt, latest: latest.timeline }
   })
+
+const holdReply = () => {
+  const accepted = Promise.withResolvers<void>()
+  const released = Promise.withResolvers<void>()
+
+  return {
+    accepted: Effect.promise(() => accepted.promise),
+    release: () => released.resolve(),
+    fail: () => released.reject(new Error('Connection reset')),
+    reply: (reply: Response) =>
+      new Response(
+        new ReadableStream(
+          {
+            async pull(controller) {
+              accepted.resolve()
+
+              await released.promise
+
+              controller.enqueue(new Uint8Array(await reply.arrayBuffer()))
+
+              controller.close()
+            },
+          },
+          { highWaterMark: 0 },
+        ),
+        { headers: reply.headers },
+      ),
+  }
+}
+
+const unopened = Effect.fnUntraced(function* (key: Uint8Array) {
+  const server = yield* node('C reply', key)
+
+  const opened = Promise.withResolvers<{ end: () => void }>()
+  let stalling = true
+
+  const closed = Bun.listen({
+    hostname: '127.0.0.1',
+    port: 0,
+    socket: {
+      open: (socket) => {
+        if (stalling) {
+          stalling = false
+
+          opened.resolve(socket)
+        } else {
+          socket.end()
+        }
+      },
+      data: () => undefined,
+    },
+  })
+
+  yield* Effect.addFinalizer(() => Effect.sync(() => closed.stop(true)))
+
+  const gates: Array<ReturnType<typeof holdReply>> = []
+
+  const connection = yield* connect(
+    server.target,
+    (path, reply) => (path === workspaceRpcPath ? gates.shift()?.reply(reply) : undefined) ?? reply,
+    `http://127.0.0.1:${closed.port}`,
+  )
+
+  const held = Effect.fnUntraced(function* <A, E>(call: Effect.Effect<A, E>) {
+    const gate = holdReply()
+
+    gates.push(gate)
+
+    const fiber = yield* call.pipe(Effect.exit, Effect.forkScoped)
+
+    yield* gate.accepted
+
+    return { gate, exit: Fiber.join(fiber) }
+  })
+
+  const { rpc } = connection
+
+  yield* rpc.GetThread({ id })
+
+  const submission = yield* held(rpc.SubmitThreadInput({ id, inputId, text: 'C prompt' }))
+  const doomed = yield* held(rpc.GetThread({ id }))
+
+  const late = yield* connection.update.pipe(Stream.runHead, Effect.flip, Effect.forkScoped)
+  const stalled = yield* Effect.promise(() => opened.promise)
+
+  const unproven = yield* Effect.all(
+    Array.from({ length: 3 }, () => connection.update.pipe(Stream.runHead, Effect.flip)),
+    { concurrency: 'unbounded' },
+  )
+
+  yield* Effect.all([rpc.GetThread({ id }), rpc.GetThread({ id })], { concurrency: 'unbounded' })
+
+  const fresh = yield* held(rpc.GetThread({ id }))
+
+  doomed.gate.fail()
+
+  const reset = yield* doomed.exit
+
+  stalled.end()
+
+  yield* Fiber.join(late)
+
+  yield* rpc.GetThread({ id })
+
+  submission.gate.release()
+
+  fresh.gate.release()
+
+  const receipt = yield* submission.exit
+  const read = yield* fresh.exit
+  const broken = yield* held(rpc.GetThread({ id }))
+
+  broken.gate.fail()
+
+  yield* broken.exit
+
+  yield* rpc.GetThread({ id })
+
+  const confirmed = yield* submit(yield* connect(server.target), 'C prompt')
+
+  return {
+    unproven,
+    receipt,
+    confirmed,
+    reset: reset._tag,
+    read: read._tag,
+    paths: connection.requests.map(({ path }) => path),
+    runs: server.provider.requests.length,
+  }
+})
 
 const scenario = Effect.gen(function* () {
   const key = crypto.getRandomValues(new Uint8Array(32))
@@ -59,32 +189,21 @@ const scenario = Effect.gen(function* () {
   yield* split.rpc.GetThread({ id })
 
   const refused = yield* split.watch(id).pipe(Stream.runHead, Effect.flip)
-  const started = Promise.withResolvers<void>()
-  const release = Promise.withResolvers<void>()
 
-  const old = yield* connect(first.target, (path, reply) => {
-    if (path !== workspaceRpcPath) {
-      return reply
-    }
+  const silent = yield* unopened(key)
+  const answered = yield* connect(first.target)
 
-    return new Response(
-      new ReadableStream(
-        {
-          async pull(controller) {
-            started.resolve()
+  yield* answered.rpc.GetThread({ id })
 
-            await release.promise
+  const declined = yield* answered.update.pipe(Stream.runHead, Effect.flip)
 
-            controller.enqueue(new Uint8Array(await reply.arrayBuffer()))
+  yield* answered.rpc.GetThread({ id })
 
-            controller.close()
-          },
-        },
-        { highWaterMark: 0 },
-      ),
-      { headers: reply.headers },
-    )
-  })
+  const reply = holdReply()
+
+  const old = yield* connect(first.target, (path, response) =>
+    path === workspaceRpcPath ? reply.reply(response) : response,
+  )
 
   const pull = yield* old.workspace.pipe(Stream.rechunk(1), Stream.toPull)
   const [initial] = yield* pull
@@ -96,7 +215,7 @@ const scenario = Effect.gen(function* () {
     .GetThread({ id })
     .pipe(Effect.mapError(workspaceFailure), Effect.flip, Effect.forkChild)
 
-  yield* Effect.promise(() => started.promise)
+  yield* reply.accepted
 
   const operation = yield* old.update.pipe(Stream.runHead, Effect.flip)
   const beforeDisconnect = old.sockets[0]?.readyState
@@ -106,7 +225,7 @@ const scenario = Effect.gen(function* () {
   const [stale] = yield* pull
   const late = yield* Fiber.join(pending)
 
-  release.resolve()
+  reply.release()
 
   const siblingState = old.sockets[1]?.readyState
   const other = yield* b.rpc.GetThread({ id })
@@ -136,6 +255,9 @@ const scenario = Effect.gen(function* () {
     right,
     wrong,
     split,
+    silent,
+    answered,
+    declined,
     refused,
     rejected,
     late,
@@ -224,6 +346,48 @@ test('a verified HTTP route never releases a bearer or thread ID on a misdirecte
   expect(split.frames.join('')).not.toMatch(/Bearer|WatchThread|same-thread/u)
   expect(split.locked()).toBe(false)
   expect(split.blocked()).toBe(true)
+})
+
+test('only a failed call or an unproven socket on the current proof asks for one shared check', () => {
+  const { unproven, receipt, confirmed, paths, runs } = observed.silent
+
+  expect(unproven.map(({ reason }) => reason)).toEqual([
+    'Unavailable',
+    'Unavailable',
+    'Unavailable',
+  ])
+
+  expect(receipt).toEqual(Exit.succeed(inputId))
+  expect(confirmed.receipt).toBe(inputId)
+  expect(confirmed.latest).toMatchObject([{ text: 'C prompt' }, { text: 'C reply' }])
+  expect(runs).toBe(1)
+
+  expect(paths).toEqual([
+    '/environment',
+    '/rpc/',
+    '/rpc/',
+    '/rpc/',
+    '/environment',
+    '/rpc/',
+    '/rpc/',
+    '/rpc/',
+    '/rpc/',
+    '/rpc/',
+    '/environment',
+    '/rpc/',
+  ])
+})
+
+test('a call that fails on an older proof leaves the calls of a newer one running', () => {
+  expect(observed.silent.reset).toBe('Failure')
+  expect(observed.silent.read).toBe('Success')
+})
+
+test('an operation that the server declines keeps the proven route without another check', () => {
+  const { answered, declined } = observed
+
+  expect(declined.reason).toBe('Unavailable')
+  expect(answered.requests.map(({ path }) => path)).toEqual(['/environment', '/rpc/', '/rpc/'])
 })
 
 test('a rejected operation and then a failed watch leave healthy sibling sockets alone', () => {

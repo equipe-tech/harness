@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 
 import { Config, Effect, Schema } from 'effect'
-import { app, autoUpdater, BrowserWindow, dialog, screen, shell } from 'electron'
+import { app, autoUpdater, BrowserWindow, dialog, powerMonitor, screen, shell } from 'electron'
 
 import { appShutdown } from './app-shutdown.ts'
 import { destination, pairingUrl, previewFrame, serviceAction } from './navigation.ts'
@@ -136,7 +136,7 @@ const openWindow = () => {
   const trusted = (url: string) => targetOf(url) === 'Workspace'
 
   const saveDrafts = windowDrafts(window, () => trusted(contents.getURL()))
-  const nodes = windowNodes(window, () => (replacing ? undefined : active), request)
+  const nodes = windowNodes(window, () => (replacing ? undefined : active), request, powerMonitor)
 
   const retire = () => {
     replacing = true

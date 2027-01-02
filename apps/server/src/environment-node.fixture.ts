@@ -38,6 +38,7 @@ import { serve } from './scenario.test-utils.ts'
 import { ServerStatusReader } from './server-status.ts'
 import { serveWorkspace } from './server.ts'
 import { ThreadExecution } from './thread-execution.ts'
+import { WorkerLimitStore } from './worker-limit-settings.ts'
 import { localWorkspace } from './workspace.ts'
 
 export const id = ThreadId.make('same-thread')
@@ -89,6 +90,10 @@ export const node = Effect.fnUntraced(function* (
     gitHubCli: Layer.succeed(GitHubCliUpdates, {
       status: Effect.succeed(currentGitHubCli),
       update: Effect.fail(new WorkspaceError({ reason: 'Unavailable' })),
+    }),
+    workerLimit: Layer.succeed(WorkerLimitStore, {
+      get: Effect.fail(new WorkspaceError({ reason: 'Unavailable' })),
+      set: () => Effect.fail(new WorkspaceError({ reason: 'Unavailable' })),
     }),
   })
 

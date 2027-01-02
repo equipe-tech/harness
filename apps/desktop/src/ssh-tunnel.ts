@@ -58,7 +58,30 @@ const command = (ssh: typeof SshRoute.Type, channel: Channel) =>
     },
   )
 
-const failure = (line: string): SshError['reason'] => {
+const endWithParent = `exec 3<&0 </dev/null
+{
+  while read -r _ <&3; do :; done
+  self=$(exec /bin/sh -c 'echo "$PPID"')
+  for signal in TERM KILL; do
+    [ "$(/bin/ps -o ppid= -p "$self")" -eq "$$" ] && kill -s "$signal" "$$" && /bin/sleep 2
+  done
+} >/dev/null 2>&1 &
+exec "$@" 3<&-`
+
+const endingWithParent = ({ command, args, options }: ChildProcess.StandardCommand) =>
+  ChildProcess.make('/bin/sh', ['-c', endWithParent, 'harness-ssh', command, ...args], {
+    ...options,
+    stdin: 'pipe',
+  })
+
+const severity = { Connection: 0, Timeout: 1, Authentication: 2, HostKey: 3 } as const
+
+type Diagnosis = keyof typeof severity
+
+const worse = (known: Diagnosis, found: Diagnosis) =>
+  severity[found] > severity[known] ? found : known
+
+const failure = (line: string): Diagnosis => {
   if (
     /host key verification failed|host identification has changed|revoked host key/iu.test(line)
   ) {
@@ -66,7 +89,7 @@ const failure = (line: string): SshError['reason'] => {
   }
 
   if (
-    /permission denied \([^)]+\)|^load key |^no such identity:|^warning: identity file /iu.test(
+    /permission denied \([^)]+\)|too many authentication failures|^load key |^no such identity:|^warning: identity file /iu.test(
       line,
     )
   ) {
@@ -89,21 +112,15 @@ const classifyStderr = (stderr: ChildProcessSpawner.ChildProcessHandle['stderr']
 
     return stderr.pipe(
       Stream.runFold(
-        (): SshError['reason'] => 'Connection',
+        (): Diagnosis => 'Connection',
         (reason, chunk) => {
-          if (reason !== 'Connection') {
-            return reason
-          }
+          let worst = reason
 
           for (const byte of chunk) {
             if (byte === 10 || byte === 13) {
-              const found = classifyLine()
+              worst = worse(worst, classifyLine())
 
               length = 0
-
-              if (found !== 'Connection') {
-                return found
-              }
             } else if (length < line.length) {
               line[length] = byte
 
@@ -111,10 +128,10 @@ const classifyStderr = (stderr: ChildProcessSpawner.ChildProcessHandle['stderr']
             }
           }
 
-          return reason
+          return worst
         },
       ),
-      Effect.map((reason) => (reason === 'Connection' ? classifyLine() : reason)),
+      Effect.map((reason) => worse(reason, classifyLine())),
     )
   })
 
@@ -129,7 +146,8 @@ export const spawnSsh = Effect.fnUntraced(
       Effect.mapError(() => new SshError({ reason: 'Configuration' })),
     )
 
-    const child = yield* spawner.spawn(command(ssh, channel))
+    const program = command(ssh, channel)
+    const child = yield* spawner.spawn('forward' in channel ? endingWithParent(program) : program)
 
     const diagnostics = yield* classifyStderr(child.stderr).pipe(Effect.forkScoped)
 

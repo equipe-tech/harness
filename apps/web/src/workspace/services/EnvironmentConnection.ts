@@ -42,12 +42,32 @@ const connectionLifetime = Effect.fnUntraced(function* (
   const next = Effect.gen(function* () {
     const end = yield* Deferred.make<never, WorkspaceError>()
 
-    const confirm = yield* identify.pipe(
+    let proven: Exchange | undefined
+
+    const [confirm, forget] = yield* identify.pipe(
       Effect.raceFirst(Deferred.await(end)),
-      Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)),
+      Effect.tap((exchange) =>
+        Effect.sync(() => {
+          proven = exchange
+        }),
+      ),
+      Effect.cachedInvalidateWithTTL((exit) =>
+        Exit.isSuccess(exit) ? Duration.infinity : Duration.zero,
+      ),
     )
 
-    return { end, confirm }
+    const doubt = (known: Exchange | undefined) =>
+      Effect.suspend(() => {
+        if (known === undefined || known !== proven) {
+          return Effect.void
+        }
+
+        proven = undefined
+
+        return forget
+      })
+
+    return { end, confirm, doubt, proven: () => proven }
   })
 
   let generation = yield* next
@@ -63,6 +83,9 @@ const connectionLifetime = Effect.fnUntraced(function* (
 
       yield* Deferred.fail(current.end, new WorkspaceError({ reason: 'Unavailable' }))
     }).pipe(Effect.uninterruptible)
+
+  const failed = (current: typeof generation, dispatch: Exchange | undefined) =>
+    Effect.suspend(() => (current.proven() === dispatch ? retire(current) : Effect.void))
 
   yield* Effect.addFinalizer(() =>
     Effect.suspend(() => {
@@ -96,19 +119,26 @@ const connectionLifetime = Effect.fnUntraced(function* (
         }
 
         const current = generation
+        const known = current.proven()
         const lease = yield* Effect.acquireRelease(Scope.fork(owner), Scope.close)
         const pull = yield* Scope.provide(Stream.toPull(stream), lease)
 
         return Stream.fromPull(Effect.succeed(pull)).pipe(
-          Stream.tapError((failure) =>
-            Predicate.isTagged(failure, 'RpcClientError') ? retire(current) : Effect.void,
-          ),
+          Stream.tapError((failure) => {
+            if (Predicate.isTagged(failure, 'RpcClientError')) {
+              return retire(current)
+            }
+
+            return Predicate.isTagged(failure, 'SocketUnproven')
+              ? current.doubt(known)
+              : Effect.void
+          }),
           Stream.interruptWhen(Deferred.await(stopped)),
         )
       }),
     )
 
-  return { enter, retire, guard, disconnect: Effect.suspend(() => retire(generation)) }
+  return { enter, failed, guard, disconnect: Effect.suspend(() => retire(generation)) }
 })
 
 export const refused = (request: HttpClientRequest.HttpClientRequest, cause?: WorkspaceError) =>
@@ -155,7 +185,7 @@ const commands = (
               )
 
         return yield* send.pipe(
-          Effect.tapError(() => (access ? lifetime.retire(current) : Effect.void)),
+          Effect.tapError(() => (access ? lifetime.failed(current, dispatch) : Effect.void)),
           Effect.raceFirst(
             Deferred.await(current.end).pipe(Effect.mapError(() => refused(request))),
           ),

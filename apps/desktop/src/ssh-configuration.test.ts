@@ -266,6 +266,16 @@ const stderrScenario = Effect.gen(function* () {
       'Host key verification failed\noperator@node: Permission ',
       'denied (publickey).',
     ),
+    refused: yield* observe(
+      'Received disconnect from 127.0.0.1 port 22:2: Too many authen',
+      'tication failures\nDisconnected from 127.0.0.1 port 22\n',
+    ),
+    changedHost: yield* observe(
+      'Warning: Identity file /tmp/key not accessible: Operation timed out.\nConnection tim',
+      'ed out during banner exchange\n@ WARNING: REMOTE HOST IDENTIFI',
+      'CATION HAS CHANGED! @\nHost key verification failed.\n',
+    ),
+    slow: yield* observe('ssh: connect to host node port 22: Operation timed out\nclosed\n'),
     unterminated: yield* observe(longLine, longLine, 'Host key verification failed'),
   }
 })
@@ -292,6 +302,12 @@ describe('SSH stderr diagnostics', () => {
   test('classifies the final unterminated diagnostic after an oversized line', () => {
     expect(observed.terminated.error.reason).toBe('Authentication')
     expect(observed.terminated.drained).toBe(true)
+  })
+
+  test('a refused login or host key outranks an earlier timeout, even in fragments', () => {
+    expect(observed.refused.error.reason).toBe('Authentication')
+    expect(observed.changedHost.error.reason).toBe('HostKey')
+    expect(observed.slow.error.reason).toBe('Timeout')
   })
 
   test('drains an oversized unterminated line without classifying its discarded suffix', () => {

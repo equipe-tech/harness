@@ -10,6 +10,8 @@ import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import { node } from '../../server/src/environment-node.fixture.ts'
 import { pairSshWorkspace } from './ssh-pairing.ts'
 
+const real = process.env.HARNESS_TEST_SSHD === '1'
+
 export const sshNode = Effect.fnUntraced(function* (
   name: string,
   beforeReply?: Effect.Effect<void>,
@@ -186,32 +188,74 @@ export const sshServerAt = Effect.fnUntraced(function* (database?: string) {
 
 export const sshServer = sshServerAt()
 
-export const capture = () => {
+const discovery = (
+  { args, options }: ChildProcess.StandardCommand,
+  databases: ReadonlyMap<number, string>,
+) => {
+  const database = databases.get(Number(args[args.indexOf('-p') + 1]))
+
+  return (
+    database &&
+    ChildProcess.make(
+      process.execPath,
+      ['--no-env-file', '--no-install', join(import.meta.dir, 'node-info.fixture.ts')],
+      {
+        ...options,
+        env: {
+          HARNESS_DATABASE: database,
+          SSH_CONNECTION: 'fixture',
+          SSH_ORIGINAL_COMMAND: String(args.at(-1)),
+        },
+      },
+    )
+  )
+}
+
+export const forwarding = Effect.fnUntraced(function* (
+  { command, args, options }: ChildProcess.StandardCommand,
+  ...flags: ReadonlyArray<'stubborn'>
+) {
+  const program = args.indexOf('/usr/bin/ssh')
+  const [path, remote] = String(args[args.indexOf('-L') + 1]).split(':')
+
+  if (program === -1 || !path || !remote) {
+    return yield* Effect.die('Expected a private local forward')
+  }
+
+  const forward = ChildProcess.make(
+    command,
+    [
+      ...args.slice(0, program),
+      process.execPath,
+      join(import.meta.dir, 'ssh-forward.fixture.ts'),
+      path,
+      remote,
+      ...flags,
+    ],
+    options,
+  )
+
+  return { forward, path }
+})
+
+export const capture = (databases: ReadonlyMap<number, string> = new Map()) => {
   const tunnels: Array<{ child: ChildProcessSpawner.ChildProcessHandle; path: string }> = []
 
   const observe = (spawner: ChildProcessSpawner.ChildProcessSpawner['Service']) =>
     ChildProcessSpawner.make((command) =>
       Effect.gen(function* () {
-        if (command._tag !== 'StandardCommand' || command.command !== '/usr/bin/ssh') {
+        if (command._tag !== 'StandardCommand') {
           return yield* Effect.die('Expected the system SSH client')
         }
 
-        const spec = command.args[command.args.indexOf('-L') + 1]
-        const [path, remote] = String(spec).split(':')
+        if (command.command === '/usr/bin/ssh') {
+          const lookup = real ? command : discovery(command, databases)
 
-        if (!path || !remote) {
-          return yield* Effect.die('Expected a private local forward')
+          return yield* lookup ? spawner.spawn(lookup) : Effect.die('Unexpected SSH command')
         }
 
-        const forward = ChildProcess.make(process.execPath, [
-          join(import.meta.dir, 'ssh-forward.fixture.ts'),
-          path,
-          remote,
-        ])
-
-        const child = yield* spawner.spawn(
-          process.env.HARNESS_TEST_SSHD === '1' ? command : forward,
-        )
+        const { forward, path } = yield* forwarding(command)
+        const child = yield* spawner.spawn(real ? command : forward)
 
         tunnels.push({ child, path })
 

@@ -40,7 +40,7 @@ For assisted pairing and socket changes without a file transfer, use [Manage an 
 
 ## Verify
 
-Check the active run count and the first connected thread count. A reconnecting watch retains the last verified list and can resubscribe without redialing SSH. After a dropped connection the supervisor allows four redials per invocation. The SSH deadline is 12 seconds per attempt, followed by a separate 10-second proof deadline. No operation falls back to the local server.
+Check the active run count and the first connected thread count. A reconnecting watch retains the last verified list and can resubscribe without redialing SSH. After a dropped connection the supervisor redials until eight consecutive attempts fail, waiting from 400 milliseconds up to 15 seconds between them. A verified connection restores all eight. The SSH deadline is 12 seconds per attempt, followed by a separate 10-second proof deadline. No operation falls back to the local server.
 
 For a disposable check instead, run `HARNESS_TEST_SSHD=1 bun test ./apps/desktop/src/ssh-workspace.test.ts` as a non-root user with `/usr/sbin/sshd` and `/usr/bin/ssh-keygen`. The fixture listens only on loopback, generates temporary keys and allows no shell sessions. Without that flag the suite substitutes only the forwarding process for the live scenarios. Run `bun apps/desktop/scripts/benchmark-ssh-workspace.ts` in isolation to measure assisted enrollment, then ten alternating pairs of file and registry connections. Each sample measures a fresh tunnel through HTTP verification, the subsequent first workspace frame and ten sequential HTTP reads on that tunnel. The benchmark allows only a fixed discovery command in addition to forwarding. The node and SSH server are already running before the first sample.
 
@@ -54,5 +54,5 @@ Stop the monitor with Ctrl-C. The node and its runs continue. Remove the pairing
 | --- | --- |
 | Configuration or pairing failure | Check ownership, permissions, the full known-hosts path, the selected database, the exact fields and that the output file is new. |
 | HostKey or Authentication | Revalidate the host and key with the owner. Never disable verification. |
-| Connection, Timeout or Unavailable | Check reachability, forwarding permission and node health. A restart creates a new private socket. Obtain a new pairing rather than substituting a port. |
+| Connection, Timeout or Unavailable | Check reachability, forwarding permission and node health. A restart creates a new private socket, and this monitor does not look for it. Obtain a new pairing rather than substituting a port. |
 | EnvironmentMismatch, Unauthorized or ServerOutdated | Stop. Confirm the intended database, session validity and compatible server version before pairing again. |
