@@ -4,6 +4,7 @@ import { requestFailureText } from '@harness/contracts/request-failure'
 import { sideChatsHeader } from '@harness/contracts/side-chat'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import {
+  historyRewindsHeader,
   roomPostsHeader,
   threadNoticesHeader,
   threadRequestsHeader,
@@ -157,6 +158,12 @@ const beforeSideChats: Translation = {
   shows: (output) => output._tag !== 'EventAppended' || !sideChatEvents.has(output.event._tag),
 }
 
+const beforeRewinds: Translation = {
+  detail: (thread) => thread,
+  frame: (frame) => frame,
+  shows: (output) => output._tag !== 'EventAppended' || output.event._tag !== 'HistoryRewound',
+}
+
 const both = (first: Translation, second: Translation): Translation => ({
   detail: (thread) => second.detail(first.detail(thread)),
   frame: (frame) => second.frame(first.frame(frame)),
@@ -168,6 +175,7 @@ const translations = [
   [threadRequestsHeader, beforeRequests],
   [sideChatsHeader, beforeSideChats],
   [roomPostsHeader, beforeRoomPosts],
+  [historyRewindsHeader, beforeRewinds],
 ] as const
 
 export const olderClient = (

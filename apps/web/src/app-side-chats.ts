@@ -84,7 +84,7 @@ const askedQuestion = (
   const draft = $.model.drafts[parent]
   const detail = openThread($.queries.thread, parent)
 
-  if (!draft || !detail || !askableDraft($, parent) || !asksBeside(detail, draft.message)) {
+  if (!draft || !detail || !askableDraft($, parent) || !asksBeside(detail, draft)) {
     return $.model
   }
 

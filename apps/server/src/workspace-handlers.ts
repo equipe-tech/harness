@@ -140,6 +140,19 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const createThread = (request: CreateThread) =>
           creation.create(request).pipe(Effect.tap(restoreThreadProject), Effect.tap(changed))
 
+        const restoreStarted = Effect.fnUntraced(function* (
+          id: ThreadId,
+          { inputId, started }: Effect.Success<ReturnType<typeof execution.submitReply>>,
+        ) {
+          if (started) {
+            yield* restoreThreadProject(id)
+
+            yield* changed(id)
+          }
+
+          return inputId
+        })
+
         const published = () => Effect.sync(() => execution.changes.publishWorkspace())
 
         const archiveReceipt = (id: ThreadId) => () => ({
@@ -235,7 +248,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
             Effect.gen(function* () {
               yield* creation.ensureReady(request.id)
 
-              const { inputId, started } = yield* sideChats.send(
+              const submitted = yield* sideChats.send(
                 request.id,
                 execution.submitReply(request, (queued) =>
                   Effect.andThen(
@@ -247,14 +260,15 @@ export const workspaceHandlers = (live: boolean, port: number) =>
                 ),
               )
 
-              if (started) {
-                yield* restoreThreadProject(request.id)
-
-                yield* changed(request.id)
-              }
-
-              return inputId
+              return yield* restoreStarted(request.id, submitted)
             }),
+          EditThreadInput: (request) =>
+            creation.ensureReady(request.id).pipe(
+              Effect.andThen(
+                sideChats.send(request.id, execution.edit(request, sideChats.resume(request.id))),
+              ),
+              Effect.flatMap((submitted) => restoreStarted(request.id, submitted)),
+            ),
           CancelThreadRun: ({ id, runId }) =>
             execution.cancel(id, runId).pipe(Effect.tap(changed(id))),
           SetQuotaResume: execution.setQuotaResume,

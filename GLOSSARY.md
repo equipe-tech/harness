@@ -405,6 +405,14 @@ _Avoid_: Branch, copy, side chat
 The last sequence in the history of another thread that a side chat or a fork inherits. It never changes.
 _Avoid_: Snapshot, cutoff
 
+**Edit**:
+Replacing an earlier message of the user in the same thread. The conversation returns to before that message, and the edited message starts a new run. Files stay as they are.
+_Avoid_: Rollback, revert, regenerate
+
+**Removed range**:
+The events from an edited message up to the edit. The history keeps them, but the thread no longer reads them. A side chat or fork that inherited them still does.
+_Avoid_: Deleted history
+
 **Inherited context**:
 The part of a model request that Harness projects from the history of the parent or source through the fork point. No event of the parent is copied.
 

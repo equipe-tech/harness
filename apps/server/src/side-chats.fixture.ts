@@ -7,7 +7,7 @@ import type { ModelRequest, ProviderError, ProviderEvent } from '@harness/agent-
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import type { SideChatChange, StartSideChat } from '@harness/contracts/side-chat'
-import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
+import type { ThreadSummary, TimelineEntry } from '@harness/contracts/workspace-rpc'
 import {
   makeThreadAuthority,
   runtimeToolDefinitions,
@@ -244,3 +244,6 @@ export const ask = (
   speed: 'standard',
   ...options,
 })
+
+export const spoken = (timeline: ReadonlyArray<TimelineEntry>) =>
+  timeline.flatMap((entry) => (entry._tag === 'Message' ? [entry.text] : []))

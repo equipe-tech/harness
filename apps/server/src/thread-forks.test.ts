@@ -3,19 +3,15 @@ import { expect, test } from 'bun:test'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ForkThread } from '@harness/contracts/thread-fork'
-import type { TimelineEntry } from '@harness/contracts/workspace-rpc'
 import { Effect, Option } from 'effect'
 
 import { pollUntil, reply, run, tagged } from './scenario.test-utils.ts'
-import { ask, reasonOf, sideProject, sideServer, working } from './side-chats.fixture.ts'
+import { ask, reasonOf, sideProject, sideServer, working, spoken } from './side-chats.fixture.ts'
 
 const replies = (events: ReadonlyArray<ThreadEvent>) =>
   tagged(events, 'ItemCompleted').flatMap(({ sequence, item }) =>
     item._tag === 'AssistantText' ? [sequence] : [],
   )
-
-const spoken = (timeline: ReadonlyArray<TimelineEntry>) =>
-  timeline.flatMap((entry) => (entry._tag === 'Message' ? [entry.text] : []))
 
 const forked = ThreadId.make('fork')
 const nested = ThreadId.make('nested')

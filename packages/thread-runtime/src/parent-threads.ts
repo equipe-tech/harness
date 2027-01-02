@@ -3,10 +3,11 @@ import { inheritedHistories } from '@harness/agent-loop/inherited-history'
 import { ParentThreads } from '@harness/agent-loop/parent-threads'
 import type { Inheritance, ParentStatus } from '@harness/agent-loop/parent-threads'
 import { threadDatabaseReader, ThreadHistories } from '@harness/agent-loop/thread-database'
+import { readRewoundHistory } from '@harness/agent-loop/thread-rewinds'
 import { lifecycleEvent, readRunInputs, ThreadStoreError } from '@harness/agent-loop/thread-store'
 import { RunId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
-import { Effect, Option } from 'effect'
+import { Cache, Data, Effect, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { onDemand } from './run-storage.ts'
@@ -57,6 +58,11 @@ const readStatus = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, parent
   return status((yield* waitsForAnswer(sql, parent, runId)) ? 'Waiting' : 'Running')
 })
 
+class RewoundHistory extends Data.Class<{
+  readonly id: ThreadId
+  readonly through: number
+}> {}
+
 const storeError = (cause: unknown) => new ThreadStoreError({ operation: 'read', cause })
 
 export const parentThreads = Effect.fnUntraced(function* (filename: string) {
@@ -70,10 +76,22 @@ export const parentThreads = Effect.fnUntraced(function* (filename: string) {
     Effect.provide(BunFileSystem.layer),
   )
 
+  const rewound = yield* Cache.makeWith(
+    ({ id, through }: RewoundHistory) => query((sql) => readRewoundHistory(sql, id, through)),
+    {
+      capacity: 4,
+      timeToLive: (exit) => (exit._tag === 'Success' && exit.value ? '10 minutes' : 0),
+    },
+  )
+
   return ParentThreads.of({
     history: inheritedHistories({
-      read: (id) =>
-        Effect.flatMap(Effect.mapError(histories, storeError), (saved) => saved.read(id)),
+      read: (id, through) =>
+        Effect.flatMap(Cache.get(rewound, new RewoundHistory({ id, through })), (kept) =>
+          kept === undefined
+            ? Effect.flatMap(Effect.mapError(histories, storeError), (saved) => saved.read(id))
+            : Effect.succeed(kept),
+        ),
       linkOf: (id) =>
         query((sql) =>
           Effect.map(

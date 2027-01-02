@@ -6,6 +6,7 @@ import { Effect, Exit, Fiber, Option, Queue, Schema } from 'effect'
 import type { Cause } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
+import { activeRows } from './active-history.ts'
 import { ToolSourceBytes } from './archived-tool-sources.ts'
 import { WriterOperation } from './database-statements.ts'
 import { followHistory } from './history-lineage.ts'
@@ -177,7 +178,7 @@ const restore = Effect.fnUntraced(function* (
 ) {
   const { revision, schema, cut, count } = data
 
-  const rows = yield* sql<SavedRow>`
+  const saved = yield* sql<SavedRow>`
     WITH current AS (
       SELECT thread_id FROM thread_history_revisions
       WHERE thread_id = ${id} AND revision = ${revision}
@@ -193,6 +194,8 @@ const restore = Effect.fnUntraced(function* (
     WHERE thread_id = (SELECT thread_id FROM current) AND sequence >= ${cut.firstKept}
     ORDER BY sequence
   `
+
+  const rows = activeRows(saved)
 
   if (rows[count - 1]?.sequence !== data.through) {
     return undefined

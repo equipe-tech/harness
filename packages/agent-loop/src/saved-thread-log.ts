@@ -17,11 +17,17 @@ import type { SavedRow } from './saved-thread-history.ts'
 import { lifecycleEvent, receiptEvent } from './thread-event-filters.ts'
 import { logRecordLimit } from './thread-log.ts'
 import type { GrantedLogQuery, LogQuery, SavedLogQuery } from './thread-log.ts'
+import { activeSequence } from './thread-rewinds.ts'
 import { ToolFailure, toolFailureOr } from './tool-registry.ts'
 
 const logByteLimit = 32 * 1024 * 1024
 
-const readBatches = (sql: SqlClient.SqlClient, id: ThreadId, tools = true) => {
+const readBatches = (
+  sql: SqlClient.SqlClient,
+  id: ThreadId,
+  tools = true,
+  grantedThrough?: number,
+) => {
   const bytes = tools
     ? sql`CASE WHEN output_zstd IS NULL THEN octet_length(payload)
         ELSE coalesce(json_extract(payload, '$.outcome.zstd.bytes'), ${logByteLimit + 1}) END`
@@ -37,10 +43,12 @@ const readBatches = (sql: SqlClient.SqlClient, id: ThreadId, tools = true) => {
     limit = remainingRows,
     events = sql`thread_events`,
   ) {
+    const active = yield* activeSequence(sql, id, grantedThrough)
+
     const selected = yield* sql<SavedRow & { readonly total: number }>`
       WITH picked AS MATERIALIZED (
         SELECT sequence, ${bytes} AS bytes FROM ${events}
-        WHERE thread_id = ${id} AND ${filter}
+        WHERE thread_id = ${id} AND ${filter} AND ${active}
         ORDER BY sequence LIMIT ${limit + 1}
       ), cost AS (
         SELECT COUNT(*) AS records, SUM(bytes) AS total FROM picked
@@ -252,6 +260,7 @@ export const readSavedLog = Effect.fnUntraced(function* (
     sql,
     id,
     includesTools(source) || (relatedTo !== undefined && includesTools(anchor)),
+    query.grantedThrough,
   )
 
   const selected = sql`sequence BETWEEN ${from} AND ${through}`
@@ -405,13 +414,15 @@ export const readEventSources = Effect.fnUntraced(function* (
   sequence: number,
   history?: CachedHistory,
 ) {
+  const active = yield* activeSequence(sql, thread)
+
   const rows = yield* sql<SavedRow & { readonly runId: unknown }>`
     WITH target AS MATERIALIZED (
       SELECT sequence, length(CAST(payload AS BLOB)) AS bytes,
         CASE WHEN length(CAST(payload AS BLOB)) <= ${logByteLimit}
           THEN json_extract(payload, '$._tag') END AS tag
       FROM thread_events
-      WHERE thread_id = ${thread} AND sequence = ${sequence}
+      WHERE thread_id = ${thread} AND sequence = ${sequence} AND ${active}
     )
     SELECT e.sequence AS sequence, e.recorded_at AS recordedAt,
       CASE WHEN t.tag IN ('ItemCompleted', 'QuestionAnswered', 'InputQueued') THEN e.payload END AS payload,

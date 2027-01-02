@@ -142,6 +142,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0138](0138-give-each-project-a-captain.md) | Give each project a captain that plans and delegates | Proposed |
 | [0141](0141-show-the-images-an-agent-viewed.md) | Show the images an agent viewed | Accepted |
 | [0151](0151-fork-a-thread-from-a-response.md) | Fork a thread from a response | Accepted |
+| [0154](0154-edit-an-earlier-message-in-place.md) | Edit an earlier message in place | Accepted |
 
 ## When to write an ADR
 

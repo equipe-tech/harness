@@ -40,6 +40,7 @@ import type { ComposerFocus, FieldKeys } from './ChipEditor.ts'
 import { threadContext } from './ComposerContext.ts'
 import { composerDrawer, fieldDrawer } from './ComposerDrawer.ts'
 import type { Drawer } from './ComposerDrawer.ts'
+import { editTray } from './MessageEdit.ts'
 import { cancellationAction, pendingActions } from './PendingMessageActions.ts'
 import { PreviewImage } from './PreviewImage.ts'
 import { quotaResume } from './QuotaResume.ts'
@@ -300,6 +301,7 @@ type Controls<M> = {
   readonly stopping: boolean
   readonly picker: ReadonlyArray<string> | null
   readonly notice: string | undefined
+  readonly editing: { readonly cancelled: M } | undefined
   readonly edit: (message: MessageDraft, caret: Caret, rejected: ReadonlyArray<FileRejection>) => M
   readonly moved: (caret: Caret) => M
   readonly drawer: Drawer<M> | undefined
@@ -417,6 +419,7 @@ const liveComposer = <M, R>(
 ) =>
   composerFrame(h, {
     ...slots,
+    ...(controls.editing && { tray: editTray(h, controls.sending, controls.editing.cancelled) }),
     drawer: controls.drawer,
     label: chatLabels(thread).label,
     live: true,

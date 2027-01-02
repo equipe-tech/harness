@@ -19,7 +19,7 @@ import type { MessageDraft } from './workspace/message-draft.ts'
 import { steppedPrompt } from './workspace/prompt-history.ts'
 import type { HistoryStep } from './workspace/prompt-history.ts'
 import { runContinuation } from './workspace/run-continuation.ts'
-import { composerNotice, outboxNotice } from './workspace/run-notice.ts'
+import { composerNotice, editNotice, outboxNotice } from './workspace/run-notice.ts'
 import { stopBlocksRun } from './workspace/run-stop-state.ts'
 import type { PickedSettings } from './workspace/side-chat-messages.ts'
 import { asksBeside } from './workspace/side-command.ts'
@@ -70,7 +70,7 @@ const askControls = (
   { archived }: { readonly archived: boolean },
   ready: boolean,
 ) =>
-  asksBeside(thread, draft.message) && {
+  asksBeside(thread, draft) && {
     blocked: !ready || archived || draft.sending || isUploading(draft),
     continuation: undefined,
     running: false,
@@ -87,7 +87,12 @@ const sideSettings = (id: ThreadId, { side }: ThreadDraft, summary: ThreadSummar
     : undefined
 
 const draftNotice = (id: ThreadId, draft: ThreadDraft, state: AppModel) =>
-  outboxNotice(draft, state.manualNavigation) ?? forkNotice(state.forks[id], state.manualNavigation)
+  outboxNotice(draft, state.manualNavigation) ??
+  editNotice(draft) ??
+  forkNotice(state.forks[id], state.manualNavigation)
+
+const editing = (id: ThreadId, { edit }: ThreadDraft) =>
+  edit ? { cancelled: AppMessage.CancelledEdit({ thread: id }) } : undefined
 
 export const renderDraft = (
   thread: ThreadDetail,
@@ -125,6 +130,7 @@ export const renderDraft = (
     stopping,
     picker: state.preferences.models.picker,
     notice: draftNotice(id, draft, state) ?? notice,
+    editing: editing(id, draft),
     edit: (message: MessageDraft, caret: Caret, rejected: ReadonlyArray<FileRejection>) =>
       AppMessage.EditedDraft({ id, message, caret, rejected }),
     moved: (caret: Caret) => AppMessage.MovedCaret({ id, caret }),

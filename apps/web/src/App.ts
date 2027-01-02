@@ -30,6 +30,7 @@ import { pullRequestMergeDialog } from './app-environment.ts'
 import { inboxUpdates } from './app-inbox.ts'
 import { shellLayoutUpdates } from './app-layout.ts'
 import { ChangeThreadLifecycle, lifecycleUpdates } from './app-lifecycle.ts'
+import { messageEditUpdates } from './app-message-edit.ts'
 import { content, navigation } from './app-navigation.ts'
 import { acceptedGroupChat } from './app-new-chat-drafts.ts'
 import { notificationUpdates } from './app-notifications.ts'
@@ -101,6 +102,7 @@ import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
 import { CancelThreadRun, SendThreadInput } from './workspace/components/Composer.ts'
 import { FollowedPullRequests } from './workspace/components/FollowedPullRequests.ts'
 import { groupDialog } from './workspace/components/GroupDialog.ts'
+import { messageEditDialog } from './workspace/components/MessageEdit.ts'
 import { CreateThread } from './workspace/components/NewChat.ts'
 import { roomLossDialog } from './workspace/components/RoomLossDialog.ts'
 import {
@@ -116,6 +118,7 @@ import {
 import { UploadImage } from './workspace/components/UploadImage.ts'
 import { shownThreadPrompt } from './workspace/deletion-prompts.ts'
 import { uploadedChipImage, withChipsOfImages } from './workspace/image-chips.ts'
+import { LoadSentImages, SendMessageEdit } from './workspace/message-edit.ts'
 import { pullRequestLayers } from './workspace/pull-request-commands.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { roomCommandLayer } from './workspace/room-commands.ts'
@@ -225,6 +228,7 @@ export const AppNoDeps = AppDef.make({
     ...sideChatUpdates,
     ...sideChatChangeUpdates,
     ...threadForkUpdates,
+    ...messageEditUpdates,
     ...roomUpdates,
     MovedCaret: movedCaret,
     HighlightedDrawerRow: highlightedDrawerRow,
@@ -406,6 +410,10 @@ export const AppNoDeps = AppDef.make({
           confirmed: AppMessage.ConfirmedDelete(),
         }),
         sideChatDeletionDialog(h, workspace, model),
+        messageEditDialog(h, model.messageEdit, {
+          closed: AppMessage.ClosedEdit(),
+          confirmed: AppMessage.ConfirmedEdit(),
+        }),
         pullRequestMergeDialog(h, state, workspace),
         groupDialog(h, model),
         roomOffDialog(h, state, h.queries),
@@ -473,6 +481,8 @@ export const App = AppNoDeps.pipe(
       ...pullRequestLayers,
       ...sideChatLayers,
       BeginFork.layer,
+      SendMessageEdit.layer,
+      LoadSentImages.layer,
       settingsLayer,
     ).pipe(
       Layer.provideMerge(TerminalInput.layer),

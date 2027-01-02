@@ -31,6 +31,7 @@
     "./server-status": "./src/server-status.ts",
     "./server-trace": "./src/server-trace.ts",
     "./side-chat": "./src/side-chat.ts",
+    "./thread-edit": "./src/thread-edit.ts",
     "./thread-fork": "./src/thread-fork.ts",
     "./thread-lifecycle": "./src/thread-lifecycle.ts",
     "./thread-placement": "./src/thread-placement.ts",

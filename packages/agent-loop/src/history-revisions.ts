@@ -20,7 +20,9 @@ export const missingHistoryRevisions = (error: unknown) => {
   )
 }
 
-const bump = (thread: string) => `INSERT INTO ${table} (thread_id, revision) VALUES (${thread}, 1)
+export const advanceRevision = (
+  thread: string,
+) => `INSERT INTO ${table} (thread_id, revision) VALUES (${thread}, 1)
       ON CONFLICT (thread_id) DO UPDATE SET revision = revision + 1, checkpoint = NULL, checksum = NULL;`
 
 const triggers = [
@@ -28,17 +30,17 @@ const triggers = [
     name: 'history_revision_insert',
     sql: `CREATE TRIGGER history_revision_insert BEFORE INSERT ON thread_events
     WHEN NEW.sequence <= (SELECT MAX(sequence) FROM thread_events WHERE thread_id = NEW.thread_id)
-    BEGIN ${bump('NEW.thread_id')} END`,
+    BEGIN ${advanceRevision('NEW.thread_id')} END`,
   },
   {
     name: 'history_revision_update',
     sql: `CREATE TRIGGER history_revision_update AFTER UPDATE ON thread_events
-    BEGIN ${bump('OLD.thread_id')} ${bump('NEW.thread_id')} END`,
+    BEGIN ${advanceRevision('OLD.thread_id')} ${advanceRevision('NEW.thread_id')} END`,
   },
   {
     name: 'history_revision_delete',
     sql: `CREATE TRIGGER history_revision_delete AFTER DELETE ON thread_events
-    BEGIN ${bump('OLD.thread_id')} END`,
+    BEGIN ${advanceRevision('OLD.thread_id')} END`,
   },
 ]
 

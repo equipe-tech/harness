@@ -23,6 +23,7 @@ import type { AppModel } from './app-state.ts'
 import { clearedThreadChanges } from './app-thread-changes.ts'
 import { withoutArchiveError, withoutNoticed } from './workspace/components/ThreadArchive.ts'
 import { deletedThread } from './workspace/components/ThreadDeletion.ts'
+import { draftAfterSend } from './workspace/confirmed-draft.ts'
 import { draftSubmission, unchangedDraft } from './workspace/draft-submission.ts'
 import { confirmedAgentDelivery } from './workspace/pull-request-state.ts'
 import { blankRoomDraft } from './workspace/room-draft.ts'
@@ -30,7 +31,6 @@ import type { RoomDraft, RoomPanel } from './workspace/room-panel.ts'
 import { idleStop, stopBlocksRun } from './workspace/run-stop-state.ts'
 import { draftSaveDelay, SaveDraft, sameSavedDraft, savedDraft } from './workspace/saved-drafts.ts'
 import { savedRoomDraft, SaveRoomDraft } from './workspace/saved-room-drafts.ts'
-import { startedSide } from './workspace/side-start.ts'
 import { blankDraft, echoedInput, pendingMessage, queuedRetry } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { leftParent } from './workspace/worker-panel.ts'
@@ -116,7 +116,7 @@ export const submittedDraft = AppDef.update('SubmittedDraft', ($, { id, newInput
   const sending = {
     ...draft,
     submission,
-    outbox: submissionOutbox($, detail, submission.input),
+    outbox: draft.edit ? null : submissionOutbox($, detail, submission.input),
     awaitingEcho: null,
     sending: true,
     error: null,
@@ -191,11 +191,7 @@ const confirmedDraft = (
   input: SubmitThreadInput,
   awaitingEcho: ThreadDraft['awaitingEcho'],
 ) => {
-  const side = startedSide(draft.side)
-
-  const next = unchangedDraft(draft, input)
-    ? { ...blankDraft, side, continuedStop: draft.continuedStop, awaitingEcho }
-    : { ...draft, side, submission: null, outbox: null, sending: false, error: null, awaitingEcho }
+  const next = draftAfterSend(draft, input, awaitingEcho)
 
   return persistedDraft($, input.id, next).evolve({
     pullRequests: (panel) => confirmedAgentDelivery(panel, input.id, input.inputId),
@@ -243,7 +239,7 @@ const retryQueuedDraft = AppDef.update('RetryQueuedDraft', ($, { id, inputId }) 
     ? retryOutbox($, draft, input)
     : $.evolve({
         drafts: (drafts) => ({ ...drafts, [id]: retryState(draft, 'Retrying') }),
-      }).run(sendInput(input, draft.side))
+      }).run(sendInput(input, draft))
 })
 
 const settledCancellation = AppDef.update('SettledEditorSave', ($, { id, cancellation, saved }) => {

@@ -27,6 +27,7 @@ import {
   oversizedLog,
 } from './thread-log.ts'
 import type { GrantedLogQuery, LogQuery, LogRecord, makeLogSearch } from './thread-log.ts'
+import { rewoundAfter } from './thread-rewinds.ts'
 import { toolFailureOr } from './tool-registry.ts'
 import type { FileOperations } from './tool-registry.ts'
 
@@ -212,6 +213,12 @@ const select = Effect.fnUntraced(function* (
   fileOperations: FileOperations,
   access?: LogAccess,
 ) {
+  const { grantedThrough } = query
+
+  if (grantedThrough !== undefined && (yield* rewoundAfter(sql, id, grantedThrough))) {
+    return undefined
+  }
+
   const stamp = yield* indexCursor(sql, id)
 
   if (stamp.last !== stamp.after) {

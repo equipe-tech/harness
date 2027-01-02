@@ -1,10 +1,11 @@
-import type { ThreadId } from '@harness/contracts/ids'
+import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type {
   SubmitThreadInput,
   ThreadDetail,
   ThreadSummary,
+  WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
-import { Stream } from 'effect'
+import { Stream, Struct } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Subscription } from 'effect/ui'
 
@@ -21,6 +22,7 @@ import { changingThread } from './app-thread-delivery.ts'
 import { isCheckoutFailure } from './workspace/checkout-failure.ts'
 import { SendThreadInput } from './workspace/components/Composer.ts'
 import { unchangedDraft } from './workspace/draft-submission.ts'
+import { SendMessageEdit } from './workspace/message-edit.ts'
 import { idleStop, stopBlocksRun } from './workspace/run-stop-state.ts'
 import { beginSideChat } from './workspace/side-chat-commands.ts'
 import { unsentSide } from './workspace/side-start.ts'
@@ -178,7 +180,10 @@ const startedSideChat = (input: SubmitThreadInput, side: SideStart) => {
   )
 }
 
-export const sendInput = (input: SubmitThreadInput, side: SideStart | null) => {
+export const sendInput = (
+  input: SubmitThreadInput,
+  { side, edit }: Pick<ThreadDraft, 'side' | 'edit'>,
+) => {
   const { id, inputId } = input
   const unsent = unsentSide(side)
 
@@ -186,15 +191,20 @@ export const sendInput = (input: SubmitThreadInput, side: SideStart | null) => {
     return startedSideChat(input, unsent)
   }
 
-  return SendThreadInput.make(input).pipe(
-    Command.match({
-      onSuccess: (receipt) =>
-        receipt === inputId
-          ? AppMessage.AcceptedDraft({ id, inputId })
-          : AppMessage.RejectedDraft({ id, inputId, reason: 'Unavailable' }),
-      onFailure: ({ reason }) => AppMessage.RejectedDraft({ id, inputId, reason }),
-    }),
-  )
+  const settled = {
+    onSuccess: (receipt: InputId) =>
+      receipt === inputId
+        ? AppMessage.AcceptedDraft({ id, inputId })
+        : AppMessage.RejectedDraft({ id, inputId, reason: 'Unavailable' }),
+    onFailure: ({ reason }: WorkspaceError) => AppMessage.RejectedDraft({ id, inputId, reason }),
+  }
+
+  return edit
+    ? SendMessageEdit.make({
+        ...Struct.pick(input, ['id', 'inputId', 'text', 'attachmentIds', 'mentions']),
+        replaces: edit.replaces,
+      }).pipe(Command.match(settled))
+    : SendThreadInput.make(input).pipe(Command.match(settled))
 }
 
 const canResume = (row: ThreadSummary) =>
@@ -223,7 +233,7 @@ export const retryOutbox = ($: AppUpdate, draft: ThreadDraft, input: SubmitThrea
           ...drafts,
           [input.id]: { ...draft, sending: true, error: null, outbox: 'Manual' as const },
         }),
-      }).run(sendInput(input, draft.side))
+      }).run(sendInput(input, draft))
     : $.model
 
 const resumeInput = ($: AppUpdate, draft: ThreadDraft, id: ThreadId) => {
@@ -319,7 +329,7 @@ const savedSubmission = AppDef.update('SavedSubmission', ($, { id, inputId, pend
   const outbox = heldAfterSave($, draft, input, pending)
 
   return outbox === undefined
-    ? $.run(sendInput(input, draft.side))
+    ? $.run(sendInput(input, draft))
     : $.evolve({
         drafts: (drafts) => ({ ...drafts, [id]: { ...draft, outbox, sending: false } }),
       })

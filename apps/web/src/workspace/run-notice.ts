@@ -61,6 +61,11 @@ const stateNotice = (thread: NoticeThread, draft: DraftState, stop: StopState) =
   return draft.error === null ? limitNotice(draft) : draftError[draft.error]
 }
 
+export const editNotice = ({ edit, error }: ThreadDraft) =>
+  edit && error === 'InvalidInput'
+    ? 'This conversation changed in the meantime. Copy your text, cancel and edit the message again.'
+    : undefined
+
 const waitingForReconnect = ({ outbox, sending }: ThreadDraft, navigation: number) =>
   !sending &&
   outbox &&

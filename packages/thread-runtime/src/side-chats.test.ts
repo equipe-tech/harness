@@ -323,6 +323,23 @@ test('keeps a parent until each thread that reads its history has a summary', ()
 
       expect(yield* catalog.sideChats.unsummarizedInheritors(parent)).toEqual([side])
 
+      const first = (yield* store.read(side)).length + 1
+
+      yield* store.append(side, {
+        _tag: 'InheritedHistoryCompacted',
+        runId,
+        firstKept: 3,
+        summary: 'Plan it.',
+        excerpts: [],
+        dropped: 0,
+      })
+
+      expect(yield* catalog.sideChats.unsummarizedInheritors(parent)).toEqual([])
+
+      yield* store.append(side, { _tag: 'HistoryRewound', first, inputId: InputId.make('again') })
+
+      expect(yield* catalog.sideChats.unsummarizedInheritors(parent)).toEqual([side])
+
       const remove = (summaries?: Parameters<typeof catalog.deletions.remove>[3]) =>
         Effect.flatMap(catalog.deletions.snapshot(parent), (members) =>
           catalog.deletions.remove(parent, members, null, summaries),

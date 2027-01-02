@@ -1,6 +1,7 @@
 import { RunId, ThreadId } from '@harness/contracts/ids'
 import type { InputId } from '@harness/contracts/ids'
 import type { StartSideChat } from '@harness/contracts/side-chat'
+import type { EditThreadInput } from '@harness/contracts/thread-edit'
 import type { ForkThread, InheritedConversation } from '@harness/contracts/thread-fork'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { SubmitThreadInput, ThreadDetail } from '@harness/contracts/workspace-rpc'
@@ -63,6 +64,8 @@ const requests = workspaceRequests(
   'ListSkills',
   'MarkThreadRead',
   'SubmitThreadInput',
+  'EditThreadInput',
+  'GetThreadAttachment',
   'CancelThreadRun',
   'StartSideChat',
   'ChangeSideChat',
@@ -74,6 +77,7 @@ const requests = workspaceRequests(
 type SideRequest =
   | { readonly _tag: 'Start'; readonly request: StartSideChat }
   | { readonly _tag: 'Submit'; readonly request: SubmitThreadInput }
+  | { readonly _tag: 'Edit'; readonly request: EditThreadInput }
   | { readonly _tag: 'Cancel'; readonly id: ThreadId }
   | { readonly _tag: 'Change'; readonly id: ThreadId; readonly change: string }
   | { readonly _tag: 'Delete'; readonly id: ThreadId }
@@ -143,6 +147,7 @@ type Answers = {
   readonly beforeThreadWatch?: ((id: ThreadId) => Effect.Effect<void>) | undefined
   readonly changes?: Effect.Effect<void, WorkspaceError> | undefined
   readonly forks?: ((request: ForkThread) => Effect.Effect<void, WorkspaceError>) | undefined
+  readonly edits?: ((request: EditThreadInput) => Effect.Effect<void, WorkspaceError>) | undefined
   readonly lists?: Effect.Effect<void> | undefined
   readonly inherited?: InheritedConversation | undefined
   readonly deletes?: ((id: ThreadId) => Effect.Effect<void, WorkspaceError>) | undefined
@@ -159,6 +164,7 @@ export const sideChatServer = (
     changes = Effect.void,
     deletes = () => Effect.void,
     forks = () => Effect.void,
+    edits = () => Effect.void,
     lists = Effect.void,
     inherited = [],
   }: Answers = {},
@@ -228,6 +234,22 @@ export const sideChatServer = (
           ListSkills: () => Effect.succeed([]),
           MarkThreadRead: () => Effect.void,
           SubmitThreadInput: submitted,
+          EditThreadInput: (request) => {
+            received.push({ _tag: 'Edit', request })
+
+            return Effect.as(edits(request), request.inputId)
+          },
+          GetThreadAttachment: ({ attachmentId }) =>
+            Effect.succeed({
+              attachment: {
+                id: attachmentId,
+                name: 'plan.png',
+                mediaType: 'image/png',
+                size: 1,
+                sha256: 'a'.repeat(64),
+              },
+              bytes: new Uint8Array([1]),
+            }),
           CancelThreadRun: ({ id }) =>
             Effect.sync(() => {
               received.push({ _tag: 'Cancel', id })

@@ -12,7 +12,7 @@ import type {
 import { WriterOperation } from './database-statements.ts'
 import { lastSequence } from './history-retention.ts'
 import { makeHistoryViews } from './history-views.ts'
-import { readCommittedEvents, readHistoryRows } from './saved-thread-history.ts'
+import { readCommittedEvents, readActiveHistory } from './saved-thread-history.ts'
 
 export type ResidentHistory = Effect.Success<ReturnType<typeof makeResidentHistory>>
 
@@ -193,7 +193,7 @@ export const makeResidentHistory = Effect.fnUntraced(function* (capacity: number
       return undefined
     }
 
-    return yield* readHistoryRows(rows, after, histories.textAllowance(rows))
+    return yield* readActiveHistory(rows, after, histories.textAllowance(rows))
   })
 
   const advance = Effect.fnUntraced(function* (

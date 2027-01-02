@@ -6,6 +6,7 @@ import { mentionsFit, sameMentions } from '@harness/contracts/mention'
 import type { Mention, SubmittedMention } from '@harness/contracts/mention'
 import { fitsQuestions, QuestionReply, replyText } from '@harness/contracts/question'
 import type { RoomId } from '@harness/contracts/room'
+import type { ReplacedInput } from '@harness/contracts/thread-edit'
 import { ThreadOrigin } from '@harness/contracts/thread-event'
 import type { Delivery, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
@@ -14,6 +15,8 @@ import { Context, Data, Effect, Schema } from 'effect'
 import { AttachmentError } from './attachment-store.ts'
 import type { AttachmentStore } from './attachment-store.ts'
 import type { CoordinationGuard } from './coordination-append.ts'
+import { appendReplacement, historyBefore } from './message-replacement.ts'
+import type { ReplacementRefused } from './message-replacement.ts'
 import { savedAuthority } from './run-authority.ts'
 import { submittedInput } from './thread-projections.ts'
 import { delegatedWorkers, projectPendingQuestion, projectThreadRun } from './thread-status.ts'
@@ -86,6 +89,7 @@ export type InputRejection =
   | InvalidMentions
   | ContinuationRejected
   | DeferredInputRefused
+  | ReplacementRefused
 
 type QuestionAnswerInput = NonNullable<SubmitThreadInput['answer']>
 
@@ -99,6 +103,7 @@ export type Submission = {
   readonly origin?: ThreadOrigin | undefined
   readonly mayCoordinate?: boolean | undefined
   readonly deferred?: { readonly requestedAt: number; readonly room: RoomId } | undefined
+  readonly replaces?: ReplacedInput | undefined
 }
 
 type ThreadSubmission = Submission & {
@@ -127,6 +132,7 @@ export const makeSubmit =
     origin?: ThreadOrigin,
     mayCoordinate?: boolean,
     deferred?: Submission['deferred'],
+    replaces?: ReplacedInput,
   ) =>
     commit(threadId, {
       text,
@@ -139,6 +145,7 @@ export const makeSubmit =
       origin,
       mayCoordinate,
       deferred,
+      replaces,
     })
 
 export const sameAttachmentIds = (
@@ -391,6 +398,31 @@ const deferredAppend = Effect.fnUntraced(function* (
       )
 })
 
+const inputAppend = Effect.fnUntraced(function* (
+  store: ThreadStore['Service'],
+  threadId: ThreadId,
+  question: PendingQuestion | undefined,
+  { deferred, replaces }: ThreadSubmission,
+) {
+  if (replaces) {
+    return (thread: ThreadId, event: Extract<ThreadEventData, { _tag: 'InputQueued' }>) =>
+      appendReplacement(store, thread, replaces, event)
+  }
+
+  return deferred ? yield* deferredAppend(store, threadId, question, deferred) : store.append
+})
+
+const inputHistory = Effect.fnUntraced(function* (
+  store: ThreadStore['Service'],
+  threadId: ThreadId,
+  events: ReadonlyArray<ThreadEvent>,
+  replaces: ReplacedInput | undefined,
+) {
+  return replaces
+    ? yield* Effect.fromResult(historyBefore(yield* store.read(threadId), replaces))
+    : events
+})
+
 export const commitThreadInput = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   threadId: ThreadId,
@@ -400,8 +432,8 @@ export const commitThreadInput = Effect.fnUntraced(function* (
 ) {
   const { text, delivery, mentions, account } = submission
   const inputId = submission.inputId ?? InputId.make(crypto.randomUUID())
-  const events = yield* store.readForRun(threadId, inputId)
-  const prior = submittedInput(events, inputId)
+  const saved = yield* store.readForRun(threadId, inputId)
+  const prior = submittedInput(saved, inputId)
 
   if (prior) {
     return yield* repeatSubmission(prior, submission)
@@ -411,11 +443,9 @@ export const commitThreadInput = Effect.fnUntraced(function* (
     return yield* commitAgentInput(store, threadId, inputId, submission.origin, submission)
   }
 
+  const events = yield* inputHistory(store, threadId, saved, submission.replaces)
   const question = projectPendingQuestion(events)
-
-  const append = submission.deferred
-    ? yield* deferredAppend(store, threadId, question, submission.deferred)
-    : store.append
+  const append = yield* inputAppend(store, threadId, question, submission)
 
   if (submission.continuation === true) {
     return question === undefined

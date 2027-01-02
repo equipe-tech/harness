@@ -233,6 +233,22 @@ test('only clients announcing room posts receive their timeline entry and live e
   expect(newer?.shows({ _tag: 'EventAppended', event })).toBe(true)
 })
 
+test('a client from before message edits never receives the rewind event', () => {
+  const event = {
+    _tag: 'HistoryRewound',
+    first: 3,
+    inputId: InputId.make('edited'),
+    sequence: 9,
+    recordedAt: 1,
+  } as const
+
+  const older = olderClient(current)
+  const newer = olderClient({ ...current, 'x-harness-history-rewinds': '1' })
+
+  expect(older?.shows({ _tag: 'EventAppended', event })).toBe(false)
+  expect(newer?.shows({ _tag: 'EventAppended', event }) ?? true).toBe(true)
+})
+
 test('a legacy patch updates the legacy timeline that the client already holds', () => {
   const user: TimelineEntry = { _tag: 'Message', sequence: 1, role: 'User', text: 'Go', sentAt: 1 }
 

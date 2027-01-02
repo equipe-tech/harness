@@ -23,6 +23,7 @@ type Timeline = {
   readonly pending: { readonly text: string; readonly inputId?: InputId } | undefined
   readonly retry: StopRetry<Message> | undefined
   readonly fork: 'Ready' | 'Busy' | undefined
+  readonly edit: 'Ready' | 'Busy' | undefined
   readonly inherited: InheritedConversation | undefined
 }
 
@@ -42,12 +43,14 @@ const timeline = (
   sending: boolean,
   fork: Timeline['fork'],
   inherited: Timeline['inherited'],
+  edit: Timeline['edit'],
 ) =>
   conversation(h, data, markRead, workers, display, {
     links,
     summary,
     retained,
     fork: fork && { from: data.id, busy: fork === 'Busy', requested: AppMessage.RequestedFork },
+    edit: edit && { busy: edit === 'Busy', requested: AppMessage.RequestedEdit },
     inherited,
     ...(isSideChat(data) && {
       label: 'Side chat conversation',
@@ -73,6 +76,7 @@ export const chatTimeline = (
     pending,
     retry,
     fork,
+    edit,
     inherited,
   }: Timeline,
 ) =>
@@ -92,4 +96,5 @@ export const chatTimeline = (
     retry?.sending === true,
     fork,
     inherited,
+    edit,
   )

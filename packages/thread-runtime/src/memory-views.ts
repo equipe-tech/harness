@@ -48,7 +48,12 @@ const sourceVisible = (sql: SqlClient.SqlClient) => sql`m.thread_id IS NULL OR E
   JOIN thread_events e ON e.thread_id=t.id AND e.sequence=m.sequence
   LEFT JOIN thread_history_revisions r ON r.thread_id=t.id
   WHERE t.id=m.thread_id AND t.archived_at IS NULL AND t.coordinator IS NULL
-    AND COALESCE(t.project,t.cwd)=m.scope AND COALESCE(r.revision,0)=m.revision
+    AND COALESCE(t.project,t.cwd)=m.scope AND COALESCE(r.revision,0)=m.revision+(
+      SELECT COUNT(*) FROM thread_rewinds w WHERE w.thread_id=t.id AND w.revision>m.revision
+    ) AND NOT EXISTS(
+      SELECT 1 FROM thread_rewinds w WHERE w.thread_id=t.id AND w.revision>m.revision
+        AND m.sequence>=w.first AND m.sequence<w.marker
+    )
 )`
 
 export const readMemory = Effect.fnUntraced(function* (
@@ -122,7 +127,8 @@ const missingHistory = ({ reason }: SqlError) =>
   reason._tag === 'UnknownError' &&
   Predicate.hasProperty(reason.cause, 'message') &&
   (reason.cause.message === 'no such table: thread_events' ||
-    reason.cause.message === 'no such table: thread_history_revisions')
+    reason.cause.message === 'no such table: thread_history_revisions' ||
+    reason.cause.message === 'no such table: thread_rewinds')
 
 export const visibleMemorySnapshot = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,

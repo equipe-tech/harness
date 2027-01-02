@@ -15,7 +15,7 @@ import type { ResidentHistory } from './resident-history.ts'
 import { makeRunCheckpoints, selectColdHistory } from './run-checkpoint.ts'
 import { needsFullHistory, reduceRunHistory } from './run-history.ts'
 import type { RunRead } from './run-history.ts'
-import { readHistoryRows, readSavedHistory } from './saved-thread-history.ts'
+import { readActiveHistory, readSavedHistory } from './saved-thread-history.ts'
 import type { SavedRow } from './saved-thread-history.ts'
 import { readEventSources } from './saved-thread-log.ts'
 import { isReaderAdmissionFailure } from './thread-store-error.ts'
@@ -90,7 +90,7 @@ const historyReader = (
 
     return {
       version: head === undefined ? undefined : yield* decodeVersion(head),
-      ...(yield* readHistoryRows(rows, after, retain ? histories.textAllowance(rows) : Infinity)),
+      ...(yield* readActiveHistory(rows, after, retain ? histories.textAllowance(rows) : Infinity)),
     }
   })
 
