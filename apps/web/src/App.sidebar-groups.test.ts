@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { Component } from 'effect/ui'
 import { HtmlLocator } from 'effect/ui/html/testing'
 import { Menu, MenuEvents, RadioGroup, RadioGroupEvents } from 'effect/ui/kit'
 import { Locator, Story } from 'effect/ui/testing'
@@ -16,6 +17,7 @@ import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
 import { sidebarDrag } from './workspace/components/SidebarDrag.ts'
 import { ArchiveThread } from './workspace/components/ThreadArchive.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
+import { SaveShellLayout } from './workspace/shell-layout.ts'
 import {
   CopyText,
   GetThreadLocation,
@@ -491,6 +493,7 @@ test('archives a completed-only group from a completed row without including ano
     .expect(button('Group options for Release'))
     .toBeAbsent()
     .click(HtmlLocator.role('button', { name: /^Completed/u }))
+    .resolve(SaveShellLayout, Component.noop)
     .childEmit(Menu, 'thread-menu-done', opened)
     .resolve(GetThreadLocation, { path: project, branch: 'main' })
     .childEmit(Menu, 'thread-menu-done-Group', opened)

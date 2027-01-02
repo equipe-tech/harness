@@ -23,6 +23,7 @@ import { enteredEntry, highlightedEntry, paletteEntries } from './workspace/comm
 import type { CommandPalette, PaletteEntry, PaletteGroup } from './workspace/command-palette.ts'
 import { commandPalette } from './workspace/components/CommandPalette.ts'
 import { foldedText, queryWords, rankedGroups } from './workspace/palette-ranking.ts'
+import { savedFoldedGroups } from './workspace/shell-layout.ts'
 import { groupKey, sidebarLists } from './workspace/sidebar-order.ts'
 import { shownRail } from './workspace/sidebar-rail.ts'
 import { isArchived } from './workspace/thread-summary.ts'
@@ -208,14 +209,23 @@ const shownRow = ($: AppUpdate) => {
   }
 }
 
-const runEntry = ($: AppUpdate, entry: Entry | undefined) =>
-  entry === undefined
-    ? $.model
-    : $.evolve({
-        palette: null,
-        ...(entry.reveals !== undefined && shownSidebar($.model)),
-        ...(entry.reveals === 'Thread' && shownRow($)),
-      }).run(HtmlCommand.waitForPaint(() => entry.message))
+const runEntry = ($: AppUpdate, entry: Entry | undefined) => {
+  if (entry === undefined) {
+    return $.model
+  }
+
+  const { collapsed = $.model.collapsed, ...row } = entry.reveals === 'Thread' ? shownRow($) : {}
+
+  return $.evolve({
+    palette: null,
+    ...(entry.reveals !== undefined && shownSidebar($.model)),
+    ...row,
+    collapsed,
+  }).run(
+    ...(collapsed.length === $.model.collapsed.length ? [] : [savedFoldedGroups(collapsed)]),
+    HtmlCommand.waitForPaint(() => entry.message),
+  )
+}
 
 export const paletteUpdates = {
   ToggledPalette: AppDef.update('ToggledPalette', ($) =>
