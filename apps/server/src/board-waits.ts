@@ -1,4 +1,4 @@
-import { coordinationCheck } from '@harness/agent-loop/coordination-append'
+import { coordinationCheck, invitationGuard } from '@harness/agent-loop/coordination-append'
 import { eventWriter } from '@harness/agent-loop/event-writer'
 import {
   reviewBoardName,
@@ -32,25 +32,13 @@ const invitationCurrent = Effect.fnUntraced(function* (
     return true
   }
 
-  const { invitation, threadId: target, runId, inputId, source } = actor
+  const guard = actor.invitation && invitationGuard(actor.threadId, actor.invitation)
 
-  if (!invitation || invitation.origin.invitation !== objective) {
+  if (guard?.coordination.invitation?.objective !== objective) {
     return false
   }
 
-  const { query, params } = coordinationCheck({
-    coordination: {
-      source,
-      target,
-      invitation: {
-        target,
-        objective,
-        request: invitation.origin.request,
-        runId,
-        inputId,
-      },
-    },
-  })
+  const { query, params } = coordinationCheck(guard)
 
   return (yield* sql.unsafe(query, params)).length > 0
 })

@@ -1,4 +1,4 @@
-import { coordinationCheck } from '@harness/agent-loop/coordination-append'
+import { coordinationCheck, invitationGuard } from '@harness/agent-loop/coordination-append'
 import { parkedWithoutMessage, queuedMessages } from '@harness/agent-loop/run-authority'
 import type { BoardWake } from '@harness/agent-loop/thread-coordination'
 import { WriterOperation } from '@harness/agent-loop/thread-database'
@@ -144,21 +144,11 @@ const boardWakeQuery = (
 ) => {
   const peer = typeof wake === 'string' ? undefined : wake.invitation
 
-  const { query, params } = coordinationCheck({
-    coordination: peer?.origin.invitation
-      ? {
-          source: peer.origin.thread,
-          target: threadId,
-          invitation: {
-            target: threadId,
-            objective: peer.origin.invitation,
-            request: peer.origin.request,
-            inputId: peer.inputId,
-            runId,
-          },
-        }
-      : { source: threadId },
-  })
+  const { query, params } = coordinationCheck(
+    (peer && invitationGuard(threadId, { ...peer, runId })) ?? {
+      coordination: { source: threadId },
+    },
+  )
 
   const identity =
     typeof wake === 'string'

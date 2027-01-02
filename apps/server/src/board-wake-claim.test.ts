@@ -90,7 +90,7 @@ const preparing = Effect.fnUntraced(function* (scope: 'Full' | 'Notices') {
     undefined,
     {
       ...service,
-      execute: boardPlanning(board, rooms).execute,
+      execute: boardPlanning(board, rooms.requestRefresh).execute,
       allowed: (thread, id) => service.allowed(thread, id).pipe(Effect.tap(() => gate)),
     },
   )

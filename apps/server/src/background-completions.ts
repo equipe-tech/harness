@@ -1,6 +1,6 @@
 import { releaseThreadWaits, savedWaits } from '@harness/agent-loop/background-waits'
 import type { SavedWait } from '@harness/agent-loop/background-waits'
-import { coordinationCheck } from '@harness/agent-loop/coordination-append'
+import { coordinationCheck, invitationGuard } from '@harness/agent-loop/coordination-append'
 import { eventWriter } from '@harness/agent-loop/event-writer'
 import { decidingRunSucceeded } from '@harness/agent-loop/outcome-wakes'
 import {
@@ -180,22 +180,10 @@ export const makeBackgroundCompletions = (
       waits: ReadonlyArray<SavedWait>,
     ) {
       const { origin, inputId, background } = receipt
+      const guard = invitationGuard(id, receipt)
 
-      if (!origin?.invitation || !background) {
+      if (!origin || !guard || !background) {
         return false
-      }
-
-      const guard = {
-        coordination: {
-          source: origin.thread,
-          target: id,
-          invitation: {
-            target: id,
-            objective: origin.invitation,
-            request: origin.request,
-            inputId,
-          },
-        },
       }
 
       if (delivery.teamPlanning && followRequest(origin.request, events)._tag === 'Held') {

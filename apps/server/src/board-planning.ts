@@ -17,7 +17,6 @@ import type { SqlClient } from 'effect/sql'
 
 import { activeGuaranteeSql } from './board-access.ts'
 import { isFinished } from './board-tasks.ts'
-import type { Rooms } from './rooms.ts'
 import type { makeTeamBoard } from './team-board.ts'
 
 type Coordination = ThreadCoordination['Service']
@@ -148,13 +147,13 @@ export const coordinationAccess =
 
 export const boardPlanning = (
   board: Effect.Success<ReturnType<typeof makeTeamBoard>>,
-  rooms: Rooms['Service'],
+  refresh: Effect.Effect<void>,
 ) => {
   const openTeam: NonNullable<Coordination['openTeam']> = (identity, opening) =>
     identity.nested
       ? Effect.fail(new ToolFailure({ message: messages.Denied }))
       : board.openTeam(identity, opening).pipe(
-          Effect.tap((reply) => (reply._tag === 'Opened' ? rooms.requestRefresh : Effect.void)),
+          Effect.tap((reply) => (reply._tag === 'Opened' ? refresh : Effect.void)),
           Effect.mapError(planningFailure),
         )
 

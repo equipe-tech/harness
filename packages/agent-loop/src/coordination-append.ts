@@ -25,6 +25,26 @@ export type CoordinationGuard = {
   }
 }
 
+type Peer = Pick<Queued, 'origin' | 'inputId'> & { readonly runId?: RunId }
+
+export const invitationGuard = (
+  target: ThreadId,
+  { origin, inputId, runId }: Peer,
+): CoordinationGuard | undefined =>
+  origin?.invitation && {
+    coordination: {
+      source: origin.thread,
+      target,
+      invitation: {
+        target,
+        objective: origin.invitation,
+        request: origin.request,
+        inputId,
+        ...(runId && { runId }),
+      },
+    },
+  }
+
 export const coordinationAccessSql = `
   SELECT 1 FROM threads sender WHERE sender.id = ? AND sender.coordinator IS NULL AND sender.archived_at IS NULL
     AND NOT EXISTS (

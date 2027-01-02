@@ -257,7 +257,7 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
   const ready = yield* Deferred.make<{
     readonly handoff: (id: ThreadId, deliveryId: string | undefined) => void
     readonly execute: ThreadCoordination['Service']['execute']
-    readonly planning: ReturnType<typeof boardPlanning> | undefined
+    readonly refresh: Effect.Effect<void>
     readonly peers: ReturnType<typeof peerRequests>
     readonly commandIds: ThreadExecution['Service']['commandIds']
   }>()
@@ -286,9 +286,19 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
     SqlClient.SqlClient,
   )
 
+  const planning = teamPlanning
+    ? boardPlanning(
+        board,
+        Effect.flatMap(Deferred.await(ready), ({ refresh }) => refresh),
+      )
+    : undefined
+
   const service = ThreadCoordination.of({
     allowed: coordinationAccess(reader, teamPlanning),
-    ...(teamPlanning && {
+    ...(planning && {
+      openTeam: planning.openTeam,
+      recoverAttempt: planning.recoverAttempt,
+      changeCriteria: planning.changeCriteria,
       confirmBoardWake: confirmBoardWake(reader, writer, changes.recheck),
       reviewBoard: (identity, decision, end) =>
         Effect.flatMap(Deferred.await(ready), ({ handoff }) =>
@@ -311,19 +321,10 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
               changes.recheck({ thread: identity.threadId })
             }
 
-            return error.reason === 'NotFound' || error.reason === 'NotOwner'
+            return error.reason === 'NotFound'
               ? Effect.fail(planningFailure(error))
               : Effect.succeed(false)
           }),
-        ),
-
-      recoverAttempt: (identity, command) =>
-        Effect.flatMap(Deferred.await(ready), ({ planning }) =>
-          planning ? planning.recoverAttempt(identity, command) : Effect.fail(unavailable()),
-        ),
-      changeCriteria: (identity, command) =>
-        Effect.flatMap(Deferred.await(ready), ({ planning }) =>
-          planning ? planning.changeCriteria(identity, command) : Effect.fail(unavailable()),
         ),
       startPeers: (identity, command) =>
         Effect.flatMap(Deferred.await(ready), ({ peers }) => peers.startPeers(identity, command)),
@@ -333,23 +334,18 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
         invitationAccess(Layer.succeed(SqlClient.SqlClient, reader), () =>
           changes.recheck({ thread }),
         )(thread, peer),
-      openTeam: (identity, opening) =>
-        Effect.flatMap(Deferred.await(ready), ({ planning }) =>
-          planning ? planning.openTeam(identity, opening) : Effect.fail(unavailable()),
-        ),
     }),
     wait: (source, request) =>
       waitForRequest(store, source, request).pipe(
         Effect.catchTag('ThreadStoreError', () => Effect.fail(unavailable())),
       ),
-    execute: (identity, name, args) =>
-      Effect.flatMap(Deferred.await(ready), ({ execute, planning }) => {
-        if (name === boardName || name === planBoardName || name === workBoardName) {
-          return planning ? planning.execute(identity, name, args) : Effect.fail(unavailable())
-        }
+    execute: (identity, name, args) => {
+      if (name === boardName || name === planBoardName || name === workBoardName) {
+        return planning ? planning.execute(identity, name, args) : Effect.fail(unavailable())
+      }
 
-        return execute(identity, name, args)
-      }),
+      return Effect.flatMap(Deferred.await(ready), ({ execute }) => execute(identity, name, args))
+    },
   })
 
   const connect = Effect.fnUntraced(function* (
@@ -385,8 +381,6 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
     )
 
     const tracker = yield* makeRequestTracker(database, store, policy, services)
-    const planning = teamPlanning ? boardPlanning(board, rooms) : undefined
-
     const admission = yield* Semaphore.make(1)
 
     const deliver = teamPlanning ? yield* makeBoardReports(database, execution) : undefined
@@ -416,7 +410,7 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
         teamPlanning ? board : undefined,
         admission,
       ),
-      planning,
+      refresh: rooms.requestRefresh,
     })
 
     yield* startBoardWakes(reader, writer, execution, changes, teamPlanning, store, deliver)
