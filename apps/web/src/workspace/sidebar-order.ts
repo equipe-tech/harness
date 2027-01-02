@@ -3,6 +3,7 @@ import type { ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
 import { Array as Arr, Order, Schema } from 'effect'
 
 import type { ArchiveChange } from './components/ThreadArchive.ts'
+import { groupKey } from './group-key.ts'
 import type { AttentionStep, KeptResult } from './inbox.ts'
 import { selectableThread } from './sidebar-selection.ts'
 import { completedPage, SidebarShelf } from './sidebar-views.ts'
@@ -193,8 +194,6 @@ type Section = {
   readonly collapsed: boolean
   readonly threads: ReadonlyArray<ThreadSummary>
 }
-
-export const groupKey = (project: string, id: string) => JSON.stringify([project, id])
 
 export const startableGroups = ({ live, completed, snoozed }: Lists): ReadonlySet<string> => {
   const keys = new Set<string>()

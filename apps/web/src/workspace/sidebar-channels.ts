@@ -5,7 +5,7 @@ import { Order } from 'effect'
 
 import { channelBoard, urgentReason } from './channel-attention.ts'
 import type { ChannelReason } from './channel-attention.ts'
-import { groupKey } from './sidebar-order.ts'
+import { groupKey } from './group-key.ts'
 import type { sidebarLists } from './sidebar-order.ts'
 
 type Lists = Pick<ReturnType<typeof sidebarLists>, 'live' | 'completed' | 'snoozed'>

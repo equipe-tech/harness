@@ -8,7 +8,7 @@ import type { H, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { fileName } from './workspace/file-mentions.ts'
-import { groupDraftKey } from './workspace/new-chat-draft.ts'
+import { groupKey } from './workspace/group-key.ts'
 import { confirmedThreads } from './workspace/new-chat-state.ts'
 import { currentGroup } from './workspace/sidebar-groups.ts'
 import { isLifecycleHidden } from './workspace/thread-summary.ts'
@@ -123,7 +123,7 @@ export const groupDraftRecovery = (
   workspace: WorkspaceResult,
 ) => {
   if (chatProject && chatGroup) {
-    const entry = groupDrafts[groupDraftKey(chatProject, chatGroup)]
+    const entry = groupDrafts[groupKey(chatProject, chatGroup)]
 
     return entry?.draft && missingGroup(workspace, chatProject, chatGroup)
       ? recoveryActions(h, entry, chatProject, chatGroup)

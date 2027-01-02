@@ -18,9 +18,9 @@ import { Schema } from 'effect'
 
 import type { AppModel } from '../app-state.ts'
 import { Trigger } from './composer-trigger.ts'
+import { groupKey } from './group-key.ts'
 import { coversThread } from './inbox.ts'
 import { MessageDraft } from './message-draft.ts'
-import { groupDraftKey } from './new-chat-draft.ts'
 import { RoomPostFailure, RoomReason } from './room-failure.ts'
 import { isRoomMember } from './room-members.ts'
 import { LostRoom, TeamPrompt } from './team-prompt.ts'
@@ -28,7 +28,7 @@ import { coversCoordinator, shownBoard, shownChannel, shownRoom } from './worker
 
 export const RoomKey = Schema.NonEmptyString
 
-export const roomKey = ({ project, group }: RoomSummary) => groupDraftKey(project, group)
+export const roomKey = ({ project, group }: RoomSummary) => groupKey(project, group)
 
 export const OutgoingPost = Schema.Struct({
   request: PostToRoom,

@@ -8,9 +8,10 @@ import type { AppModel } from './app-state.ts'
 import type { CheckoutDefaults } from './settings/checkout-defaults.ts'
 import { checkoutDefaults } from './settings/preferences.ts'
 import { NewChat } from './workspace/components/NewChat.ts'
+import { groupKey } from './workspace/group-key.ts'
 import { leavingThreads } from './workspace/leaving-threads.ts'
 import { mentionRows } from './workspace/mention-rows.ts'
-import { groupDraftKey, startedDraft } from './workspace/new-chat-draft.ts'
+import { startedDraft } from './workspace/new-chat-draft.ts'
 
 const normalDraft = ({ chatProject, newChatDraft, newChatSave }: AppModel) => {
   const restore = newChatDraft && (chatProject === null || chatProject === newChatDraft.project)
@@ -25,7 +26,7 @@ const chatDraft = (model: AppModel, defaults: CheckoutDefaults) => {
   const { chatProject, chatGroup, groupDrafts } = model
 
   if (chatGroup !== null && chatProject !== null) {
-    const entry = groupDrafts[groupDraftKey(chatProject, chatGroup)]
+    const entry = groupDrafts[groupKey(chatProject, chatGroup)]
 
     return {
       draft: entry?.draft ?? { ...startedDraft(defaults), project: chatProject, group: chatGroup },

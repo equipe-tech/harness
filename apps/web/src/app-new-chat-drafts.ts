@@ -6,7 +6,7 @@ import { missingGroup } from './app-group-draft-recovery.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { CreateThread } from './workspace/components/NewChat.ts'
-import { groupDraftKey } from './workspace/new-chat-draft.ts'
+import { groupKey } from './workspace/group-key.ts'
 import { discardGroupDraft, saveNewChatDraft } from './workspace/saved-drafts.ts'
 import { GlideComposer } from './workspace/send-glide.ts'
 import { submittedMessage } from './workspace/thread-draft.ts'
@@ -65,7 +65,7 @@ const changedNewChatDraft = AppDef.update('ChangedNewChatDraft', ($, { draft, st
     return $.model
   }
 
-  const key = groupDraftKey(chatProject, chatGroup)
+  const key = groupKey(chatProject, chatGroup)
   const entry = groupDrafts[key]
   const revision = entry === undefined ? 1 : entry.revision + 1
 
@@ -86,7 +86,7 @@ const submittedGroupChat = AppDef.update('SubmittedChat', ($, { inputId, request
     return $.model
   }
 
-  const key = groupDraftKey(chatProject, chatGroup)
+  const key = groupKey(chatProject, chatGroup)
   const entry = groupDrafts[key]
 
   if (!entry?.draft || entry.draft.message.text !== request.text) {
@@ -167,7 +167,7 @@ const rejectedGroupChat = AppDef.update('RejectedGroupChat', ($, { draft, revisi
     return $.model
   }
 
-  const key = groupDraftKey(project, group)
+  const key = groupKey(project, group)
 
   if (groupDrafts[key]?.revision !== revision) {
     return $.model
@@ -187,7 +187,7 @@ const discardedGroupDraft = AppDef.update(
   'DiscardedGroupDraft',
   ($, { project, group, revision }) => {
     const { chatProject, chatGroup, groupDrafts } = $.model
-    const key = groupDraftKey(project, group)
+    const key = groupKey(project, group)
     const entry = groupDrafts[key]
 
     if (
