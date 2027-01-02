@@ -107,6 +107,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   PickedProjectSource: { source: ProjectSource },
   ClosedProjectSource: {},
   AddedProject: { project: ProjectChoice },
+  ImportedThread: { id: ThreadId },
   ChangedProjectOptions: {
     project: Schema.String,
     open: Schema.Boolean,

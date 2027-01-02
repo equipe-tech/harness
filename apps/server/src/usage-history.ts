@@ -62,6 +62,10 @@ const responseRecords = (
 
     const { usage, model, responseId } = response
 
+    if (usage.input + usage.output + usage.cacheRead + usage.cacheWrite === 0) {
+      return []
+    }
+
     return [
       {
         id: `harness:${responseId}`,

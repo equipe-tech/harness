@@ -1576,6 +1576,16 @@ textarea:focus-visible {
   align-items: center;
   gap: var(--space-2);
 }
+.session-toolbar > .clone-owner {
+  width: 200px;
+}
+.session-trailing {
+  width: 56px;
+}
+.session-provider {
+  display: grid;
+  flex: none;
+}
 .clone-field {
   font-size: var(--type-small-size);
   line-height: var(--type-small-leading);

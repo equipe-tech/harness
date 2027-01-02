@@ -19,6 +19,7 @@ import { workspaceResumeHeader } from '@harness/contracts/workspace-sync'
 import { Effect, Layer, Stream } from 'effect'
 import { RateLimiter } from 'effect/persistence'
 
+import { AgentSessions } from './agent-sessions.ts'
 import { backgroundWatch, deleteBackgroundCommand } from './background-watch.ts'
 import { GitHubCliUpdates } from './github-cli-updates.ts'
 import { GitHubConnection, listForGitHubLogin } from './github-connection.ts'
@@ -119,6 +120,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const sources = yield* MentionSources
         const pullRequests = yield* PullRequests
         const usageHistory = yield* UsageHistory
+        const agentSessions = yield* AgentSessions
 
         const changed = (id: ThreadId, change: 'Interactive' | 'Read' = 'Interactive') =>
           Effect.sync(() => execution.changes.publish(id, change))
@@ -312,6 +314,13 @@ export const workspaceHandlers = (live: boolean, port: number) =>
                 folders.add(path).pipe(Effect.tap(published), Effect.ensuring(rooms.refresh))
             : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
           ListProjects: () => folders.list,
+          ListAgentSessionProjects: () => agentSessions.projects,
+          ListAgentSessions: ({ project }) => agentSessions.sessions(project),
+          ImportAgentSession: (request) =>
+            agentSessions.importSession(request).pipe(
+              Effect.tap(({ id }) => restoreThreadProject(id)),
+              Effect.tap(({ id }) => changed(id)),
+            ),
           RenameProject: live
             ? ({ path, name }) => folders.rename(path, name).pipe(Effect.tap(published))
             : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),

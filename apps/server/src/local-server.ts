@@ -36,6 +36,7 @@ import {
 import type { PlatformError } from 'effect'
 import { FetchHttpClient } from 'effect/http'
 
+import { AgentSessions } from './agent-sessions.ts'
 import { sessionKeyLength } from './browser-session.ts'
 import { activeWork, continuableWaits } from './continuable-waits.ts'
 import { foregroundQuit } from './foreground-quit.ts'
@@ -79,7 +80,7 @@ import type { NameSuggestion } from './thread-naming.ts'
 import { ThreadOrganization, threadOrganizationLayer } from './thread-organization.ts'
 import { makeThreadRequests } from './thread-requests.ts'
 import { UsageHistory } from './usage-history.ts'
-import { transcriptFolders } from './usage-transcript-files.ts'
+import { providerHomes, transcriptFolders } from './usage-transcript-files.ts'
 import { WorkerLimitStore } from './worker-limit-settings.ts'
 import { WorkspaceMaintenance } from './workspace-maintenance.ts'
 import { WorkspaceMemory } from './workspace-memory.ts'
@@ -378,6 +379,11 @@ const serve = Effect.fnUntraced(function* (
       database,
       folders: yield* transcriptFolders(homedir()),
     }).pipe(Layer.provide([FetchHttpClient.layer, BunServices.layer])),
+    agentSessions: AgentSessions.layer({
+      authority,
+      homes: yield* providerHomes(homedir()),
+      models,
+    }).pipe(Layer.provide([catalog, BunServices.layer])),
     projects: ProjectCreation.layer.pipe(Layer.provide([folders, BunServices.layer])),
     socket,
   })

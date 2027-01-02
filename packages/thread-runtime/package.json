@@ -7,6 +7,7 @@
     "./coordination": "./src/coordination.ts",
     "./run-observation": "./src/run-observation.ts",
     "./thread-runtime": "./src/thread-runtime.ts",
+    "./thread-imports": "./src/thread-imports.ts",
     "./thread-lifecycle": "./src/thread-lifecycle.ts",
     "./thread-organization": "./src/thread-organization.ts",
     "./thread-settings": "./src/thread-settings.ts",

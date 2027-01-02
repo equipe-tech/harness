@@ -1,3 +1,4 @@
+import { ThreadId } from '@harness/contracts/ids'
 import { ProjectChoice } from '@harness/contracts/workspace-rpc'
 import { UiSchema } from 'effect/ui'
 import type { View } from 'effect/ui'
@@ -8,6 +9,7 @@ import { dialogFrame } from '#components/DialogFrame'
 
 export const ProjectDialogEvents = UiSchema.TaggedEnum({
   Added: { project: ProjectChoice },
+  Imported: { id: ThreadId },
   Closed: {},
 })
 

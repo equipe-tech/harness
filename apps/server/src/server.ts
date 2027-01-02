@@ -19,6 +19,7 @@ import type { Mac, SecureRandom } from 'effect/crypto'
 import { HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import { RpcSerialization, RpcServer } from 'effect/rpc'
 
+import { AgentSessions } from './agent-sessions.ts'
 import {
   mintSession,
   pairingCodes,
@@ -269,6 +270,7 @@ type ServeOptions = {
   readonly pullRequests?: Layer.Layer<PullRequests, never, ThreadExecution>
   readonly projects?: Layer.Layer<ProjectCreation>
   readonly usageHistory?: Layer.Layer<UsageHistory>
+  readonly agentSessions?: Layer.Layer<AgentSessions>
   readonly socket?: string
   readonly loopback?: 'Direct' | 'Forwarded'
 }
@@ -301,6 +303,7 @@ const commandLayers = (options: ServeOptions, live: boolean) => {
     pullRequests: options.pullRequests ?? PullRequests.readOnly(),
     projects: choose(options.projects, ProjectCreation.readOnly),
     usageHistory: options.usageHistory ?? UsageHistory.readOnly,
+    agentSessions: choose(options.agentSessions, AgentSessions.readOnly),
   }
 }
 
@@ -393,6 +396,7 @@ export const serveWorkspace = (options: ServeOptions) =>
         layers.lifecycle.pipe(Layer.provideMerge(layers.pullRequests)),
         layers.projects,
         layers.usageHistory,
+        layers.agentSessions,
       ]),
       Layer.provideMerge(execution),
       Layer.provide([

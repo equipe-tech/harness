@@ -590,6 +590,22 @@ test('opens an unlisted created thread again from Forward', () => {
   expect([story.model.selected, story.model.created]).toEqual([created, created])
 })
 
+test('opens an imported thread before the sidebar lists it', () => {
+  const imported = ThreadId.make('thread-imported')
+
+  const story = listedStory(first.id)
+    .send(AppMessage.PickedProjectSource({ source: 'ImportSession' }))
+    .send(AppMessage.ImportedThread({ id: imported }))
+    .keepPending('thread')
+
+  expect(story.model).toMatchObject({
+    projectSource: null,
+    selected: imported,
+    created: imported,
+    composing: false,
+  })
+})
+
 test('opens the workspace default for a history entry without a listed thread', () => {
   const story = listedStory(second.id)
 
