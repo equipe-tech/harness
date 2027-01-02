@@ -7,6 +7,7 @@ import { Html } from 'effect/ui/html'
 
 import { CheckoutDefaults } from '../settings/checkout-defaults.ts'
 import { ModelPreferences } from '../settings/model-preferences.ts'
+import { FanoutStart } from './model-fanouts.ts'
 import { NewChatDraft } from './new-chat-draft.ts'
 import { newChatQueries } from './new-chat-queries.ts'
 import { chosenProject, NewChatMessage, NewChatModel } from './new-chat-state.ts'
@@ -19,6 +20,7 @@ export const NewChatEvents = UiSchema.TaggedEnum({
     request: Schema.optionalKey(CreateThread),
     starting: StartingChat,
   },
+  SubmittedFanout: { draft: NewChatDraft, starts: Schema.Array(FanoutStart) },
   FailedSubmission: { inputId: InputId },
   ChangedDraft: { draft: Schema.NullOr(NewChatDraft) },
   Created: { id: ThreadId, pending: PendingMessage },

@@ -56,6 +56,7 @@ test('starts in the current checkout of a repository without commits', () => {
     prefersRemote: false,
     worktree: null,
     existingBranch: null,
+    fanout: null,
   }
 
   const unborn = { project: '/work/ledger', current: 'main', branches: [], worktrees: [] }

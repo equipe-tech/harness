@@ -23,6 +23,7 @@ import {
   removedImage,
 } from '../attachment-draft.ts'
 import { closedTrigger, nextTrigger } from '../composer-trigger.ts'
+import { fanoutTarget } from '../fanout-checkout.ts'
 import { editedChips, uploadedChipImage, withChipsOfImages } from '../image-chips.ts'
 import { rejectsReference } from '../mention-support.ts'
 import { emptyMessage } from '../message-draft.ts'
@@ -46,6 +47,14 @@ import {
 import { NewChatDef, NewChatEvents, shownProject } from '../new-chat-definition.ts'
 import type { NewChatUpdate } from '../new-chat-definition.ts'
 import { changedNewChatDraft, newChatDraft, startedDraft } from '../new-chat-draft.ts'
+import {
+  acceptsImages,
+  fanoutIssue,
+  fanoutModels,
+  pickedModelChoice,
+  pickedModelSettings,
+  submittedFanout,
+} from '../new-chat-fanout.ts'
 import { chatImages, uploadImages } from '../new-chat-images.ts'
 import {
   branchMenu,
@@ -63,11 +72,9 @@ import {
   groupTarget,
   initialNewChat,
   listsMentions,
-  modelSettings,
   newChatDrawer,
   newChatMentionScope,
   newChatModel,
-  pickedChatSettings,
   projectsOf,
   sendBlocked,
 } from '../new-chat-state.ts'
@@ -184,13 +191,15 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
     return $.model
   }
 
-  const input = newChatSubmission(
-    newInputId,
-    $.model,
-    chatChoices(data.value, $.props.models, $.queries.usage),
-    project,
-    checkout,
-  )
+  const choices = chatChoices(data.value, $.props.models, $.queries.usage)
+
+  if ($.model.fanout !== null) {
+    return fanoutIssue(choices, $.model, checkout, $.queries.usage) === undefined
+      ? submittedFanout($, newInputId, choices, project, checkout)
+      : $.model
+  }
+
+  const input = newChatSubmission(newInputId, $.model, choices, project, checkout)
 
   const { inputId } = input
   const starting = startingChat(data.value, projectsOf(data.value, $.model), input, available)
@@ -225,14 +234,14 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
   const loaded = currentCheckout(h.queries.checkout, project)
   const checkout = checkoutChoice(loaded, model)
 
-  const { target, issue } =
+  const { target, issue: groupIssue } =
     groupTarget(model, project, h.queries.workspace, h.queries.newChat.waiting) ?? {}
+
+  const issue = groupIssue ?? fanoutIssue(data, model, checkout, h.queries.usage)
 
   const ready = project !== undefined && checkout !== undefined && !issue
   const chosen = newChatModel(data, model)
-  const settings = modelSettings(data, chosen)
-
-  const { images, area, overlay } = chatImages(h, model, settings.imageInput)
+  const { images, area, overlay } = chatImages(h, model, acceptsImages(data, model))
   const { files, skills, workspace } = h.queries
   const mentionScope = newChatMentionScope(workspace, project, h.props)
   const drawer = newChatDrawer(model, files, skills, h.props.skillsInSlashMenu, mentionScope)
@@ -269,6 +278,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
             sendButton(h, {
               sending: model.sending,
               disabled: !ready || sendBlocked(model),
+              models: model.fanout && fanoutModels(data, model).length,
             }),
           ],
         ),
@@ -276,7 +286,9 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
       context: composerContext(h, {
         place: [
           projectMenu(h, data, model, project, availableFolders(h.queries.folders), target),
-          loaded && offersBranches(loaded, checkout) && branchMenu(h, loaded, model, checkout),
+          loaded &&
+            offersBranches(loaded, checkout) &&
+            branchMenu(h, loaded, fanoutTarget(loaded, model), checkout),
         ],
         run: [
           modelChoiceMenu(h, data, model, chosen),
@@ -369,11 +381,9 @@ const updateChat = NewChatDef.update({
       ...checkoutPick($.model, value, $.props.checkoutDefaults),
       error: null,
     }),
-  PickedModelSettings: ($, { settings }) => {
-    const picked = pickedChatSettings($, settings)
-
-    return picked === undefined ? $.model : $.evolve({ settings: picked, error: null })
-  },
+  PickedModelSettings: pickedModelSettings,
+  PickedModel: pickedModelChoice,
+  HeldModelAdd: ($, { held }) => $.evolve({ addsModel: held }),
 })
 
 const newChatSubscriptions = NewChatDef.subscriptions(({ model }) => [

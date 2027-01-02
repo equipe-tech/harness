@@ -367,6 +367,10 @@ _Avoid_: Grant, permission
 **Thread group**:
 A collection of independent threads in one project. Group membership does not change access to a thread or its lifecycle.
 
+**Model fan-out**:
+One New chat send that starts an independent thread in a new worktree for each picked model, so the user can compare the results.
+_Avoid_: Thread group, which the threads join only if the send starts from one. Delegation, which starts workers
+
 **Room**:
 The shared log of one thread group, which the user turns on and off. Its members are the unarchived coordinators of the group.
 

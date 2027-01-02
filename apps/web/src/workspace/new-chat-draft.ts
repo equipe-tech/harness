@@ -19,6 +19,11 @@ const ExistingBranch = Schema.NullOr(Schema.Struct({ branch, repository })).pipe
   Schema.withDecodingDefaultKey(Effect.succeed(null)),
 )
 
+const ModelFanout = Schema.Struct({
+  models: Schema.Array(ModelSettings),
+  submitted: Schema.Array(CreateThread),
+})
+
 export const newChatTarget = {
   project: Schema.NullOr(Schema.String),
   group: Schema.optionalKey(Schema.NonEmptyString),
@@ -30,6 +35,7 @@ export const newChatTarget = {
   branchName: Schema.NullOr(WorktreeName),
   worktree: Schema.NullOr(Schema.String),
   existingBranch: ExistingBranch,
+  fanout: Schema.NullOr(ModelFanout).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
 }
 
 export const NewChatDraft = Schema.Struct({
@@ -83,6 +89,7 @@ export const blankNewChatDraft: NewChatDraft = {
   branchName: null,
   worktree: null,
   existingBranch: null,
+  fanout: null,
 }
 
 export const startedDraft = ({ newWorktree, fromRemote }: CheckoutDefaults): NewChatDraft => ({

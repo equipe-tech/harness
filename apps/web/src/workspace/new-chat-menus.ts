@@ -17,6 +17,7 @@ import { folderMeta } from '../projects/folder-meta.ts'
 import { sourcesMenu } from '../projects/project-sources.ts'
 import { contextLabel } from './components/ComposerContext.ts'
 import { groupMark } from './components/GroupMark.ts'
+import { modelStack, modelStackTitle } from './components/ModelStack.ts'
 import { modelMenu } from './model-menu.ts'
 import type { ChosenModel } from './model-settings.ts'
 import { branchLabel } from './new-chat-branch-label.ts'
@@ -28,6 +29,7 @@ import {
   isWorktreeName,
   orderedBranches,
 } from './new-chat-checkout.ts'
+import { fanoutModels } from './new-chat-fanout.ts'
 import {
   NewChatMessage,
   isPath,
@@ -375,8 +377,22 @@ export const modelChoiceMenu = (
   const state = menuState(model, 'Model')
 
   const { summary, meters } = modelSettings(data, chosen)
+  const models = fanoutModels(data, model)
 
   return modelMenu(h, {
+    ...(model.fanout && {
+      fanout: {
+        trigger: models.length > 1 ? modelStack(h, models) : undefined,
+        title: modelStackTitle(models),
+        selected: models.map((entry) => entry.model),
+      },
+    }),
+    adding: {
+      held: model.addsModel,
+      hold: (held) => NewChatMessage.HeldModelAdd({ held }),
+      add: (id) => NewChatMessage.PickedModel({ model: id, adds: true }),
+    },
+    pickedModel: (id) => NewChatMessage.PickedModel({ model: id }),
     key: 'model',
     models: data.models,
     accounts: data.accounts,

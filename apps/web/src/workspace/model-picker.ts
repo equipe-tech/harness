@@ -8,10 +8,19 @@ import { icon, providerIcon } from '#components/Icon'
 const inheritValue = 'inherit'
 const modelValue = (id: string) => `model:${id}`
 
+export type ModelAdding<M> = {
+  readonly held: boolean
+  readonly hold: (held: boolean) => M
+  readonly add: (model: string) => M
+}
+
 type ModelPicker<M> = {
   readonly key: string
   readonly models: ReadonlyArray<ModelChoice>
   readonly value: string | null
+  readonly selected?: ReadonlyArray<string> | undefined
+  readonly adding?: ModelAdding<M> | undefined
+  readonly title?: string | undefined
   readonly inherit?: string
   readonly modelsDisabled?: boolean
   readonly trigger: View.Children<M, never>
@@ -51,9 +60,36 @@ const pickerItems = <M>({ models, inherit, modelsDisabled }: ModelPicker<M>) => 
   ]
 }
 
+const selectedValue = <M>({ value, inherit, selected }: ModelPicker<M>) => {
+  if (selected !== undefined) {
+    return { multiple: true, value: selected.map(modelValue) }
+  }
+
+  const inherited = inherit === undefined ? null : inheritValue
+
+  return { value: value === null ? inherited : modelValue(value) }
+}
+
+const pressedValue = (
+  value: string | ReadonlyArray<string> | null,
+  selected: ReadonlyArray<string> = [],
+) => {
+  if (value === null || typeof value === 'string') {
+    return value
+  }
+
+  const before = selected.map(modelValue)
+
+  return (
+    value.find((entry) => !before.includes(entry)) ?? before.find((entry) => !value.includes(entry))
+  )
+}
+
 export const modelPicker = <M>(h: Html.H<M>, picker: ModelPicker<M>) => {
   const choices = new Map(picker.models.map((model) => [modelValue(model.id), model]))
-  const inherited = picker.inherit === undefined ? null : inheritValue
+  const { adding } = picker
+
+  const modelOf = (value: unknown) => (typeof value === 'string' ? choices.get(value) : undefined)
 
   return Combobox(h, {
     key: picker.key,
@@ -63,7 +99,7 @@ export const modelPicker = <M>(h: Html.H<M>, picker: ModelPicker<M>) => {
       sideOffset: 8,
       open: picker.open,
       inputValue: picker.search,
-      value: picker.value === null ? inherited : modelValue(picker.value),
+      ...selectedValue(picker),
       items: pickerItems(picker),
       inputInPopup: true,
       autoHighlight: true,
@@ -73,12 +109,14 @@ export const modelPicker = <M>(h: Html.H<M>, picker: ModelPicker<M>) => {
       RequestedOpen: () => picker.requestedOpen(),
       RequestedClose: ({ reason }) =>
         reason === 'item-press' ? undefined : picker.requestedClose(),
-      Picked: ({ value }) => {
+      Picked: (picked) => {
+        const value = pressedValue(picked.value, picker.selected)
+
         if (value === inheritValue) {
           return picker.picked(null)
         }
 
-        const model = typeof value === 'string' ? choices.get(value) : undefined
+        const model = modelOf(value)
 
         return model && picker.picked(model.id)
       },
@@ -92,6 +130,7 @@ export const modelPicker = <M>(h: Html.H<M>, picker: ModelPicker<M>) => {
           .trigger(
             h.button.class('selector model-selector').attrs({
               type: 'button',
+              title: picker.title,
               'aria-labelledby': picker.labelledBy,
               'aria-describedby': picker.describedBy,
             }),
@@ -100,14 +139,23 @@ export const modelPicker = <M>(h: Html.H<M>, picker: ModelPicker<M>) => {
         combobox.positioner(h.div.class('menu-positioner')).children(
           combobox.popup(h.div.class('model-menu')).children(
             h.div.class('menu menu-model').children(
-              h.div
-                .class('menu-search')
-                .children(
-                  icon(h, 'search'),
-                  combobox.input(
-                    h.input.attrs({ spellcheck: 'false', placeholder: 'Search models' }),
+              h.div.class('menu-search').children(
+                icon(h, 'search'),
+                combobox.input(
+                  h.input.attrs({ spellcheck: 'false', placeholder: 'Search models' }).on(
+                    'keydown',
+                    ({ key, shift, composing }) => {
+                      const model =
+                        key === 'Enter' && shift && !composing
+                          ? modelOf(combobox.highlighted)
+                          : undefined
+
+                      return model && adding?.add(model.id)
+                    },
+                    { preventDefault: true },
                   ),
                 ),
+              ),
               h.div.class('menu-divider'),
               combobox.empty(h.div.class('menu-empty')).children('No models match.'),
               combobox.list(h.div.class('menu-list')).children(
@@ -127,6 +175,10 @@ export const modelPicker = <M>(h: Html.H<M>, picker: ModelPicker<M>) => {
 
                         return combobox
                           .item({ element: h.div.class('menu-item'), value })
+                          .on('mousedown', ({ shift }) =>
+                            adding && adding.held !== shift ? adding.hold(shift) : undefined,
+                          )
+                          .on('pointerleave', () => (adding?.held ? adding.hold(false) : undefined))
                           .children(
                             model && providerIcon(h, model.provider),
                             h.span.class('truncate').children(label),

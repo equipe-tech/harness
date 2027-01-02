@@ -87,6 +87,8 @@ export const NewChatMessage = UiSchema.TaggedEnum({
   PickedBranchName: { name: Schema.NullOr(WorktreeName) },
   PickedCheckout: { value: Schema.NullOr(Schema.String) },
   PickedModelSettings: { settings: ModelSettings },
+  PickedModel: { model: Schema.String, adds: Schema.optionalKey(Schema.Literal(true)) },
+  HeldModelAdd: { held: Schema.Boolean },
 })
 
 export type NewChatMessage = typeof NewChatMessage.Type
@@ -106,6 +108,7 @@ export const NewChatModel = Schema.Struct({
   sourceMenu: Schema.Boolean,
   source: Schema.NullOr(ProjectSource),
   now: Schema.NullOr(Schema.Number),
+  addsModel: Schema.Boolean,
 })
 
 export type NewChatModel = typeof NewChatModel.Type
@@ -127,6 +130,7 @@ export const initialNewChat = (draft: NewChatDraft, project: string | null): New
   sourceMenu: false,
   source: null,
   now: null,
+  addsModel: false,
 })
 
 export const failureCopy = {

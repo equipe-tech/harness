@@ -1,7 +1,7 @@
 import { AsyncResult } from 'effect/reactivity'
 import type { View } from 'effect/ui'
 
-import { groupDraftRecovery } from './app-group-draft-recovery.ts'
+import { draftRecovery } from './app-fanout-recovery.ts'
 import type { H, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
@@ -52,7 +52,10 @@ export const newChat = (
 
   return NewChat(h, {
     key: `new-chat-${chatStart}`,
-    slots: { header, recovery: groupDraftRecovery(h, model, workspace) },
+    slots: {
+      header,
+      recovery: draftRecovery(h, model, workspace),
+    },
     props: {
       project,
       models,
@@ -66,6 +69,8 @@ export const newChat = (
       ChangedDraft: ({ draft }) => AppMessage.ChangedNewChatDraft({ draft, start: chatStart }),
       Submitted: ({ _tag, ...submitted }) =>
         AppMessage.SubmittedChat({ ...submitted, start: chatStart }),
+      SubmittedFanout: ({ draft, starts }) =>
+        AppMessage.SubmittedFanout({ draft, starts, start: chatStart }),
       FailedSubmission: AppMessage.FailedChatSubmission,
       Created: AppMessage.CreatedThread,
     },

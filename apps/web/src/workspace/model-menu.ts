@@ -1,5 +1,6 @@
 import type { Quota } from '@harness/contracts/provider-quota'
 import type { ModelChoice, ThreadDetail } from '@harness/contracts/workspace-rpc'
+import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { RadioGroup, Switch } from 'effect/ui/kit'
 
@@ -11,6 +12,7 @@ import { accountSummary, availabilitySummary } from './model-accounts.ts'
 import type { PickerAccount } from './model-accounts.ts'
 import { shortModelName } from './model-name.ts'
 import { modelPicker } from './model-picker.ts'
+import type { ModelAdding } from './model-picker.ts'
 import type { ChosenModel, ModelSettings, ModelSummary } from './model-settings.ts'
 
 const thinkingNames = new Map([
@@ -258,6 +260,13 @@ const modelDetails = <M>(
 }
 
 type ModelMenu<M> = {
+  readonly fanout?: {
+    readonly trigger: View.Children<M, never> | undefined
+    readonly title: string
+    readonly selected: ReadonlyArray<string>
+  }
+  readonly adding?: ModelAdding<M>
+  readonly pickedModel?: (model: string) => M
   readonly key: string
   readonly models: ReadonlyArray<ModelChoice>
   readonly accounts: ReadonlyArray<PickerAccount>
@@ -275,20 +284,24 @@ type ModelMenu<M> = {
 }
 
 export const modelMenu = <M>(h: Html.H<M>, menu: ModelMenu<M>) => {
-  const { models, chosen } = menu
+  const { models, chosen, fanout, pickedModel } = menu
   const pick = changed(chosen, menu.picked)
 
   return modelPicker(h, {
     key: menu.key,
     models,
     value: chosen.choice === undefined ? null : chosen.model,
-    trigger: modelChip(h, menu.summary, menu.quota),
+    selected: fanout?.selected,
+    title: fanout?.title,
+    adding: menu.adding,
+    trigger: fanout?.trigger ?? modelChip(h, menu.summary, menu.quota),
     details: chosen.choice && modelDetails(h, chosen, chosen.choice, menu.accounts, pick),
     open: menu.open,
     search: menu.search,
     disabled: menu.disabled,
     side: menu.side ?? 'top',
-    picked: (model) => pick(model === null ? {} : { model }),
+    picked: (model) =>
+      model !== null && pickedModel ? pickedModel(model) : pick(model === null ? {} : { model }),
     requestedOpen: menu.requestedOpen,
     requestedClose: menu.requestedClose,
     editedSearch: menu.editedSearch,

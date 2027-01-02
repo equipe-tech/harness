@@ -6,12 +6,13 @@ import { missingGroup } from './app-group-draft-recovery.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { CreateThread } from './workspace/components/NewChat.ts'
+import { storedFanoutDraft } from './workspace/model-fanouts.ts'
 import { groupDraftKey } from './workspace/new-chat-draft.ts'
 import { discardGroupDraft, saveNewChatDraft } from './workspace/saved-drafts.ts'
 import { GlideComposer } from './workspace/send-glide.ts'
 import { submittedMessage } from './workspace/thread-draft.ts'
 
-const writeNewChat = (draft: AppModel['newChatDraft'], revision: number, key?: string) => {
+export const writeNewChat = (draft: AppModel['newChatDraft'], revision: number, key?: string) => {
   const receipt = { revision, ...(key !== undefined && { key }) }
 
   return saveNewChatDraft(draft, key).pipe(
@@ -251,10 +252,12 @@ export const newChatDraftUpdates = {
 }
 
 export const saveChatDrafts = AppDef.update(($) => {
-  const { newChatDraft, newChatSave, newChatRevision, groupDrafts } = $.model
+  const { newChatDraft, newChatSave, newChatRevision, groupDrafts, fanouts } = $.model
 
   const writes = Record.toEntries(groupDrafts).flatMap(([key, entry]) =>
-    entry.save === 'Dirty' ? [writeNewChat(entry.draft, entry.revision, key)] : [],
+    entry.save === 'Dirty'
+      ? [writeNewChat(entry.draft ?? storedFanoutDraft(fanouts, key), entry.revision, key)]
+      : [],
   )
 
   return $.evolve({
@@ -266,7 +269,9 @@ export const saveChatDrafts = AppDef.update(($) => {
             entry.save === 'Dirty' ? { ...entry, save: 'Saving' as const } : entry,
           ),
   }).run(
-    ...(newChatSave === 'Dirty' ? [writeNewChat(newChatDraft, newChatRevision)] : []),
+    ...(newChatSave === 'Dirty'
+      ? [writeNewChat(newChatDraft ?? storedFanoutDraft(fanouts), newChatRevision)]
+      : []),
     ...writes,
   )
 })

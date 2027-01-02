@@ -39,6 +39,7 @@ import { FinishedList } from './workspace/finished-fold.ts'
 import { inboxFields, inboxMessages, initialInbox } from './workspace/inbox.ts'
 import { InlineRename } from './workspace/inline-rename.ts'
 import { LifecycleBatch, lifecycleMessages } from './workspace/lifecycle-actions.ts'
+import { fanoutFields, fanoutMessages, initialFanouts } from './workspace/model-fanouts.ts'
 import {
   DraftSave,
   GroupDraft,
@@ -88,6 +89,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ...terminalMessages,
   ...sideChatMessages,
   ...roomMessages,
+  ...fanoutMessages,
   PickedThread: { id: ThreadId, from: Schema.optionalKey(ThreadId) },
   HoveredThread: { id: Schema.NullOr(ThreadId) },
   LeftThreadRow: { id: ThreadId },
@@ -282,6 +284,7 @@ export const AppModel = Schema.Struct({
   bulkThreadSequence: Schema.Natural,
   ...sidebarGroupFields,
   ...inboxFields,
+  ...fanoutFields,
   ...sidebarViewFields,
   sidebarNow: Schema.NullOr(Schema.Number),
   selected: Schema.NullOr(ThreadId),
@@ -410,6 +413,7 @@ export const initialModel = (
   ...initialSidebarViews,
   ...initialSidebarGroups,
   ...initialInbox,
+  ...initialFanouts,
   sidebarNow: null,
   selected: null,
   hoveredThread: null,
