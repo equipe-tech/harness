@@ -19,13 +19,17 @@ export const LostRoom = Schema.Struct({
   posts: Schema.NullOr(Schema.Natural),
 })
 
-const TeamEdit = Schema.TaggedUnion({
+export const roomEdits = {
   Group: { request: GroupThreads },
   Place: { request: PlaceThreads },
+}
+
+const TeamEdit = Schema.TaggedUnion({
+  ...roomEdits,
   Restore: { threads: Schema.NonEmptyArray(ThreadId) },
 })
 
-export type TeamEdit = typeof TeamEdit.Type
+type TeamEdit = typeof TeamEdit.Type
 
 export const TeamPrompt = Schema.Struct({
   edit: TeamEdit,
@@ -95,8 +99,7 @@ export const teamPrompt = (workspace: Workspace, edit: TeamEdit): TeamPrompt | u
   )
 }
 
-export const lastOfTeam = (workspace: Workspace, edit: TeamEdit) =>
-  edit._tag !== 'Restore' &&
+export const lastOfTeam = (workspace: Workspace, edit: Exclude<TeamEdit, { _tag: 'Restore' }>) =>
   !deletesTeam(edit) &&
   endedRooms(workspace, edit.request).some(
     ({ group }) =>

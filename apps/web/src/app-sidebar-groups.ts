@@ -10,11 +10,11 @@ import { AppDef } from './app-definition.ts'
 import type { AppUpdate } from './app-definition.ts'
 import { lifecycleUpdates } from './app-lifecycle.ts'
 import { liveSidebar, selectedId } from './app-queries.ts'
-import { finishedRoomLoss, startedRoomLoss } from './app-room-loss.ts'
+import { finishedRoomLoss } from './app-room-loss.ts'
 import type { AppScope } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
-import { startedTeamPrompt } from './app-team-prompt.ts'
+import { startedConfirmation } from './app-team-prompt.ts'
 import { shownSidebarOrder } from './app-thread-navigation.ts'
 import { bulkTargets } from './workspace/bulk-threads.ts'
 import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
@@ -34,6 +34,7 @@ import {
 import type { DescribedGroup, GroupEditor } from './workspace/sidebar-groups.ts'
 import { pickSelection, selectableThread } from './workspace/sidebar-selection.ts'
 import type { SidebarSelection } from './workspace/sidebar-selection.ts'
+import { teamThreads } from './workspace/team-prompt.ts'
 import { CopyText } from './workspace/thread-organization.ts'
 import { isLifecycleHidden } from './workspace/thread-summary.ts'
 import { currentWorkspace } from './workspace/workspace-connection.ts'
@@ -80,9 +81,9 @@ export const staleSelectionMenu = (scope: AppScope) =>
     ),
   )
 
-const closePanel = { groupMenu: null, threadMenu: null, groupEditor: null, groupError: null }
+export const closePanel = { groupMenu: null, threadMenu: null, groupEditor: null, groupError: null }
 
-const startPanel = { ...closePanel, lifecycleBatch: null }
+export const startPanel = { ...closePanel, lifecycleBatch: null }
 
 export const submitGroup = (
   $: AppUpdate,
@@ -112,10 +113,7 @@ export const submitGroup = (
     }
   }
 
-  const edit = { _tag: 'Group', request } as const
-
-  const count =
-    !confirmed && (startedTeamPrompt($, edit, workspace) ?? startedRoomLoss($, edit, workspace))
+  const count = !confirmed && startedConfirmation($, { _tag: 'Group', request }, workspace)
 
   if (count) {
     return count
@@ -182,9 +180,7 @@ const groupTarget = (
   archives: AppModel['archives'],
   { project, group, action, ids }: GroupPick,
 ) => {
-  const members = workspace.threads.filter(
-    (row) => row.project === project && row.group?.id === group && row.coordinator === undefined,
-  )
+  const members = teamThreads(workspace.threads, { project, group })
 
   const captured = ids && new Set(ids)
 
@@ -243,10 +239,9 @@ const openUngroup = (
   groupEditor: Extract<GroupEditor, { mode: 'Ungroup' }>,
 ) => {
   const request = groupRequest(groupEditor)
-  const edit = request && ({ _tag: 'Group', request } as const)
 
   return (
-    (edit && (startedTeamPrompt($, edit, workspace) ?? startedRoomLoss($, edit, workspace))) ??
+    (request && startedConfirmation($, { _tag: 'Group', request }, workspace)) ??
     $.evolve({ ...startPanel, groupEditor })
   )
 }

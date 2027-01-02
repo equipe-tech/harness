@@ -68,6 +68,11 @@ export const endedRooms = ({ threads, rooms }: Workspace, request: Request): Roo
   })
 }
 
+export const deletedRooms = (rooms: RoomLoss['rooms']) =>
+  rooms.flatMap(({ group, room, posts }) =>
+    room === null || posts === null ? [] : [{ group, room, sequence: posts }],
+  )
+
 export const showsRoomLoss = (loss: RoomLoss | null) =>
   loss !== null &&
   (loss.error === 'Changed' || loss.rooms.some(({ posts }) => posts !== null && posts > 0))
