@@ -57,6 +57,19 @@ test.each([
     ),
 )
 
+test('an invited run loses the Board once its access is revoked', () =>
+  withTeam((team) =>
+    Effect.gen(function* () {
+      const { board, target, sql, review } = team
+
+      yield* claimedByReviewer(team)
+
+      yield* sql`UPDATE board_runs SET revoked=1 WHERE thread_id=${target}`
+
+      expect(yield* Effect.flip(board.read(review('read')))).toMatchObject({ reason: 'Denied' })
+    }),
+  ))
+
 test('an open request does not hide that the user stopped the owner', () =>
   withTeam((team) =>
     Effect.gen(function* () {

@@ -256,47 +256,66 @@ test('a revoked wait does not cancel the run that answered a DM and asks the use
     }),
   ))
 
-test('a message accepted while the dispatcher retires its wait is answered, not cancelled', () =>
-  run(
-    Effect.gen(function* () {
-      const { execution, target, store, sql, withdraw, provider } = yield* recovery()
-      const retiring = yield* Deferred.make<void>()
+test.each([
+  { stage: 'saved', ended: [] },
+  { stage: 'running', ended: [{ runId: reviewer }] },
+])(
+  'a message that is $stage when the dispatcher retires its wait does not lose its run',
+  ({ stage, ended }) =>
+    run(
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        const retired = yield* Deferred.make<void>()
 
-      yield* withdraw
+        const room = yield* recovery(Effect.void, undefined, () =>
+          Stream.unwrap(
+            Deferred.succeed(started, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.as(reply('Reviewed.')()),
+            ),
+          ),
+        )
 
-      const cancel: typeof execution.cancel = (id, run) =>
-        Effect.gen(function* () {
-          yield* execution.submit({ id, inputId: draft.inputId, text: draft.text })
+        const { execution, target, store, sql, withdraw } = room
 
-          yield* pollUntil(
-            store.read(id),
-            (events) => tagged(events, 'InputAccepted').length > 1 && !execution.agentBusy(id),
-          ).pipe(Effect.orDie)
+        yield* withdraw
 
-          yield* execution
-            .cancel(id, run)
-            .pipe(Effect.ensuring(Deferred.succeed(retiring, undefined)))
-        })
+        const arrive =
+          stage === 'saved'
+            ? Effect.orDie(store.append(target, draft))
+            : Effect.andThen(
+                execution.submit({ id: target, inputId: draft.inputId, text: draft.text }),
+                Deferred.await(started),
+              )
 
-      yield* startBoardWakes(
-        sql,
-        sql,
-        { ...execution, cancel },
-        makeBoardChanges(),
-        true,
-        store,
-        undefined,
-      )
+        const cancel: typeof execution.cancel = (id, target) =>
+          arrive.pipe(
+            Effect.andThen(execution.cancel(id, target)),
+            Effect.ensuring(Deferred.succeed(retired, undefined)),
+          )
 
-      yield* Deferred.await(retiring)
+        yield* startBoardWakes(
+          sql,
+          sql,
+          { ...execution, cancel },
+          makeBoardChanges(),
+          true,
+          store,
+          undefined,
+        )
 
-      const history = yield* store.read(target)
+        yield* Deferred.await(retired)
 
-      expect(tagged(history, 'RunCancelled')).toEqual([])
-      expect(tagged(history, 'RunEnded')).toMatchObject([{ runId: reviewer }])
-      expect(provider.requests).toHaveLength(1)
-    }),
-  ))
+        yield* Deferred.succeed(release, undefined)
+
+        const history = yield* pollUntil(store.read(target), () => !execution.agentBusy(target))
+
+        expect(tagged(history, 'RunCancelled')).toEqual([])
+        expect(tagged(history, 'RunEnded')).toMatchObject(ended)
+      }),
+    ),
+)
 
 test('a persisted disable retires a paid wake across restart without refund or replay', () =>
   run(
