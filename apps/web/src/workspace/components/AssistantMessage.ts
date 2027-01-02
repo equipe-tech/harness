@@ -7,6 +7,8 @@ import type { Message } from '../turns.ts'
 import { CopyButton } from './CopyButton.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
 import { messageTime } from './MessageTime.ts'
+import { ReplyButton } from './ReplyButton.ts'
+import type { ReplyTo } from './ReplyButton.ts'
 import type { PickThread } from './ThreadLink.ts'
 import { usageSummary } from './UsageMeter.ts'
 
@@ -21,6 +23,7 @@ export const assistantMessage = <M>(
   slot: number,
   origin: 'Thread' | 'Worker',
   pick?: PickThread<M>,
+  replyTo?: ReplyTo<M>,
 ) =>
   h.div
     .key(String(entry.sequence))
@@ -35,5 +38,12 @@ export const assistantMessage = <M>(
           key: `copy-${thread}-${entry.sequence}`,
           props: { text: entry.text, label: 'Copy message' },
         }),
+        replyTo !== undefined &&
+          /\S/u.test(entry.text) &&
+          ReplyButton(h, {
+            key: `reply-${thread}-${entry.sequence}`,
+            props: { thread, sequence: entry.sequence, text: entry.text },
+            onEmit: { Replied: ({ thread: id, response }) => replyTo({ thread: id, response }) },
+          }),
       ),
     )

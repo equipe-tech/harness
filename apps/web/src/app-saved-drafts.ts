@@ -194,7 +194,13 @@ const confirmedDraft = (
   const side = startedSide(draft.side)
 
   const next = unchangedDraft(draft, input)
-    ? { ...blankDraft, side, continuedStop: draft.continuedStop, awaitingEcho }
+    ? {
+        ...blankDraft,
+        side,
+        reply: input.continuation ? draft.reply : null,
+        continuedStop: draft.continuedStop,
+        awaitingEcho,
+      }
     : { ...draft, side, submission: null, outbox: null, sending: false, error: null, awaitingEcho }
 
   return persistedDraft($, input.id, next).evolve({

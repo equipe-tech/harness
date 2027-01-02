@@ -94,6 +94,12 @@ export const trackCitationJumps = (timeline: HTMLElement, signal: AbortSignal) =
 
     if (!isTimelineNavigating(timeline)) {
       land()
+
+      requestAnimationFrame(() => {
+        if (!signal.aborted && behavior === 'instant') {
+          timeline.scrollTo({ top: placed(), behavior })
+        }
+      })
     }
   }
 

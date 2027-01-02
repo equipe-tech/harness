@@ -38,6 +38,7 @@ export const submissions = async (page: Bun.WebView) =>
   decodeRequests(await page.evaluate(requests)).map(({ request }) => ({
     inputId: request.inputId,
     text: request.text,
+    mentions: request.mentions ?? [],
     citations: (request.mentions ?? []).flatMap(({ target }) =>
       target._tag === 'Citation' ? [target.citation] : [],
     ),
@@ -45,7 +46,15 @@ export const submissions = async (page: Bun.WebView) =>
 
 export const citationThread = () => {
   const openPage = serveBrowserFixture(import.meta.resolve('./App.citations.browser.fixture.ts'), {
-    stylesheets: ['tokens', 'styles', 'math', 'lifecycle-views', 'lifecycle-actions', 'citations'],
+    stylesheets: [
+      'tokens',
+      'styles',
+      'math',
+      'lifecycle-views',
+      'lifecycle-actions',
+      'citations',
+      'message-reply',
+    ],
   })
 
   return async ({ width = 1280, height = 800 } = {}) => {

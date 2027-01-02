@@ -1,0 +1,49 @@
+@media (hover: hover) and (pointer: fine) {
+  .message-actions .reply-action {
+    opacity: 0;
+    transition: opacity 150ms var(--ease-out);
+  }
+  .message-assistant:is(:hover, :focus-within) .message-actions .reply-action {
+    opacity: 1;
+  }
+}
+.composer-reply {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding-block: var(--composer-media-inset) 0;
+  padding-inline: calc((var(--composer-line) - var(--badge-icon)) / 2) var(--composer-button-inset);
+  color: var(--ink-text-muted);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+.composer-reply > :is(.icon, .button) {
+  flex: none;
+}
+.composer-reply > .icon {
+  width: var(--badge-icon);
+  height: var(--badge-icon);
+}
+.composer-reply-title {
+  flex: none;
+  color: var(--ink-text);
+}
+.composer-reply-source {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--rounded-xs);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.composer-reply-source:hover {
+  color: var(--ink-text);
+}

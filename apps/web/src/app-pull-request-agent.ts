@@ -25,6 +25,7 @@ import { hasOpenRun, isArchived } from './workspace/thread-summary.ts'
 const emptyDraft = (draft: ThreadDraft) =>
   draft.message.text.trim() === '' &&
   draft.message.mentions.length === 0 &&
+  draft.reply === null &&
   draft.images.length === 0 &&
   !draft.sending &&
   draft.submission === null &&

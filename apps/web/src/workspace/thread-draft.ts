@@ -1,5 +1,6 @@
 import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
+import { RepliedResponse } from '@harness/contracts/replied-response'
 import { ThreadSequence } from '@harness/contracts/thread-event'
 import {
   hasInputContent,
@@ -13,6 +14,7 @@ import { attachmentDraftFields, emptyAttachments, isUploading } from './attachme
 import { closedTrigger, Trigger } from './composer-trigger.ts'
 import { emptyMessage, MessageDraft } from './message-draft.ts'
 import { PromptRecall } from './prompt-history.ts'
+import { overflowsWithReply, writtenText } from './reply-draft.ts'
 import { SideStart } from './side-start.ts'
 import { isWorker } from './thread-summary.ts'
 import { isUserMessage } from './turns.ts'
@@ -62,6 +64,7 @@ export const ThreadDraft = Schema.Struct({
   side: Schema.NullOr(SideStart),
   outbox: Schema.NullOr(Outbox),
   message: MessageDraft,
+  reply: Schema.NullOr(RepliedResponse),
   trigger: Trigger,
   recall: Schema.NullOr(PromptRecall),
   submission: Schema.NullOr(DraftSubmission),
@@ -77,6 +80,7 @@ export type ThreadDraft = typeof ThreadDraft.Type
 export const blankDraft: ThreadDraft = {
   side: null,
   message: emptyMessage,
+  reply: null,
   outbox: null,
   trigger: closedTrigger,
   recall: null,
@@ -114,9 +118,12 @@ const sendingMessage = ({ sending, submission, images, outbox }: ThreadDraft) =>
     return undefined
   }
 
-  return submission.imageNames && images.length === 0 && submission.input.text.trim() === ''
-    ? { inputId: submission.input.inputId, text: submission.imageNames }
-    : submittedMessage(submission.input, images)
+  const { inputId } = submission.input
+  const text = writtenText(submission.input)
+
+  return submission.imageNames && images.length === 0 && text.trim() === ''
+    ? { inputId, text: submission.imageNames }
+    : submittedMessage({ inputId, text }, images)
 }
 
 export const pendingMessage = (draft: ThreadDraft, thread: ThreadDetail | undefined) => {
@@ -155,4 +162,5 @@ export const draftBlocked = (draft: ThreadDraft, busy: boolean) =>
   busy ||
   draft.sending ||
   isUploading(draft) ||
+  overflowsWithReply(draft.message.text, draft.reply) ||
   !hasInputContent(draft.message.text, draft.images.length)

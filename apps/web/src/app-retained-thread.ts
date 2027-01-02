@@ -1,5 +1,6 @@
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 
+import { pendingReply } from './app-pending-reply.ts'
 import type { H } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
@@ -7,6 +8,7 @@ import { uploadFailureText } from './workspace/attachment-draft.ts'
 import { chipEditor } from './workspace/components/ChipEditor.ts'
 import { composerFrame, composerRow, sendButton } from './workspace/components/Composer.ts'
 import { threadContext } from './workspace/components/ComposerContext.ts'
+import { replyBar } from './workspace/components/ReplyBar.ts'
 import type { MentionScope } from './workspace/mention-catalog.ts'
 import { withLengthNotice } from './workspace/message-draft.ts'
 import { threadModelLabel } from './workspace/model-menu.ts'
@@ -30,6 +32,7 @@ export const retainedEditor = (
     notice: withLengthNotice(uploadFailureText(draft.uploadErrors), draft.message),
     submit: undefined,
     raised: [
+      replyBar(h, pendingReply(id, draft)),
       composerRow(
         h,
         undefined,

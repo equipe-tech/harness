@@ -9,6 +9,7 @@ import { Caret } from './composer-trigger.ts'
 import { withInertReferences, withoutTargets } from './demoted-chips.ts'
 import { ChipTarget, emptyMessage, sameMessage } from './message-draft.ts'
 import type { MessageDraft } from './message-draft.ts'
+import { withoutReply } from './reply-draft.ts'
 import { isUserMessage } from './turns.ts'
 
 export const HistoryStep = Schema.Literals(['Previous', 'Next'])
@@ -40,6 +41,8 @@ const sentChip = (
       return [{ start, end, target: ChipTarget.Group({ group: target.group }) }]
     case 'Citation':
       return [{ start, end, target: ChipTarget.Citation({ citation: target.citation }) }]
+    case 'Reply':
+      return []
     case 'Worker': {
       const worker = workers.find(({ id }) => id === target.thread)
 
@@ -95,7 +98,8 @@ const promptAt = ({ timeline, workers }: Prompts, index: number): PromptEntry | 
     return undefined
   }
 
-  const message = recallable(entry.text, entry.mentions ?? [], workers)
+  const { text, mentions } = withoutReply(entry)
+  const message = recallable(text, mentions, workers)
 
   return /\S/u.test(message.text) ? { sequence: entry.sequence, message } : undefined
 }
