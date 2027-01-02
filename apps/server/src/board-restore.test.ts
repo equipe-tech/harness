@@ -56,7 +56,8 @@ const archived = Effect.fnUntraced(function* (mode: string) {
           ...catalog,
           archives: {
             ...archives,
-            checkUnarchive: (thread) => archives.checkUnarchive(thread).pipe(Effect.tap(open)),
+            checkUnarchive: (thread, confirmed) =>
+              archives.checkUnarchive(thread, confirmed).pipe(Effect.tap(open)),
           },
         }),
       ),
@@ -88,8 +89,35 @@ const archived = Effect.fnUntraced(function* (mode: string) {
 
   const restore = archive.unarchive(id).pipe(Effect.flip)
 
-  return { id, cwd, project, fs, catalog, saved, restore, sql: team.sql }
+  return { id, cwd, project, fs, catalog, saved, restore, open, archive, team, sql: team.sql }
 })
+
+test.each(['clean', 'snapshot', 'missing'])(
+  'a confirmed restore into a Board brings back a %s checkout, and a stale one creates nothing',
+  (mode) =>
+    run(
+      Effect.gen(function* () {
+        const { id, cwd, fs, catalog, open, archive, team } = yield* archived(mode)
+        const { room, source, target } = team
+
+        yield* open
+
+        const stale = { room, readers: [source] }
+
+        expect(yield* Effect.flip(archive.unarchive(id, stale))).toMatchObject({
+          reason: 'DeletionChanged',
+        })
+
+        expect(yield* fs.exists(cwd)).toBe(false)
+
+        yield* archive.unarchive(id, { room, readers: [source, target] })
+
+        expect(yield* fs.exists(join(cwd, 'draft'))).toBe(mode === 'snapshot')
+        expect(yield* fs.exists(cwd)).toBe(true)
+        expect(Option.getOrThrow(yield* catalog.find(id)).archivedAt).toBeNull()
+      }),
+    ),
+)
 
 test.each(['clean', 'snapshot', 'missing'])(
   'undoes a newly created %s checkout if a Board opens after restore preflight',

@@ -51,9 +51,18 @@ export const RoomLog = Schema.Struct({
 
 export type RoomLog = typeof RoomLog.Type
 
+export const ConfirmedTeam = Schema.Struct({
+  room: RoomId,
+  readers: Schema.Array(ThreadId),
+  losesReports: Schema.optionalKey(Schema.Natural),
+})
+
+export type ConfirmedTeam = typeof ConfirmedTeam.Type
+
 export const GroupThreads = Schema.Struct({
   project: Schema.NonEmptyString,
   deletesRooms: Schema.optionalKey(Schema.NonEmptyArray(RoomLog)),
+  confirmsTeam: Schema.optionalKey(ConfirmedTeam),
   action: Schema.Literals(['create', 'add', 'remove', 'rename', 'ungroup']),
   threads: Schema.optionalKey(
     Schema.Array(ThreadId).annotate({

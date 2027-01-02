@@ -40,16 +40,15 @@ const shown = (preview: string | undefined) => {
   return { kinds: blocks.map(({ _tag }) => _tag), lines }
 }
 
-test('the question states the permanent effect, the agents that it allows and every reader', () => {
+test('the question states what stays with the user, the agents that it allows and every reader', () => {
   const question = ask(opening())
 
   expect(question.field).toBe('SingleChoice')
   expect(question.options).toEqual([{ label: 'Use this group' }, { label: 'Keep it unchanged' }])
   expect(question.question).toContain('"Import"')
-  expect(question.question).toContain('You cannot undo this.')
+  expect(question.question).toContain('Only you can add other threads or delete the group')
   expect(question.question).toContain('up to 8 new agents')
-  expect(question.preview).toContain('neither the group nor its room can be deleted')
-  expect(question.preview).not.toContain('You cannot undo this.')
+  expect(question.preview).toContain('Only you can add another thread, restore an archived one')
   expect(question.preview).toContain('adds 8 new agents to what this group can start, now or later')
   expect(question.preview).toContain('You are asked again when a start needs more')
   expect(question.preview).toContain('the whole board and room, past and future')

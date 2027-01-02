@@ -41,6 +41,7 @@ import { makeRequestTracker } from './request-reconciliation.ts'
 import type { RequestTracker } from './request-reconciliation.ts'
 import { Rooms } from './rooms.ts'
 import { makeTeamBoard } from './team-board.ts'
+import { makeTeamEnding } from './team-ending.ts'
 import { makeTeamStop, TeamStop } from './team-stop.ts'
 import { ThreadArchive } from './thread-archive.ts'
 import { storedThread } from './thread-attempt.ts'
@@ -420,12 +421,14 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
 
     yield* startBoardWakes(reader, writer, execution, changes, teamPlanning, store, deliver)
 
-    return {
-      rooms,
-      teamStop: teamPlanning
-        ? yield* makeTeamStop(writer, recordedMemberStop(writer, execution))
-        : TeamStop.off,
+    if (!deliver) {
+      return { rooms, teamStop: TeamStop.off }
     }
+
+    const { stop } = yield* makeTeamStop(writer, recordedMemberStop(writer, execution))
+    const end = yield* makeTeamEnding(database, writer, execution, stop, deliver, rooms.refresh)
+
+    return { rooms, teamStop: TeamStop.of({ stop, end }) }
   })
 
   return { service, connect, board }

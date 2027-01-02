@@ -2,6 +2,7 @@ import { CommandSummary } from '@harness/contracts/background-command'
 import type {
   BackgroundCommand,
   DeleteBackgroundCommand,
+  RunningCommands,
 } from '@harness/contracts/background-command'
 import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -37,7 +38,7 @@ const watch = <A>(
     commands,
     watches,
   }: { readonly commands: CommandSource; readonly watches?: WatchList | undefined },
-  id: ThreadId,
+  threads: ReadonlyArray<ThreadId>,
   target: number | undefined,
   read: () => A | undefined,
 ) =>
@@ -50,20 +51,19 @@ const watch = <A>(
         pending.has('Interactive') ? 0n : budget.remaining(),
       )
 
-      const unsubscribe = commands.subscribe(
-        (_, __, command) => inbox.wake(command?.status === 'running' ? 'Text' : 'Interactive'),
-        { threadId: id, commandId: target },
-      )
-
-      const unwatch = subscribeWatches(watches, { threadId: id, commandId: target }, () =>
-        inbox.wake('Interactive'),
-      )
+      const subscriptions = threads.flatMap((threadId) => [
+        commands.subscribe(
+          (_, __, command) => inbox.wake(command?.status === 'running' ? 'Text' : 'Interactive'),
+          { threadId, commandId: target },
+        ),
+        subscribeWatches(watches, { threadId, commandId: target }, () => inbox.wake('Interactive')),
+      ])
 
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
-          unsubscribe()
-
-          unwatch?.()
+          for (const unsubscribe of subscriptions) {
+            unsubscribe?.()
+          }
         }),
       )
 
@@ -88,16 +88,32 @@ export const backgroundWatch = (commands: CommandSource | undefined, watches?: W
     readonly id: ThreadId
   }): Stream.Stream<ReadonlyArray<CommandSummary>, WorkspaceError> =>
     commands
-      ? watch({ commands, watches }, id, undefined, () => [
+      ? watch({ commands, watches }, [id], undefined, () => [
           ...commands.list(id, 'Web').map(commandSummary),
           ...(watches?.list(id) ?? []),
         ])
+      : Stream.make([]),
+  WatchRunningCommands: ({
+    threads,
+  }: {
+    readonly threads: ReadonlyArray<ThreadId>
+  }): Stream.Stream<RunningCommands, WorkspaceError> =>
+    commands
+      ? watch({ commands }, threads, undefined, () =>
+          threads.flatMap((thread) => {
+            const running = commands
+              .list(thread, 'Web')
+              .filter(({ finishedAt }) => finishedAt === undefined).length
+
+            return running > 0 ? [{ thread, running }] : []
+          }),
+        )
       : Stream.make([]),
   WatchBackgroundLog: ({ id, commandId }: { readonly id: ThreadId; readonly commandId: number }) =>
     commands
       ? watch(
           { commands, watches },
-          id,
+          [id],
           commandId,
           () => commands.detail(id, commandId) ?? watches?.log(id, commandId),
         )

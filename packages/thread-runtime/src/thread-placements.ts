@@ -3,6 +3,7 @@ import type { PlaceThreads, PlacementSide } from '@harness/contracts/thread-plac
 import { Clock, Effect } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
 
+import { admitReaders } from './board-admission.ts'
 import { confirmsGroups, invalidMembers, requireMembers } from './group-members.ts'
 import { endRooms, groupsOf } from './room-logs.ts'
 import { assignGroup, healGroups, readGroups } from './thread-groups.ts'
@@ -111,7 +112,15 @@ const changeGroup = Effect.fnUntraced(function* (
 
 export const placeThreads = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
-  { project, expectedMemberships, group, anchor, side, deletesRooms }: typeof PlaceThreads.Type,
+  {
+    project,
+    expectedMemberships,
+    group,
+    anchor,
+    side,
+    deletesRooms,
+    confirmsTeam,
+  }: typeof PlaceThreads.Type,
 ) {
   const ids = expectedMemberships.map(({ thread }) => thread)
 
@@ -135,12 +144,15 @@ export const placeThreads = Effect.fnUntraced(function* (
   if (group !== undefined) {
     const previous = yield* groupsOf(sql, ids)
 
-    yield* changeGroup(
-      sql,
-      project,
-      group,
-      expectedMemberships.filter((member) => member.group !== group).map(({ thread }) => thread),
-    )
+    const joining = expectedMemberships
+      .filter((member) => member.group !== group)
+      .map(({ thread }) => thread)
+
+    const change = changeGroup(sql, project, group, joining)
+
+    yield* group === null
+      ? change
+      : admitReaders(sql, { project, group }, joining, confirmsTeam, change)
 
     yield* endRooms(sql, project, previous, deletesRooms)
   }

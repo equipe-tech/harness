@@ -1,3 +1,4 @@
+import type { ConfirmedTeam } from '@harness/contracts/coordination'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { CleanStorage, StorageEvent, StoragePolicy } from '@harness/contracts/workspace-repair'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -129,7 +130,11 @@ export const makeWorktreeStorage = (
     )
   }
 
-  const restoreSnapshot = Effect.fnUntraced(function* (saved: Saved, thread: ThreadId) {
+  const restoreSnapshot = Effect.fnUntraced(function* (
+    saved: Saved,
+    thread: ThreadId,
+    confirmed: ConfirmedTeam | undefined,
+  ) {
     const { project, path, head: ref, branch } = saved
     const base = yield* backupBase(fs, project, path, ref)
     const observation = { project, path, head: base, branch }
@@ -159,7 +164,7 @@ export const makeWorktreeStorage = (
     return {
       observation,
       rollback: prepareRollback(observation, registration),
-      restoreFiles: archives.reserveRestore(thread).pipe(
+      restoreFiles: archives.reserveRestore(thread, confirmed).pipe(
         Effect.andThen(restoreBackup(fs, ref, before, read)),
         Effect.tapError(() =>
           logFailure(path, 'Could not restore the snapshot. The archive record was kept.'),
@@ -258,9 +263,9 @@ export const makeWorktreeStorage = (
   })
 
   const reopenSaved = Effect.fnUntraced(
-    function* (saved: Reclaim, thread: ThreadId) {
+    function* (saved: Reclaim, thread: ThreadId, confirmed?: ConfirmedTeam) {
       return backupRef(saved.path, saved.head) !== null
-        ? yield* restoreSnapshot(saved, thread)
+        ? yield* restoreSnapshot(saved, thread, confirmed)
         : yield* restoreClean(saved)
     },
     (effect, saved) =>

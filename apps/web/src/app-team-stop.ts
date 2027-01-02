@@ -7,7 +7,7 @@ import { Command, Subscription } from 'effect/ui'
 import { AppDef } from './app-definition.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
-import type { pickedThread } from './app-thread-navigation.ts'
+import { pickedThread } from './app-thread-navigation.ts'
 import { channelBoard } from './workspace/channel-attention.ts'
 import { withoutArchiveError } from './workspace/components/ThreadArchive.ts'
 import { StopTeam } from './workspace/room-commands.ts'
@@ -139,6 +139,12 @@ export const teamStopUpdates = {
   ),
   FailedTeamStop: AppDef.update('FailedTeamStop', ($, { reason, ...scope }) =>
     evolved($, scope, { failure: reason }),
+  ),
+  OpenedMemberCommands: AppDef.update('OpenedMemberCommands', ($, { id }) =>
+    $.combine(
+      ($) => pickedThread($, AppMessage.PickedThread({ id })),
+      ($) => $.evolve({ workerPanel: (panel) => ({ ...panel, tray: 'Commands' as const }) }),
+    ),
   ),
   RequestedMemberStop: requestedMemberStop,
   SettledStops: AppDef.update('SettledStops', ($) => {

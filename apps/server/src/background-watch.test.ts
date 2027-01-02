@@ -84,3 +84,52 @@ test('publishes only status metadata to the list and streams output to the open 
     expect((yield* Fiber.join(nextList))[0]).toEqual([failed])
     expect(encode([command])).toEqual([failed])
   }).pipe(runTimed, Effect.runPromise))
+
+const command = (id: number, status: BackgroundCommand['status']): BackgroundCommand => ({
+  id,
+  name: 'Deploy with key',
+  completion: 'notify',
+  status,
+  startedAt: 10,
+  command: 'deploy --token private',
+  lastLine: 'private',
+  ...(status === 'completed' && { finishedAt: 20 }),
+})
+
+test('counts the commands that still run in each thread without their names or texts', () =>
+  Effect.gen(function* () {
+    const [api, web] = [ThreadId.make('api'), ThreadId.make('web')]
+    const listeners = new Set<(thread: ThreadId, key: number, command: BackgroundCommand) => void>()
+
+    const commands = new Map([
+      [api, [command(1, 'running'), command(2, 'stopping'), command(3, 'completed')]],
+      [web, [command(1, 'completed')]],
+    ])
+
+    const watch = backgroundWatch({
+      list: (id) => commands.get(id) ?? [],
+      detail: () => undefined,
+      subscribe: (listener) => {
+        listeners.add(listener)
+
+        return () => listeners.delete(listener)
+      },
+    })
+
+    const counts = yield* Stream.toPull(watch.WatchRunningCommands({ threads: [api, web] }))
+
+    expect((yield* counts)[0]).toEqual([{ thread: api, running: 2 }])
+
+    const next = yield* Effect.forkChild(counts, { startImmediately: true })
+    const ended = command(1, 'completed')
+
+    commands.set(api, [ended])
+
+    for (const listener of listeners) {
+      listener(api, 1, ended)
+    }
+
+    yield* TestClock.adjust('1 second')
+
+    expect((yield* Fiber.join(next))[0]).toEqual([])
+  }).pipe(runTimed, Effect.runPromise))

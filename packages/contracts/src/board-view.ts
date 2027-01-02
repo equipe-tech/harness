@@ -114,6 +114,16 @@ export const BoardFrame = Schema.TaggedUnion({
 
 export type BoardFrame = typeof BoardFrame.Type
 
+export const TeamAudience = Schema.Struct({
+  room: RoomId,
+  readers: Schema.Array(Schema.Struct({ thread: ThreadId, title: Schema.NullOr(Schema.String) })),
+  posts: Schema.Natural,
+  openTasks: Schema.Natural,
+  reports: Schema.Natural,
+})
+
+export type TeamAudience = typeof TeamAudience.Type
+
 export const StopTeam = Schema.Struct({ ...scope, member: Schema.optionalKey(ThreadId) })
 
 export type StopTeam = typeof StopTeam.Type

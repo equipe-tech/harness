@@ -16,7 +16,12 @@ import { roomChangeFailureText } from '../room-failure.ts'
 import { isArchived } from '../thread-summary.ts'
 import { composerFocus } from '../worker-panel.ts'
 import { isReconnecting } from '../workspace-connection.ts'
-import { channelAttention, teamStopButton, teamStopStatus } from './ChannelHeader.ts'
+import {
+  channelAttention,
+  runningCommands,
+  teamStopButton,
+  teamStopStatus,
+} from './ChannelHeader.ts'
 import { CopyButton } from './CopyButton.ts'
 import { groupMark } from './GroupMark.ts'
 import { panelFrame } from './PanelFrame.ts'
@@ -125,6 +130,7 @@ const roomHeader = (
       h.div.class('room-headline').children(title ?? glance, teamStopButton(h, view), menu),
       title && glance,
       teamStopStatus(h, view),
+      runningCommands(h, view),
       channelAttention(h, view),
       alert,
     )

@@ -20,6 +20,7 @@ import { composerThread, openThread } from './app-sheet.ts'
 import type { ThreadResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import { refusedMember } from './app-team-prompt.ts'
 import { clearedThreadChanges } from './app-thread-changes.ts'
 import { withoutArchiveError, withoutNoticed } from './workspace/components/ThreadArchive.ts'
 import { deletedThread } from './workspace/components/ThreadDeletion.ts'
@@ -423,9 +424,13 @@ export const savedDraftUpdates = {
     $.combine(settledNewChatSave, finishDraftFlush),
   ),
   RejectedDraft: AppDef.update('RejectedDraft', ($, event) =>
-    event.restoreAutosave === undefined
-      ? rejectedDraft($, event)
-      : $.combine(rejectedDraft, settledEditorSave(event.id, false)),
+    $.combine(
+      ($) =>
+        event.restoreAutosave === undefined
+          ? rejectedDraft($, event)
+          : $.combine(rejectedDraft, settledEditorSave(event.id, false)),
+      ($) => (event.reason === 'Archived' && refusedMember($, event.id)) || $.model,
+    ),
   ),
   AcceptedDraft: AppDef.update('AcceptedDraft', ($, { id, inputId }) => {
     const draft = $.model.drafts[id]

@@ -9,6 +9,7 @@ import {
   ReadFinishedTasks,
   StoppedTeam,
   StopTeam,
+  TeamAudience,
 } from './board-view.ts'
 import { ThreadGroup } from './coordination.ts'
 import { RoomId, ThreadId } from './ids.ts'
@@ -132,6 +133,7 @@ export class RoomError extends Schema.TaggedError<RoomError>()('RoomError', {
     'TooLong',
     'TooManyMentions',
     'NotMember',
+    'Working',
   ]),
   threads: Schema.optionalKey(Schema.Array(ThreadId)),
 }) {}
@@ -170,6 +172,11 @@ export const roomRpcs = [
   Rpc.make('ReadFinishedTasks', {
     payload: ReadFinishedTasks,
     success: FinishedTasks,
+    error: RoomFailure,
+  }),
+  Rpc.make('ReadTeamAudience', {
+    payload: RoomSummary,
+    success: TeamAudience,
     error: RoomFailure,
   }),
   Rpc.make('StopTeam', { payload: StopTeam, success: StoppedTeam, error: RoomFailure }),

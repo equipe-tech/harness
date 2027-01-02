@@ -435,6 +435,17 @@ export const workspaceWatches = (
         open((client, headers) => client.WatchBackgroundCommands({ id }, { headers })).pipe(
           Stream.retry(watchRetry),
         ),
+      running: (threads) =>
+        open((client, headers) => client.WatchRunningCommands({ threads }, { headers })).pipe(
+          Stream.catchDefect((defect) =>
+            Stream.fail(
+              new WorkspaceError({
+                reason: unknownRequest(defect) ? 'ServerOutdated' : 'Unavailable',
+              }),
+            ),
+          ),
+          Stream.retry(watchRetry),
+        ),
       log: (id, commandId) =>
         open((client, headers) => client.WatchBackgroundLog({ id, commandId }, { headers })),
     }),

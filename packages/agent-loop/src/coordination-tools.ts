@@ -255,7 +255,7 @@ export const OrganizeThread = Schema.Union([
 ])
 
 export const GroupThreads = Schema.Struct(
-  Struct.omit(WorkspaceGroupThreads.fields, ['project', 'deletesRooms']),
+  Struct.omit(WorkspaceGroupThreads.fields, ['project', 'deletesRooms', 'confirmsTeam']),
 )
 
 export const Room = Schema.Union([
@@ -291,7 +291,7 @@ const nested = [
   ),
   threadTool(
     'group_threads',
-    'Manage groups of independent threads, only when the user asks for it.',
+    'Manage groups of independent threads, only when the user asks for it. In a group with a Board, only the user can add an existing thread, restore an archived member or delete the group, in the app. Ask the user to do it there.',
     GroupThreads,
   ),
 ]

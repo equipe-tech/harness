@@ -1,3 +1,4 @@
+import type { ConfirmedTeam } from '@harness/contracts/coordination'
 import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { WorktreeOutcome } from '@harness/contracts/workspace-rpc'
@@ -25,7 +26,10 @@ export class ThreadArchive extends Context.Service<
       id: ThreadId,
       condition?: ArchiveCondition,
     ) => Effect.Effect<Fiber.Fiber<WorktreeOutcome>, WorkspaceError>
-    readonly unarchive: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
+    readonly unarchive: (
+      id: ThreadId,
+      confirmed?: ConfirmedTeam,
+    ) => Effect.Effect<void, WorkspaceError>
     readonly reopen: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
   }
 >()('@harness/server/ThreadArchive') {
@@ -239,7 +243,7 @@ export const threadArchiveLayer = (
           )
         })
 
-      const unarchive = (id: ThreadId) =>
+      const unarchive = (id: ThreadId, confirmed?: ConfirmedTeam) =>
         Effect.gen(function* () {
           const thread = yield* coordinator(id)
 
@@ -248,7 +252,7 @@ export const threadArchiveLayer = (
           }
 
           yield* worktrees
-            .restore({ ...thread, id }, catalog.archives.unarchive(id))
+            .restore({ ...thread, id }, catalog.archives.unarchive(id, confirmed), confirmed)
             .pipe(
               Effect.mapError((error) =>
                 error.cause instanceof WorkspaceError ? error.cause : unavailable(),
@@ -263,7 +267,11 @@ export const threadArchiveLayer = (
             Option.isSome(found) &&
             found.value.coordinator === null &&
             found.value.archivedAt !== null
-              ? unarchive(id)
+              ? unarchive(id).pipe(
+                  Effect.mapError((error) =>
+                    error.reason === 'InvalidSettings' ? failure('Archived') : error,
+                  ),
+                )
               : Effect.void,
           ),
         )

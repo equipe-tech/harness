@@ -35,7 +35,7 @@ export const resumedText =
 const userStop = (sql: SqlClient.SqlClient, member: ThreadId) =>
   sql<{ readonly stoppedAt: number }>`
     SELECT MAX(COALESCE(stop.recorded_at, 0), COALESCE((
-      SELECT stopped_at FROM board_stops WHERE thread_id = stop.thread_id
+      SELECT MAX(stopped_at) FROM board_stops WHERE thread_id = stop.thread_id
     ), 0)) AS stoppedAt
     FROM thread_events stop
     JOIN room_members m ON m.thread_id = stop.thread_id JOIN team_boards b ON b.room = m.room
@@ -253,7 +253,8 @@ export const saveDispatch = Effect.fnUntraced(function* (
 
 export const dispatchSchema = [
   `CREATE TABLE IF NOT EXISTS board_stops (
-    thread_id TEXT PRIMARY KEY NOT NULL, stopped_at INTEGER NOT NULL
+    thread_id TEXT NOT NULL, objective TEXT NOT NULL REFERENCES board_objectives(id),
+    stopped_at INTEGER NOT NULL, PRIMARY KEY (thread_id, objective)
   ) STRICT, WITHOUT ROWID`,
   `CREATE TABLE IF NOT EXISTS board_dispatches (
     input_id TEXT PRIMARY KEY NOT NULL REFERENCES board_invitations(input_id),

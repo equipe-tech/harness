@@ -95,6 +95,29 @@
   overflow-wrap: anywhere;
 }
 
+.running-commands {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  max-height: 30dvh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+
+.running-commands p {
+  margin: 0;
+}
+
+.running-commands .button {
+  flex: 0 1 auto;
+  max-width: 100%;
+  min-width: 0;
+}
+
 .room-headline > .room-title {
   flex: 1;
 }

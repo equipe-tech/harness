@@ -1,6 +1,7 @@
 import { Schema } from 'effect'
 import { Rpc } from 'effect/rpc'
 
+import { ConfirmedTeam } from './coordination.ts'
 import { ThreadId } from './ids.ts'
 import { WorktreeOutcome } from './thread-deletion.ts'
 import { ThreadLifecycle } from './thread-lifecycle.ts'
@@ -26,7 +27,10 @@ export const ArchiveCompletedThread = Rpc.make('ArchiveCompletedThread', {
 }).annotate(Rpc.ParseOptions, { onExcessProperty: 'error' })
 
 export const UnarchiveThread = Rpc.make('UnarchiveThread', {
-  payload: ArchiveRequest,
+  payload: Schema.Struct({
+    ...ArchiveRequest.fields,
+    confirmsTeam: Schema.optionalKey(ConfirmedTeam),
+  }),
   success: Schema.Natural,
   error: WorkspaceError,
 })

@@ -6,6 +6,7 @@ export const roomHandlers = (rooms: Rooms['Service'], team: TeamStop['Service'])
   PostToRoom: rooms.post,
   ChangeRoom: rooms.change,
   ReadFinishedTasks: rooms.finishedTasks,
+  ReadTeamAudience: rooms.audience,
   StopTeam: team.stop,
 })
 

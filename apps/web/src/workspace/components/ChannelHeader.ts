@@ -1,5 +1,6 @@
 import type { BoardAttention } from '@harness/contracts/board-view'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { AsyncResult } from 'effect/reactivity'
 
 import { buttonClass } from '#components/Button'
 import { ReturnFocus } from '#components/ReturnFocus'
@@ -9,6 +10,7 @@ import type { RoomPart, RoomView } from '../../app-room-view.ts'
 import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
 import { channelBoard } from '../channel-attention.ts'
+import { counted } from '../count-label.ts'
 import { teamStopNotice, teamWorks } from '../team-stop.ts'
 import { roomReconnecting } from './RoomMembers.ts'
 
@@ -103,6 +105,45 @@ export const teamStopStatus = (h: H, view: RoomView): RoomPart => {
       .children(
         h.p.attr('role', 'status').children(notice || settled),
         notice && stopTeam(h, view, 'Try again', false).children('Try again'),
+      )
+  )
+}
+
+export const runningCommands = (h: H, { members, queries }: RoomView): RoomPart => {
+  const result = queries.runningCommands
+
+  const found = AsyncResult.isSuccess(result)
+    ? members.flatMap((member) => {
+        const running = result.value.find(({ thread }) => thread === member.id)?.running
+
+        return running ? [{ member, running }] : []
+      })
+    : []
+
+  const total = found.reduce((sum, { running }) => sum + running, 0)
+
+  return (
+    total > 0 &&
+    h.div
+      .key('running-commands')
+      .class('running-commands')
+      .children(
+        h.p
+          .attr('role', 'status')
+          .children(
+            `${counted(total, 'background command is', 'background commands are')} still running.`,
+          ),
+        ...found.map(({ member: { id, title }, running }) =>
+          h.button
+            .key(id)
+            .class(buttonClass({ variant: 'secondary', size: 'xs' }))
+            .attrs({ type: 'button', title, 'aria-label': `Open the commands of ${title}` })
+            .on('click', AppMessage.OpenedMemberCommands({ id }))
+            .children(
+              h.span.class('truncate').children(title),
+              found.length > 1 && h.span.children(String(running)),
+            ),
+        ),
       )
   )
 }

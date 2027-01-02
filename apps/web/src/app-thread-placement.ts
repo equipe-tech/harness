@@ -13,6 +13,7 @@ import {
   visibleWorkspace,
 } from './app-sidebar-groups.ts'
 import { AppMessage } from './app-state.ts'
+import { startedTeamPrompt } from './app-team-prompt.ts'
 import { bulkTargets } from './workspace/bulk-threads.ts'
 import type { RoomLoss } from './workspace/room-panel.ts'
 import { currentGroup } from './workspace/sidebar-groups.ts'
@@ -73,7 +74,10 @@ export const submitPlacement = (
     return $.model
   }
 
-  const count = !confirmed && startedRoomLoss($, { _tag: 'Place', request }, workspace)
+  const edit = { _tag: 'Place', request } as const
+
+  const count =
+    !confirmed && (startedTeamPrompt($, edit, workspace) ?? startedRoomLoss($, edit, workspace))
 
   if (count) {
     return count
@@ -196,7 +200,7 @@ export const threadPlacementUpdates = {
           ...place,
           ...(group !== undefined && { group }),
         }),
-      ($) => ($.model.rooms.loss ? $.model : $.evolve({ selection: null })),
+      ($) => ($.model.rooms.loss || $.model.rooms.team ? $.model : $.evolve({ selection: null })),
     )
   }),
   MovedThread: AppDef.update('MovedThread', ($, { id, side }) => {

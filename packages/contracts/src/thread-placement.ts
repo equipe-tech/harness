@@ -12,6 +12,7 @@ export type PlacementSide = typeof PlacementSide.Type
 export const PlaceThreads = Schema.Struct({
   project: GroupThreads.fields.project,
   deletesRooms: GroupThreads.fields.deletesRooms,
+  confirmsTeam: GroupThreads.fields.confirmsTeam,
   expectedMemberships: Schema.requiredKey(GroupThreads.fields.expectedMemberships),
   group: Schema.optionalKey(Schema.NullOr(ThreadGroup.fields.id)),
   anchor: ThreadId,

@@ -11,8 +11,10 @@ const recordStop = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, member
   const now = yield* Clock.currentTimeMillis
 
   yield* sql`
-    INSERT INTO board_stops(thread_id, stopped_at) VALUES (${member}, ${now})
-    ON CONFLICT(thread_id) DO UPDATE SET stopped_at = MAX(stopped_at, excluded.stopped_at)
+    INSERT INTO board_stops(thread_id, objective, stopped_at)
+    SELECT m.thread_id, o.id, ${now} FROM room_members m JOIN board_objectives o ON o.room = m.room
+    WHERE m.thread_id = ${member}
+    ON CONFLICT(thread_id, objective) DO UPDATE SET stopped_at = MAX(stopped_at, excluded.stopped_at)
   `
 
   return yield* sql<{ readonly source: ThreadId }>`
