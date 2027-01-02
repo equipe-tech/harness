@@ -10,6 +10,7 @@ import { teamQuestion } from './board-question.ts'
 
 const first = ThreadId.make('thread-a')
 const second = ThreadId.make('thread-b')
+const third = ThreadId.make('thread-c')
 
 const opening = (criteria?: string): BoardProposal => ({
   _tag: 'Open',
@@ -29,6 +30,26 @@ const readers = [
 
 const ask = (proposal: BoardProposal, name = 'Import', present: typeof readers = readers) =>
   Effect.runSync(teamQuestion(proposal, { name, readers: present }))
+
+test('the question to resume three members reads as one list', () => {
+  const members = [
+    { member: first, stoppedAt: 1 },
+    { member: second, stoppedAt: 1 },
+    { member: third, stoppedAt: 1 },
+  ] as const
+
+  const present = [
+    { id: first, title: 'A' },
+    { id: second, title: 'B' },
+    { id: third, title: 'C' },
+  ]
+
+  const { question } = Effect.runSync(
+    teamQuestion({ _tag: 'Resume', members }, { name: 'Import', readers: present }),
+  )
+
+  expect(question).toBe('Resume "A", "B" and "C"? You stopped them.')
+})
 
 const shown = (preview: string | undefined) => {
   const { blocks } = Result.getOrThrow(MarkdownParser.parseMarkdown(preview ?? ''))

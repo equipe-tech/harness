@@ -200,6 +200,8 @@ const peersQuestion = Effect.fnUntraced(function* (
   }
 })
 
+const memberList = new Intl.ListFormat('en-GB')
+
 const resumeQuestion = (
   { members }: Proposal<'Resume'>,
   { readers, held = [] }: QuestionDetails,
@@ -217,7 +219,7 @@ const resumeQuestion = (
   const who =
     named.length > 3
       ? `these ${named.length} members`
-      : named.map(({ title }) => title).join(' and ')
+      : memberList.format(named.map(({ title }) => title))
 
   return {
     question: `Resume ${who}? You stopped ${named.length === 1 ? 'it' : 'them'}.`,
