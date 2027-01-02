@@ -177,6 +177,8 @@ export const workspaceHandlers = (live: boolean, port: number) =>
             ),
           GetWorkerLimit: () => workerLimit.get,
           SetWorkerLimit: ({ limit }) => workerLimit.set(limit),
+          GetRunChanges: ({ id }) => execution.runSnapshots.changes(id),
+          GetRunFiles: ({ id, runId }) => execution.runSnapshots.files(id, runId),
           GetCheckout: ({ id }) => maintenance.inspect(id),
           RepairCheckout: (request) =>
             maintenance.repair(request).pipe(Effect.ensuring(rooms.refresh)),

@@ -87,6 +87,7 @@ import { GetInboxPreviews } from './queries/GetInboxPreviews.ts'
 import { GetMemberQuestion } from './queries/GetMemberQuestion.ts'
 import { GetNewChat } from './queries/GetNewChat.ts'
 import { GetPullRequestDetail } from './queries/GetPullRequestDetail.ts'
+import { GetRunChanges, GetRunFiles } from './queries/GetRunChanges.ts'
 import { GetThread } from './queries/GetThread.ts'
 import { ListProjects } from './queries/ListProjects.ts'
 import { ListSkills } from './queries/ListSkills.ts'
@@ -359,6 +360,7 @@ export const AppNoDeps = AppDef.make({
           detail: h.queries.pullRequestDetail,
           checkoutFiles: h.queries.checkoutFiles,
           diffFiles: h.queries.diffFiles,
+          runFiles: h.queries.runFiles,
         },
         sources,
       )
@@ -439,6 +441,8 @@ export const App = AppNoDeps.pipe(
       ListProjects.layer,
       GetPullRequestDetail.layer,
       GetCheckoutFiles.layer,
+      GetRunChanges.layer,
+      GetRunFiles.layer,
       GetDiffFiles.layer,
       GetThread.layer,
       TimelinePositions.layer,

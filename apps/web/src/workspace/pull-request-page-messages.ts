@@ -1,4 +1,4 @@
-import { InputId, ThreadId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { PullRequestTarget } from '@harness/contracts/pull-request'
 import { PullRequestChange } from '@harness/contracts/pull-request-detail'
 import { Schema } from 'effect'
@@ -16,6 +16,7 @@ const LinePost = Schema.Struct({
 
 export const pullRequestPageMessages = {
   OpenedPullRequestView: { view: PullRequestView },
+  OpenedRunChanges: { id: ThreadId, runId: RunId },
   ReturnedToPullRequests: {},
   MissedListedRow: {},
   ShownPullRequest: { id: ThreadId, target: PullRequestTarget },

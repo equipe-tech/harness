@@ -40,13 +40,31 @@ import {
 } from './workspace/pull-request-page.ts'
 import type { PullRequestPage } from './workspace/pull-request-page.ts'
 import { conversationPrompt, linePrompt } from './workspace/pull-request-prompts.ts'
+import type { LineTarget } from './workspace/pull-request-prompts.ts'
 import { pullRequestKey, shownPullRequest } from './workspace/pull-request-state.ts'
+import { shownRun } from './workspace/run-changes.ts'
 import { savedDiffLayout } from './workspace/shell-layout.ts'
 import { openedPullRequestView } from './workspace/worker-panel.ts'
 
 const openedView = AppDef.update('OpenedPullRequestView', ($, { view }) =>
-  $.evolve({ workerPanel: (panel) => openedPullRequestView(panel, view) }),
+  $.combine(
+    ($) => $.evolve({ workerPanel: (panel) => openedPullRequestView(panel, view) }),
+    ($) => ($.model.pullRequests.page.run === null ? $.model : paged($, withoutRun)),
+  ),
 )
+
+const withoutRun = (page: PullRequestPage) => openedPage(page, page.shown)
+
+const openedRun = AppDef.update('OpenedRunChanges', ($, { id, runId }) => {
+  const owner = selectedId($.queries.workspace, $.model, $.props.selected)
+
+  return owner === undefined
+    ? $.model
+    : $.combine(
+        ($) => $.evolve({ workerPanel: (panel) => openedPullRequestView(panel, 'Changes') }),
+        ($) => paged($, (page) => ({ ...withoutRun(page), run: { owner, id, runId } })),
+      )
+})
 
 const paged = ($: AppUpdate, change: (page: PullRequestPage) => PullRequestPage) =>
   $.evolve({
@@ -171,9 +189,7 @@ const currentLineSlot = ($: AppUpdate) => {
     return undefined
   }
 
-  const shown = shownOf($, id)
-
-  return lineSlot(id, shown && pullRequestKey(shown.target))
+  return lineSubject($, id).slot
 }
 
 const clearedLine = ($: AppUpdate, slot: string, body: string) =>
@@ -184,10 +200,23 @@ const clearedLine = ($: AppUpdate, slot: string, body: string) =>
   })
 
 const lineSubject = ($: AppUpdate, id: ThreadId) => {
+  const run = shownRun($.model.pullRequests.page, id)
+
+  if (run) {
+    return {
+      shown: undefined,
+      run,
+      slot: lineSlot(id, run.runId),
+      files: $.queries.runFiles,
+      current: true,
+    }
+  }
+
   const shown = shownOf($, id)
 
   return {
     shown,
+    run,
     slot: lineSlot(id, shown && pullRequestKey(shown.target)),
     files: shown ? $.queries.diffFiles : $.queries.checkoutFiles,
     current: selectionMatches($.model, id, $.queries, shown !== undefined),
@@ -196,7 +225,7 @@ const lineSubject = ($: AppUpdate, id: ThreadId) => {
 
 const lineDraft = ($: AppUpdate, id: ThreadId) => {
   const { page } = $.model.pullRequests
-  const { shown, slot, files, current } = lineSubject($, id)
+  const { shown, run, slot, files, current } = lineSubject($, id)
 
   if (!current) {
     return undefined
@@ -208,7 +237,7 @@ const lineDraft = ($: AppUpdate, id: ThreadId) => {
     writable($, id) && body.trim() !== '' && !sendingChange(page, slot) && !files.waiting
 
   return ready && page.selection !== null && AsyncResult.isSuccess(files)
-    ? { range: page.selection, body, slot, shown, head: files.value.head }
+    ? { range: page.selection, body, slot, shown, run, head: files.value.head }
     : undefined
 }
 
@@ -255,7 +284,7 @@ const agentLine = (
   id: ThreadId,
   newInputId: InputId,
   { range, body, slot }: Pick<LineDraft, 'range' | 'body' | 'slot'>,
-  target: PullRequestTarget | undefined,
+  target: LineTarget,
   post?: () => ReturnType<typeof postedLine>,
 ) => {
   const delivery = preparedDelivery($, id, linePrompt(range, body, target), newInputId, 'Line')
@@ -282,7 +311,7 @@ const submittedLine = AppDef.update('SubmittedLineComment', ($, { id, newInputId
     return $.model
   }
 
-  const { shown } = draft
+  const { shown, run } = draft
 
   if (shown !== undefined && shown.linked?.current !== true) {
     return postedLine($, id, draft, shown.target, false, newInputId)
@@ -293,7 +322,7 @@ const submittedLine = AppDef.update('SubmittedLineComment', ($, { id, newInputId
       ? () => postedLine($, id, draft, shown.target, true, newInputId)
       : undefined
 
-  return agentLine($, id, newInputId, draft, shown?.target, post)
+  return agentLine($, id, newInputId, draft, run ? 'Run' : shown?.target, post)
 })
 
 const settledLine = AppDef.update('SettledLinePost', ($, { id, sequence, post, error }) => {
@@ -333,6 +362,7 @@ const pickedFile = ($: AppUpdate, path: string) =>
 
 export const pullRequestPageUpdates = {
   OpenedPullRequestView: openedView,
+  OpenedRunChanges: openedRun,
   ReturnedToPullRequests: AppDef.update('ReturnedToPullRequests', ($) =>
     $.evolve({ workerPanel: (panel) => openedPullRequestView(panel, 'Pulls') }).run(
       HtmlCommand.focus(ListedRow, ({ found }) =>
@@ -412,8 +442,10 @@ export const pullRequestPageUpdates = {
     ),
   ),
   SelectedDiffLine: AppDef.update('SelectedDiffLine', ($, { id, ...line }) => {
-    const { shown, slot, current } = lineSubject($, id)
-    const selectedPatch = shown ? null : localPatch($.model, id, $.queries.checkoutFiles, line.path)
+    const { shown, run, slot, current } = lineSubject($, id)
+
+    const selectedPatch =
+      shown || run ? null : localPatch($.model, id, $.queries.checkoutFiles, line.path)
 
     return sendingChange($.model.pullRequests.page, slot)
       ? $.model

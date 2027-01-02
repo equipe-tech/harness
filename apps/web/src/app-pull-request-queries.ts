@@ -7,6 +7,7 @@ import type { AppModel } from './app-state.ts'
 import { coversThread } from './workspace/inbox.ts'
 import { listsPullRequests } from './workspace/pull-request-list.ts'
 import { environmentOf, shownPullRequest } from './workspace/pull-request-state.ts'
+import { shownRun } from './workspace/run-changes.ts'
 import { showsPullRequest } from './workspace/worker-panel.ts'
 
 type Scope = {
@@ -42,7 +43,20 @@ export const detailArgs = (scope: Scope, selected: ThreadId | undefined) => {
 }
 
 const changesPage = (scope: Scope, selected: ThreadId | undefined) =>
-  scope.model.workerPanel.view === 'Changes' ? shownPage(scope, selected) : undefined
+  scope.model.workerPanel.view === 'Changes' &&
+  shownRun(scope.model.pullRequests.page, selected) === undefined
+    ? shownPage(scope, selected)
+    : undefined
+
+export const runFilesArgs = (scope: Scope, selected: ThreadId | undefined) => {
+  const run = shownRun(scope.model.pullRequests.page, selected)
+
+  return run &&
+    scope.model.workerPanel.view === 'Changes' &&
+    shownPage(scope, selected) !== undefined
+    ? { id: run.id, runId: run.runId }
+    : undefined
+}
 
 export const filesArgs = (scope: Scope, selected: ThreadId | undefined) => {
   const page = changesPage(scope, selected)

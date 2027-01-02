@@ -88,7 +88,7 @@ const report = (request: ModelRequest, toolCallId: string) => {
 }
 
 const harnessRefs = (root: string) =>
-  git(root, ['for-each-ref', '--format=%(refname)', 'refs/harness']).pipe(
+  git(root, ['for-each-ref', '--format=%(refname)', 'refs/harness/tasks']).pipe(
     Effect.map((refs) => refs.split('\n').filter(Boolean)),
   )
 

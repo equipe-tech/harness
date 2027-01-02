@@ -3,6 +3,7 @@ import { Rpc } from 'effect/rpc'
 
 import { ProjectCheckout } from './checkout.ts'
 import { ThreadId } from './ids.ts'
+import { runChangeRpcs } from './run-changes.ts'
 import { WorkspaceError } from './workspace-error.ts'
 import {
   CheckoutReport,
@@ -13,6 +14,7 @@ import {
 } from './workspace-repair.ts'
 
 export const checkoutRpcs = [
+  ...runChangeRpcs,
   Rpc.make('GetProjectCheckout', {
     payload: { project: Schema.NonEmptyString },
     success: ProjectCheckout,

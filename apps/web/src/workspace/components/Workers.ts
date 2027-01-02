@@ -1,4 +1,4 @@
-import type { ThreadId } from '@harness/contracts/ids'
+import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { WorkerProfile } from '@harness/contracts/worker-profile'
 import type { ThreadDetail, ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
@@ -25,6 +25,7 @@ import { previewPanel } from './PreviewPanel.ts'
 import type { ShownPreview } from './PreviewPanel.ts'
 import { backToChat, panelTab, pullRequestTabList } from './PullRequestTabs.ts'
 import type { PullRequestTabs } from './PullRequestTabs.ts'
+import { SavedRunChanges } from './RunChanges.ts'
 import type { TerminalTab } from './Terminals.ts'
 import { activeGroups } from './WorkerBadges.ts'
 import { identityText, workerIdentity } from './WorkerIdentity.ts'
@@ -199,6 +200,7 @@ export type PanelView<M, R> = {
   readonly detail: Result<ThreadDetail>
   readonly markRead: boolean
   readonly workDisplay: WorkDisplay
+  readonly openedRun?: ((id: ThreadId) => (runId: RunId) => M) | undefined
   readonly environment?: View.Input<M, R>
   readonly pullRequest?: PullRequestTabs<M, R> | undefined
   readonly preview?: ShownPreview | undefined
@@ -211,8 +213,15 @@ const workerView = <M, R>(h: Html.H<M>, view: PanelView<M, R>, id: ThreadId) => 
   const { detail } = view
 
   return AsyncResult.isSuccess(detail) && detail.value.id === id
-    ? conversation(h, detail.value, view.markRead, [], view.workDisplay, {
-        label: 'Worker conversation',
+    ? SavedRunChanges(h, {
+        key: `changes-${id}`,
+        props: { id, revision: detail.value.changesRevision },
+        view: ({ changes }) =>
+          conversation(h, detail.value, view.markRead, [], view.workDisplay, {
+            label: 'Worker conversation',
+            changes,
+            openedRun: view.openedRun?.(id),
+          }),
       })
     : workspaceNotice(h, view.workspace, detail, id)
 }

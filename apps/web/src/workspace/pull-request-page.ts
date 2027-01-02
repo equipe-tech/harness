@@ -1,4 +1,4 @@
-import { ThreadId } from '@harness/contracts/ids'
+import { RunId, ThreadId } from '@harness/contracts/ids'
 import { MergeMethod, PullRequestTarget } from '@harness/contracts/pull-request'
 import type { LinkedPullRequest } from '@harness/contracts/pull-request'
 import type { DiffFile } from '@harness/contracts/pull-request-detail'
@@ -48,6 +48,7 @@ export type ActivityFilter = typeof ActivityFilter.Type
 
 export const PullRequestPage = Schema.Struct({
   shown: Schema.NullOr(Schema.Struct({ id: ThreadId, target: PullRequestTarget })),
+  run: Schema.NullOr(Schema.Struct({ owner: ThreadId, id: ThreadId, runId: RunId })),
   popover: PagePopoverChoice,
   file: Schema.NullOr(Schema.String),
   reveal: DiffReveal,
@@ -88,6 +89,7 @@ export const clearedDiffSelection = {
 }
 
 const unopenedPage = {
+  run: null,
   popover: null,
   file: null,
   rows: {},

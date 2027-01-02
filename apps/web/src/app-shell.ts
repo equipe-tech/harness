@@ -16,6 +16,7 @@ import { AppMessage, commandListFor } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { terminalTab } from './app-terminals.ts'
 import { canAcknowledge } from './app-thread-read.ts'
+import type { GetRunChanges } from './queries/GetRunChanges.ts'
 import { paintBackdrop } from './settings/components/Backdrop.ts'
 import { nativeGlass } from './settings/window-appearance.ts'
 import { memberRoom } from './workspace/components/RoomOpener.ts'
@@ -87,6 +88,7 @@ export const sidebarScrim = (h: H) =>
     .on('click', AppMessage.ClosedSidebar())
 
 type DockServices =
+  | GetRunChanges
   | HttpClient.HttpClient
   | Scope.Scope
   | TerminalInput
@@ -162,6 +164,7 @@ export const workerDock = (
       detail: worker,
       markRead: canAcknowledge(state, workspace, worker),
       workDisplay: state.preferences.workDisplay,
+      openedRun: (id) => (runId) => AppMessage.OpenedRunChanges({ id, runId }),
       environment: environmentSections(h, workspace, coordinator, state),
     },
     workerActions,

@@ -8,7 +8,7 @@ import type { SqlClient, Statement } from 'effect/sql'
 export const savedTables = (sql: SqlClient.SqlClient) =>
   sql<{
     readonly name: string
-  }>`SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events', 'thread_starts', 'thread_quota_resumes', 'provider_quota', 'background_waits', 'request_waits', 'thread_workspace_state')
+  }>`SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events', 'thread_starts', 'thread_quota_resumes', 'provider_quota', 'background_waits', 'request_waits', 'thread_workspace_state', 'run_changes')
     UNION ALL SELECT name FROM sqlite_schema WHERE type = 'index' AND name IN ('thread_events_lifecycle', 'thread_events_input_receipt', ${workspaceWaitIndex})
     UNION ALL SELECT 'background_waits.watch' FROM pragma_table_info('background_waits') WHERE name = 'watch'
     UNION ALL SELECT 'threads.' || name FROM pragma_table_info('threads')
@@ -23,6 +23,7 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
         waits,
         roomWatches: waits && names.has('background_waits.watch'),
         derivedTitles: names.has('thread_workspace_state'),
+        runChanges: names.has('run_changes'),
         quotas: names.has('provider_quota'),
         starts: names.has('thread_starts'),
         events: names.has('thread_events'),
@@ -61,6 +62,10 @@ export const savedColumns = (
       threadGroup: saved(tables.threads && tables.groups, threadStartGroupSql),
     },
     resume: saved(tables.resumes, '(SELECT job FROM thread_quota_resumes WHERE thread_id = t.id)'),
+    changesRevision: saved(
+      tables.runChanges,
+      '(SELECT SUM(updates) FROM run_changes WHERE thread_id = t.id)',
+    ),
     waits: saved(
       tables.waits,
       heldWaitsSql('t.id', tables.derivedTitles ? derivedNamesSql : savedNamesSql),

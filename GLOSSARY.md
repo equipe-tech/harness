@@ -268,6 +268,14 @@ _Avoid_: Tool log, activity, turn
 The timeline row that groups the work and intermediate assistant messages of a run that ended successfully, placed before its final answer. It is presentation only: the browser derives it from the server's final answer marker and never writes it to history. It can contain work blocks, each of which covers only the steps between two messages.
 _Avoid_: Turn fold, round, work block
 
+**Run snapshot**:
+A hidden Git commit of the files in a checkout at the start or the end of a run. It never changes the index, branch or files of the user.
+_Avoid_: Checkpoint, which is the run checkpoint or the cell checkpoint, and task snapshot
+
+**Run changes**:
+The files that differ between the two snapshots of one run, without commits that the run only fetched. The timeline shows them below the run.
+_Avoid_: Turn diff, checkout changes
+
 **Input attachment**:
 An image supplied with a user message. Its name and digest remain in thread history even if a request does not send the bytes.
 

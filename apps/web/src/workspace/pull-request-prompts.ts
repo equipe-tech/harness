@@ -101,15 +101,20 @@ const quotedText = (text: string) =>
     .split('\n')
     .map((line) => `> ${line}`)
 
-export const linePrompt = (range: LineRange, body: string, target: PullRequestTarget | undefined) =>
-  [
-    `On ${placeOf(range)}: ${body}`,
-    '',
-    target === undefined
-      ? 'This is about the local changes of this checkout.'
-      : `This is about the diff of ${named(target)}.`,
-    safety,
-  ].join('\n')
+export type LineTarget = PullRequestTarget | 'Run' | undefined
+
+const subjectOf = (target: LineTarget) => {
+  if (target === 'Run') {
+    return 'This is about the changes of one finished run. The files may have changed since.'
+  }
+
+  return target === undefined
+    ? 'This is about the local changes of this checkout.'
+    : `This is about the diff of ${named(target)}.`
+}
+
+export const linePrompt = (range: LineRange, body: string, target: LineTarget) =>
+  [`On ${placeOf(range)}: ${body}`, '', subjectOf(target), safety].join('\n')
 
 const checkQuery =
   'query($id: ID!) { node(id: $id) { ... on CheckRun { name title detailsUrl } ... on StatusContext { context description targetUrl } } }'

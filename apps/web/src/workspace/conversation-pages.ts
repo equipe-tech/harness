@@ -1,3 +1,4 @@
+import type { RunChange } from '@harness/contracts/run-changes'
 import type { ThreadDetail, TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
 import { Function } from 'effect'
 
@@ -14,7 +15,13 @@ type Notice = {
   readonly text: string
 }
 
-export type ConversationEntry = TimelineEntry | Notice | RunFold
+type RunChanges = {
+  readonly _tag: 'RunChanges'
+  readonly sequence: number
+  readonly change: RunChange
+}
+
+export type ConversationEntry = TimelineEntry | Notice | RunFold | RunChanges
 
 export const visibleStep = (step: WorkStep) =>
   step._tag !== 'Tool' ||
@@ -42,12 +49,17 @@ export const standaloneTool = ({ open, steps }: Extract<TimelineEntry, { _tag: '
   return only?._tag === 'Tool' && only.status === 'Completed' ? only : undefined
 }
 
+const controlTags = new Set<ConversationEntry['_tag']>([
+  'Message',
+  'ThreadRequest',
+  'ThreadNotice',
+  'RoomPosts',
+  'RunFold',
+  'RunChanges',
+])
+
 const mayHaveControls = (entry: ConversationEntry) =>
-  entry._tag === 'Message' ||
-  entry._tag === 'ThreadRequest' ||
-  entry._tag === 'ThreadNotice' ||
-  entry._tag === 'RoomPosts' ||
-  entry._tag === 'RunFold' ||
+  controlTags.has(entry._tag) ||
   (entry._tag === 'Answer' && entry.previews !== undefined) ||
   (entry._tag === 'Work' && (entry.images !== undefined || standaloneTool(entry) === undefined))
 
@@ -63,7 +75,7 @@ const rowSequences = Function.memoize(({ rows }: Page) => rows.map(({ sequence }
 
 export const pageEntries = Function.memoize((items: ReadonlyArray<Page>) => items.map(rowSequences))
 
-const groupPages = (items: ReadonlyArray<Page>) => {
+export const groupPages = (items: ReadonlyArray<Page>) => {
   const candidates = items.flatMap(({ rows }, index) => (rows.some(mayHaveControls) ? [index] : []))
   const index = items.findLastIndex(({ rows }) => rows.some((row) => row._tag === 'RunStopped'))
   const last = items[index]?.rows.findLast((row) => row._tag === 'RunStopped')

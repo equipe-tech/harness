@@ -3208,6 +3208,20 @@ textarea:focus-visible {
 .thought-fold:hover {
   color: var(--ink-text);
 }
+.run-changes {
+  display: flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ink-text-muted);
+}
+.run-changes:is(button) {
+  margin-inline-start: calc(-1 * var(--space-2));
+}
+.run-changes:is(button):hover {
+  color: var(--ink-text);
+}
+.run-changes-skipped,
 .run-stop,
 .run-continue,
 .background-finished,

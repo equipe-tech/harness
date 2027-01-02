@@ -7,6 +7,7 @@ import type { Schema } from 'effect'
 import type { AppendGuard } from './database-protocol.ts'
 import { ToolWorkStarted } from './nested-waits.ts'
 import { captureOutput } from './retained-output.ts'
+import { RunStartGate } from './run-start-gate.ts'
 import type { ThreadStore } from './thread-store.ts'
 import { RetainToolOutput } from './tool-output.ts'
 import { ToolStopped } from './tool-registry.ts'
@@ -172,6 +173,7 @@ export const makeToolPipeline = (
 
         const execution = Effect.flatten(ToolWorkStarted).pipe(
           Effect.andThen(started),
+          Effect.andThen(Effect.flatMap(RunStartGate, (ready) => ready(threadId, runId))),
           Effect.andThen(Effect.suspend(() => directories.forThread(threadId))),
           Effect.flatMap(
             (workingDirectory): Effect.Effect<ToolOutcome, ToolFailure | ToolStopped> => {
