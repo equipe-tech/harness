@@ -5,11 +5,12 @@ import { join } from 'node:path'
 import { BunFileSystem } from '@effect/platform-bun'
 import { EnvironmentId } from '@harness/contracts/ids'
 import { workspaceEnvironment } from '@harness/contracts/workspace-environment'
-import { Effect, FileSystem, Option, Redacted } from 'effect'
+import { Clock, Deferred, Effect, Fiber, FileSystem, Option, Redacted } from 'effect'
 import type { Scope } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 
 import { manageNodes } from './node-management.ts'
+import { clockWith } from './node-outage.fixture.ts'
 import { nodeRegistry, NodeRegistryError } from './node-registry.ts'
 
 const run = <A, E>(scenario: Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope>) =>
@@ -197,6 +198,44 @@ test('only one same-ID replacement commits from a shared snapshot', async () => 
     }),
   )
 })
+
+test('a replacement waits for another writer without holding up the rest of the process', () =>
+  run(
+    Effect.gen(function* () {
+      const { file, registry } = yield* fixture
+
+      yield* registry.add(destination(first))
+
+      const previous = yield* registry.get(first)
+      const waiting = yield* Deferred.make<void>()
+      const committed = yield* Deferred.make<void>()
+
+      using writer = new Database(file)
+
+      writer.run('BEGIN IMMEDIATE')
+
+      const replacement = yield* registry.replace(previous, destination(first, 'moved')).pipe(
+        Effect.provideService(
+          Clock.Clock,
+          clockWith(yield* Clock.Clock, {
+            sleep: () =>
+              Effect.andThen(Deferred.succeed(waiting, undefined), Deferred.await(committed)),
+          }),
+        ),
+        Effect.forkScoped,
+      )
+
+      yield* Effect.raceFirst(Deferred.await(waiting), Fiber.join(replacement))
+
+      writer.run('COMMIT')
+
+      yield* Deferred.succeed(committed, undefined)
+
+      yield* Fiber.join(replacement)
+
+      expect((yield* registry.get(first)).ssh.host).toBe('moved')
+    }),
+  ))
 
 test('a delayed reply cannot revive or replace an identical forgotten and re-added pairing', async () => {
   await run(

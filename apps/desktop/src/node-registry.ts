@@ -8,7 +8,7 @@ import {
   inspectUserFile,
   requirePrivateDirectory,
 } from '@harness/server/private-file'
-import { Data, Effect, FileSystem, Option, Predicate, Schema } from 'effect'
+import { Data, Effect, FileSystem, Option, Predicate, Schedule, Schema } from 'effect'
 
 import { SshPairing, SshRoute } from './ssh-pairing.ts'
 
@@ -34,6 +34,8 @@ type Entry = typeof Entry.Type
 
 type Destination = Omit<Entry, 'revision'>
 
+type Registered = Pick<Entry, 'revision'> & Pick<Entry['server'], 'environment'>
+
 const strict = { onExcessProperty: 'error' } as const
 const stored = Schema.fromJsonString(Entry)
 const decode = Schema.decodeUnknownSync(Schema.Struct({ id: EnvironmentId, entry: stored }), strict)
@@ -56,6 +58,11 @@ const storageError = (error: unknown) => {
 
   return new NodeRegistryError({ reason: corrupt ? 'Corrupt' : 'Storage' })
 }
+
+const busy = (error: unknown) =>
+  error instanceof SQLiteError && error.code?.startsWith('SQLITE_BUSY') === true
+
+const contention = Schedule.max([Schedule.spaced('25 millis'), Schedule.during('2 seconds')])
 
 const publishRegistry = (draft: string, file: string) => {
   const encoder = new TextEncoder()
@@ -173,8 +180,12 @@ const lookup = (db: Database, id: EnvironmentId) => {
   return row === null ? undefined : unpack(row)
 }
 
-const save = (db: Database, { ssh, server }: Destination) => {
-  const entry = encode({ ssh, server, revision: crypto.randomUUID() })
+const save = (
+  db: Database,
+  { ssh, server }: Destination,
+  revision: string = crypto.randomUUID(),
+) => {
+  const entry = encode({ ssh, server, revision })
 
   if (Option.isNone(entry)) {
     throw new NodeRegistryError({ reason: 'InvalidDestination' })
@@ -207,35 +218,36 @@ export const nodeRegistry = (directory: string) => {
         try: () => {
           using db = new Database(file, { readwrite: true })
 
-          db.run(
-            'PRAGMA busy_timeout = 2000; PRAGMA trusted_schema = OFF; PRAGMA secure_delete = ON',
-          )
+          db.run('PRAGMA busy_timeout = 0; PRAGMA trusted_schema = OFF; PRAGMA secure_delete = ON')
 
           return operation === 'Read' ? run(db) : db.transaction(run).immediate(db)
         },
-        catch: storageError,
-      })
+        catch: (error) => error,
+      }).pipe(Effect.retry({ while: busy, schedule: contention }), Effect.mapError(storageError))
     })
 
-  const registrations = access('Read', (db) =>
-    db
-      .query('SELECT id, entry FROM nodes ORDER BY rowid')
-      .all()
-      .map((row) => {
-        const { server, revision } = unpack(row)
+  const registrations = <A>(select: (records: ReadonlyArray<Registered>) => A) =>
+    access('Read', (db) =>
+      select(
+        db
+          .query('SELECT id, entry FROM nodes ORDER BY rowid')
+          .all()
+          .map((row) => {
+            const { server, revision } = unpack(row)
 
-        return { environment: server.environment, revision }
-      }),
-  ).pipe(
-    Effect.catchIf(
-      ({ reason }) => reason === 'NotFound',
-      () => Effect.succeed([]),
-    ),
-  )
+            return { environment: server.environment, revision }
+          }),
+      ),
+    ).pipe(
+      Effect.catchIf(
+        ({ reason }) => reason === 'NotFound',
+        () => Effect.sync(() => select([])),
+      ),
+    )
 
   return {
     registrations,
-    list: Effect.map(registrations, (records) => records.map(({ environment }) => environment)),
+    list: registrations((records) => records.map(({ environment }) => environment)),
     get: (id: EnvironmentId) =>
       access('Read', (db) => {
         const entry = lookup(db, id)
@@ -254,7 +266,7 @@ export const nodeRegistry = (directory: string) => {
 
         save(db, destination)
       }),
-    replace: (previous: Entry, destination: Destination) =>
+    replace: (previous: Entry, destination: Destination, revision?: string) =>
       access('Change', (db) => {
         const id = previous.server.environment.id
 
@@ -268,7 +280,7 @@ export const nodeRegistry = (directory: string) => {
           throw new NodeRegistryError({ reason: 'Conflict' })
         }
 
-        save(db, destination)
+        save(db, destination, revision)
       }),
     remove: (id: EnvironmentId) =>
       access('Change', (db) => {

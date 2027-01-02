@@ -56,14 +56,18 @@ export const register = Effect.fnUntraced(function* (
   return { ...node, id: node.server.environmentId, stored }
 })
 
-export const bridge = Effect.fnUntraced(function* (directory: string) {
+export const bridge = Effect.fnUntraced(function* (
+  directory: string,
+  databases?: ReadonlyMap<number, string>,
+  beforeWrite: (event: DesktopNodeEvent) => Effect.Effect<void> = () => Effect.void,
+) {
   const document = crypto.randomUUID()
   const requests = yield* Queue.unbounded<DesktopNodeRequest | null>()
   const closed = yield* Deferred.make<void>()
   const received = yield* Deferred.make<DesktopNodeEvent>()
   const obsolete = yield* Deferred.make<DesktopNodeEvent>()
   const probe = crypto.randomUUID()
-  const { observe, tunnels } = capture()
+  const { observe, tunnels } = capture(databases)
   let hold = false
   let listener: ((event: DesktopNodeEvent) => void) | undefined
   const frames: Array<string> = []
@@ -74,12 +78,14 @@ export const bridge = Effect.fnUntraced(function* (directory: string) {
   const dispatched = yield* Deferred.make<void>()
 
   const accept = yield* nodeSession(directory, (line) =>
-    Effect.sync(() => {
+    Effect.gen(function* () {
       const event = readNodeEvent(line, document)
 
       if (!event || readNodeEvent(line, crypto.randomUUID())) {
         throw new Error('Wrong document')
       }
+
+      yield* beforeWrite(event)
 
       frames.push(line)
 
@@ -96,7 +102,7 @@ export const bridge = Effect.fnUntraced(function* (directory: string) {
       } else {
         listener?.(event)
       }
-    }),
+    }).pipe(Effect.uninterruptible),
   )
 
   yield* Stream.fromQueue(requests).pipe(
@@ -173,6 +179,7 @@ export const bridge = Effect.fnUntraced(function* (directory: string) {
     },
     held: Deferred.await(received),
     deliver: (event: DesktopNodeEvent) => listener?.(event),
+    wake: (verify: boolean) => send({ _tag: 'Wake', verify }),
     replayControls: (id: EnvironmentId) => {
       for (const tag of ['Connect', 'Disconnect'] as const) {
         const event = sent.find((request) => request._tag === tag && request.id === id)

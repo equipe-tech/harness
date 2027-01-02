@@ -54,13 +54,17 @@ const nodeBridge = () => {
 
   addEventListener('storage', current)
 
+  const send = (request: unknown) => {
+    if (current()) {
+      ipcRenderer.send(nodeChannels.request, JSON.stringify(request))
+    }
+  }
+
+  addEventListener('online', () => send({ _tag: 'Wake', verify: true }))
+
   return {
     revoke,
-    send: (request: unknown) => {
-      if (current()) {
-        ipcRenderer.send(nodeChannels.request, JSON.stringify(request))
-      }
-    },
+    send,
     subscribe: (listener: (event: unknown) => void) => {
       const forward = (_event: unknown, value: unknown) => {
         if (current()) {

@@ -293,6 +293,7 @@ export const fixtureNodes = (other: ThreadDetail) => {
         break
       case 'Cancel':
       case 'Ack':
+      case 'Wake':
         break
       case 'Command':
         command(request)

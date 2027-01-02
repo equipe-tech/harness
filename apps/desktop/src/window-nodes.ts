@@ -18,6 +18,7 @@ type Sender = {
 
 type NodeWindow = {
   isDestroyed(): boolean
+  on(event: 'focus', listener: () => void): void
   once(event: 'closed', listener: () => void): void
   readonly webContents: Pick<WebContents, 'executeJavaScriptInIsolatedWorld'> & {
     getURL(): string
@@ -44,6 +45,13 @@ type NodeWindow = {
 }
 
 type Workspace = { readonly origin: string }
+
+type Power = {
+  on(event: 'resume', listener: () => void): void
+  on(event: 'unlock-screen', listener: () => void): void
+  off(event: 'resume', listener: () => void): void
+  off(event: 'unlock-screen', listener: () => void): void
+}
 
 const root = (workspace: Workspace, url: string) =>
   destination(workspace.origin, url) === 'Workspace' && URL.parse(url)?.pathname === '/'
@@ -154,14 +162,17 @@ const documentBridge = (
     return queue
   }
 
+  const request = (request: DesktopNodeRequest) =>
+    dispatch(() => {
+      document ??= crypto.randomUUID()
+
+      write(nodeRequest(document, request))
+    })
+
   return {
     close,
-    request: (request: DesktopNodeRequest) =>
-      dispatch(() => {
-        document ??= crypto.randomUUID()
-
-        write(nodeRequest(document, request))
-      }),
+    request,
+    wake: (verify: boolean) => (document ? request({ _tag: 'Wake', verify }) : undefined),
     receive: (line: string) => {
       if (!document) {
         return
@@ -180,6 +191,7 @@ export const windowNodes = (
   window: NodeWindow,
   active: () => Workspace | undefined,
   write: (frame: string) => void,
+  power: Power,
   clock = Effect.runSync(Clock.Clock),
 ) => {
   const contents = window.webContents
@@ -230,7 +242,21 @@ export const windowNodes = (
 
   contents.once('render-process-gone', retire)
 
-  window.once('closed', retire)
+  const returned = () => void bridge?.wake(true)
+
+  window.on('focus', () => void bridge?.wake(false))
+
+  power.on('resume', returned)
+
+  power.on('unlock-screen', returned)
+
+  window.once('closed', () => {
+    power.off('resume', returned)
+
+    power.off('unlock-screen', returned)
+
+    retire()
+  })
 
   const trusted = ({ sender, senderFrame }: Sender) =>
     !window.isDestroyed() && sender === contents && senderFrame === contents.mainFrame

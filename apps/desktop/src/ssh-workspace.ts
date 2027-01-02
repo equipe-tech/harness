@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 
 import { WorkspaceError, workspaceSocketPath } from '@harness/contracts/workspace-rpc'
-import { Context, Deferred, Effect, FileSystem, Layer, Schedule } from 'effect'
+import { Context, Deferred, Effect, FileSystem, Layer } from 'effect'
 import type { Scope } from 'effect'
 import { FetchHttpClient, HttpClient } from 'effect/http'
 import { Socket } from 'effect/socket'
@@ -16,7 +16,11 @@ import type {
   WorkspaceLive,
   WorkspaceWatch,
 } from '../../web/src/workspace/services/WorkspaceClient.ts'
-import { WorkspaceClient } from '../../web/src/workspace/services/WorkspaceClient.ts'
+import {
+  WorkspaceClient,
+  workspaceFailure,
+} from '../../web/src/workspace/services/WorkspaceClient.ts'
+import { superviseConnection, wakeSignal } from './connection-supervisor.ts'
 import { SshError, sshDestination } from './ssh-pairing.ts'
 import { openTunnel } from './ssh-tunnel.ts'
 
@@ -30,11 +34,6 @@ export type SshWorkspace =
   | WorkspaceLive
   | WorkspaceTransport
   | HttpClient.HttpClient
-
-export type TunnelLifetime = {
-  readonly online: Effect.Effect<never, WorkspaceError, SshWorkspace | Scope.Scope>
-  readonly reconnecting: Effect.Effect<void>
-}
 
 const privateClient = (url: URL, socket: () => string) => {
   const http = Layer.effect(
@@ -105,62 +104,85 @@ const workspace = Effect.fnUntraced(function* ({ server }: Destination, director
   return { services, connect, denied: Deferred.await(denied) }
 })
 
-const supervise = (
+const openDestination = Effect.fnUntraced(function* (destination: Destination) {
+  const fs = yield* FileSystem.FileSystem
+
+  const directory = yield* fs
+    .makeTempDirectoryScoped({ directory: '/tmp', prefix: 'harness-ssh-' })
+    .pipe(Effect.mapError(() => new SshError({ reason: 'Configuration' })))
+
+  const { services, connect, denied } = yield* workspace(destination, directory)
+
+  const dial = <E, R>(online: Effect.Effect<never, E, R>) =>
+    Effect.gen(function* () {
+      const tunnel = yield* openTunnel(destination, directory)
+
+      yield* connect(tunnel.socket)
+
+      return yield* Effect.raceFirst(tunnel.exited, Effect.scoped(online))
+    }).pipe(Effect.scoped)
+
+  return { services, denied, dial }
+})
+
+const refusals = new Set<WorkspaceError['reason']>([
+  'Unauthorized',
+  'EnvironmentMismatch',
+  'ServerOutdated',
+])
+
+const answers = Effect.flatMap(WorkspaceClient, (client) => client.GetWorkerLimit()).pipe(
+  Effect.asVoid,
+  Effect.catchTag('WorkspaceError', (error) =>
+    refusals.has(error.reason) ? Effect.fail(error) : Effect.void,
+  ),
+  Effect.mapError(workspaceFailure),
+  Effect.timeoutOrElse({
+    duration: '15 seconds',
+    orElse: () => Effect.fail(new WorkspaceError({ reason: 'Unavailable' })),
+  }),
+)
+
+export const holdSshDestination = <E, R>(
   destination: Destination,
-  directory: string,
-  connect: Effect.Success<ReturnType<typeof workspace>>['connect'],
-  ready: Deferred.Deferred<void>,
-  lifetime?: TunnelLifetime,
+  online: (
+    verify: Effect.Effect<void, WorkspaceError>,
+  ) => Effect.Effect<never, E, R | SshWorkspace | Scope.Scope>,
 ) =>
   Effect.gen(function* () {
-    const tunnel = yield* openTunnel(destination, directory)
+    const { services, denied, dial } = yield* openDestination(destination)
+    const verify = Effect.provideContext(answers, services)
 
-    yield* connect(tunnel.socket)
-
-    yield* Deferred.succeed(ready, undefined)
-
-    return yield* lifetime
-      ? Effect.raceFirst(tunnel.exited, Effect.scoped(lifetime.online))
-      : tunnel.exited
-  }).pipe(
-    Effect.scoped,
-    Effect.tapError(() =>
-      lifetime && Deferred.isDoneUnsafe(ready) ? lifetime.reconnecting : Effect.void,
-    ),
-    Effect.retry({
-      while: (error) =>
-        Deferred.isDoneUnsafe(ready) &&
-        (error.reason === 'Connection' ||
-          error.reason === 'Timeout' ||
-          error.reason === 'Unavailable'),
-      schedule: Schedule.exponential('400 millis'),
-      times: 4,
-    }),
-  )
+    return yield* dial(online(verify)).pipe(
+      Effect.provideContext(services),
+      Effect.raceFirst(denied),
+    )
+  }).pipe(Effect.scoped)
 
 export const withSshDestination = <A, E, R>(
   destination: Destination,
   use: Effect.Effect<A, E, R | SshWorkspace>,
-  lifetime?: TunnelLifetime,
 ) =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-
-    const directory = yield* fs
-      .makeTempDirectoryScoped({ directory: '/tmp', prefix: 'harness-ssh-' })
-      .pipe(Effect.mapError(() => new SshError({ reason: 'Configuration' })))
-
-    const { services, connect, denied } = yield* workspace(destination, directory)
+    const { services, denied, dial } = yield* openDestination(destination)
     const ready = yield* Deferred.make<void>()
+    const { wakes } = yield* wakeSignal
+
+    const supervised = superviseConnection(
+      (established) =>
+        dial(Effect.andThen(Deferred.succeed(ready, undefined), established(Effect.void))),
+      {
+        wakes,
+        retrying: (error) => (Deferred.isDoneUnsafe(ready) ? Effect.void : Effect.fail(error)),
+        exhausted: Effect.fail,
+        resuming: Effect.void,
+      },
+    )
 
     return yield* Deferred.await(ready).pipe(
       Effect.andThen(Effect.scoped(Effect.provideContext(use, services))),
       Effect.raceFirst(denied),
-      Effect.raceFirst(
-        supervise(destination, directory, connect, ready, lifetime).pipe(
-          Effect.provideContext(services),
-        ),
-      ),
+      Effect.raceFirst(supervised),
     )
   }).pipe(Effect.scoped)
 

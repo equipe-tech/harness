@@ -421,7 +421,7 @@ export const workspaceWatches = (
     readonly lock: () => void
     readonly verify?: (
       exchange: (challenge: string) => Effect.Effect<string, WorkspaceError>,
-    ) => Effect.Effect<void, WorkspaceError>
+    ) => Effect.Effect<void, { readonly _tag: string }>
     readonly redirect?: () => void
     readonly guard?: <A, E>(stream: Stream.Stream<A, E>) => Stream.Stream<A, E | WorkspaceError>
   },

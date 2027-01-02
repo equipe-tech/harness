@@ -1,9 +1,13 @@
 import { createConnection, createServer } from 'node:net'
 
-const [, , local, remote] = process.argv
+const [, , local, remote, mode] = process.argv
 
 if (!local || !remote) {
   throw new Error('Expected two private sockets')
+}
+
+if (mode === 'stubborn') {
+  process.on('SIGTERM', () => undefined)
 }
 
 createServer((client) => {

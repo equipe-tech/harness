@@ -14,7 +14,7 @@ import {
   nodeProjectsCapability,
 } from '@harness/contracts/workspace-environment'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer, Redacted, Schema } from 'effect'
+import { Data, Effect, Layer, Redacted, Schema } from 'effect'
 import { Mac, SecureRandom } from 'effect/crypto'
 import { HttpClientRequest, HttpClientResponse } from 'effect/http'
 import type { HttpClient } from 'effect/http'
@@ -27,6 +27,8 @@ export type Bound = {
   readonly origin: string
   readonly token: Redacted.Redacted<string>
 }
+
+class SocketUnproven extends Data.TaggedError('SocketUnproven') {}
 
 const encodeChallenge = Schema.encodeSync(EnvironmentChallenge)
 const channelId = Schema.is(ChannelId)
@@ -74,7 +76,12 @@ export const verifySocket =
   (target: Bound) => (exchange: (challenge: string) => Effect.Effect<string, WorkspaceError>) =>
     authenticate(target, (challenge) =>
       Effect.map(exchange(challenge), (proof) => ({ proof })),
-    ).pipe(Effect.asVoid)
+    ).pipe(
+      Effect.asVoid,
+      Effect.mapError((failure) =>
+        failure.reason === 'Unavailable' ? new SocketUnproven() : failure,
+      ),
+    )
 
 const exchangeHttp = (client: HttpClient.HttpClient) => (challenge: string) =>
   Effect.gen(function* () {

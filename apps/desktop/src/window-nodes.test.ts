@@ -89,6 +89,8 @@ const workspace = (clock?: Clock.Clock) => {
     },
   })
 
+  const power = new EventEmitter()
+
   const window = Object.assign(new EventEmitter(), {
     webContents: sender,
     isDestroyed: () => false,
@@ -98,6 +100,7 @@ const workspace = (clock?: Clock.Clock) => {
     window,
     () => active,
     (frame) => frames.push(frame),
+    power,
     clock,
   )
 
@@ -146,6 +149,7 @@ const workspace = (clock?: Clock.Clock) => {
     emit: receive,
     sender,
     window,
+    power,
     revoke,
     hold,
     url,
@@ -275,6 +279,51 @@ const begin = async (desktop: ReturnType<typeof workspace>) => {
 
   return frame.document
 }
+
+test('a resume, an unlock or a focus wakes only the current paired document that used its nodes', async () => {
+  using desktop = workspace()
+
+  const { power, window } = desktop
+
+  desktop.navigate()
+
+  power.emit('resume')
+
+  await desktop.send(list)
+
+  const [first] = desktop.frames.map(readNodeRequest)
+
+  if (!first) {
+    throw new Error('Missing paired request')
+  }
+
+  const { document } = first
+
+  power.emit('resume')
+
+  power.emit('unlock-screen')
+
+  window.emit('focus')
+
+  await desktop.send(list)
+
+  await desktop.revoke()
+
+  power.emit('resume')
+
+  window.emit('closed')
+
+  expect(desktop.frames.map(readNodeRequest)).toEqual([
+    { document, request: list },
+    { document, request: { _tag: 'Wake', verify: true } },
+    { document, request: { _tag: 'Wake', verify: true } },
+    { document, request: { _tag: 'Wake', verify: false } },
+    { document, request: list },
+    { document, request: null },
+  ])
+
+  expect(power.eventNames()).toEqual([])
+})
 
 test('clearing the session closes the scope instead of delivering a reply, even before a redirect', async () => {
   using desktop = workspace()

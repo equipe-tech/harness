@@ -226,6 +226,94 @@ test('a generation retired during resume verification cannot confirm the list or
     expect(yield* Fiber.join(pending)).toEqual([{ ...fresh, reconnectGeneration: 1 }])
   }).pipe(run))
 
+test('an offline connection returns on its own, but not after a disconnect', () => {
+  const sent: Array<DesktopNodeRequest> = []
+  const states: Array<string> = []
+  let deliver: ((event: DesktopNodeEvent) => void) | undefined
+
+  const nodes = desktopNodes({
+    subscribe: (listener) => {
+      deliver = listener
+
+      return () => {
+        deliver = undefined
+      }
+    },
+    send: (request) => {
+      sent.push(request)
+    },
+  })
+
+  const state = (state: 'Offline' | 'Online', attempt: number) =>
+    deliver?.({ _tag: 'State', id, state, attempt, generation: crypto.randomUUID() })
+
+  nodes?.subscribe((event) => states.push(event.state))
+
+  void nodes?.connect(id)
+
+  state('Offline', 1)
+
+  state('Online', 1)
+
+  state('Offline', 1)
+
+  void nodes?.connect(id)
+
+  state('Online', 1)
+
+  state('Offline', 2)
+
+  nodes?.disconnect(id)
+
+  state('Online', 2)
+
+  expect(states).toEqual(['Offline', 'Online', 'Offline', 'Offline', 'Offline'])
+
+  expect(sent).toEqual([
+    { _tag: 'Connect', id, attempt: 1 },
+    { _tag: 'Connect', id, attempt: 2 },
+    { _tag: 'Disconnect', id, attempt: 2 },
+  ])
+})
+
+test('a late online state cannot revive a connection that needs the user', () => {
+  for (const refusal of ['Revalidate', 'Unavailable'] as const) {
+    const sent: Array<DesktopNodeRequest> = []
+    const states: Array<string> = []
+    let deliver: ((event: DesktopNodeEvent) => void) | undefined
+
+    const nodes = desktopNodes({
+      subscribe: (listener) => {
+        deliver = listener
+
+        return () => {
+          deliver = undefined
+        }
+      },
+      send: (request) => {
+        sent.push(request)
+      },
+    })
+
+    nodes?.subscribe(({ state }) => states.push(state))
+
+    void nodes?.connect(id)
+
+    for (const state of [refusal, 'Online'] as const) {
+      deliver?.({ _tag: 'State', id, state, attempt: 1, generation: crypto.randomUUID() })
+    }
+
+    void nodes?.connect(id)
+
+    expect(states).toEqual([refusal])
+
+    expect(sent).toEqual([
+      { _tag: 'Connect', id, attempt: 1 },
+      { _tag: 'Connect', id, attempt: 2 },
+    ])
+  }
+})
+
 test('a remote recovery does not report an outage to the local server', () => {
   const calls = workspaceRequests('ReportWorkspaceRecovery')
   const reports: Array<string> = []

@@ -113,6 +113,7 @@ export const DesktopNodeRequest = Schema.TaggedUnion({
   List: key,
   Connect: attempt,
   Disconnect: attempt,
+  Wake: { verify: Schema.Boolean },
   Prepare: { ...target, ...GitHubRemote.fields },
   Command: { ...target, rpc: DesktopCommand },
   Watch: { ...target, rpc: DesktopWatch },

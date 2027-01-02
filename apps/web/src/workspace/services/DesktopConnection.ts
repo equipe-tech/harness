@@ -62,6 +62,7 @@ const relay = (bridge: DesktopNodeBridge) => {
   const listeners = new Set<Listener>()
   const generations = new Map<EnvironmentId, string>()
   const attempts = new Map<EnvironmentId, number>()
+  const settled = new Set<EnvironmentId>()
   let latest = 0
   const pending = new Map<string, (event: DesktopNodeEvent) => void>()
 
@@ -78,7 +79,11 @@ const relay = (bridge: DesktopNodeBridge) => {
       return
     }
 
-    if (terminal.has(state)) {
+    settled.delete(id)
+
+    if (state === 'Offline') {
+      settled.add(id)
+    } else if (terminal.has(state)) {
       attempts.delete(id)
     }
 
@@ -142,10 +147,12 @@ const relay = (bridge: DesktopNodeBridge) => {
         }
       })
 
-      if (!attempts.has(id)) {
+      if (!attempts.has(id) || settled.has(id)) {
         latest += 1
 
         attempts.set(id, latest)
+
+        settled.delete(id)
 
         bridge.send({ _tag: 'Connect', id, attempt: latest })
       }
@@ -164,6 +171,8 @@ const relay = (bridge: DesktopNodeBridge) => {
         state: 'Offline',
         generation: crypto.randomUUID(),
       })
+
+      attempts.delete(id)
     }
   }
 
