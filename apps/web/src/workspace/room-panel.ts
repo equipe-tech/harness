@@ -1,6 +1,5 @@
 import { BoardTaskId } from '@harness/contracts/board'
 import { BoardTaskRow, FinishedTasks } from '@harness/contracts/board-view'
-import { GroupThreads } from '@harness/contracts/coordination'
 import { ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { RoomSummary } from '@harness/contracts/room'
 import {
@@ -12,23 +11,22 @@ import {
   RoomPostId,
 } from '@harness/contracts/room'
 import { ThreadSequence } from '@harness/contracts/thread-event'
-import { PlaceThreads } from '@harness/contracts/thread-placement'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
 import type { AppModel } from '../app-state.ts'
 import { Trigger } from './composer-trigger.ts'
+import { groupKey } from './group-key.ts'
 import { coversThread } from './inbox.ts'
 import { MessageDraft } from './message-draft.ts'
-import { groupDraftKey } from './new-chat-draft.ts'
 import { RoomPostFailure, RoomReason } from './room-failure.ts'
 import { isRoomMember } from './room-members.ts'
-import { LostRoom, TeamPrompt } from './team-prompt.ts'
+import { LostRoom, roomEdits, TeamPrompt } from './team-prompt.ts'
 import { coversCoordinator, shownBoard, shownChannel, shownRoom } from './worker-panel.ts'
 
 export const RoomKey = Schema.NonEmptyString
 
-export const roomKey = ({ project, group }: RoomSummary) => groupDraftKey(project, group)
+export const roomKey = ({ project, group }: RoomSummary) => groupKey(project, group)
 
 export const OutgoingPost = Schema.Struct({
   request: PostToRoom,
@@ -48,13 +46,8 @@ export const RoomDraft = Schema.Struct({
 
 export type RoomDraft = typeof RoomDraft.Type
 
-const RoomEdit = Schema.TaggedUnion({
-  Group: { request: GroupThreads },
-  Place: { request: PlaceThreads },
-})
-
 export const RoomLoss = Schema.Struct({
-  edit: RoomEdit,
+  edit: Schema.TaggedUnion(roomEdits),
   rooms: Schema.Array(LostRoom),
   sending: Schema.Boolean,
   error: Schema.NullOr(Schema.Literals(['Changed', 'Unavailable'])),

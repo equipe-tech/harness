@@ -20,6 +20,7 @@ import { roomEntry } from './workspace/components/RoomOpener.ts'
 import { roomPanel } from './workspace/components/RoomPanel.ts'
 import { roomMembers } from './workspace/room-members.ts'
 import { onScreenChannel, onScreenRoom, roomKey } from './workspace/room-panel.ts'
+import { roomReconnecting } from './workspace/workspace-connection.ts'
 
 export type RoomPart = View.Input<typeof AppMessage.Type, HttpClient.HttpClient | Scope.Scope>
 
@@ -30,6 +31,7 @@ export type RoomView = {
   readonly members: ReadonlyArray<ThreadSummary>
   readonly state: AppModel
   readonly queries: RoomQueries
+  readonly reconnecting: boolean
 }
 
 type DockQueries = RoomQueries &
@@ -56,6 +58,7 @@ const roomView = (state: AppModel, queries: RoomQueries): RoomView | undefined =
     members: roomMembers(workspace.threads, target, state.archives),
     state,
     queries,
+    reconnecting: roomReconnecting(queries),
   }
 }
 

@@ -1,9 +1,9 @@
 import {
   coordinationAccessSql,
   coordinationBindings,
+  invitationClosed,
 } from '@harness/agent-loop/coordination-append'
 import type { ThreadRequest } from '@harness/agent-loop/thread-requests'
-import { deliverySettlement } from '@harness/agent-loop/thread-store'
 import type { BoardExpansion } from '@harness/contracts/board'
 import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -11,6 +11,7 @@ import type { PeerAdmission } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Equal } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
+import { activeMember } from './board-access.ts'
 import { savedExpansion } from './board-expansion.ts'
 import { isRemoteWorktree, verifyPeerRepository } from './peer-repository.ts'
 
@@ -40,25 +41,19 @@ const startRow = Effect.fnUntraced(function* (sql: Sql, { source, intent }: Star
     SELECT p.state,c.command,b.project,b.group_id AS "group",
       EXISTS (SELECT 1 FROM threads t JOIN coordination_starts cs ON cs.target=t.id
         JOIN agent_thread_starts a ON a.id=t.id AND a.origin_input=t.origin_input
-        JOIN room_members m ON m.thread_id=t.id AND m.room=o.room
+        JOIN room_members m ON m.thread_id=t.id AND m.room=b.room
         WHERE t.id=i.thread_id AND t.origin_input=i.input_id AND cs.started_by=i.source
           AND a.request_digest IS NULL AND t.read_only=0) AS joined
     FROM board_peer_starts p
     JOIN board_invitations i USING(input_id)
-    JOIN board_dispatches d USING(input_id)
     JOIN board_operations c ON c.id=p.operation AND c.actor=i.source AND c.objective=i.objective
-    JOIN board_objectives o ON o.id=i.objective JOIN team_boards b ON b.room=o.room
+    JOIN team_boards b ON b.objective=i.objective
     JOIN threads t ON t.id=i.source
-    JOIN room_members m ON m.thread_id=t.id AND m.room=o.room
+    JOIN room_members m ON m.thread_id=t.id AND m.room=b.room
     WHERE p.input_id=${request} AND i.thread_id=${target} AND i.source=${source}
-      AND c.run_id=${runId} AND i.objective=${invitation ?? null} AND d.source_sequence=${sequence}
-      AND t.read_only=0 AND i.retired=0
-      AND NOT EXISTS (SELECT 1 FROM thread_starts WHERE id=t.id)
-      AND NOT EXISTS (
-        SELECT 1 FROM thread_events e WHERE e.thread_id=i.source AND e.sequence>d.source_sequence
-          AND json_extract(e.payload,'$._tag')='ThreadRequestClosed'
-          AND json_extract(e.payload,'$.request')=i.input_id
-      )
+      AND c.run_id=${runId} AND i.objective=${invitation ?? null} AND i.source_sequence=${sequence}
+      AND i.retired=0 AND ${sql.literal(activeMember)}
+      AND NOT ${sql.literal(invitationClosed)}
   `
 
   if (!start) {
@@ -179,13 +174,12 @@ export const waitingForPeers = Effect.fnUntraced(
       return yield* admissionDenied()
     }
 
-    const [waiting] =
-      yield* sql`SELECT 1 FROM board_peer_starts p JOIN board_dispatches d USING(input_id)
-    WHERE p.operation=(SELECT operation FROM board_peer_starts WHERE input_id=${intent.request})
-    AND p.state='Reserved' AND NOT EXISTS (
-      SELECT 1 FROM thread_events WHERE thread_id=${source} AND sequence>d.source_sequence AND ${deliverySettlement(sql)}
-      AND json_extract(payload,'$._tag')='ThreadRequestClosed' AND json_extract(payload,'$.request')=p.input_id
-    ) LIMIT 1`
+    const [waiting] = yield* sql`
+      SELECT 1 FROM board_peer_starts p JOIN board_invitations i USING(input_id)
+      WHERE p.operation=(SELECT operation FROM board_peer_starts WHERE input_id=${intent.request})
+        AND i.source=${source} AND p.state='Reserved' AND NOT ${sql.literal(invitationClosed)}
+      LIMIT 1
+    `
 
     return !!waiting
   },

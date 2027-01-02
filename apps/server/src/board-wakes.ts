@@ -1,4 +1,4 @@
-import { coordinationCheck } from '@harness/agent-loop/coordination-append'
+import { coordinationCheck, invitationGuard } from '@harness/agent-loop/coordination-append'
 import { parkedWithoutMessage, queuedMessages } from '@harness/agent-loop/run-authority'
 import type { BoardWake } from '@harness/agent-loop/thread-coordination'
 import { WriterOperation } from '@harness/agent-loop/thread-database'
@@ -12,6 +12,7 @@ import { Latch } from 'effect'
 import { Statement } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
+import { activeMember } from './board-access.ts'
 import type { makeBoardReports } from './board-reports.ts'
 import { pendingBoardReports } from './board-reports.ts'
 import { offerBoardSignals, pendingBoardSignals } from './board-signals.ts'
@@ -102,7 +103,7 @@ const affectedWaits = (sql: SqlClient.SqlClient, affected: Batch | undefined) =>
 
   if (rooms.size) {
     waits.push(sql`SELECT operation FROM board_waits WHERE settled=0 AND objective IN (
-      SELECT id FROM board_objectives WHERE room IN ${sql.in([...rooms])}
+      SELECT objective FROM team_boards WHERE room IN ${sql.in([...rooms])}
     )`)
   }
 
@@ -143,21 +144,11 @@ const boardWakeQuery = (
 ) => {
   const peer = typeof wake === 'string' ? undefined : wake.invitation
 
-  const { query, params } = coordinationCheck({
-    coordination: peer?.origin.invitation
-      ? {
-          source: peer.origin.thread,
-          target: threadId,
-          invitation: {
-            target: threadId,
-            objective: peer.origin.invitation,
-            request: peer.origin.request,
-            inputId: peer.inputId,
-            runId,
-          },
-        }
-      : { source: threadId },
-  })
+  const { query, params } = coordinationCheck(
+    (peer && invitationGuard(threadId, { ...peer, runId })) ?? {
+      coordination: { source: threadId },
+    },
+  )
 
   const identity =
     typeof wake === 'string'
@@ -176,13 +167,12 @@ const boardWakeQuery = (
   const settlement = typeof wake === 'string' ? sql`w.settled=0` : wakeSettlement(sql, wake)
 
   return sql`
-   SELECT 1 FROM board_waits w JOIN board_runs b ON b.thread_id=w.thread_id AND b.run_id=w.run_id
-   JOIN board_objectives o ON o.id=b.objective AND o.id=w.objective
-   JOIN room_members m ON m.room=o.room AND m.thread_id=w.thread_id
+   SELECT 1 FROM board_waits w JOIN team_boards b ON b.objective=w.objective
+   JOIN room_members m ON m.room=b.room AND m.thread_id=w.thread_id
    JOIN threads t ON t.id=w.thread_id
-   WHERE w.thread_id=${threadId} AND w.run_id=${runId} AND b.revoked=0
+   WHERE w.thread_id=${threadId} AND w.run_id=${runId}
      AND ${identity} AND ${settlement}
-     AND t.read_only=0 AND NOT EXISTS(SELECT 1 FROM thread_starts WHERE id=w.thread_id)
+     AND ${sql.literal(activeMember)}
      AND EXISTS (${sql.unsafe(query, params)})
  `
 }

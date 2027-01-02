@@ -2,7 +2,12 @@ import type { ObjectiveId } from '@harness/contracts/board'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 
-import { savedAccepted, savedReceipt } from './thread-event-filters.ts'
+import {
+  cancelledByUser,
+  savedAccepted,
+  savedReceipt,
+  settledDelivery,
+} from './thread-event-filters.ts'
 
 type Write = { readonly threadId: ThreadId; readonly events: ReadonlyArray<ThreadEventData> }
 
@@ -19,6 +24,26 @@ export type CoordinationGuard = {
     readonly target?: ThreadId | ReadonlyArray<ThreadId> | undefined
   }
 }
+
+type Peer = Pick<Queued, 'origin' | 'inputId'> & { readonly runId?: RunId }
+
+export const invitationGuard = (
+  target: ThreadId,
+  { origin, inputId, runId }: Peer,
+): CoordinationGuard | undefined =>
+  origin?.invitation && {
+    coordination: {
+      source: origin.thread,
+      target,
+      invitation: {
+        target,
+        objective: origin.invitation,
+        request: origin.request,
+        inputId,
+        ...(runId && { runId }),
+      },
+    },
+  }
 
 export const coordinationAccessSql = `
   SELECT 1 FROM threads sender WHERE sender.id = ? AND sender.coordinator IS NULL AND sender.archived_at IS NULL
@@ -155,7 +180,7 @@ const ownedWaits = (reports: string, input: string) => `
   )`
 
 const validReceipt = `
-  SELECT 1 FROM thread_events q WHERE q.thread_id = i.thread_id AND q.sequence > d.target_sequence
+  SELECT 1 FROM thread_events q WHERE q.thread_id = i.thread_id AND q.sequence > i.target_sequence
     AND ${savedReceipt.replaceAll('payload', 'q.payload')}
     AND json_extract(q.payload, '$.inputId') = operation.input
     AND json_extract(q.payload, '$.origin.invitation') = i.objective
@@ -176,15 +201,23 @@ const validReceipt = `
       AND (operation.run IS NOT NULL OR ${ownedWaits("json_extract(q.payload,'$.background')", 'operation.input')})
     END`
 
+export const requestClosed = (source: string, sequence: string, request: string) => `EXISTS (
+  SELECT 1 FROM thread_events
+  WHERE thread_id = ${source} AND sequence > ${sequence} AND ${settledDelivery}
+    AND json_extract(payload, '$._tag') = 'ThreadRequestClosed'
+    AND json_extract(payload, '$.request') = ${request}
+)`
+
+export const invitationClosed = requestClosed('i.source', 'i.source_sequence', 'i.input_id')
+
 const invitationAccessSql = `${coordinationAccessSql}
   AND EXISTS (
-    SELECT 1 FROM board_dispatches d
-    JOIN board_invitations i USING(input_id)
-    JOIN board_objectives o ON o.id = i.objective
-    JOIN room_members s ON s.thread_id = i.source AND s.room = o.room
-    JOIN room_members t ON t.thread_id = i.thread_id AND t.room = o.room
+    SELECT 1 FROM board_invitations i
+    JOIN team_boards b ON b.objective = i.objective
+    JOIN room_members s ON s.thread_id = i.source AND s.room = b.room
+    JOIN room_members t ON t.thread_id = i.thread_id AND t.room = b.room
     JOIN threads peer ON peer.id = t.thread_id AND peer.read_only = 0
-    JOIN thread_events intent ON intent.thread_id = i.source AND intent.sequence = d.source_sequence
+    JOIN thread_events intent ON intent.thread_id = i.source AND intent.sequence = i.source_sequence
     CROSS JOIN (SELECT ? AS input, ? AS stage, ? AS text, ? AS accepting, ? AS run) operation
     WHERE i.source = sender.id AND i.thread_id = ? AND i.input_id = ? AND i.objective = ?
       AND sender.read_only = 0 AND i.retired = 0
@@ -193,22 +226,17 @@ const invitationAccessSql = `${coordinationAccessSql}
       AND json_extract(intent.payload, '$.invitation') = i.objective
       AND json_extract(intent.payload, '$.request') = i.input_id
       AND json_extract(intent.payload, '$.target') = i.thread_id
+      AND NOT ${invitationClosed}
       AND NOT EXISTS (
-        SELECT 1 FROM thread_events e WHERE e.thread_id = i.source AND e.sequence > d.source_sequence
-          AND json_extract(e.payload, '$._tag') = 'ThreadRequestClosed'
-          AND json_extract(e.payload, '$.request') = i.input_id
-      )
-      AND NOT EXISTS (
-        SELECT 1 FROM thread_events e WHERE e.thread_id = i.thread_id AND e.sequence > d.target_sequence
+        SELECT 1 FROM thread_events e WHERE e.thread_id = i.thread_id AND e.sequence > i.target_sequence
           AND (json_extract(e.payload, '$._tag') = 'ProviderAccountChanged'
-            OR (json_extract(e.payload, '$._tag') = 'RunCancelled' AND json_type(e.payload, '$.source') IS NULL
-              AND json_type(e.payload, '$.cause') IS NULL)
+            OR ${cancelledByUser('e.payload')}
             OR (json_extract(e.payload, '$._tag') = 'InputWithdrawn'
               AND json_extract(e.payload, '$.inputId') IN (i.input_id,operation.input)))
       )
       AND CASE operation.stage
         WHEN 'Queue' THEN operation.input = i.input_id AND json_extract(intent.payload, '$.text') = operation.text AND NOT EXISTS (
-          SELECT 1 FROM thread_events q WHERE q.thread_id = i.thread_id AND q.sequence > d.target_sequence
+          SELECT 1 FROM thread_events q WHERE q.thread_id = i.thread_id AND q.sequence > i.target_sequence
             AND json_extract(q.payload, '$.inputId') = operation.input
         )
         WHEN 'FollowUp' THEN ${ownedWaits('operation.text', 'NULL')}

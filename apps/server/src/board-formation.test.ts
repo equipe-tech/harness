@@ -42,7 +42,7 @@ test('a reader that joined after the question needs the user to approve again', 
       const current = yield* pendingQuestion(room, server)
 
       expect(current.questions[0]?.preview).toContain(`| ID "${reader}"`)
-      expect(yield* sql`SELECT id FROM board_objectives`).toEqual([])
+      expect(yield* sql`SELECT objective FROM team_boards`).toEqual([])
     }),
   ))
 
@@ -163,6 +163,6 @@ test('repeating an opening with criteria under the same call ID starts one guara
         ['Build passes and change is reviewed', 1],
       ])
 
-      expect(yield* sql`SELECT revision FROM board_objectives`.values).toEqual([[2]])
+      expect(yield* sql`SELECT revision FROM team_boards`.values).toEqual([[2]])
     }),
   ))

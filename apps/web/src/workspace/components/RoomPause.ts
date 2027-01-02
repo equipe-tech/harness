@@ -13,7 +13,6 @@ import { changeableRoom } from '../room-changes.ts'
 import { roomBudgetFailureText } from '../room-failure.ts'
 import { choiceMenu, choiceSections } from './ChoiceMenu.ts'
 import type { Choice } from './ChoiceMenu.ts'
-import { roomReconnecting } from './RoomMembers.ts'
 
 type Pause = ReturnType<typeof roomPause>
 
@@ -100,7 +99,7 @@ const openedMenu = ({ rooms: { menu } }: RoomView['state'], room: RoomId) =>
   menu?.room === room ? menu.name : undefined
 
 export const roomPauseControls = (h: H, view: RoomView, name: string | undefined) => {
-  const { queries, state, key, workspace } = view
+  const { queries, state, key, workspace, reconnecting } = view
   const { page, pause, error } = pauseState(view)
   const pending = error === null
   const phrase = headerPhrase(pause, pending, state.sidebarNow)
@@ -109,16 +108,15 @@ export const roomPauseControls = (h: H, view: RoomView, name: string | undefined
     return { phrase }
   }
 
-  const offline = roomReconnecting(queries)
   const disabled = !changeableRoom(state, queries, key)
   const { room } = page
   const choices = pauseChoices(key, room, pause, disabled)
   const opened = openedMenu(state, room)
 
   const common = {
-    disabled: offline,
+    disabled: reconnecting,
     menuClass: 'thread-row-menu room-menu',
-    ...(offline && { title: 'Waiting for the connection' }),
+    ...(reconnecting && { title: 'Waiting for the connection' }),
   }
 
   const menu = choiceMenu(h, {

@@ -7,12 +7,12 @@ import { AppDef } from './app-definition.ts'
 import { hiddenSidebar } from './app-layout.ts'
 import { selectedId } from './app-queries.ts'
 import { focusThreadInput } from './app-side-chats.ts'
-import { submitGroup, visibleWorkspace } from './app-sidebar-groups.ts'
+import { startPanel, submitGroup, visibleWorkspace } from './app-sidebar-groups.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { submitPlacement } from './app-thread-placement.ts'
 import { WorkspaceSidebar } from './workspace/components/Sidebar.ts'
-import { endedRooms, showsRoomLoss } from './workspace/ended-rooms.ts'
+import { deletedRooms, endedRooms, showsRoomLoss } from './workspace/ended-rooms.ts'
 import { settledGroupMove } from './workspace/group-moves.ts'
 import { CountLostPosts } from './workspace/room-commands.ts'
 import type { RoomLoss } from './workspace/room-panel.ts'
@@ -25,13 +25,9 @@ const countRooms = ($: Update, loss: RoomLoss) => {
   const { project } = loss.edit.request
 
   return $.evolve({
+    ...startPanel,
     groupSequence: sequence,
     groupPending: false,
-    groupError: null,
-    groupEditor: null,
-    lifecycleBatch: null,
-    groupMenu: null,
-    threadMenu: null,
     rooms: { ...$.model.rooms, loss },
   }).run(
     CountLostPosts.make({ project, rooms: loss.rooms }).pipe(
@@ -68,9 +64,7 @@ const close = ($: Update, error: AppModel['groupError']) =>
   })
 
 const send = ($: Update, loss: RoomLoss) => {
-  const deletesRooms = loss.rooms.flatMap(({ group, room, posts }) =>
-    room === null || posts === null ? [] : [{ group, room, sequence: posts }],
-  )
+  const deletesRooms = deletedRooms(loss.rooms)
 
   if (deletesRooms.length !== loss.rooms.length || !Arr.isReadonlyArrayNonEmpty(deletesRooms)) {
     return $.model

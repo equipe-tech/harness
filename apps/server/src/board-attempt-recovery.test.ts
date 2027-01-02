@@ -60,7 +60,7 @@ test('a cancelled peer needs exact consent, then a new run can reclaim only with
     Effect.gen(function* () {
       const team = yield* suspendedWork()
       const { answer, recover, read, objective, task, attempt, command, target, source } = team
-      const { asSource, asTarget, board, store, plan, review, sql, reopen } = team
+      const { asSource, asTarget, board, store, plan, review, reopen } = team
 
       expect(yield* recover()).toMatchObject({
         _tag: 'Confirm',
@@ -157,8 +157,6 @@ test('a cancelled peer needs exact consent, then a new run can reclaim only with
         ready: [],
         tasks: [{ state: { _tag: 'Claimed', member: target, attempt: fresh } }, { needs: [task] }],
       })
-
-      expect(yield* sql`SELECT revision FROM team_boards`.values).toEqual([[8]])
     }),
   ))
 

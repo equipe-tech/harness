@@ -208,7 +208,7 @@ const commitBoardCall = Effect.fnUntraced(function* (
   const history = yield* store.readForRun(threadId)
   const origin = planningOrigin(history, threadId, runId)
 
-  if (!origin || !reachesBoard(yield* coordination.allowed(threadId, runId))) {
+  if (!origin || !reachesBoard(yield* coordination.allowed(threadId))) {
     return yield* new ToolFailure({ message: unavailable })
   }
 
@@ -366,7 +366,7 @@ export const teamCallStages = ({
   const propose = Effect.fnUntraced(function* (item: StagedCall) {
     const { toolCallId } = item
     const identity = { threadId, runId, toolCallId }
-    const access = yield* coordination.allowed(threadId, runId)
+    const access = yield* coordination.allowed(threadId)
     const submit = prepareProposal(item, identity, coordination, access)
 
     if (typeof submit === 'string') {

@@ -133,7 +133,7 @@ test('an automatic transaction rollback on the resident writer releases follow a
           turn('review_board', 'seal', review),
         ])
 
-        yield* sql`CREATE TRIGGER rollback_report BEFORE INSERT ON board_report_receipts
+        yield* sql`CREATE TRIGGER rollback_report BEFORE UPDATE OF delivered_sequence ON board_reports
      BEGIN SELECT RAISE(ROLLBACK,'Receipt refused'); END`
 
         yield* execution.submit({ id, inputId: InputId.make('one'), text: 'Fix and review.' })
@@ -149,9 +149,9 @@ test('an automatic transaction rollback on the resident writer releases follow a
 
         expect(execution.agentBusy(id)).toBe(false)
         expect((yield* store.read(id)).at(-1)?._tag).toBe('RunEnded')
-        expect(yield* sql`SELECT count(*) FROM board_report_receipts`.values).toEqual([[0]])
 
-        const queued = yield* sql`SELECT delivery_id FROM board_reports`.values
+        const queued =
+          yield* sql`SELECT delivery_id FROM board_reports WHERE delivered_sequence IS NULL`.values
 
         expect(queued).toHaveLength(1)
 
@@ -165,7 +165,11 @@ test('an automatic transaction rollback on the resident writer releases follow a
         )
 
         expect(tagged(events, 'BoardReportDelivered')).toMatchObject([{ text: 'Import verified.' }])
-        expect(yield* sql`SELECT delivery_id FROM board_report_receipts`.values).toEqual(queued)
+
+        expect(
+          yield* sql`SELECT delivery_id FROM board_reports WHERE delivered_sequence > 0`.values,
+        ).toEqual(queued)
+
         expect(provider.requests).toHaveLength(6)
       }).pipe(Effect.provide(residentDatabaseWorkers(database)), Effect.scoped)
     }),

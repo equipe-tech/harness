@@ -1,8 +1,9 @@
 import { readHeldWaits } from '@harness/agent-loop/background-waits'
+import { requestClosed } from '@harness/agent-loop/coordination-append'
 import { eventWriter } from '@harness/agent-loop/event-writer'
 import { startsQueuedInput } from '@harness/agent-loop/outcome-wakes'
 import { serverDatabase } from '@harness/agent-loop/thread-database'
-import { deliverySettlement, receiptEvent, requestedEvent } from '@harness/agent-loop/thread-store'
+import { receiptEvent, requestedEvent } from '@harness/agent-loop/thread-store'
 import type { ObjectiveId } from '@harness/contracts/board'
 import type { GroupThreads, ProjectGroups } from '@harness/contracts/coordination'
 import type { InputId, RoomId, ThreadId } from '@harness/contracts/ids'
@@ -83,30 +84,21 @@ const unsentRequests = (sql: Sql, room: RoomId) => sql<{
         AND ${receiptEvent(sql)}
         AND json_extract(payload, '$.inputId') = json_extract(e.payload, '$.request')
     )
-    AND NOT EXISTS (
-      SELECT 1 FROM thread_events WHERE thread_id = e.thread_id AND sequence > e.sequence
-        AND ${deliverySettlement(sql)}
-        AND json_extract(payload, '$._tag') = 'ThreadRequestClosed'
-        AND json_extract(payload, '$.request') = json_extract(e.payload, '$.request')
-    )
+    AND NOT ${sql.literal(requestClosed('e.thread_id', 'e.sequence', "json_extract(e.payload, '$.request')"))}
 `
 
 const deleteBoard = Effect.fnUntraced(function* (sql: Sql, room: RoomId) {
   const [board] = yield* sql<{ readonly objective: ObjectiveId }>`
-    SELECT id AS objective FROM board_objectives WHERE room = ${room}
+    SELECT objective FROM team_boards WHERE room = ${room}
   `
 
   if (board) {
     const { objective } = board
     const invited = sql`SELECT input_id FROM board_invitations WHERE objective = ${objective}`
 
-    yield* sql`DELETE FROM board_report_receipts WHERE objective = ${objective}`
-
     yield* sql`DELETE FROM board_reports WHERE objective = ${objective}`
 
     yield* sql`DELETE FROM board_peer_starts WHERE input_id IN (${invited})`
-
-    yield* sql`DELETE FROM board_dispatches WHERE input_id IN (${invited})`
 
     for (const table of [
       'board_invitations',
@@ -122,8 +114,6 @@ const deleteBoard = Effect.fnUntraced(function* (sql: Sql, room: RoomId) {
       yield* sql`DELETE FROM ${sql(table)} WHERE objective = ${objective}`
     }
   }
-
-  yield* sql`DELETE FROM board_objectives WHERE room = ${room}`
 
   yield* sql`DELETE FROM board_refunded_rooms WHERE room = ${room}`
 

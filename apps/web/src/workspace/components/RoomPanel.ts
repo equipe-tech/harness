@@ -16,19 +16,14 @@ import { roomChangeFailureText } from '../room-failure.ts'
 import { isArchived } from '../thread-summary.ts'
 import { composerFocus } from '../worker-panel.ts'
 import { isReconnecting } from '../workspace-connection.ts'
-import {
-  channelAttention,
-  runningCommands,
-  teamStopButton,
-  teamStopStatus,
-} from './ChannelHeader.ts'
+import { channelHeader } from './ChannelHeader.ts'
 import { CopyButton } from './CopyButton.ts'
 import { groupMark } from './GroupMark.ts'
 import { panelFrame } from './PanelFrame.ts'
 import { roomAnnouncements } from './RoomAnnouncements.ts'
 import { roomComposer } from './RoomComposer.ts'
 import { roomLog } from './RoomLog.ts'
-import { roomGlance, roomMemberList, roomReconnecting } from './RoomMembers.ts'
+import { roomMemberList } from './RoomMembers.ts'
 import { roomPauseControls } from './RoomPause.ts'
 import { roomQuestions } from './RoomQuestions.ts'
 
@@ -60,11 +55,10 @@ const LeftTurnOn = Mount.makeStream(
 )
 
 const offRoom = (h: H, view: RoomView, name: string) => {
-  const { state, key, workspace, queries } = view
+  const { state, key, workspace, reconnecting } = view
   const change = state.rooms.changes[key]
   const current = change?.action._tag === 'TurnOn' ? change : undefined
   const pending = current?.error === null
-  const offline = roomReconnecting(queries)
 
   return h.section.class('room-message').children(
     h.h3.children(`Room for ${name}`),
@@ -79,9 +73,9 @@ const offRoom = (h: H, view: RoomView, name: string) => {
           type: 'button',
           'aria-busy': `${pending}`,
           'aria-disabled': `${pending}`,
-          ...describedHint(offline ? 'Waiting for the connection' : undefined),
+          ...describedHint(reconnecting ? 'Waiting for the connection' : undefined),
         })
-        .disabled(offline)
+        .disabled(reconnecting)
         .on('focus', AppMessage.FocusedOverviewRow({ row: turnOnRow(key) }))
         .onMount(LeftTurnOn())
         .on('click', AppMessage.RequestedRoomOn({ key }))
@@ -113,26 +107,6 @@ export const missingGroup = (h: H, { state, key, workspace, target }: RoomView) 
           : roomChangeFailureText('NotMember'),
       ),
       text && CopyButton(h, { key, props: { text, caption: 'Copy your draft' } }),
-    )
-}
-
-const roomHeader = (
-  h: H,
-  view: RoomView,
-  title: RoomPart,
-  { phrase, menu, alert }: ReturnType<typeof roomPauseControls>,
-) => {
-  const glance = roomGlance(h, view, phrase)
-
-  return h.header
-    .class('room-header')
-    .children(
-      h.div.class('room-headline').children(title ?? glance, teamStopButton(h, view), menu),
-      title && glance,
-      teamStopStatus(h, view),
-      runningCommands(h, view),
-      channelAttention(h, view),
-      alert,
     )
 }
 
@@ -183,7 +157,7 @@ const roomBody = (h: H, view: RoomView, title: RoomPart, focused: RoomFocus): Ro
   const controls = roomPauseControls(h, view, name)
 
   return body.children(
-    roomHeader(h, view, title, controls),
+    channelHeader(h, view, { title, ...controls }),
     h.div.class('room-status').children(roomQuestions(h, view), roomMemberList(h, view)),
     roomLog(h, view),
     roomComposer(h, view, view.state.workerPanel.focusedRow === turnOnRow(view.key), controls.note),

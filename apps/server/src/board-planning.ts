@@ -11,11 +11,12 @@ import { toolOutputLimit } from '@harness/agent-loop/tool-output'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import { BoardRead } from '@harness/contracts/board'
 import type { BoardError, BoardPage, BoardSnapshot } from '@harness/contracts/board'
+import { quotedJson } from '@harness/contracts/quoted-text'
 import { Array, Effect, Result, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
+import { activeGuaranteeSql } from './board-access.ts'
 import { isFinished } from './board-tasks.ts'
-import type { Rooms } from './rooms.ts'
 import type { makeTeamBoard } from './team-board.ts'
 
 type Coordination = ThreadCoordination['Service']
@@ -54,7 +55,7 @@ export const planningFailure = ({ reason, work = [], task }: BoardError) =>
     message: [
       messages[reason],
       ...(work.length ? [`Outstanding: ${work.join('; ')}.`] : []),
-      ...(task ? [`Current task: ${JSON.stringify(task)}`] : []),
+      ...(task ? [`Current task: ${quotedJson(task)}`] : []),
     ].join(' '),
   })
 
@@ -62,13 +63,13 @@ const decodeRead = Schema.decodeUnknownEffect(BoardRead, { onExcessProperty: 'er
 
 const serializePage = (board: BoardSnapshot, start: number, end: number) => {
   if (start === 0 && end === board.tasks.length) {
-    return JSON.stringify(board)
+    return quotedJson(board)
   }
 
   const tasks = board.tasks.slice(start, end)
   const ids = new Set(tasks.map(({ id }) => id))
 
-  return JSON.stringify({
+  return quotedJson({
     ...board,
     tasks,
     ready: board.ready.filter((id) => ids.has(id)),
@@ -119,40 +120,32 @@ const boardPage = (saved: BoardSnapshot, cursor: BoardPage['next']) => {
 
 export const coordinationAccess =
   (reader: SqlClient.SqlClient, planning: boolean): Coordination['allowed'] =>
-  (source, run) =>
+  (source) =>
     reader
       .unsafe<{ readonly access: CoordinationAccess }>(
         `SELECT CASE
         WHEN NOT EXISTS (SELECT 1 FROM room_members WHERE thread_id = ?) THEN 'Requests'
         WHEN ? THEN COALESCE((
-          SELECT CASE WHEN a.reviewer = m.thread_id AND a.criteria IS NOT NULL AND a.sealed_revision IS NULL
+          SELECT CASE WHEN a.reviewer = m.thread_id AND ${activeGuaranteeSql}
             THEN 'Review' ELSE 'Board' END
-          FROM room_members m JOIN board_objectives o USING(room)
-          LEFT JOIN board_reviewers a ON a.objective = o.id WHERE m.thread_id = ? AND NOT EXISTS (
-            SELECT 1 FROM board_runs b WHERE b.thread_id = m.thread_id AND b.run_id = ? AND b.revoked = 1
-          )
+          FROM room_members m JOIN team_boards b USING(room)
+          LEFT JOIN board_reviewers a ON a.objective = b.objective WHERE m.thread_id = ?
         ), 'Room')
         ELSE 'Room' END AS access
        WHERE EXISTS (${coordinationAccessSql})`,
-        [
-          source,
-          Number(planning),
-          source,
-          run,
-          ...coordinationBindings({ coordination: { source } }),
-        ],
+        [source, Number(planning), source, ...coordinationBindings({ coordination: { source } })],
       )
       .pipe(Effect.match({ onFailure: () => false, onSuccess: ([row]) => row?.access ?? false }))
 
 export const boardPlanning = (
   board: Effect.Success<ReturnType<typeof makeTeamBoard>>,
-  rooms: Rooms['Service'],
+  refresh: Effect.Effect<void>,
 ) => {
   const openTeam: NonNullable<Coordination['openTeam']> = (identity, opening) =>
     identity.nested
       ? Effect.fail(new ToolFailure({ message: messages.Denied }))
       : board.openTeam(identity, opening).pipe(
-          Effect.tap((reply) => (reply._tag === 'Opened' ? rooms.requestRefresh : Effect.void)),
+          Effect.tap((reply) => (reply._tag === 'Opened' ? refresh : Effect.void)),
           Effect.mapError(planningFailure),
         )
 
@@ -181,7 +174,7 @@ export const boardPlanning = (
       .planning(identity, name === boardName ? undefined : args, name === workBoardName)
       .pipe(Effect.mapError(planningFailure))
 
-    return 'tasks' in result ? yield* boardPage(result, input?.cursor) : JSON.stringify(result)
+    return 'tasks' in result ? yield* boardPage(result, input?.cursor) : quotedJson(result)
   })
 
   return { openTeam, recoverAttempt, changeCriteria, execute }

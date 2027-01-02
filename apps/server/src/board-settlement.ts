@@ -8,6 +8,7 @@ import { projectRunTasks, projectThreadRun } from '@harness/agent-loop/thread-st
 import { readSavedHistory } from '@harness/agent-loop/thread-store'
 import type { ToolCallIdentity } from '@harness/agent-loop/tool-registry'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
+import { quotedJson } from '@harness/contracts/quoted-text'
 import type { NestedToolCall, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Schema } from 'effect'
@@ -50,7 +51,12 @@ const startedCommands = (events: Events) =>
 
       const name = event.background?.name
 
-      return [[event.sessionId, name ? `command "${name}"` : `command ${event.sessionId}`] as const]
+      return [
+        [
+          event.sessionId,
+          name ? `command ${quotedJson(name)}` : `command ${event.sessionId}`,
+        ] as const,
+      ]
     }),
   )
 
@@ -191,7 +197,7 @@ const workerWork = Effect.fnUntraced(function* (
     SELECT title FROM threads WHERE id = ${worker}
   `
 
-  const name = `worker "${row?.title ?? worker}"`
+  const name = `worker ${quotedJson(row?.title ?? worker)}`
 
   if (running.has(worker) || delegatedNow(member, worker)) {
     return { open: [name], uncertain: [] }

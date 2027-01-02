@@ -504,7 +504,7 @@ test('an open Board shows an owner that only waited as soon as the stop ends its
       const reader = { project, group, room, member: team.target }
       const pull = yield* Stream.toPull(rooms.watchBoard(reader))
 
-      expect(yield* pull).toMatchObject([{ open: [{ state: { _tag: 'Claimed' } }], attention: [] }])
+      expect(yield* pull).toMatchObject([{ open: [{ state: { _tag: 'Claimed' } }] }])
 
       yield* stop(source)
 
@@ -516,7 +516,6 @@ test('an open Board shows an owner that only waited as soon as the stop ends its
       expect(yield* pull).toMatchObject([
         {
           open: [{ stopped: 'ByUser', state: { _tag: 'Suspended', member: source } }],
-          attention: [],
         },
       ])
 

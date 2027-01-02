@@ -6,6 +6,7 @@ import { RoomId } from '@harness/contracts/room'
 import { Effect } from 'effect'
 
 import { turn } from './board-expansion.fixture.ts'
+import { coordinationAccess } from './board-planning.ts'
 import { installBoardSchema } from './board-schema.ts'
 import {
   createThread,
@@ -16,6 +17,7 @@ import {
   startedInput,
   tagged,
 } from './scenario.test-utils.ts'
+import { reservedBoard } from './team-board.fixture.ts'
 import { openedTeam } from './team-stop.fixture.ts'
 import { completed } from './thread-requests.fixture.ts'
 
@@ -190,6 +192,70 @@ test('a restored member comes back without its attempt, its wait or its role as 
 
       expect(yield* sql`SELECT reviewer FROM board_reviewers`.values).toEqual([[null]])
       expect(yield* sql`SELECT state FROM board_waits`.values).toEqual([['Cancelled']])
+    }),
+  ))
+
+test('a run of the user that leaves and comes back still has the tools of the Board it can use', () =>
+  run(
+    Effect.gen(function* () {
+      const team = yield* openTeam
+      const { asSource, board, confirmsTeam, group, leave, plan, policy, project, source } = team
+      const { coordination } = yield* team.serve()
+      const tools = coordination.allowed(source)
+
+      const create = {
+        _tag: 'Create',
+        tasks: [{ title: 'Build', expected: 'Artifact', needs: [] }],
+      }
+
+      yield* asSource(board.planning(plan('create'), { action: create }))
+
+      yield* leave(source)
+
+      expect(yield* tools).toBe('Requests')
+
+      yield* policy.group({
+        action: 'add',
+        project,
+        group,
+        threads: [source],
+        expectedMemberships: [{ thread: source, group: null }],
+        confirmsTeam: { ...confirmsTeam, readers: [team.target] },
+      })
+
+      expect(yield* asSource(board.read(plan('read')))).toMatchObject({
+        tasks: [{ title: 'Build' }],
+      })
+
+      expect(yield* tools).toBe('Board')
+    }),
+  ))
+
+test('an invited run that the user took over has the tools again when its thread returns', () =>
+  run(
+    Effect.gen(function* () {
+      const team = yield* reservedBoard
+      const { accept, asTarget, board, group, policy, project, review, room } = team
+      const { source, sql, store, target } = team
+      const { runId } = review('read')
+
+      yield* accept()
+
+      yield* store.appendBatch(target, startedInput(InputId.make('dm'), runId))
+
+      yield* policy.group({ action: 'remove', project, group, threads: [target] })
+
+      yield* policy.group({
+        action: 'add',
+        project,
+        group,
+        threads: [target],
+        expectedMemberships: [{ thread: target, group: null }],
+        confirmsTeam: { room, readers: [source] },
+      })
+
+      expect(yield* asTarget(board.read(review('read')))).toMatchObject({ tasks: [] })
+      expect(yield* coordinationAccess(sql, true)(target)).toBe('Board')
     }),
   ))
 

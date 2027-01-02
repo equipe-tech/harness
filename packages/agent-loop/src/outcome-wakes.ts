@@ -4,6 +4,7 @@ import type { SqlClient } from 'effect/sql'
 
 import { notificationIdSql } from './request-waits.ts'
 import {
+  cancelledByUser,
   savedAccepted,
   savedLifecycle,
   savedReceipt,
@@ -26,8 +27,7 @@ const succeeded = (threadId: string, sequence: string) => `COALESCE((
 const stoppedWithoutUser = `CASE WHEN json_valid(stop.payload) THEN
   CASE json_extract(stop.payload, '$._tag')
     WHEN 'RunEnded' THEN json_type(stop.payload, '$.failure') IS NOT NULL
-    WHEN 'RunCancelled' THEN json_type(stop.payload, '$.source') IS NOT NULL
-      OR json_type(stop.payload, '$.cause') IS NOT NULL
+    WHEN 'RunCancelled' THEN NOT ${cancelledByUser('stop.payload')}
   END
 END`
 

@@ -18,7 +18,6 @@ import { counted } from '../count-label.ts'
 import { roomMemberRows } from '../room-members.ts'
 import { openRoomQuestion, questionOwner } from '../room-panel.ts'
 import type { RoomQuestion } from '../room-panel.ts'
-import { roomReconnecting } from './RoomMembers.ts'
 
 export const RoomQuestionRow = Html.ref('RoomQuestionRow', 'button')
 
@@ -78,7 +77,7 @@ const openingQuestion = (h: H, question: Question, failed: boolean) =>
   )
 
 const roomForm = (h: H, view: RoomView, question: Question) => {
-  const { key, queries, state } = view
+  const { key, queries, state, reconnecting } = view
   const { memberQuestion } = queries
 
   if (!AsyncResult.isSuccess(memberQuestion)) {
@@ -89,21 +88,22 @@ const roomForm = (h: H, view: RoomView, question: Question) => {
     )
   }
 
-  const offline = roomReconnecting(queries)
   const { thread } = question
   const { toolCallId } = memberQuestion.value
   const answer = { key, thread, toolCallId }
 
-  return h.div.attrs(describedHint(offline ? 'Waiting for the connection' : undefined)).children(
-    questionCard(h, state, memberQuestion.value, {
-      id: thread,
-      room: true,
-      inline: true,
-      live: !offline && !view.workspace.preview,
-      submitted: (inputId) => AppMessage.SubmittedRoomAnswer({ ...answer, inputId }),
-      settled: (accepted) => AppMessage.SettledRoomAnswer({ ...answer, accepted }),
-    }),
-  )
+  return h.div
+    .attrs(describedHint(reconnecting ? 'Waiting for the connection' : undefined))
+    .children(
+      questionCard(h, state, memberQuestion.value, {
+        id: thread,
+        room: true,
+        inline: true,
+        live: !reconnecting && !view.workspace.preview,
+        submitted: (inputId) => AppMessage.SubmittedRoomAnswer({ ...answer, inputId }),
+        settled: (accepted) => AppMessage.SettledRoomAnswer({ ...answer, accepted }),
+      }),
+    )
 }
 
 const previewText = ({ queries }: RoomView, { thread, sequence }: Question, count: number) => {

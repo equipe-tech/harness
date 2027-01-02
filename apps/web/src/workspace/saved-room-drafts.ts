@@ -5,9 +5,9 @@ import { KeyValueStore } from 'effect/persistence'
 import { Command } from 'effect/ui'
 
 import { withStorageLock } from '../settings/storage-lock.ts'
+import { groupKey } from './group-key.ts'
 import { ChipTarget } from './message-draft.ts'
 import type { MessageDraft } from './message-draft.ts'
-import { groupDraftKey } from './new-chat-draft.ts'
 import { blankRoomDraft, roomMarks } from './room-draft.ts'
 import { OutgoingPost, RoomKey, roomKey } from './room-panel.ts'
 import type { RoomDraft, RoomPanel } from './room-panel.ts'
@@ -42,7 +42,7 @@ const decodedKey = Schema.decodeUnknownOption(
 const validKey = (key: string) => {
   const parts = decodedKey(key)
 
-  return Option.isSome(parts) && groupDraftKey(...parts.value) === key
+  return Option.isSome(parts) && groupKey(...parts.value) === key
 }
 
 const storedDrafts = (store: KeyValueStore.KeyValueStore) =>

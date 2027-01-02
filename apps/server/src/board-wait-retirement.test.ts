@@ -9,7 +9,8 @@ import { answer, approved, ask, proposal, repeat } from './board-consent.fixture
 import { turn } from './board-expansion.fixture.ts'
 import { deliveryRoom } from './room-delivery.fixture.ts'
 import { pollUntil, reply, run, tagged } from './scenario.test-utils.ts'
-import { completed, conversation, requestServer, runsEnded } from './thread-requests.fixture.ts'
+import { teamServer } from './team-board.fixture.ts'
+import { completed, conversation, runsEnded } from './thread-requests.fixture.ts'
 import type { Turn } from './thread-requests.fixture.ts'
 
 type Room = Effect.Success<typeof deliveryRoom>
@@ -47,17 +48,7 @@ const park = Effect.fnUntraced(function* (
     ]),
   )
 
-  const server = yield* requestServer(
-    database,
-    directory,
-    provider,
-    undefined,
-    undefined,
-    undefined,
-    {
-      teamPlanning: true,
-    },
-  )
+  const server = yield* teamServer({ database, directory }, provider)
 
   const { execution, store } = server
   const { pending } = yield* ask({ ...server, provider }, room)
@@ -456,15 +447,7 @@ test('a DM withdrawn before its acceptance leaves the parked wait ready for the 
         ]),
       )
 
-      const server = yield* requestServer(
-        database,
-        directory,
-        provider,
-        undefined,
-        undefined,
-        undefined,
-        { teamPlanning: true },
-      )
+      const server = yield* teamServer({ database, directory }, provider)
 
       yield* server.execution.submit({
         id: source,

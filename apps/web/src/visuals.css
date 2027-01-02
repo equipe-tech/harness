@@ -310,6 +310,20 @@
 .question-context {
   margin-block-end: var(--space-0-5);
 }
+.question-brief > .markdown .code-block-header {
+  display: none;
+}
+.question-brief > .markdown .proposal-text {
+  padding: 0;
+  font-size: var(--type-mini-size);
+}
+.question-brief > details {
+  margin-block-start: var(--space-2);
+}
+.question-brief > details > .markdown {
+  margin-block-start: var(--space-2);
+  font-size: var(--type-small-size);
+}
 .proposal-text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

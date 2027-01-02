@@ -94,7 +94,7 @@ const ready = Effect.fnUntraced(function* (fixture: Room, source: ThreadId, sign
 
   const [pending] = yield* sql<{ room: RoomId; groupId: string }>`
     SELECT b.room,b.group_id AS groupId FROM board_waits w
-    JOIN board_objectives o ON o.id=w.objective JOIN team_boards b USING(room)
+    JOIN team_boards b USING(objective)
     WHERE w.thread_id=${source}
   `
 
@@ -516,7 +516,7 @@ test('after startup, unrelated input and a budget reset skip unaffected budgets 
 
         if (
           query.includes('board_waits') &&
-          query.includes('board_runs') &&
+          query.includes('AND w.run_id=') &&
           params.includes(paid.threadId)
         ) {
           confirmations++

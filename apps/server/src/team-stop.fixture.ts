@@ -5,18 +5,17 @@ import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
 
 import { startedInput } from './scenario.test-utils.ts'
-import { approveTeam, directedBoard } from './team-board.fixture.ts'
+import { approvedBoard, teamServer } from './team-board.fixture.ts'
 import { makeTeamStop } from './team-stop.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import type { ThreadExecution } from './thread-execution.ts'
 import { ended } from './thread-requests.events.fixture.ts'
-import { conversation, requestServer } from './thread-requests.fixture.ts'
+import { conversation } from './thread-requests.fixture.ts'
 import type { Turn } from './thread-requests.fixture.ts'
 
 export const openedTeam = Effect.gen(function* () {
-  const team = yield* directedBoard
-  const { asSource, board, database, directory, group, plan, project, room, sql } = team
-  const opened = yield* asSource(approveTeam(team, plan('open')))
+  const team = yield* approvedBoard
+  const { asSource, board, database, directory, group, opened, plan, project, room, sql } = team
   const watches = savedWatches(sql)
 
   const watch = (threadId: ThreadId, runId: RunId, id: number) =>
@@ -40,15 +39,7 @@ export const openedTeam = Effect.gen(function* () {
   ) {
     const provider = conversation(turns)
 
-    const server = yield* requestServer(
-      database,
-      directory,
-      provider,
-      undefined,
-      undefined,
-      undefined,
-      { teamPlanning: true },
-    )
+    const server = yield* teamServer({ database, directory }, provider)
 
     const stop = (member?: ThreadId) =>
       server.teamStop.stop({ project, group, room, ...(member && { member }) })

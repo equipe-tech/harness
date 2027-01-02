@@ -1,5 +1,5 @@
+import { invitationClosed } from '@harness/agent-loop/coordination-append'
 import { latestDecision, refusedProposal } from '@harness/agent-loop/run-authority'
-import { deliverySettlement } from '@harness/agent-loop/thread-store'
 import { BoardExpansion, boardLimits } from '@harness/contracts/board'
 import type { BoardAudience, BoardStart } from '@harness/contracts/board'
 import type { ToolCallId } from '@harness/contracts/ids'
@@ -7,7 +7,7 @@ import { Effect, Equal, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { accessBoard, boardAudience, boardFailure } from './board-access.ts'
-import { reserveInvitation, savedDispatch, saveDispatch } from './board-dispatch.ts'
+import { savedDispatch, saveInvitation } from './board-dispatch.ts'
 import type { BoardExecution } from './board-execution.ts'
 import {
   advanceBoard,
@@ -74,11 +74,8 @@ const startedBatch = Effect.fnUntraced(function* (
   const saved = yield* sql<{ readonly command: string }>`
     SELECT command FROM board_operations o WHERE actor=${threadId} AND run_id=${runId}
       AND json_extract(command,'$[0]')='StartPeers' AND EXISTS (
-        SELECT 1 FROM board_peer_starts p WHERE p.operation=o.id AND (p.state='Joined' OR NOT EXISTS (
-          SELECT 1 FROM thread_events WHERE thread_id=o.actor AND ${deliverySettlement(sql)}
-            AND json_extract(payload,'$._tag')='ThreadRequestClosed'
-            AND json_extract(payload,'$.request')=p.input_id
-        ))
+        SELECT 1 FROM board_peer_starts p JOIN board_invitations i USING(input_id)
+        WHERE p.operation=o.id AND (p.state='Joined' OR NOT ${sql.literal(invitationClosed)})
       )
   `
 
@@ -122,9 +119,7 @@ const reserve = Effect.fnUntraced(function* (
       return yield* boardFailure('Conflict')
     }
 
-    yield* reserveInvitation(sql, actor, { objective, member: target, inputId: request })
-
-    yield* saveDispatch(sql, actor, {
+    yield* saveInvitation(sql, actor, {
       _tag: 'ThreadRequested',
       request,
       runId: actor.runId,

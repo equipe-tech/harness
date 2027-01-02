@@ -1,10 +1,11 @@
 import { RoomFrame, roomLimits, RoomPage, RoomSettings } from '@harness/contracts/room'
 import type { RoomPost, RoomSummary } from '@harness/contracts/room'
-import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Array as Arr, Context, Effect, Layer, Schema, Stream } from 'effect'
-import type { Schedule } from 'effect'
+import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Array as Arr, Context, Layer, Schema } from 'effect'
+import type { Stream } from 'effect'
 
 import { roomPostIndex } from '../room-post-index.ts'
+import { resumedWatch } from './resumed-watch.ts'
 import type { OpenWatch } from './WorkspaceClient.ts'
 
 const reconnecting = Schema.optionalKey(Schema.Literal(true))
@@ -147,49 +148,10 @@ const followedRoom = (held: WatchedRoom | undefined, frame: RoomFrame): WatchedR
   }
 }
 
-const unavailable = () => new WorkspaceError({ reason: 'Unavailable' })
-
-export const roomWatch = (
-  open: OpenWatch,
-  watchRetry: Schedule.Schedule<unknown, WorkspaceError>,
-  unknownRequest: (defect: unknown) => boolean,
-) =>
+export const roomWatch = (open: OpenWatch) =>
   Layer.succeed(RoomWatch, (target) =>
-    Stream.suspend(() => {
-      let held: WatchedRoom | undefined
-
-      return open((client, headers) =>
-        client.WatchRoom(target, { headers, streamBufferSize: 0 }),
-      ).pipe(
-        Stream.catchDefect((defect) =>
-          Stream.fail(
-            unknownRequest(defect)
-              ? new WorkspaceError({ reason: 'ServerOutdated' })
-              : unavailable(),
-          ),
-        ),
-        Stream.mapEffect((frame) => {
-          const next = followedRoom(held, frame)
-
-          if (next === undefined) {
-            return Effect.fail(unavailable())
-          }
-
-          held = next
-
-          return Effect.succeed(next)
-        }),
-        Stream.concat(Stream.fail(unavailable())),
-        Stream.catch((error) => {
-          if (error.reason !== 'Unavailable' || !held || held.reconnecting) {
-            return Stream.fail(error)
-          }
-
-          held = { ...held, reconnecting: true }
-
-          return Stream.succeed(held).pipe(Stream.concat(Stream.fail(error)))
-        }),
-        Stream.retry(watchRetry),
-      )
-    }),
+    resumedWatch(
+      open((client, headers) => client.WatchRoom(target, { headers, streamBufferSize: 0 })),
+      followedRoom,
+    ),
   )

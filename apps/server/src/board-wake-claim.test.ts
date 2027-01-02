@@ -49,13 +49,13 @@ const claimedWait = Effect.fnUntraced(function* (scope: 'Full' | 'Notices') {
   expect(yield* asActor(board.resumeBoard(wait))).toBe(true)
 
   const state = sql`
-    SELECT json_extract(t.body,'$.state._tag'),o.revision,b.revision
-    FROM board_tasks t JOIN board_objectives o ON o.id=t.objective JOIN team_boards b ON b.room=o.room
+    SELECT json_extract(t.body,'$.state._tag'),b.revision
+    FROM board_tasks t JOIN team_boards b ON b.objective=t.objective
     WHERE t.id=${task} AND json_extract(t.body,'$.state.attempt')=${attempt}
       AND json_extract(t.body,'$.state.member')=${threadId} AND json_extract(t.body,'$.state.run')=${runId}
   `.values
 
-  expect(yield* state).toEqual([['Claimed', 5, 4]])
+  expect(yield* state).toEqual([['Claimed', 5]])
 
   return { ...room, state, task, attempt, threadId, runId }
 })
@@ -90,8 +90,8 @@ const preparing = Effect.fnUntraced(function* (scope: 'Full' | 'Notices') {
     undefined,
     {
       ...service,
-      execute: boardPlanning(board, rooms).execute,
-      allowed: (thread, id) => service.allowed(thread, id).pipe(Effect.tap(() => gate)),
+      execute: boardPlanning(board, rooms.requestRefresh).execute,
+      allowed: (thread) => service.allowed(thread).pipe(Effect.tap(() => gate)),
     },
   )
 
@@ -123,7 +123,7 @@ const preparing = Effect.fnUntraced(function* (scope: 'Full' | 'Notices') {
       AND tool_call_id='control'`.values,
   ).toEqual([['Consumed', 1]])
 
-  expect(yield* state).toEqual([['Claimed', 5, 4]])
+  expect(yield* state).toEqual([['Claimed', 5]])
 
   return { ...room, provider, finish }
 })
@@ -138,7 +138,7 @@ test.each(['Full', 'Notices'] as const)(
 
         expect(provider.requestAt(0).runId).toBe(runId)
         expect(events.at(-1)).toMatchObject({ _tag: 'RunEnded', runId })
-        expect(yield* state).toEqual([['Completed', 6, 5]])
+        expect(yield* state).toEqual([['Completed', 6]])
 
         expect(yield* sql`SELECT count(*) FROM room_wakes WHERE id<0`.values).toEqual([[2]])
       }),
@@ -156,6 +156,6 @@ test('denying a paid Continue after acceptance still suspends the invited claim'
 
       expect(provider.requests).toEqual([])
       expect(events.at(-1)).toMatchObject({ _tag: 'RunCancelled', runId })
-      expect(yield* state).toEqual([['Suspended', 6, 5]])
+      expect(yield* state).toEqual([['Suspended', 6]])
     }),
   ))

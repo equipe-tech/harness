@@ -11,6 +11,7 @@ import { pendingInput, submittedInput } from './thread-projections.ts'
 import type { RunAdmission } from './thread-projections.ts'
 import { projectPendingQuestion, projectThreadRun, teamQuestionAction } from './thread-status.ts'
 import type { PendingQuestion } from './thread-status.ts'
+import { isWorkerInputId } from './worker-input-id.ts'
 
 export { boardContinuation, failedBoardNote, pauseBoardWake } from './board-continuation.ts'
 
@@ -19,12 +20,8 @@ type Input = ReturnType<typeof submittedInput>
 export const writtenByUser = (input: Input) =>
   input?._tag === 'InputQueued' && !input.origin && !input.background && !input.continuation
 
-const workerPrefixes = ['task:', 'message:']
-
 const userMessage = (input: Input) =>
-  input !== undefined &&
-  writtenByUser(input) &&
-  !workerPrefixes.some((prefix) => input.inputId.startsWith(prefix))
+  input !== undefined && writtenByUser(input) && !isWorkerInputId(input.inputId)
 
 export const queuedMessages = (events: ReadonlyArray<ThreadEvent>) => {
   const pending = pendingInput(events)
@@ -66,7 +63,7 @@ export const invitationRun = (events: ReadonlyArray<ThreadEvent>, runId: RunId) 
   return { runId, inputId, origin, takeover: takeover?.sequence }
 }
 
-export const pendingPrivateInput = (events: ReadonlyArray<ThreadEvent>) =>
+const pendingPrivateInput = (events: ReadonlyArray<ThreadEvent>) =>
   pendingInput(events).some(
     (input) => input.delivery === 'Interrupt' && !input.origin && !input.background,
   )

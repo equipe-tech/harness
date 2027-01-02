@@ -12,6 +12,7 @@ import { dispatched, opened, reviewer } from './board-dispatch.fixture.ts'
 import { jsonDigest } from './json-digest.ts'
 import { makeCanResume, parkedResumption } from './parked-resumption.ts'
 import { pollUntil, reply, run, startedInput, tagged } from './scenario.test-utils.ts'
+import { teamServer } from './team-board.fixture.ts'
 import {
   ended,
   sent,
@@ -19,13 +20,7 @@ import {
   systemStops,
   userStops,
 } from './thread-requests.events.fixture.ts'
-import {
-  attemptOutcomes,
-  completed,
-  conversation,
-  names,
-  requestServer,
-} from './thread-requests.fixture.ts'
+import { attemptOutcomes, completed, conversation, names } from './thread-requests.fixture.ts'
 
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(BoardSnapshot))
 
@@ -47,15 +42,7 @@ const recover = Effect.fnUntraced(
       ]),
     )
 
-    const server = yield* requestServer(
-      database,
-      directory,
-      provider,
-      undefined,
-      undefined,
-      undefined,
-      { teamPlanning: true },
-    )
+    const server = yield* teamServer({ database, directory }, provider)
 
     const events = yield* pollUntil(
       server.store.read(source),
@@ -141,8 +128,8 @@ test('a retry reuses one invitation at capacity but a conflicting operation does
       ).toMatchObject({ reason: 'InvalidInput' })
 
       expect(tagged(yield* store.read(source), 'ThreadRequested')).toHaveLength(1)
-      expect(yield* sql`SELECT count(*) FROM board_dispatches`.values).toEqual([[1]])
-      expect(yield* sql`SELECT revision FROM board_objectives`.values).toEqual([[2]])
+      expect(yield* sql`SELECT count(*) FROM board_invitations`.values).toEqual([[1]])
+      expect(yield* sql`SELECT revision FROM team_boards`.values).toEqual([[2]])
 
       yield* store.append(source, {
         _tag: 'ThreadRequestClosed',
@@ -183,7 +170,7 @@ test('an interrupted intent and exhausted request capacity consume no revision o
       expect(yield* Effect.flip(rejected)).toMatchObject({ reason: 'Unavailable' })
       expect(tagged(yield* store.read(source), 'ThreadRequested')).toEqual([])
       expect(yield* sql`SELECT count(*) FROM board_invitations`.values).toEqual([[0]])
-      expect(yield* sql`SELECT revision FROM board_objectives`.values).toEqual([[1]])
+      expect(yield* sql`SELECT revision FROM team_boards`.values).toEqual([[1]])
       expect(yield* invite).toMatchObject({ reservation: { revision: 2 }, closed: false })
     }),
   ))

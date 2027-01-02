@@ -9,11 +9,11 @@ import { Command } from 'effect/ui'
 import { withStorageLock } from '../settings/storage-lock.ts'
 import { withoutChips } from './chip-text.ts'
 import { unchangedDraft } from './draft-submission.ts'
+import { groupKey } from './group-key.ts'
 import { ChipTarget } from './message-draft.ts'
 import type { MessageDraft } from './message-draft.ts'
 import {
   blankNewChatDraft,
-  groupDraftKey,
   hasGroupChoices,
   NewChatDraft,
   newChatTarget,
@@ -124,7 +124,7 @@ export const loadGroupDrafts = Effect.gen(function* () {
 
       const { project, group } = saved.value
 
-      return project && group && key === groupDraftKey(project, group)
+      return project && group && key === groupKey(project, group)
         ? [{ ...blankNewChatDraft, ...saved.value }]
         : []
     }),
@@ -188,9 +188,7 @@ const savedChat = (current: NewChatDraft | null) => {
 
 export const saveNewChatDraft = (current: NewChatDraft | null, clearedGroup?: string) => {
   const group =
-    current?.group === undefined
-      ? clearedGroup
-      : groupDraftKey(current.project ?? '', current.group)
+    current?.group === undefined ? clearedGroup : groupKey(current.project ?? '', current.group)
 
   return SaveNewChatDraft.make({
     draft: savedChat(current),

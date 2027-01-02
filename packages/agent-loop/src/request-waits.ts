@@ -13,7 +13,6 @@ import {
   receiptEvent,
   requestedEvent,
 } from './thread-event-filters.ts'
-import { isInvitation } from './thread-requests.ts'
 import type { ThreadRequest } from './thread-requests.ts'
 import { ThreadStoreError } from './thread-store-error.ts'
 import { answeredWaits, savedWaitCalls } from './workspace-thread-waits.ts'
@@ -65,10 +64,10 @@ export const hasRequestWait = (threadId: string) =>
 
 const hasWait = hasRequestWait('NEW.thread_id')
 
-const tracking = (notify: string) => `CREATE TRIGGER ${table}_track AFTER INSERT ON thread_events
+const triggerSql = `CREATE TRIGGER ${table}_track AFTER INSERT ON thread_events
   WHEN CASE WHEN json_valid(NEW.payload) THEN
     CASE ${field('_tag')}
-      WHEN 'ThreadRequested' THEN ${notify}
+      WHEN 'ThreadRequested' THEN ${field('notify')}
       WHEN 'InputAccepted' THEN ${hasWait}
       WHEN 'ThreadNotificationSkipped' THEN ${hasWait}
     END
@@ -83,55 +82,19 @@ const tracking = (notify: string) => `CREATE TRIGGER ${table}_track AFTER INSERT
     END;
   END`
 
-const priorTrigger = tracking(field('notify'))
-
-const triggerSql = tracking(
-  `${field('notify')} AND ${field('invitation')} IS NULL AND ${field('request')} NOT GLOB '${invitations}'`,
-)
-
-const guards = ['INSERT', 'UPDATE OF thread_id, request'].map((operation) => {
-  const name = operation === 'INSERT' ? 'request_waits_insert' : 'request_waits_update'
-
-  return {
-    name,
-    definition: `CREATE TRIGGER ${name} BEFORE ${operation} ON ${table}
-      WHEN NEW.request GLOB '${invitations}' OR (
-        SELECT json_type(payload, '$.invitation') IS NOT NULL
-        FROM thread_events INDEXED BY thread_events_requests
-        WHERE thread_id = NEW.thread_id
-          AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'ThreadRequested' END
-          AND json_extract(payload, '$.request') = NEW.request
-        ORDER BY sequence DESC LIMIT 1
-      )
-      BEGIN SELECT RAISE(IGNORE); END`,
-  }
-})
-
-const objects = [table, `${table}_track`, `${table}_target`, ...guards.map(({ name }) => name)]
-
 const savedDefinitions = (sql: SqlClient.SqlClient) =>
   Effect.map(
     sql<{ readonly definition: string }>`
       SELECT sql AS definition FROM sqlite_schema
-      WHERE name IN ${sql.in(objects)}
+      WHERE name IN (${table}, ${`${table}_track`}, ${`${table}_target`})
     `,
     (rows) => new Set(rows.map(({ definition }) => definition)),
   )
 
 export const requestWaitsReady = (sql: SqlClient.SqlClient) =>
   Effect.map(savedDefinitions(sql), (saved) =>
-    [tableSql, targetIndexSql, triggerSql, ...guards.map(({ definition }) => definition)].every(
-      (definition) => saved.has(definition),
-    ),
+    [tableSql, targetIndexSql, triggerSql].every((definition) => saved.has(definition)),
   )
-
-const dropInvitationWaits = (sql: SqlClient.SqlClient) => sql`
-  DELETE FROM request_waits WHERE request GLOB ${invitations} OR EXISTS (
-    SELECT 1 FROM thread_events INDEXED BY thread_events_requests
-    WHERE thread_id = request_waits.thread_id AND ${requestedEvent(sql)}
-      AND json_extract(payload, '$.request') = request_waits.request AND ${invitationRequest(sql)}
-  )
-`
 
 const dropSettledWaits = (sql: SqlClient.SqlClient) => sql`
   DELETE FROM request_waits WHERE EXISTS (
@@ -161,7 +124,7 @@ const saveEarlierWaits = (sql: SqlClient.SqlClient, archived: Statement.Fragment
       json_extract(payload, '$.target') AS target, json_extract(payload, '$.title') AS title,
       json_extract(payload, '$.notify') AS notify
     FROM thread_events INDEXED BY thread_events_requests
-    WHERE ${requestedEvent(sql)} AND NOT ${invitationRequest(sql)} AND thread_id NOT IN (${archived})
+    WHERE ${requestedEvent(sql)} AND thread_id NOT IN (${archived})
   ), closed AS MATERIALIZED (
     SELECT thread_id, json_extract(payload, '$.request') AS request, MIN(sequence) AS sequence
     FROM thread_events INDEXED BY thread_events_delivery_settled_case
@@ -194,19 +157,6 @@ const saveEarlierWaits = (sql: SqlClient.SqlClient, archived: Statement.Fragment
     )
 `
 
-const guardWaits = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  saved: ReadonlySet<string>,
-) {
-  for (const { name, definition } of guards) {
-    if (!saved.has(tableSql) || !saved.has(definition)) {
-      yield* sql.unsafe(`DROP TRIGGER IF EXISTS ${name}`)
-
-      yield* sql.unsafe(definition)
-    }
-  }
-})
-
 export const installRequestWaits = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   const saved = yield* savedDefinitions(sql)
 
@@ -222,43 +172,26 @@ export const installRequestWaits = Effect.fnUntraced(function* (sql: SqlClient.S
     yield* sql.unsafe(targetIndexSql)
   }
 
-  const repair = !saved.has(tableSql) || !saved.has(triggerSql)
-
-  if (repair || guards.some(({ definition }) => !saved.has(definition))) {
-    yield* dropInvitationWaits(sql)
-  }
-
-  if (repair) {
+  if (!saved.has(tableSql) || !saved.has(triggerSql)) {
     yield* dropSettledWaits(sql)
 
-    if (!saved.has(tableSql) || !saved.has(priorTrigger)) {
-      yield* saveEarlierWaits(sql, yield* archivedSenders(sql))
-    }
+    yield* saveEarlierWaits(sql, yield* archivedSenders(sql))
 
     yield* sql.unsafe(`DROP TRIGGER IF EXISTS ${table}_track`)
 
     yield* sql.unsafe(triggerSql)
   }
-
-  yield* guardWaits(sql, saved)
 })
 
 export const saveRequestWait = (
   sql: SqlClient.SqlClient,
   source: ThreadId,
-  intent: ThreadRequest,
-) => {
-  if (isInvitation(intent)) {
-    return Effect.void
-  }
-
-  const { request, target, title } = intent
-
-  return sql`
+  { request, target, title }: ThreadRequest,
+) =>
+  sql`
     INSERT OR IGNORE INTO request_waits (thread_id, request, target, title)
     VALUES (${source}, ${request}, ${target}, ${title ?? null})
   `.pipe(Effect.asVoid)
-}
 
 const whitespace = `char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197,
   8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279)`
@@ -296,14 +229,13 @@ export const peerNamesSql = (threadId: string) => `
 `
 
 const awaitedRows = (sql: SqlClient.SqlClient, id: string) => sql`
-  SELECT request FROM request_waits WHERE thread_id = ${id} AND request NOT GLOB ${invitations}
+  SELECT request FROM request_waits WHERE thread_id = ${id}
 `
 
 const owedRows = (sql: SqlClient.SqlClient, id: ThreadId, settled: Statement.Fragment) => sql`
   SELECT json_extract(payload, '$.request') AS request
   FROM thread_events INDEXED BY thread_events_requests
   WHERE thread_id = ${id} AND ${requestedEvent(sql)} AND json_extract(payload, '$.notify') = 1
-    AND NOT ${invitationRequest(sql)}
     AND json_extract(payload, '$.request') NOT IN (
       SELECT json_extract(payload, '$.request') FROM ${settled}
       WHERE thread_id = ${id} AND ${eventTag(sql)} = 'ThreadNotificationSkipped'

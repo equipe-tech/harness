@@ -12,7 +12,6 @@ import { invitationText } from './board-dispatch.ts'
 import { deliveryRoom, timed } from './room-delivery.fixture.ts'
 import { appendEvents, startedInput } from './scenario.test-utils.ts'
 import { makeTeamBoard } from './team-board.ts'
-import type { NameSuggestion } from './thread-naming.ts'
 import { conversation, requestServer } from './thread-requests.fixture.ts'
 import type { projectPair, Turn } from './thread-requests.fixture.ts'
 
@@ -133,10 +132,16 @@ export const directedBoard = Effect.gen(function* () {
   return { ...room, ...(yield* startBoard(room)) }
 })
 
+export const approvedBoard = Effect.gen(function* () {
+  const team = yield* directedBoard
+  const opened = yield* team.asSource(approveTeam(team, team.plan('open')))
+
+  return { ...team, opened }
+})
+
 export const reservedBoard = Effect.gen(function* () {
-  const fixture = yield* directedBoard
-  const { board, target, plan, asSource, store, source } = fixture
-  const opened = yield* asSource(approveTeam(fixture, plan('open')))
+  const fixture = yield* approvedBoard
+  const { board, target, plan, asSource, store, source, opened } = fixture
   const invite: BoardInvite = { members: [target] }
   const { reservation } = yield* asSource(board.invitePeer(plan('invite'), invite, true))
 
@@ -157,7 +162,7 @@ export const reservedBoard = Effect.gen(function* () {
       { _tag: 'InputAccepted', inputId: id, runId: reviewer },
     ])
 
-  return { ...fixture, opened, invite, reservation, accept }
+  return { ...fixture, invite, reservation, accept }
 })
 
 export const withTeam = <E>(
@@ -173,6 +178,12 @@ export const withTeam = <E>(
     }),
   )
 
+export const teamServer = (
+  { database, directory }: { readonly database: string; readonly directory: string },
+  provider: ReturnType<typeof conversation>,
+  teamPlanning = true,
+) => requestServer(database, directory, provider, undefined, undefined, undefined, { teamPlanning })
+
 export const planningServer = Effect.fnUntraced(function* (
   fixture: { readonly database: string; readonly directory: string } & (
     | { readonly source: ThreadId }
@@ -180,21 +191,9 @@ export const planningServer = Effect.fnUntraced(function* (
   ),
   turns: ReadonlyArray<Turn>,
   teamPlanning: boolean = true,
-  suggest?: NameSuggestion,
 ) {
-  const { database, directory } = fixture
   const id = 'source' in fixture ? fixture.source : fixture.id
   const provider = conversation(new Map([[id, turns]]))
 
-  const server = yield* requestServer(
-    database,
-    directory,
-    provider,
-    undefined,
-    undefined,
-    suggest,
-    { teamPlanning },
-  )
-
-  return { ...server, provider }
+  return { ...(yield* teamServer(fixture, provider, teamPlanning)), provider }
 })

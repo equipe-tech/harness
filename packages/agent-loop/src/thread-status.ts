@@ -276,13 +276,11 @@ export type TeamPlanning = ThreadCoordination['Service']['allowed'] | undefined
 
 export const liveTeamQuestionAction = (
   threadId: ThreadId,
-  { runId, questions }: Pick<PendingQuestion, 'runId' | 'questions'>,
+  { questions }: Pick<PendingQuestion, 'questions'>,
   planning: TeamPlanning,
 ) =>
   planning
-    ? Effect.map(planning(threadId, runId), (access) =>
-        teamQuestionAction(questions, access !== false),
-      )
+    ? Effect.map(planning(threadId), (access) => teamQuestionAction(questions, access !== false))
     : Effect.succeed('DismissOnly' as const)
 
 const publicQuestion = (

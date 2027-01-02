@@ -3,6 +3,7 @@ import { Effect, Equal, Schema, Struct } from 'effect'
 
 import type { CheckoutDefaults } from '../settings/checkout-defaults.ts'
 import { attachmentDraftFields } from './attachment-draft.ts'
+import { groupKey } from './group-key.ts'
 import {
   emptyMessage,
   MessageDraft,
@@ -51,14 +52,12 @@ export const GroupDraft = Schema.Struct({
   error: Schema.NullOr(WorkspaceError.fields.reason),
 })
 
-export const groupDraftKey = (project: string, group: string) => JSON.stringify([project, group])
-
 export const restoredGroupDrafts = (drafts: ReadonlyArray<NewChatDraft>) => {
   const restored: Record<string, typeof GroupDraft.Type> = {}
 
   for (const draft of drafts) {
     if (draft.project && draft.group) {
-      restored[groupDraftKey(draft.project, draft.group)] = {
+      restored[groupKey(draft.project, draft.group)] = {
         draft,
         revision: 0,
         save: 'Saved',

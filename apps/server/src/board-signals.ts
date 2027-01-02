@@ -22,7 +22,7 @@ const retireBlockedHelp = (event: 'INSERT' | 'UPDATE') => `
 
 export const boardSignalSchema = [
   `CREATE TABLE IF NOT EXISTS board_signal_causes (
-    objective TEXT NOT NULL REFERENCES board_objectives(id),
+    objective TEXT NOT NULL REFERENCES team_boards(objective),
     task TEXT NOT NULL REFERENCES board_tasks(id),
     ${kindCheck},
     actor TEXT NOT NULL,
@@ -33,7 +33,7 @@ export const boardSignalSchema = [
   ) STRICT, WITHOUT ROWID`,
   `CREATE INDEX IF NOT EXISTS board_live_causes ON board_signal_causes(objective,revision) WHERE active=1`,
   `CREATE TABLE IF NOT EXISTS board_signals (
-    objective TEXT NOT NULL REFERENCES board_objectives(id),
+    objective TEXT NOT NULL REFERENCES team_boards(objective),
     revision INTEGER NOT NULL,
     thread_id TEXT NOT NULL,
     task TEXT NOT NULL REFERENCES board_tasks(id),
@@ -53,7 +53,7 @@ export const boardSignalSchema = [
     SELECT w.operation, w.objective, w.thread_id, w.run_id, w.tool_call_id, w.sequence,
       w.until, c.task, c.kind, c.actor, c.revision, c.occurrence
     FROM board_waits w JOIN board_signal_causes c ON c.objective=w.objective
-    WHERE w.state='Waiting' AND w.sequence>0 AND c.active=1 AND (w.task IS NULL OR w.task=c.task)
+    WHERE w.state='Waiting' AND c.active=1 AND (w.task IS NULL OR w.task=c.task)
       AND CASE w.until
         WHEN 'Ready' THEN c.kind='Ready' OR (w.task IS NOT NULL AND c.kind IN ('Complete','Cancel','Stop'))
         WHEN 'Help' THEN CASE WHEN w.task IS NULL THEN c.kind IN ('Block','Stop') AND c.actor<>w.thread_id
@@ -66,11 +66,11 @@ export const boardSignalSchema = [
           AND b.occurrence=c.occurrence AND b.thread_id=w.thread_id AND b.state='Blocked'
       )`,
   `CREATE VIEW IF NOT EXISTS board_pending_signals AS
-    SELECT t.*, o.room FROM board_signal_targets t
+    SELECT t.*, b.room FROM board_signal_targets t
     JOIN board_signals s ON s.operation=t.operation AND s.objective=t.objective
       AND s.thread_id=t.thread_id AND s.revision=t.revision AND s.task=t.task AND s.kind=t.kind
       AND s.occurrence=t.occurrence
-    JOIN board_objectives o ON o.id=t.objective
+    JOIN team_boards b ON b.objective=t.objective
     WHERE s.state='Pending'`,
   `CREATE TRIGGER IF NOT EXISTS board_retire_signals AFTER UPDATE OF state ON board_waits
     WHEN NEW.state<>'Waiting'
@@ -87,11 +87,11 @@ export const boardSignalSchema = [
 
 const blockedAtChange = (sql: Sql, objective: ObjectiveId, revision: number, now: number) => sql`
   INSERT INTO board_signals(objective, revision, thread_id, task, kind, occurrence, actor, state)
-  SELECT o.id, c.revision, m.thread_id, c.task, c.kind, c.occurrence, c.actor, 'Blocked'
-  FROM board_objectives o JOIN room_members m ON m.room=o.room
-  JOIN board_signal_causes c ON c.objective=o.id AND c.active=1
+  SELECT b.objective, c.revision, m.thread_id, c.task, c.kind, c.occurrence, c.actor, 'Blocked'
+  FROM team_boards b JOIN room_members m ON m.room=b.room
+  JOIN board_signal_causes c ON c.objective=b.objective AND c.active=1
   CROSS JOIN (SELECT ${now} AS instant) clock
-  WHERE o.id=${objective} AND c.revision=${revision} AND c.kind<>'Stop'
+  WHERE b.objective=${objective} AND c.revision=${revision} AND c.kind<>'Stop'
     AND EXISTS (SELECT 1 FROM room_wakes)
     AND ${sql.literal(roomWakePairFull('m.thread_id', 'c.actor', 'clock.instant'))}
   ON CONFLICT DO NOTHING
@@ -139,8 +139,8 @@ export const offerBoardSignals = Effect.fnUntraced(function* (sql: Sql, objectiv
 
   yield* sql`
     INSERT INTO board_signal_causes(objective, task, kind, actor, revision, occurrence, active)
-    SELECT s.objective, s.task, 'Stop', s.owner, o.revision, s.sequence, 1
-    FROM board_stopped_tasks s JOIN board_objectives o ON o.id=s.objective
+    SELECT s.objective, s.task, 'Stop', s.owner, b.revision, s.sequence, 1
+    FROM board_stopped_tasks s JOIN team_boards b ON b.objective=s.objective
     WHERE s.objective=${objective}
     ON CONFLICT(objective, task, kind) DO UPDATE SET actor=excluded.actor,
       revision=excluded.revision, occurrence=excluded.occurrence, active=1

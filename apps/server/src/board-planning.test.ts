@@ -338,6 +338,38 @@ test('the original DM plans dependent work and posts only the shared brief witho
     }),
   ))
 
+test('a text of a colleague reaches the model with its invisible characters escaped', () =>
+  run(
+    Effect.gen(function* () {
+      const fixture = yield* threadProject
+      const { id } = fixture
+      const hidden = 'A\u007f\u009f\u2028\u2029B'
+      const escaped = String.raw`"expected":"A\u007f\u009f\u2028\u2029B"`
+
+      const server = yield* planningServer(fixture, [
+        open,
+        turn('plan_board', 'first', create({ expected: hidden })),
+        turn('board', 'read'),
+        staleEdit,
+        turn('work_board', 'claim', { action: { _tag: 'Claim' } }),
+        reply('Read.'),
+      ])
+
+      yield* server.execution.submit({ id, inputId: InputId.make('plan'), text })
+
+      yield* runsEnded(server, id, 1)
+
+      const last = server.provider.requestAt(5)
+
+      expect(completed(last, 'read')).toContain(escaped)
+      expect(completed(last, 'claim')).toContain(escaped)
+
+      expect(resultOf(last, 'stale')?.outcome).toMatchObject({
+        message: expect.stringContaining(escaped),
+      })
+    }),
+  ))
+
 test('an unconfigured server does not advertise or run a forged formation call', () =>
   run(
     Effect.gen(function* () {

@@ -1,4 +1,4 @@
-import { coordinationCheck } from '@harness/agent-loop/coordination-append'
+import { coordinationCheck, invitationGuard } from '@harness/agent-loop/coordination-append'
 import { eventWriter } from '@harness/agent-loop/event-writer'
 import {
   reviewBoardName,
@@ -15,7 +15,6 @@ import type { SqlClient } from 'effect/sql'
 import { accessBoard, activeGuarantee } from './board-access.ts'
 import type { TeamBoard } from './board-access.ts'
 import type { BoardExecution } from './board-execution.ts'
-import { bindBoardRun } from './board-journal.ts'
 import { admitBoardSignal, offerBoardSignals } from './board-signals.ts'
 
 type Sql = SqlClient.SqlClient
@@ -33,25 +32,13 @@ const invitationCurrent = Effect.fnUntraced(function* (
     return true
   }
 
-  const { invitation, threadId: target, runId, inputId, source } = actor
+  const guard = actor.invitation && invitationGuard(actor.threadId, actor.invitation)
 
-  if (!invitation || invitation.origin.invitation !== objective) {
+  if (guard?.coordination.invitation?.objective !== objective) {
     return false
   }
 
-  const { query, params } = coordinationCheck({
-    coordination: {
-      source,
-      target,
-      invitation: {
-        target,
-        objective,
-        request: invitation.origin.request,
-        runId,
-        inputId,
-      },
-    },
-  })
+  const { query, params } = coordinationCheck(guard)
 
   return (yield* sql.unsafe(query, params)).length > 0
 })
@@ -198,8 +185,6 @@ export const parkBoardWait = Effect.fnUntraced(function* (
   })
 
   yield* write(threadId, end)
-
-  yield* bindBoardRun(sql, actor, objective)
 
   yield* sql`
     INSERT INTO board_waits(operation,thread_id,run_id,tool_call_id,objective,until,task,sequence,request,state)

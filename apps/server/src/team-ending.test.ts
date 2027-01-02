@@ -15,11 +15,9 @@ import { unavailable } from './workspace-unavailable.ts'
 
 const boardTables = [
   'team_boards',
-  'board_objectives',
   'board_runs',
   'board_reviewers',
   'board_invitations',
-  'board_dispatches',
   'board_peer_starts',
   'board_tasks',
   'board_operations',
@@ -28,7 +26,6 @@ const boardTables = [
   'board_signals',
   'board_signal_causes',
   'board_reports',
-  'board_report_receipts',
   'board_refunded_rooms',
   'board_admissions',
   'rooms',

@@ -1,23 +1,22 @@
 import { projectThreadStatus } from '@harness/agent-loop/thread-status'
 import { readSavedHistory } from '@harness/agent-loop/thread-store'
 import { BoardError } from '@harness/contracts/board'
-import type { BoardProposal, BoardRecover, BoardTask } from '@harness/contracts/board'
+import type { BoardRecover, BoardTask } from '@harness/contracts/board'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { Effect, Equal } from 'effect'
+import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { accessBoard, boardFailure } from './board-access.ts'
 import type { BoardExecution } from './board-execution.ts'
 import {
   advanceBoard,
-  checkBoardBudget,
-  recordBoardChange,
   recordedBoardChange,
   savedBoardTasks,
+  saveNewChange,
   storeTasks,
 } from './board-journal.ts'
-import { proposeTeam } from './board-proposal.ts'
+import { askUnlessApproved } from './board-proposal.ts'
 import { boardWork } from './board-settlement.ts'
 import type { BoardActivity } from './board-settlement.ts'
 import { heldAttempt } from './board-tasks.ts'
@@ -71,9 +70,6 @@ const stoppedOwner = Effect.fnUntraced(function* (
   return interrupted ? ['a run that stopped when the server did', ...uncertain] : uncertain
 })
 
-const recoveryDecision = ({ decisions }: BoardExecution, proposal: BoardProposal) =>
-  decisions.findLast((decision) => Equal.equals(decision.proposal, proposal))?.action
-
 export const recoverTask = Effect.fnUntraced(function* (
   sql: Sql,
   activity: BoardActivity,
@@ -106,7 +102,7 @@ export const recoverTask = Effect.fnUntraced(function* (
   const { member } = held
   const uncertain = yield* stoppedOwner(sql, activity, task, member)
 
-  const proposal: BoardProposal = {
+  const question = yield* askUnlessApproved(sql, actor, {
     _tag: 'Recover',
     task: id,
     attempt,
@@ -114,26 +110,20 @@ export const recoverTask = Effect.fnUntraced(function* (
     title,
     expected,
     uncertain,
-  }
+  })
 
-  const decision = recoveryDecision(actor, proposal)
+  const reopen = Effect.gen(function* () {
+    const receipt = { ...(yield* advanceBoard(sql, objective)), task: id }
 
-  if (decision === 'Declined') {
-    return yield* boardFailure('Denied')
-  }
+    yield* storeTasks(sql, actor, receipt, tasks, [{ ...task, state: { _tag: 'Open' } }])
 
-  if (decision !== 'Approved') {
-    return yield* proposeTeam(sql, actor, proposal)
-  }
+    return receipt
+  })
 
-  yield* checkBoardBudget(sql, actor)
-
-  const receipt = { ...(yield* advanceBoard(sql, objective)), task: id }
-
-  yield* storeTasks(sql, actor, receipt, tasks, [{ ...task, state: { _tag: 'Open' } }])
-
-  return {
-    _tag: 'Opened' as const,
-    receipt: yield* recordBoardChange(sql, actor, command, receipt),
-  }
+  return (
+    question ?? {
+      _tag: 'Opened' as const,
+      receipt: yield* saveNewChange(sql, actor, command, reopen),
+    }
+  )
 })

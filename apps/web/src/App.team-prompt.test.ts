@@ -13,6 +13,7 @@ import { FocusMovedRow } from './app-room-loss.ts'
 import { issued, threadDetail, threadSummary } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
+import { button } from './button-locator.fixture.ts'
 import { workspaceHttp, workspaceRequests } from './workspace-rpc.test-utils.ts'
 import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
 import { UnarchiveThread } from './workspace/components/ThreadArchive.ts'
@@ -73,10 +74,13 @@ const story = () =>
 
 const dialog = HtmlLocator.role('alertdialog')
 
-const shown = (view: ReturnType<typeof story>) =>
-  HtmlScene.start(AppNoDeps, { selected: notes.id })
-    .given(() => view.model, { workspace, thread: threadDetail(notes) })
-    .expect(dialog)
+const sceneOf = (view: ReturnType<typeof story>, reconnecting?: true) =>
+  HtmlScene.start(AppNoDeps, { selected: notes.id }).given(() => view.model, {
+    workspace: { ...workspace, ...(reconnecting && { reconnecting }) },
+    thread: threadDetail(notes),
+  })
+
+const shown = (view: ReturnType<typeof story>) => sceneOf(view).expect(dialog)
 
 test('deleting a group with a Board says what goes and stays, and names who did not stop', () => {
   const view = story().send(ungroup).expectExact(reading).resolve(ReadTeam, read)
@@ -147,6 +151,47 @@ test('an added thread moves only after the user confirms the readers that the se
     .resolve(ChangeThreadGroup, { project, groups: [] })
 
   expect(view.model.rooms.team).toBeNull()
+})
+
+test('the confirm button waits for the readers and the connection, and says what it does', () => {
+  const view = story().send(AppMessage.DroppedThreads(drop))
+  const add = button('Add to group')
+
+  sceneOf(view).expect(add).toHaveAttribute('aria-disabled', 'true')
+
+  view.resolve(ReadTeam, read)
+
+  sceneOf(view)
+    .expect(add)
+    .toHaveAttribute('aria-disabled', 'false')
+    .expect(add)
+    .toHaveAttribute('aria-description', false)
+
+  sceneOf(view, true)
+    .expect(add)
+    .toHaveAttribute('aria-disabled', 'true')
+    .expect(add)
+    .toHaveAttribute('aria-description', 'Waiting for the connection')
+    .expect(button('Cancel'))
+    .toBeEnabled()
+
+  view.send(AppMessage.ConfirmedTeamPrompt({ sequence: view.model.groupSequence }))
+
+  sceneOf(view)
+    .expect(button('Adding…'))
+    .toHaveAttribute('aria-busy', 'true')
+    .expect(button('Cancel'))
+    .toBeDisabled()
+
+  const unread = story()
+    .send(ungroup)
+    .fail(ReadTeam, new WorkspaceError({ reason: 'ServerOutdated' }))
+
+  sceneOf(unread)
+    .expect(dialog)
+    .toHaveText(/The Harness server is older than this page\. Update it, then try again\./u)
+    .expect(button('Try again'))
+    .toHaveAttribute('aria-disabled', 'false')
 })
 
 test('an archived member asks before it returns, also when only the server knows the Board', () => {

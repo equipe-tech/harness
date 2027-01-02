@@ -2,12 +2,11 @@ import { AsyncResult } from 'effect/reactivity'
 
 import type { RoomQueries } from '../app-room-queries.ts'
 import type { AppModel } from '../app-state.ts'
-import { roomReconnecting } from './components/RoomMembers.ts'
 import { roomMembers } from './room-members.ts'
 import { onScreenRoom, roomKey } from './room-panel.ts'
 import type { RoomPanel } from './room-panel.ts'
 import type { WatchedRoom } from './services/RoomWatch.ts'
-import { connectedWorkspace } from './workspace-connection.ts'
+import { connectedWorkspace, roomReconnecting } from './workspace-connection.ts'
 
 type RoomChange = RoomPanel['changes'][string]
 

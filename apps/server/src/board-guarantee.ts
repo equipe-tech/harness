@@ -1,25 +1,22 @@
 import type {
   BoardCriteria,
   BoardGuarantee,
-  BoardProposal,
-  BoardReceipt,
   BoardTask,
   ObjectiveId,
 } from '@harness/contracts/board'
-import { Effect, Equal, Struct } from 'effect'
+import { Effect, Struct } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { accessBoard, activeGuarantee, boardFailure } from './board-access.ts'
 import type { BoardExecution } from './board-execution.ts'
 import {
   advanceBoard,
-  checkBoardBudget,
-  recordBoardChange,
   recordedBoardChange,
   savedBoardTasks,
+  saveNewChange,
   storeTasks,
 } from './board-journal.ts'
-import { proposeTeam } from './board-proposal.ts'
+import { askUnlessApproved } from './board-proposal.ts'
 
 type Sql = SqlClient.SqlClient
 
@@ -37,10 +34,9 @@ export const retireReview = (sql: Sql, objective: ObjectiveId) =>
     { discard: true },
   )
 
-export const startGuarantee = Effect.fnUntraced(function* (
+export const applyGuarantee = Effect.fnUntraced(function* (
   sql: Sql,
   actor: BoardExecution,
-  receipt: BoardReceipt,
   { criteria, tasks: counted }: Pick<BoardGuarantee, 'criteria' | 'tasks'>,
 ) {
   const board = yield* accessBoard(sql, actor)
@@ -84,18 +80,28 @@ export const startGuarantee = Effect.fnUntraced(function* (
     return saved[index]?.guaranteed ? [task] : []
   })
 
-  yield* storeTasks(sql, actor, receipt, saved, changes, unmarked)
-})
-
-export const applyGuarantee = Effect.fnUntraced(function* (
-  sql: Sql,
-  actor: BoardExecution,
-  guarantee: BoardGuarantee,
-) {
-  const { objective } = yield* accessBoard(sql, actor)
   const receipt = yield* advanceBoard(sql, objective)
 
-  yield* startGuarantee(sql, actor, receipt, guarantee)
+  yield* storeTasks(sql, actor, receipt, saved, changes, unmarked)
+
+  return receipt
+})
+
+const changeCriteria = Effect.fnUntraced(function* (
+  sql: Sql,
+  objective: ObjectiveId,
+  criteria: string | null,
+) {
+  const receipt = yield* advanceBoard(sql, objective)
+
+  yield* sql`
+    UPDATE board_reviewers SET criteria=${criteria}, generation=generation+1
+    WHERE objective=${objective}
+  `
+
+  if (criteria === null) {
+    yield* retireReview(sql, objective)
+  }
 
   return receipt
 })
@@ -121,33 +127,18 @@ export const changeGuarantee = Effect.fnUntraced(function* (
 
   const { objective } = board
   const { generation } = guarantee
-  const proposal: BoardProposal = { _tag: 'Criteria', objective, generation, criteria }
 
-  const decision = actor.decisions.findLast((entry) => Equal.equals(entry.proposal, proposal))
+  const question = yield* askUnlessApproved(
+    sql,
+    actor,
+    { _tag: 'Criteria', objective, generation, criteria },
+    { current: guarantee.criteria },
+  )
 
-  if (decision?.action === 'Declined') {
-    return yield* boardFailure('Denied')
-  }
-
-  if (decision?.action !== 'Approved') {
-    return yield* proposeTeam(sql, actor, proposal, { current: guarantee.criteria })
-  }
-
-  yield* checkBoardBudget(sql, actor)
-
-  const receipt = yield* advanceBoard(sql, objective)
-
-  yield* sql`
-    UPDATE board_reviewers SET criteria=${criteria}, generation=generation+1
-    WHERE objective=${objective}
-  `
-
-  if (criteria === null) {
-    yield* retireReview(sql, objective)
-  }
-
-  return {
-    _tag: 'Opened' as const,
-    receipt: yield* recordBoardChange(sql, actor, command, receipt),
-  }
+  return (
+    question ?? {
+      _tag: 'Opened' as const,
+      receipt: yield* saveNewChange(sql, actor, command, changeCriteria(sql, objective, criteria)),
+    }
+  )
 })

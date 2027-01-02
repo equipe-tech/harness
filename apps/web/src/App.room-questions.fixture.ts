@@ -35,6 +35,7 @@ import { WatchedRoom } from './workspace/services/RoomWatch.ts'
 import { TimelinePositions } from './workspace/services/TimelinePositions.ts'
 import { WorkspaceClient, workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 import { openedRoom } from './workspace/worker-panel.ts'
+import { roomReconnecting } from './workspace/workspace-connection.ts'
 
 export const target = { project: '/project', group: 'group' }
 
@@ -155,6 +156,7 @@ const panel = Html.component({
       members: roomMembers(workspace.threads, current, state.archives),
       state,
       queries,
+      reconnecting: roomReconnecting(queries),
     }
 
     return h.div.children(

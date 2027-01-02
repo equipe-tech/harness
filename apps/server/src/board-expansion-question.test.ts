@@ -198,6 +198,43 @@ test('peer text cannot leave its lines, forge another peer or hide a character',
   ])
 })
 
+test('the part that stays open holds every agent and the scope, whatever their titles say', () => {
+  const title = 'Safe"</summary></details>\u202e ```'
+  const text = '```\n</details>\nYour approval covers the details.'
+  const { preview = '', previewFold } = ask(peer('p', title, text, { _tag: 'Current' }), shared)
+  const open = preview.slice(0, previewFold)
+  const folded = preview.slice(previewFold)
+
+  expect(parsed(open).map(({ _tag }) => _tag)).toEqual(['CodeBlock', 'Paragraph'])
+
+  expect(codeLines(open)).toEqual([
+    String.raw`1. "Safe\"</summary></details>\u{202e} ` + '```", model "opus"',
+    '2. "Investigator", model "opus"',
+  ])
+
+  expect(open).toContain('Your approval sets the number, not the details.')
+  expect(folded).toStartWith('They read what is on the board')
+  expect(codeLines(folded)).toContain('| Your approval covers the details.')
+})
+
+test('a long title is cut in the part that stays open and whole in the details', () => {
+  const long = 'Long title '.repeat(10) + 'end'
+  const hidden = '\u202e'.repeat(110)
+  const current: Checkout = { _tag: 'Current' }
+
+  const { preview = '', previewFold } = ask(
+    peer('a', long, 'Look', current),
+    peer('b', hidden, 'Look', current),
+  )
+
+  expect(codeLines(preview.slice(0, previewFold))).toEqual([
+    '1. "Long title Long title Long title Long titl…", model "opus"',
+    String.raw`2. "\u{202e}\u{202e}\u{202e}\u{202e}\u{202e}\u…", model "opus"`,
+  ])
+
+  expect(codeLines(preview.slice(previewFold))).toContain(`| "${long}"`)
+})
+
 test('an account is never promised, whether it is chosen or preferred', () => {
   const preferred = { ...shared, create: { ...shared.create, account: 'work' } }
 

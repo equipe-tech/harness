@@ -16,7 +16,8 @@ import {
 import { turn } from './board-expansion.fixture.ts'
 import { deliveryRoom } from './room-delivery.fixture.ts'
 import { pollUntil, reply, run, tagged } from './scenario.test-utils.ts'
-import { completed, conversation, requestServer, runsEnded } from './thread-requests.fixture.ts'
+import { teamServer } from './team-board.fixture.ts'
+import { completed, conversation, runsEnded } from './thread-requests.fixture.ts'
 import type { Turn } from './thread-requests.fixture.ts'
 
 const receipt = Schema.decodeUnknownSync(Schema.fromJsonString(BoardReceipt))
@@ -97,15 +98,7 @@ const proposed = Effect.fnUntraced(function* (room: Effect.Success<typeof delive
     ]),
   )
 
-  const service = yield* requestServer(
-    database,
-    directory,
-    provider,
-    undefined,
-    undefined,
-    undefined,
-    { teamPlanning: true },
-  )
+  const service = yield* teamServer({ database, directory }, provider)
 
   const server = { ...service, provider }
   const { pending } = yield* ask(server, room)

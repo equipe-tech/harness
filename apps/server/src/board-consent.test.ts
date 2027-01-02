@@ -77,7 +77,7 @@ test('the saved audience and the original input survive a restart before the use
       })
 
       expect(JSON.stringify(saved)).not.toContain(privateReference)
-      expect(yield* sql`SELECT id FROM board_objectives`).toEqual([])
+      expect(yield* sql`SELECT objective FROM team_boards`).toEqual([])
 
       const resume = Effect.gen(function* () {
         const server = yield* planningServer(room, [
@@ -123,7 +123,7 @@ test('the saved audience and the original input survive a restart before the use
 
       yield* resume.pipe(Effect.provide(residentDatabaseWorkers(database)), Effect.scoped)
 
-      expect(yield* sql`SELECT room, origin, revision FROM board_objectives`.values).toEqual([
+      expect(yield* sql`SELECT room, origin, revision FROM team_boards`.values).toEqual([
         [room.room, source, 1],
       ])
     }),
@@ -469,6 +469,6 @@ test('a post made while the user decides does not cost a second question', () =>
       const history = yield* runsEnded(server, source, 1)
 
       expect(tagged(history, 'QuestionAsked')).toHaveLength(1)
-      expect(yield* sql`SELECT origin FROM board_objectives`.values).toEqual([[source]])
+      expect(yield* sql`SELECT origin FROM team_boards`.values).toEqual([[source]])
     }),
   ))

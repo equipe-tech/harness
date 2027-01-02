@@ -1,13 +1,11 @@
 import { awaitedRequests, saveRequestWait } from '@harness/agent-loop/request-waits'
-import { runInputs } from '@harness/agent-loop/run-authority'
-import { isInvitationWait, pendingThreadWaits } from '@harness/agent-loop/thread-coordination'
+import { pendingThreadWaits } from '@harness/agent-loop/thread-coordination'
 import {
   threadDatabaseReader,
   threadDatabaseWriter,
   ThreadReadPolicy,
 } from '@harness/agent-loop/thread-database'
 import { submittedInput } from '@harness/agent-loop/thread-projections'
-import { isInvitation } from '@harness/agent-loop/thread-requests'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import { ThreadStoreError } from '@harness/agent-loop/thread-store'
 import type { ThreadStore } from '@harness/agent-loop/thread-store'
@@ -48,14 +46,6 @@ const resumeSavedWait = Effect.fnUntraced(function* (
   }
 })
 
-const includesInvitationOutcome = (history: ReadonlyArray<ThreadEvent>, runId: RunId) =>
-  runInputs(history, runId).some(
-    (input) =>
-      input?._tag === 'InputQueued' &&
-      input.origin?.kind === 'Outcome' &&
-      (isInvitation(input.origin) || isInvitationWait(history, input.origin.request)),
-  )
-
 const resumeAcceptedOutcome = Effect.fnUntraced(function* (
   services: DeliveryServices,
   policy: Policy,
@@ -72,11 +62,7 @@ const resumeAcceptedOutcome = Effect.fnUntraced(function* (
   const { inputId } = first
   const input = submittedInput(history, inputId)
 
-  if (
-    input?._tag === 'InputQueued' &&
-    input.origin?.kind === 'Outcome' &&
-    !includesInvitationOutcome(history, first.runId)
-  ) {
+  if (input?._tag === 'InputQueued' && input.origin?.kind === 'Outcome') {
     const resume = services.resumeAcceptedAgent(
       source,
       inputId,
@@ -119,7 +105,7 @@ const awaitParkedRequests = Effect.fnUntraced(function* (
   for (const { request } of pendingThreadWaits(history)) {
     const intent = recordedRequest(history, request)
 
-    if (intent && !isInvitation(intent) && !awaited.has(intent.request)) {
+    if (intent && !awaited.has(intent.request)) {
       yield* Effect.flatMap(SqlClient.SqlClient, (writer) =>
         saveRequestWait(writer, source, intent),
       ).pipe(
@@ -155,10 +141,7 @@ const restoreSender = Effect.fnUntraced(function* (
   for (const { intent, outcome } of unsettledRequests(events, awaited)) {
     const entry = trackRequest(source, project, intent, true, outcome)
 
-    register({
-      ...entry,
-      notify: !isInvitation(intent) && (entry.notify || awaited.has(intent.request)),
-    })
+    register({ ...entry, notify: entry.notify || awaited.has(intent.request) })
   }
 })
 

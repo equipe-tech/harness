@@ -2,8 +2,6 @@ import type { TeamAudience } from '@harness/contracts/board-view'
 import type { Workspace } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 
-import { buttonClass } from '#components/Button'
-import { describedHint } from '#components/ControlHint'
 import { dialogFrame } from '#components/DialogFrame'
 import type { DialogParts } from '#components/DialogFrame'
 
@@ -12,10 +10,12 @@ import type { H, WorkspaceResult } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
 import type { AppModel } from '../../app-state.ts'
 import { counted, listed } from '../count-label.ts'
+import { roomChangeFailureText } from '../room-failure.ts'
 import { deletesTeam, newcomers, teamThreads } from '../team-prompt.ts'
 import type { TeamPrompt } from '../team-prompt.ts'
 import { namedTeam, teamWorks } from '../team-stop.ts'
 import { isReconnecting } from '../workspace-connection.ts'
+import { confirmActions } from './ConfirmActions.ts'
 
 type Threads = Workspace['threads']
 
@@ -109,7 +109,7 @@ const errorText = ({ error, working, audience, ...prompt }: TeamPrompt, threads:
     case 'Off':
       return 'This group has no board anymore. Close this and try again.'
     case 'ServerOutdated':
-      return 'The Harness server is older than this page. Update it, then try again.'
+      return roomChangeFailureText(error)
     default:
       return audience === null
         ? 'Could not read the group, so nothing changed. Try again.'
@@ -139,28 +139,6 @@ const body = (h: H, prompt: TeamPrompt, threads: Threads) => {
   return texts.map((text) => text && h.span.key(text).children(text))
 }
 
-const confirmButton = (h: H, prompt: TeamPrompt, sequence: number, offline: boolean) => {
-  const { audience, error, sending } = prompt
-  const retries = audience === null && error !== null && error !== 'Changed'
-  const disabled = sending || offline || (audience === null && !retries)
-  const { action, busy } = labels[kindOf(prompt)]
-  const label = retries ? 'Try again' : action
-
-  return h.button
-    .class(
-      buttonClass({ variant: deletesTeam(prompt.edit) ? 'destructive' : 'primary' }),
-      'room-action',
-    )
-    .attrs({
-      type: 'button',
-      'aria-busy': `${sending}`,
-      'aria-disabled': `${disabled}`,
-      ...describedHint(offline ? 'Waiting for the connection' : undefined),
-    })
-    .on('click', () => (disabled ? undefined : AppMessage.ConfirmedTeamPrompt({ sequence })))
-    .children(sending ? busy : label)
-}
-
 const content = (
   h: H,
   dialog: DialogParts,
@@ -169,6 +147,10 @@ const content = (
   workspace: WorkspaceResult,
 ) => {
   const threads = AsyncResult.isSuccess(workspace) ? workspace.value.threads : []
+  const { audience, error, sending } = prompt
+  const retries = audience === null && error !== null && error !== 'Changed'
+  const { action, busy } = labels[kindOf(prompt)]
+  const label = retries ? 'Try again' : action
 
   return [
     h.div
@@ -182,13 +164,14 @@ const content = (
       h.p.class('dialog-status').attr('role', 'alert').children(errorText(prompt, threads)),
     ),
     h.div.class('dialog-footer').children(
-      h.div.class('dialog-actions').children(
-        dialog
-          .initialFocus(dialog.close(h.button.class(buttonClass({ variant: 'ghost' }))))
-          .disabled(prompt.sending)
-          .children('Cancel'),
-        confirmButton(h, prompt, sequence, isReconnecting(workspace)),
-      ),
+      confirmActions(h, dialog, {
+        label: sending ? busy : label,
+        confirmed: AppMessage.ConfirmedTeamPrompt({ sequence }),
+        sending,
+        offline: isReconnecting(workspace),
+        disabled: audience === null && !retries,
+        variant: deletesTeam(prompt.edit) ? 'destructive' : 'primary',
+      }),
     ),
   ]
 }

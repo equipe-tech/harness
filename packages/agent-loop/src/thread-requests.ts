@@ -9,12 +9,7 @@ import { acceptedBoardContinuation } from './board-continuation.ts'
 import { callKey } from './cell-collection.ts'
 import { clipExcerpt } from './event-text.ts'
 import { lastAssistantText } from './task-delegation.ts'
-import {
-  decodeThreadWait,
-  invitationPrefix,
-  isInvitationWait,
-  waitThreadName,
-} from './thread-coordination.ts'
+import { decodeThreadWait, invitationPrefix, waitThreadName } from './thread-coordination.ts'
 import { isInvitationInput, submittedInput } from './thread-projections.ts'
 
 export type ThreadRequest = Extract<ThreadEvent, { _tag: 'ThreadRequested' }>
@@ -357,9 +352,8 @@ const decodeResult = Schema.decodeUnknownOption(
   ),
 )
 
-const consumed = (outcome: ToolOutcome, request: string, events: ReadonlyArray<ThreadEvent>) =>
+const consumed = (outcome: ToolOutcome, request: string) =>
   outcome._tag === 'Completed' &&
-  !isInvitationWait(events, request) &&
   Option.exists(decodeResult(outcome.content), (reply) => reply.request === request)
 
 export const requestWaited = (events: ReadonlyArray<ThreadEvent>, expected: InputId): boolean => {
@@ -382,7 +376,7 @@ export const requestWaited = (events: ReadonlyArray<ThreadEvent>, expected: Inpu
 
       waits.delete(key)
 
-      if (request === expected && consumed(event.outcome, request, events)) {
+      if (request === expected && consumed(event.outcome, request)) {
         return true
       }
     }

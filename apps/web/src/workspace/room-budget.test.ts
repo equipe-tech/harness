@@ -2,20 +2,19 @@ import { expect, test } from 'bun:test'
 
 import type { RoomBudget } from '@harness/contracts/room'
 
-import { openPage, roomId } from '../room-posts.fixture.ts'
+import { emptyRoom } from '../room-posts.fixture.ts'
 import { roomPause, roomPauseTime, roomTimeFormat } from './room-budget.ts'
 
-const page = openPage({ room: roomId, posts: [], hasOlder: false, total: 0 })
 const counted: RoomBudget = { preset: 'interactive', used: 32, limit: 32 }
 const timed: RoomBudget = { preset: 'autonomous', used: 31, limit: 512, deadline: 1000 }
 
 const watched = (budget: RoomBudget, collaboration = true) => ({
-  ...page,
+  ...emptyRoom,
   settings: { collaboration, budget },
 })
 
 test('a missing budget and disabled collaboration hide pause controls', () => {
-  expect(roomPause(page, 1000)).toBeUndefined()
+  expect(roomPause(emptyRoom, 1000)).toBeUndefined()
   expect(roomPause(watched(counted, false), 1000)).toBeUndefined()
 })
 

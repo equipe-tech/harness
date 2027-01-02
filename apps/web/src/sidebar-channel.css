@@ -4,38 +4,7 @@
 }
 
 .project > .channel-entry::before {
-  --tree-bend: calc(var(--space-4) - var(--rounded-sm));
-  --tree-trunk: 100%;
-  position: absolute;
-  inset-block: 0;
   inset-inline-start: calc(var(--control-icon) / 2 + var(--space-2));
-  width: var(--space-3);
-  background: var(--ink-text-faint);
-  opacity: 0.4;
-  content: '';
-  pointer-events: none;
-  mask:
-    linear-gradient(white 0 0) 0 0 / 1px var(--tree-trunk) no-repeat,
-    radial-gradient(
-        circle at 100% 0,
-        transparent calc(var(--rounded-sm) - 1.25px),
-        white calc(var(--rounded-sm) - 0.75px) calc(var(--rounded-sm) - 0.25px),
-        transparent calc(var(--rounded-sm) + 0.25px)
-      )
-      0 var(--tree-bend) / var(--rounded-sm) var(--rounded-sm) no-repeat,
-    linear-gradient(white 0 0) var(--rounded-sm) calc(var(--space-4) - 1px) /
-      calc(var(--space-3) - var(--rounded-sm)) 1px no-repeat;
-}
-
-.project > .channel-entry:last-child::before {
-  --tree-trunk: var(--tree-bend);
-}
-
-@media (forced-colors: active) {
-  .project > .channel-entry::before {
-    forced-color-adjust: none;
-    background: CanvasText;
-  }
 }
 
 .channel-row {

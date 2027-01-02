@@ -12,7 +12,8 @@ import {
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { reply, run, tagged, threadProject } from './scenario.test-utils.ts'
-import { completed, names, requestServer } from './thread-requests.fixture.ts'
+import { teamServer } from './team-board.fixture.ts'
+import { completed, names } from './thread-requests.fixture.ts'
 
 const open = () => Stream.make(toolCall('open_team', 'open', {}), responseEnded('ToolUse'))
 
@@ -43,15 +44,7 @@ test('the live original run reads and updates its bound objective after a provid
         [{ ...stubModel, contextWindow: 200_000 }],
       )
 
-      const { execution, store } = yield* requestServer(
-        database,
-        directory,
-        provider,
-        undefined,
-        undefined,
-        undefined,
-        { teamPlanning: true },
-      )
+      const { execution, store } = yield* teamServer({ database, directory }, provider)
 
       yield* execution.submit({ ...input, id })
 

@@ -97,7 +97,7 @@ test('turning collaboration off refuses both posts and agent reads but preserves
 
       yield* room.allow(false)
 
-      expect(yield* coordination.allowed(source, author.runId)).toBe(false)
+      expect(yield* coordination.allowed(source)).toBe(false)
       expect(yield* post).toBe(receipt)
 
       expect(
@@ -225,7 +225,7 @@ test('a placed start has both tools and a member can look up addressed posts wit
 
       yield* room.policy.group({ action: 'remove', project, threads: [target] })
 
-      expect(yield* coordination.allowed(target, call.runId)).toBe('Requests')
+      expect(yield* coordination.allowed(target)).toBe('Requests')
       expect(yield* Effect.flip(read)).toMatchObject(noRoom)
       expect(yield* Effect.flip(members)).toMatchObject(noRoom)
 

@@ -10,18 +10,12 @@ import { Deferred, Effect, Stream } from 'effect'
 import { Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
-import { hold } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { turn } from './board-expansion.fixture.ts'
 import { holdRead } from './held-read.fixture.ts'
 import { timed } from './room-delivery.fixture.ts'
 import type { Rooms } from './rooms.ts'
 import { pollUntil, reply, run, threadProject } from './scenario.test-utils.ts'
-import {
-  approveTeam,
-  directedBoard,
-  planningServer,
-  privateReference,
-} from './team-board.fixture.ts'
+import { approvedBoard, planningServer, privateReference } from './team-board.fixture.ts'
 import { ended } from './thread-requests.events.fixture.ts'
 import type { Turn } from './thread-requests.fixture.ts'
 import { makeWorkspaceFeed } from './workspace-watch.ts'
@@ -34,9 +28,9 @@ const gated =
 const claimCreated = turn('work_board', 'claim', { action: { _tag: 'Claim' } })
 
 const openedBoard = Effect.gen(function* () {
-  const team = yield* directedBoard
-  const { asSource, board, group, plan, project, room, source, store, target } = team
-  const { objective, revision } = yield* asSource(approveTeam(team, plan('open')))
+  const team = yield* approvedBoard
+  const { asSource, board, group, opened, plan, project, room, source, store, target } = team
+  const { objective, revision } = opened
   let current = revision
 
   const change = (action: BoardAction) =>
@@ -78,7 +72,7 @@ const pullUntil = Effect.fnUntraced(function* <A, E, R>(
   }
 })
 
-test('an open Board follows the plan and its stopped owner without a new revision or private text', () =>
+test('an open Board follows the plan and its stopped owner without private text', () =>
   run(
     Effect.gen(function* () {
       const fixture = yield* threadProject
@@ -119,7 +113,7 @@ test('an open Board follows the plan and its stopped owner without a new revisio
       const empty = yield* pull
 
       expect(member).toBe(id)
-      expect(empty).toMatchObject([{ revision: 1, open: [], attention: [], origin: id }])
+      expect(empty).toMatchObject([{ open: [] }])
       expect(empty[0]).not.toHaveProperty('guarantee')
 
       yield* Deferred.succeed(plan, undefined)
@@ -130,9 +124,7 @@ test('an open Board follows the plan and its stopped owner without a new revisio
       )
 
       expect(working).toMatchObject({
-        revision: 3,
-        open: [{ title: 'Reproduce', author: id, ready: false }],
-        attention: [],
+        open: [{ title: 'Reproduce', ready: false }],
       })
 
       yield* Deferred.succeed(end, undefined)
@@ -143,94 +135,12 @@ test('an open Board follows the plan and its stopped owner without a new revisio
       )
 
       expect(halted).toMatchObject({
-        revision: 3,
         open: [{ state: { _tag: 'Claimed', member: id } }],
-        attention: [{ reason: 'Stopped', thread: id }],
       })
 
       expect(working).not.toHaveProperty('open.0.stopped')
       expect(JSON.stringify([empty, working, halted])).not.toContain(privateReference)
       expect(JSON.stringify(halted)).not.toContain('Private answer.')
-    }),
-  ))
-
-test('the Board title comes from the origin while it is a member and from the group after that', () =>
-  timed(
-    Effect.gen(function* () {
-      const team = yield* openedBoard
-      const { rooms, catalog } = yield* planningServer(team, [])
-      const { finish, reader, source, sql } = team
-
-      yield* finish
-
-      yield* sql`UPDATE threads SET title=NULL WHERE id=${source}`
-
-      expect(yield* first(rooms, reader)).toMatchObject({ title: 'Build' })
-
-      yield* sql`UPDATE threads SET title='Import repair' WHERE id=${source}`
-
-      expect(yield* first(rooms, reader)).toMatchObject({ title: 'Import repair' })
-
-      yield* catalog.archives.archive(source, 1)
-
-      expect(yield* first(rooms, reader)).toMatchObject({ title: 'Build' })
-    }),
-  ))
-
-test('an open Board shows a new title of its origin without another change', () =>
-  timed(
-    Effect.gen(function* () {
-      const team = yield* openedBoard
-      const { rooms, catalog, execution } = yield* planningServer(team, [])
-      const pull = yield* Stream.toPull(rooms.watchBoard(team.reader))
-
-      yield* catalog.organization.rename(team.source, 'First title')
-
-      yield* pull
-
-      yield* catalog.organization.rename(team.source, 'Import repair')
-
-      execution.changes.publish(team.source, 'Interactive')
-
-      yield* TestClock.adjust('300 millis')
-
-      expect(yield* pull).toMatchObject([{ title: 'Import repair' }])
-    }),
-  ))
-
-test('an open Board shows the automatic title of its origin when it arrives', () =>
-  run(
-    Effect.gen(function* () {
-      const fixture = yield* threadProject
-      const { id } = fixture
-      const named = yield* Deferred.make<void>()
-      const working = yield* Deferred.make<void>()
-
-      const { rooms, execution } = yield* planningServer(
-        fixture,
-        [turn('open_team', 'open', {}), () => hold(working)],
-        true,
-        () => Effect.as(Deferred.await(named), 'Import repair'),
-      )
-
-      yield* execution.submit({ id, inputId: InputId.make('form'), text: 'Repair the import' })
-
-      yield* Deferred.await(working)
-
-      const summary = yield* pollUntil(
-        Effect.sync(() => rooms.summaries[0]),
-        (found) => found?.board !== undefined,
-      )
-
-      const { board, project, group } = yield* Effect.fromNullishOr(summary)
-      const { room, member } = yield* Effect.fromNullishOr(board)
-      const pull = yield* Stream.toPull(rooms.watchBoard({ project, group, room, member }))
-
-      expect(yield* pull).not.toMatchObject([{ title: 'Import repair' }])
-
-      yield* Deferred.succeed(named, undefined)
-
-      yield* pullUntil(pull, (frame) => frame._tag === 'Opened' && frame.title === 'Import repair')
     }),
   ))
 
@@ -397,7 +307,6 @@ test('a guarantee without a reviewer asks for attention, and nothing else does',
       ])
 
       expect(yield* first(rooms, reader)).toMatchObject({
-        attention,
         guarantee: { reviewer: null },
       })
     }),

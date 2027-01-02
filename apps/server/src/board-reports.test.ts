@@ -19,15 +19,15 @@ import {
 import { makeBoardReports, pendingBoardReports } from './board-reports.ts'
 import { timed } from './room-delivery.fixture.ts'
 import { pollUntil, reply, run, serve, tagged } from './scenario.test-utils.ts'
-import { approveTeam, criteria, directedBoard, planningServer } from './team-board.fixture.ts'
+import { approvedBoard, criteria, planningServer } from './team-board.fixture.ts'
 
 const deliveryId = 'report-1'
 const text = 'Import and build verified.'
 
 const sealed = Effect.gen(function* () {
-  const team = yield* directedBoard
-  const { asSource, plan, source, store, sql } = team
-  const { objective } = yield* asSource(approveTeam(team, plan('open')))
+  const team = yield* approvedBoard
+  const { plan, source, store, sql } = team
+  const { objective } = team.opened
 
   yield* sql`
     INSERT INTO board_reviewers(objective, criteria, reviewer, generation, sealed_revision)
@@ -35,21 +35,22 @@ const sealed = Effect.gen(function* () {
   `
 
   yield* sql`
-    INSERT INTO board_reports(objective, revision, generation, reviewer, delivery_id, assessment, text)
-    VALUES (${objective}, 1, 1, ${source}, ${deliveryId}, 'Evidence meets criteria.', ${text})
+    INSERT INTO board_reports(objective, revision, reviewer, delivery_id, assessment, text)
+    VALUES (${objective}, 1, ${source}, ${deliveryId}, 'Evidence meets criteria.', ${text})
   `
 
   yield* store.append(source, { _tag: 'RunEnded', runId: plan('open').runId })
 
   const receipts = sql`
-    SELECT objective, revision, recipient, delivery_id AS deliveryId, sequence
-    FROM board_report_receipts
+    SELECT objective, revision, reviewer AS recipient, delivery_id AS deliveryId,
+      delivered_sequence AS sequence
+    FROM board_reports WHERE delivered_sequence IS NOT NULL
   `
 
   const rejectReceipt = sql`
-    CREATE TRIGGER reject_report_receipt BEFORE INSERT ON board_report_receipts
+    CREATE TRIGGER reject_report_receipt BEFORE UPDATE OF delivered_sequence ON board_reports
     WHEN EXISTS (
-      SELECT 1 FROM thread_events WHERE thread_id=NEW.recipient AND sequence=NEW.sequence
+      SELECT 1 FROM thread_events WHERE thread_id=NEW.reviewer AND sequence=NEW.delivered_sequence
         AND json_extract(payload, '$._tag')='BoardReportDelivered'
     )
     BEGIN
@@ -137,7 +138,7 @@ test('a reopened resident writer commits one DM event and receipt across racing 
         { objective, revision: 1, recipient: source, deliveryId, sequence: 6 },
       ])
 
-      expect(yield* sql`SELECT revision FROM board_objectives`.values).toEqual([[1]])
+      expect(yield* sql`SELECT revision FROM team_boards`.values).toEqual([[1]])
       expect(yield* sql`SELECT * FROM room_posts`).toEqual([])
       expect(yield* sql`SELECT * FROM room_unread`).toEqual([])
       expect(provider.requests).toEqual([])
@@ -284,8 +285,8 @@ test('departure holds the report and a new reviewer cannot receive the former de
       yield* sql`UPDATE board_reviewers SET reviewer=${target}, generation=2, sealed_revision=2`
 
       yield* sql`
-        INSERT INTO board_reports(objective, revision, generation, reviewer, delivery_id, assessment, text)
-        VALUES (${objective}, 2, 2, ${target}, 'replacement', 'Evidence meets criteria.', ${text})
+        INSERT INTO board_reports(objective, revision, reviewer, delivery_id, assessment, text)
+        VALUES (${objective}, 2, ${target}, 'replacement', 'Evidence meets criteria.', ${text})
       `
 
       yield* deliver(deliveryId)

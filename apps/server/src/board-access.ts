@@ -27,6 +27,17 @@ export type TeamBoard = {
   readonly sealed: number | null
 }
 
+export const activeMember = `t.read_only = 0 AND NOT EXISTS (
+  SELECT 1 FROM thread_starts WHERE id = t.id
+)`
+
+export const boardReaders = (sql: Sql) => sql`
+  FROM team_boards b JOIN rooms r ON r.id=b.room AND r.project=b.project AND r.group_id=b.group_id
+  JOIN room_members m ON m.room=b.room JOIN threads t ON t.id=m.thread_id
+  WHERE ${sql.literal(activeMember)}
+    AND NOT EXISTS (SELECT 1 FROM projects WHERE path=b.project AND removed_at IS NOT NULL)
+`
+
 export const boardFailure = (reason: BoardError['reason']) => new BoardError({ reason })
 
 const refused = () => new BoardError({ reason: 'Denied' })
@@ -42,10 +53,9 @@ export const guardBoardRun = Effect.fnUntraced(function* (
   )
 
   const [current] = yield* sql`
-    SELECT 1 FROM threads WHERE id = ${actor.threadId} AND read_only = 0
-      AND NOT EXISTS (SELECT 1 FROM thread_starts WHERE id = threads.id)
+    SELECT 1 FROM threads t WHERE t.id = ${actor.threadId} AND ${sql.literal(activeMember)}
       AND NOT EXISTS (
-        SELECT 1 FROM thread_events WHERE thread_id=threads.id AND sequence>${actor.sequence}
+        SELECT 1 FROM thread_events WHERE thread_id=t.id AND sequence>${actor.sequence}
         ${
           waiting
             ? sql`AND json_extract(payload,'$._tag') NOT IN (
@@ -125,12 +135,8 @@ export const openBoard = Effect.fnUntraced(function* (
   const objective = ObjectiveId.make('board:' + jsonDigest(room))
 
   yield* sql`
-    INSERT INTO team_boards(room, project, group_id, revision, slots)
-    VALUES (${room}, ${project}, ${group}, 0, ${slots})
-  `
-
-  yield* sql`
-    INSERT INTO board_objectives(id, room, origin, revision) VALUES (${objective}, ${room}, ${thread}, 1)
+    INSERT INTO team_boards(room, objective, project, group_id, origin, revision, slots)
+    VALUES (${room}, ${objective}, ${project}, ${group}, ${thread}, 1, ${slots})
   `
 
   return { objective, revision: 1 }
@@ -141,14 +147,13 @@ export const currentBoard = Effect.fnUntraced(function* (
   { kind, threadId, runId }: Pick<BoardExecution, 'kind' | 'threadId' | 'runId'>,
 ) {
   const [board] = yield* sql<TeamBoard>`
-    SELECT o.id AS objective, o.room, o.origin, o.revision, b.slots, a.criteria, a.reviewer,
+    SELECT b.objective, b.room, b.origin, b.revision, b.slots, a.criteria, a.reviewer,
       a.generation, a.generation + a.changes AS version, a.sealed_revision AS sealed
     FROM room_members m JOIN team_boards b ON b.room = m.room
-    JOIN board_objectives o ON o.room = b.room
-    LEFT JOIN board_reviewers a ON a.objective = o.id
+    LEFT JOIN board_reviewers a ON a.objective = b.objective
     WHERE m.thread_id = ${threadId} AND (${kind} = 'User' OR EXISTS (
       SELECT 1 FROM board_runs
-      WHERE thread_id = m.thread_id AND run_id = ${runId} AND objective = o.id AND revoked = 0
+      WHERE thread_id = m.thread_id AND run_id = ${runId} AND objective = b.objective AND revoked = 0
     ))
   `
 
@@ -159,6 +164,8 @@ export const accessBoard = (sql: Sql, actor: Pick<BoardExecution, 'kind' | 'thre
   Effect.flatMap(currentBoard(sql, actor), (board) =>
     board ? Effect.succeed(board) : Effect.fail(refused()),
   )
+
+export const activeGuaranteeSql = 'a.criteria IS NOT NULL AND a.sealed_revision IS NULL'
 
 export const activeGuarantee = ({ criteria, generation, reviewer, sealed }: TeamBoard) =>
   criteria !== null && generation !== null && sealed === null

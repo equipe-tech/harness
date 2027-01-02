@@ -13,14 +13,12 @@ import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { button } from './button-locator.fixture.ts'
 import { ReturnFocus } from './components/ReturnFocus.ts'
-import { apiMember, openPage, releaseRoom, roomId } from './room-posts.fixture.ts'
+import { apiMember, emptyRoom, releaseRoom, roomEditor } from './room-posts.fixture.ts'
 import { releaseBoard } from './workspace/board-page.fixture.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { PanelWidth } from './workspace/components/PanelFrame.ts'
-import { emptyMessage } from './workspace/message-draft.ts'
 import { StopTeam } from './workspace/room-commands.ts'
-import { roomKey } from './workspace/room-panel.ts'
-import { staleMemberStops } from './workspace/team-stop.ts'
+import { staleMemberStops, teamStopNotice } from './workspace/team-stop.ts'
 import { GetThreadLocation } from './workspace/thread-organization.ts'
 import { openedChannel } from './workspace/worker-panel.ts'
 
@@ -41,9 +39,7 @@ const shown = (workspace: Workspace, tab: 'Room' | 'Board' = 'Room') =>
     {
       workspace,
       thread: threadDetail(workspace.threads[0] ?? apiMember),
-      ...(tab === 'Room' && {
-        room: openPage({ room: roomId, posts: [], total: 0, hasOlder: false }),
-      }),
+      ...(tab === 'Room' && { room: emptyRoom }),
     },
   )
 
@@ -52,7 +48,7 @@ const answer = (
   complete = true,
 ) => ({
   complete,
-  members: results.map(([{ id, title }, result]) => ({ thread: id, title, result })),
+  members: results.map(([{ id }, result]) => ({ thread: id, result })),
 })
 
 const stop = button('Stop team')
@@ -81,25 +77,30 @@ test('the channel offers Stop team in both tabs only while a member works or wai
 
 const returnsFocus = ReturnFocus({ container: '.room-header', target: 'h2' })
 
-const roomEditor = ChipEditor({
-  value: emptyMessage,
-  readOnly: false,
-  acceptsImages: false,
-  historyScope: roomKey(releaseRoom),
-  autofocus: true,
-  openOnlyIfFree: true,
-})
-
-const stopping = () =>
+const inRoom = (room: typeof emptyRoom) =>
   threadScene(team(running, web))(threadDetail(running))
     .expectMount(blankEditor)
     .click(button('Room for Release'))
     .resolve(HtmlCommand.Focus, { found: true })
-    .loaded('room', openPage({ room: roomId, posts: [], total: 0, hasOlder: false }))
+    .loaded('room', room)
     .expectMount(PanelWidth({ width: 420 }))
-    .expectMount(roomEditor)
+    .expectMount(ChipEditor(roomEditor))
     .expectMount(returnsFocus)
     .click(stop)
+
+const stopping = () => inRoom(emptyRoom)
+
+test('a stop waits for the connection without leaving the keyboard order', () => {
+  inRoom({ ...emptyRoom, reconnecting: true })
+    .expect(stop)
+    .toBeEnabled()
+    .expectIgnored()
+    .loaded('room', emptyRoom)
+    .click(stop)
+    .expect(button('Stopping…'))
+    .toExist()
+    .keepPending(StopTeam)
+})
 
 test('a stop answers at once, asks only once and shows nothing more when everyone stopped', () => {
   stopping()
@@ -178,6 +179,34 @@ test('only the members that still work without a confirmed stop are named, and t
     .loaded('workspace', team(idle, idleWeb))
     .expect(status)
     .toHaveText('Team stopped')
+})
+
+test('a stop names up to three members and counts the others after two', () => {
+  const members = ['API', 'Web', 'Docs', 'Tests'].map((title) => ({
+    ...running,
+    id: ThreadId.make(title),
+    title,
+  }))
+
+  const notice = (count: number) =>
+    teamStopNotice(
+      {
+        room,
+        sending: false,
+        failure: null,
+        unconfirmed: members.slice(0, count).map(({ id }) => id),
+        complete: true,
+        stopped: 'No',
+      },
+      members,
+    )
+
+  expect([1, 2, 3, 4].map(notice)).toEqual([
+    'Could not confirm that API stopped.',
+    'Could not confirm that API and Web stopped.',
+    'Could not confirm that API, Web and Docs stopped.',
+    'Could not confirm that API, Web and 2 others stopped.',
+  ])
 })
 
 test('an incomplete stop can be repeated even when nobody works', () => {

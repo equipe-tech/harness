@@ -1,4 +1,3 @@
-import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
 import { ThreadStore } from '@harness/agent-loop/thread-store'
@@ -7,7 +6,7 @@ import { InputId, RunId } from '@harness/contracts/ids'
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer, Schema } from 'effect'
 
-import { parkedRun, savedRun } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { savedRun } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { queued } from './agent-delivery.fixture.ts'
 import { readOnlyDelivery } from './agent-delivery.ts'
 import { makeCoordinationOperations } from './coordination-operations.ts'
@@ -20,7 +19,7 @@ import { createThread, run, startedInput } from './scenario.test-utils.ts'
 import { ThreadArchive } from './thread-archive.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { ThreadOrganization } from './thread-organization.ts'
-import { fromPeer, queuedOutcome, sent, startedTests } from './thread-requests.events.fixture.ts'
+import { fromPeer, sent, startedTests } from './thread-requests.events.fixture.ts'
 import { projectPair } from './thread-requests.fixture.ts'
 
 const invitation = ObjectiveId.make('check')
@@ -354,12 +353,12 @@ const delivery = (woken: Array<string>): DeliveryServices => ({
     }),
 })
 
-test('startup does not register a parked invitation or turn it into an awaited request', () =>
+test('startup does not register a closed invitation or turn it into an awaited request', () =>
   run(
     Effect.gen(function* () {
       const { database, source, store, policy } = yield* pair
 
-      yield* store.appendBatch(source, [...parkedRun({ join: request }), closed])
+      yield* store.append(source, closed)
 
       const tracker = yield* makeRequestTracker(database, store, policy, delivery([]))
 
@@ -368,29 +367,10 @@ test('startup does not register a parked invitation or turn it into an awaited r
     }),
   ))
 
-test('startup never resumes an invitation disguised as an accepted outcome', () =>
+test('the end of an invitation cannot join an ordinary notification or wake its sender', () =>
   run(
     Effect.gen(function* () {
-      const { database, target, source, store, policy } = yield* pair
-      const notice = queuedOutcome(target, request, 'Private answer')
-      const woken: Array<string> = []
-
-      yield* store.appendBatch(source, [
-        closed,
-        notice,
-        { _tag: 'InputAccepted', runId: savedRun, inputId: notice.inputId },
-      ])
-
-      yield* makeRequestTracker(database, store, policy, delivery(woken))
-
-      expect(woken).toEqual([])
-    }),
-  ))
-
-test('a stale invitation wait cannot join an ordinary notification or resume a parked sender', () =>
-  run(
-    Effect.gen(function* () {
-      const { database, source, target, project, store, policy, intent } = yield* pair
+      const { source, target, project, store, policy, intent } = yield* pair
       const woken: Array<string> = []
       const normal = yield* store.append(source, sent(savedRun, target, ordinary))
 
@@ -402,15 +382,7 @@ test('a stale invitation wait cannot join an ordinary notification or resume a p
 
       yield* store.appendBatch(source, [closed, completion])
 
-      using db = new Database(database)
-
-      db.run('INSERT INTO request_waits(thread_id, request, target) VALUES (?, ?, ?)', [
-        source,
-        request,
-        target,
-      ])
-
-      const invite = { ...trackRequest(source, project, intent, true), notify: true }
+      const invite = trackRequest(source, project, intent, true)
 
       const finish = makeOutcomeDelivery(
         store,
@@ -424,8 +396,6 @@ test('a stale invitation wait cannot join an ordinary notification or resume a p
         yield* store.read(source),
         completion,
       )
-
-      yield* store.appendBatch(source, parkedRun({ join: request }))
 
       const settled = yield* finish(invite, yield* store.read(source), closed)
 

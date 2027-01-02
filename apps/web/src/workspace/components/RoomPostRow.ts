@@ -11,6 +11,7 @@ import { buttonClass } from '#components/Button'
 import { describedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 
+import { listed } from '../count-label.ts'
 import { messageLinkParts } from '../message-links.ts'
 import { roomPostFailureText, roomResendFailureText } from '../room-failure.ts'
 import type { RoomRow } from '../room-log-rows.ts'
@@ -34,7 +35,6 @@ const titles = Function.memoize(
 
 const deleted = 'Deleted thread'
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
-const names = new Intl.ListFormat('en', { type: 'conjunction' })
 const small = buttonClass({ variant: 'secondary', size: 'xs' })
 
 export const roomThreadTitle = (threads: Threads, id: ThreadId) =>
@@ -140,7 +140,7 @@ export const roomPostBody = <M>(h: Html.H<M>, key: string, text: string, marked?
 }
 
 const recipients = (mentions: ReadonlyArray<ThreadId>, threads: Threads) =>
-  mentions.length ? ` to ${names.format(mentions.map((id) => roomThreadTitle(threads, id)))}` : ''
+  mentions.length ? ` to ${listed(mentions.map((id) => roomThreadTitle(threads, id)))}` : ''
 
 export const roomPostLabel = ({ author, mentions, at }: RoomPost, threads: Threads) => {
   const name = author._tag === 'User' ? 'You' : roomThreadTitle(threads, author.thread)
@@ -229,13 +229,13 @@ const delivered = <M>(
 ) => {
   const byState = Map.groupBy(deliveries, ({ state }) => state)
 
-  const listed = (state: RoomDelivery['state']) =>
-    names.format(byState.get(state)?.map(({ thread }) => roomThreadTitle(threads, thread)) ?? [])
+  const recipients = (state: RoomDelivery['state']) =>
+    listed(byState.get(state)?.map(({ thread }) => roomThreadTitle(threads, thread)) ?? [])
 
   return h.div.class('room-sent').children(
     deliveries.length === 0 && 'No message sent. Members read it when they next work.',
-    byState.has('Sending') && h.span.children(`Waiting to reach ${listed('Sending')}…`),
-    byState.has('Sent') && h.span.children(`Sent to ${listed('Sent')}.`),
+    byState.has('Sending') && h.span.children(`Waiting to reach ${recipients('Sending')}…`),
+    byState.has('Sent') && h.span.children(`Sent to ${recipients('Sent')}.`),
     deliveries.map((delivery) => {
       const line = problem(delivery, roomThreadTitle(threads, delivery.thread))
 

@@ -4,13 +4,21 @@ import { Array as Arr, Stream } from 'effect'
 import { Command, Subscription } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
-import { FocusMovedRow } from './app-room-loss.ts'
-import { groupingAvailable, groupingLocked, visibleWorkspace } from './app-sidebar-groups.ts'
+import { FocusMovedRow, startedRoomLoss } from './app-room-loss.ts'
+import {
+  closePanel,
+  groupingAvailable,
+  groupingLocked,
+  startPanel,
+  visibleWorkspace,
+} from './app-sidebar-groups.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
 import { withoutArchiveError, withoutNoticed } from './workspace/components/ThreadArchive.ts'
+import { deletedRooms } from './workspace/ended-rooms.ts'
 import { ReadTeam, RestoreMembers } from './workspace/room-commands.ts'
+import type { RoomLoss } from './workspace/room-panel.ts'
 import {
   archivedInTeam,
   confirmation,
@@ -20,7 +28,7 @@ import {
   refreshedEdit,
   teamPrompt,
 } from './workspace/team-prompt.ts'
-import type { TeamEdit, TeamPrompt } from './workspace/team-prompt.ts'
+import type { TeamPrompt } from './workspace/team-prompt.ts'
 import { PlaceThreads } from './workspace/thread-placement.ts'
 import { isReconnecting } from './workspace/workspace-connection.ts'
 
@@ -30,13 +38,9 @@ const readTeam = ($: Update, prompt: TeamPrompt) => {
   const sequence = $.model.groupSequence + 1
 
   return $.evolve({
+    ...startPanel,
     groupSequence: sequence,
     groupPending: false,
-    groupError: null,
-    groupEditor: null,
-    lifecycleBatch: null,
-    groupMenu: null,
-    threadMenu: null,
     threadOptions: false,
     archives: (archives) =>
       prompt.edit._tag === 'Restore'
@@ -53,23 +57,20 @@ const readTeam = ($: Update, prompt: TeamPrompt) => {
   )
 }
 
-export const startedTeamPrompt = (
+export const startedConfirmation = (
   $: Update,
-  edit: TeamEdit,
+  edit: RoomLoss['edit'],
   workspace: NonNullable<ReturnType<typeof visibleWorkspace>>,
 ) => {
   if (lastOfTeam(workspace, edit)) {
-    return $.evolve({
-      groupError: 'LastOfTeam',
-      groupEditor: null,
-      groupMenu: null,
-      threadMenu: null,
-    })
+    return $.evolve({ ...closePanel, groupError: 'LastOfTeam' })
   }
 
   const prompt = teamPrompt(workspace, edit)
 
-  return prompt && knownTeam(workspace, prompt) ? readTeam($, prompt) : undefined
+  return prompt && knownTeam(workspace, prompt)
+    ? readTeam($, prompt)
+    : startedRoomLoss($, edit, workspace)
 }
 
 const waitingRestore = ({ restores, team }: AppModel['rooms'], group: string, id: ThreadId) => {
@@ -148,9 +149,7 @@ const sendPrompt = (
     return RestoreMembers.make({ threads: edit.threads, confirmsTeam }).pipe(outcome)
   }
 
-  const deletesRooms = lost.flatMap(({ group, room, posts }) =>
-    room === null || posts === null ? [] : [{ group, room, sequence: posts }],
-  )
+  const deletesRooms = deletedRooms(lost)
 
   const confirmed = {
     confirmsTeam,

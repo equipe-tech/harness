@@ -6,8 +6,8 @@ import type {
 } from '@harness/contracts/pull-request'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Context, Layer, Stream } from 'effect'
-import type { Schedule } from 'effect'
 
+import { unknownRequest, watchRetry } from './resumed-watch.ts'
 import type { OpenWatch } from './WorkspaceClient.ts'
 
 export class PullRequestWatch extends Context.Service<
@@ -24,22 +24,18 @@ export class PullRequestWatch extends Context.Service<
 
 const interrupted = Stream.suspend(() => Stream.fail(new WorkspaceError({ reason: 'Unavailable' })))
 
-export const pullRequestWatch = (
-  open: OpenWatch,
-  watchRetry: Schedule.Schedule<unknown, WorkspaceError>,
-  unknownRequest: (defect: unknown) => boolean,
-) => {
-  const followed = <A, B>(
-    watch: Stream.Stream<A, WorkspaceError>,
-    unsupported: Stream.Stream<B>,
-  ): Stream.Stream<A | B, WorkspaceError> =>
-    watch.pipe(
-      Stream.concat(interrupted),
-      Stream.catchDefect((defect) => (unknownRequest(defect) ? unsupported : interrupted)),
-      Stream.retry(watchRetry),
-    )
+const followed = <A, B>(
+  watch: Stream.Stream<A, WorkspaceError>,
+  unsupported: Stream.Stream<B>,
+): Stream.Stream<A | B, WorkspaceError> =>
+  watch.pipe(
+    Stream.concat(interrupted),
+    Stream.catchDefect((defect) => (unknownRequest(defect) ? unsupported : interrupted)),
+    Stream.retry(watchRetry),
+  )
 
-  return Layer.succeed(PullRequestWatch, {
+export const pullRequestWatch = (open: OpenWatch) =>
+  Layer.succeed(PullRequestWatch, {
     badges: followed(
       open((client, headers) => client.WatchPullRequestStatuses(undefined, { headers })),
       Stream.empty,
@@ -54,4 +50,3 @@ export const pullRequestWatch = (
         Stream.succeed(null),
       ),
   })
-}

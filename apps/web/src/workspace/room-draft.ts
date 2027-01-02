@@ -11,9 +11,10 @@ import type { Caret } from './composer-trigger.ts'
 import { withoutTargets } from './demoted-chips.ts'
 import { emptyMessage, sameMessage } from './message-draft.ts'
 import type { MessageDraft } from './message-draft.ts'
+import { leftGroupText, tooLong, tooManyMentions } from './room-failure.ts'
 import { listensToRoom } from './room-members.ts'
 import type { RoomDraft } from './room-panel.ts'
-import { isReconnecting } from './workspace-connection.ts'
+import { roomReconnecting } from './workspace-connection.ts'
 
 export const blankRoomDraft: RoomDraft = {
   message: emptyMessage,
@@ -32,10 +33,12 @@ const visible = ({ workspace, room }: RoomQueries) =>
   !(AsyncResult.isSuccess(room) && room.value._tag === 'Off')
 
 export const roomAccess = (queries: RoomQueries) => {
-  const { workspace, room } = queries
-  const held = AsyncResult.isSuccess(room) ? room.value : undefined
-  const opened = held?._tag === 'Opened' ? held : undefined
-  const reconnecting = isReconnecting(workspace) || held?.reconnecting === true
+  const { room } = queries
+
+  const opened =
+    AsyncResult.isSuccess(room) && room.value._tag === 'Opened' ? room.value : undefined
+
+  const reconnecting = roomReconnecting(queries)
   const readOnly = opened?.settings.collaboration === false
 
   return {
@@ -73,20 +76,14 @@ const destination = (names: ReadonlyArray<string>, members: ReadonlyArray<Thread
 
 const warning = (count: number, size: number, missing: ReadonlyArray<string>) => {
   if (count > roomLimits.characters) {
-    return 'Shorten the post to 2,000 characters.'
+    return tooLong
   }
 
   if (size > roomLimits.mentions) {
-    return 'Mention up to 8 members.'
+    return tooManyMentions
   }
 
-  if (missing.length > 0) {
-    return missing.length === 1
-      ? `${missing[0]} left the group. Remove the mention to post.`
-      : `${missing.join(', ')} left the group. Remove their mentions to post.`
-  }
-
-  return undefined
+  return missing.length > 0 ? leftGroupText(missing) : undefined
 }
 
 export const roomDraftCheck = (message: MessageDraft, members: ReadonlyArray<ThreadSummary>) => {

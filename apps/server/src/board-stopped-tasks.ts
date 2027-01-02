@@ -1,22 +1,16 @@
 import { heldWaitsSql } from '@harness/agent-loop/background-waits'
 import { startsQueuedInput } from '@harness/agent-loop/outcome-wakes'
-import { runLifecycleTags } from '@harness/agent-loop/thread-status'
+import { cancelledByUser, savedLifecycle } from '@harness/agent-loop/thread-event-filters'
 import type { BoardTaskId, ObjectiveId } from '@harness/contracts/board'
 import type { BoardStop } from '@harness/contracts/board-view'
 import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
-const lifecycle = `CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$._tag') IN (
-  ${runLifecycleTags.map((tag) => `'${tag}'`).join(', ')}
-) ELSE 1 END`
-
 export const stoppedTasksView = `CREATE VIEW IF NOT EXISTS board_stopped_tasks AS
   SELECT t.id AS task,t.objective,t.owner,stop.sequence,
-    CASE WHEN json_extract(stop.payload,'$._tag')='RunCancelled'
-      AND json_type(stop.payload,'$.source') IS NULL AND json_type(stop.payload,'$.cause') IS NULL
-    THEN 'ByUser' ELSE 'Unexpected' END AS stop
+    CASE WHEN ${cancelledByUser('stop.payload')} THEN 'ByUser' ELSE 'Unexpected' END AS stop
   FROM board_tasks t JOIN thread_events stop ON stop.thread_id=t.owner AND stop.sequence=(
-    SELECT max(e.sequence) FROM thread_events e WHERE e.thread_id=t.owner AND ${lifecycle}
+    SELECT max(sequence) FROM thread_events WHERE thread_id=t.owner AND ${savedLifecycle}
   )
   WHERE t.finished IS NULL
     AND json_extract(stop.payload,'$._tag') IN ('RunEnded','RunPaused','RunCancelled')

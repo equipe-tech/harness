@@ -1,6 +1,7 @@
 import { AttemptId, BoardError, BoardTaskId, boardLimits } from '@harness/contracts/board'
 import type { BoardAction, BoardDraft, BoardSettlement, BoardTask } from '@harness/contracts/board'
 import type { RunId, ThreadId } from '@harness/contracts/ids'
+import { quotedJson } from '@harness/contracts/quoted-text'
 import { Array as Arr, Effect, Equal, Struct } from 'effect'
 
 type BoardActor = {
@@ -157,7 +158,7 @@ const claimable = (
     return Effect.succeed(task)
   }
 
-  const work = unfinishedNeeds(tasks, task).map(({ title }) => JSON.stringify(title))
+  const work = unfinishedNeeds(tasks, task).map(({ title }) => quotedJson(title))
 
   return Effect.fail(new BoardError({ reason: 'NotReady', work, task }))
 }

@@ -4,7 +4,7 @@ import { roomListeners } from '@harness/agent-loop/room-wakes'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { ToolCallIdentity } from '@harness/agent-loop/tool-registry'
 import type { ThreadId } from '@harness/contracts/ids'
-import { quotedText } from '@harness/contracts/quoted-text'
+import { quotedJson, quotedText } from '@harness/contracts/quoted-text'
 import { roomLimits, RoomPostId } from '@harness/contracts/room'
 import type { RoomId, RoomPage } from '@harness/contracts/room'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
@@ -16,11 +16,6 @@ import { jsonDigest } from './json-digest.ts'
 
 const postInput = Schema.decodeUnknownEffect(PostRoom, { onExcessProperty: 'error' })
 const lookup = Schema.decodeUnknownEffect(Room, { onExcessProperty: 'error' })
-
-const json = (result: Schema.Json) =>
-  JSON.stringify(result).replaceAll(/[\u007f-\u009f\u2028\u2029]/gu, (character) =>
-    quotedText(character).slice(1, -1),
-  )
 
 const unavailable = () =>
   new ToolFailure({
@@ -67,7 +62,7 @@ const receipt = ({
   listening,
   paused,
 }: Effect.Success<ReturnType<typeof savePost>>) =>
-  json({
+  quotedJson({
     sequence,
     ...(mentions.length && {
       mentioned: mentions.map((thread) => ({ thread, listening: listening.has(thread) })),
@@ -79,7 +74,7 @@ const receipt = ({
   })
 
 const report = ({ posts, hasOlder }: RoomPage) =>
-  json({
+  quotedJson({
     posts: posts.map(({ sequence, author, at, mentions, text }) => ({
       sequence,
       author: author._tag === 'Thread' ? author.thread : 'user',
@@ -107,7 +102,7 @@ export const makeRoomTools = (
     const listening = yield* roomListeners(reader, room)
     const members = yield* memberStatuses(reader, authority, source)(ids)
 
-    return json({
+    return quotedJson({
       members: members.map((entry) => ({
         ...entry,
         ...(listening.has(entry.thread) && { listening: true }),

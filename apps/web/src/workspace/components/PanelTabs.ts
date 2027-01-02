@@ -92,6 +92,6 @@ export const channelTabs = <M>(
   view: WorkerPanel['view'],
 ) =>
   h.nav
-    .class('worker-tab-list channel-tabs')
+    .class('worker-tab-list')
     .attr('aria-label', 'Room views')
     .children(channelTabList(h, controls, view))

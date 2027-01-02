@@ -4,6 +4,7 @@ import type { ThreadDetail, ThreadSummary, Workspace } from '@harness/contracts/
 import type { AppModel } from '../app-state.ts'
 import { channelBoard } from './channel-attention.ts'
 import type { ArchiveChange } from './components/ThreadArchive.ts'
+import { listed } from './count-label.ts'
 import { roomChangeFailureText } from './room-failure.ts'
 import { isRoomMember } from './room-members.ts'
 import { roomKey } from './room-panel.ts'
@@ -18,7 +19,7 @@ export const teamWorks = (members: ReadonlyArray<ThreadSummary>) => members.some
 export const namedTeam = (titles: ReadonlyArray<string>) =>
   titles.length > 3
     ? `${titles.slice(0, 2).join(', ')} and ${titles.length - 2} others`
-    : [titles.slice(0, -1).join(', '), titles.at(-1)].filter(Boolean).join(' and ')
+    : listed(titles)
 
 export const teamStopNotice = (
   { failure, unconfirmed, complete }: TeamStop,

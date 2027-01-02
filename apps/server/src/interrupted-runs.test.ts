@@ -235,6 +235,20 @@ test.each<[string, ReadonlyArray<ThreadEventData>]>([
   ),
 )
 
+test('continues a run whose thread wait was cancelled', () =>
+  timed(
+    Effect.gen(function* () {
+      const { append, observe } = yield* fixture
+
+      yield* append([
+        ...threadWait,
+        { _tag: 'ToolCallFinished', runId, toolCallId, outcome: { _tag: 'Cancelled' } },
+      ])
+
+      expect(yield* observe()).toMatchObject({ continued: 1, attempts: [1] })
+    }),
+  ))
+
 test('a quit also holds a coordinator that was reading a worker reply', () =>
   timed(
     Effect.gen(function* () {

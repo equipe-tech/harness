@@ -1,19 +1,22 @@
 import { expect, test } from 'bun:test'
 
 import { projectWorkerReply } from '@harness/agent-loop/task-delegation'
+import { residentDatabaseWorkers, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { Deferred, Effect, Option } from 'effect'
+import { Context, Deferred, Effect, Layer, Option } from 'effect'
+import { SqlClient } from 'effect/sql'
 
 import { noCancellation, question, questionAsked, workerRun } from './delegated-tasks.fixture.ts'
 import { makeDelegatedTasks } from './delegated-tasks.ts'
 import { timed } from './room-delivery.fixture.ts'
-import { startedInput } from './scenario.test-utils.ts'
+import { run, startedInput } from './scenario.test-utils.ts'
 import { reservedBoard, withTeam } from './team-board.fixture.ts'
 import { makeTeamBoard } from './team-board.ts'
 import { ended, startedTests, userStops } from './thread-requests.events.fixture.ts'
+import { makeThreadRequests } from './thread-requests.ts'
 
 type Team = Effect.Success<typeof reservedBoard>
 
@@ -420,6 +423,40 @@ test('an answer refused after the worker stopped does not require an impossible 
       yield* reconcile(team)
 
       expect(yield* complete()).toMatchObject({ revision: 5 })
+    }),
+  ))
+
+test('completing a task before the server connects does not hold the writer', () =>
+  run(
+    Effect.gen(function* () {
+      const team = yield* reservedBoard
+      const { database, plan, source, asSource } = team
+      const { runId, task, attempt } = yield* asSource(claim(team))
+
+      yield* settledWorker(team, runId, [ended(workerRun)])
+
+      yield* Effect.gen(function* () {
+        const { service } = yield* makeThreadRequests(database, team.authority, undefined, true)
+
+        const sql = Context.get(
+          yield* Layer.build(threadDatabaseWriter(database)),
+          SqlClient.SqlClient,
+        )
+
+        yield* service
+          .execute(plan('complete'), 'work_board', {
+            action: { _tag: 'Complete', task, attempt, result: 'Built', evidence: 'Artifact' },
+          })
+          .pipe(asSource, Effect.forkScoped)
+
+        yield* Effect.sleep('200 millis')
+
+        const saved = yield* sql`UPDATE threads SET title = 'Saved' WHERE id = ${source}`.pipe(
+          Effect.timeoutOption('5 seconds'),
+        )
+
+        expect(Option.isSome(saved)).toBe(true)
+      }).pipe(Effect.scoped, Effect.provide(residentDatabaseWorkers(database)))
     }),
   ))
 

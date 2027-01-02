@@ -10,7 +10,6 @@ import type { RoomPart, RoomView } from '../../app-room-view.ts'
 import type { H } from '../../app-sheet.ts'
 import { roomPause } from '../room-budget.ts'
 import { openRoomQuestion, RoomQuestion } from '../room-panel.ts'
-import { roomReconnecting } from './RoomMembers.ts'
 import { roomThreadTitle } from './RoomPostRow.ts'
 import { roomQuestionOwner } from './RoomQuestions.ts'
 
@@ -220,13 +219,13 @@ const localTurnOff = ({ key, state }: RoomView, room: RoomId | null) => {
 
 const empty = { room: null, total: null, posts: [] }
 
-const announcedPause = ({ state, queries, workspace }: RoomView) => {
+const announcedPause = ({ state, queries, workspace, reconnecting }: RoomView) => {
   const { sidebarNow } = state
 
   if (
     sidebarNow === null ||
     workspace.preview ||
-    roomReconnecting(queries) ||
+    reconnecting ||
     !AsyncResult.isSuccess(queries.room)
   ) {
     return null

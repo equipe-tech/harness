@@ -49,7 +49,7 @@ test('turning collaboration off preserves the pending proposal until a fresh sub
 
       expect(yield* server.store.read(source)).toEqual(history)
       expect(server.provider.requests).toHaveLength(1)
-      expect(yield* sql`SELECT id FROM board_objectives`).toEqual([])
+      expect(yield* sql`SELECT objective FROM team_boards`).toEqual([])
 
       yield* room.allow(true)
 
@@ -62,7 +62,7 @@ test('turning collaboration off preserves the pending proposal until a fresh sub
       const ended = yield* runsEnded(server, source, 1)
 
       expect(tagged(ended, 'QuestionAnswered')).toMatchObject([{ reply: approved }])
-      expect(yield* sql`SELECT revision FROM board_objectives`.values).toEqual([[1]])
+      expect(yield* sql`SELECT revision FROM team_boards`.values).toEqual([[1]])
 
       yield* room.allow(false)
 
@@ -99,7 +99,7 @@ test('an explicit dismissal with collaboration off closes once and stays closed 
       expect(yield* rejected(server, answer(source, pending, approved))).toBe('InvalidInput')
       expect(yield* server.store.read(source)).toEqual(history)
       expect(server.provider.requests).toHaveLength(1)
-      expect(yield* sql`SELECT id FROM board_objectives`).toEqual([])
+      expect(yield* sql`SELECT objective FROM team_boards`).toEqual([])
     }),
   ))
 
@@ -115,8 +115,8 @@ test('turning off collaboration between consent admission and append refuses the
         const request = answer(source, pending, approved)
         const before = yield* server.store.read(source)
 
-        const allowed: typeof server.coordination.allowed = (thread, runId) =>
-          server.coordination.allowed(thread, runId).pipe(
+        const allowed: typeof server.coordination.allowed = (thread) =>
+          server.coordination.allowed(thread).pipe(
             Effect.tap((access) => {
               expect(access).toBe('Room')
 

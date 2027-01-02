@@ -1,11 +1,12 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
-import { RoomId, RoomPostId } from '@harness/contracts/room'
+import { RoomError, RoomId, RoomPostId } from '@harness/contracts/room'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 
 import { ChipTarget } from './message-draft.ts'
 import { blankRoomDraft, rebaseRoomEdit, roomDraftCheck, roomEdit } from './room-draft.ts'
+import { roomPostFailureText } from './room-failure.ts'
 import type { RoomDraft } from './room-panel.ts'
 
 const check = (letters: number) =>
@@ -102,6 +103,15 @@ test('only an intact submitted prefix is stripped, and only before its reset ren
   ).toBeUndefined()
 
   expect(rebaseRoomEdit(outgoing, { ...before, base: post })?.message).toEqual(addressed('ab'))
+})
+
+test('a draft and a refused post name every member that left', () => {
+  const threads = [ThreadId.make('x'), ThreadId.make('z')]
+  const refused = new RoomError({ reason: 'NotMember', threads })
+  const expected = 'x, z left the group. Remove their mentions to post.'
+
+  expect(roomDraftCheck(addressed('xz'), members).alert).toBe(expected)
+  expect(roomPostFailureText(refused, (id) => id)).toBe(expected)
 })
 
 test('an edit keeps departed chips but makes newly dropped foreign references plain text', () => {

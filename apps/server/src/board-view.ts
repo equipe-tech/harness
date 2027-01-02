@@ -13,10 +13,10 @@ import { RoomError } from '@harness/contracts/room'
 import { Effect, Schema } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
 
-import { boardAttention, boardReaders } from './board-channels.ts'
+import { boardReaders } from './board-access.ts'
 import { reviewState } from './board-review.ts'
 import { stoppedTasks } from './board-stopped-tasks.ts'
-import { heldAttempt, readyBoardTasks, reviewedTask } from './board-tasks.ts'
+import { readyBoardTasks, reviewedTask } from './board-tasks.ts'
 import { clippedExcerpt } from './clipped-text.ts'
 
 type Sql = SqlClient.SqlClient
@@ -65,12 +65,11 @@ const stateOf = (state: BoardTask['state']): BoardTaskRow['state'] => {
   return 'member' in state ? { _tag: state._tag, member: state.member } : { _tag: state._tag }
 }
 
-const rowOf = ({ id, author, title, guaranteed, state }: BoardTask, marks: Marks): BoardTaskRow => {
+const rowOf = ({ id, title, guaranteed, state }: BoardTask, marks: Marks): BoardTaskRow => {
   const stopped = marks.stopped.get(id)
 
   return {
     id,
-    author,
     title,
     ready: marks.ready.has(id),
     ...(stopped && { stopped }),
@@ -129,9 +128,6 @@ const detailOf = (task: BoardTask, known: ReadonlyMap<BoardTaskId, BoardTask>, m
 
 type Board = {
   readonly objective: ObjectiveId
-  readonly revision: number
-  readonly origin: ThreadId
-  readonly title: string
   readonly criteria: string | null
   readonly reviewer: ThreadId | null
   readonly version: number | null
@@ -144,16 +140,11 @@ const readableBoard = (
 ) =>
   Effect.map(
     sql<Board>`
-      SELECT o.id AS objective, o.revision, o.origin, COALESCE(
-        (SELECT origin.title FROM threads origin JOIN room_members present
-          ON present.thread_id=origin.id AND present.room=b.room WHERE origin.id=o.origin),
-        json_extract(t.thread_group, '$.name')
-      ) AS title, a.criteria, a.reviewer, a.generation + a.changes AS version, a.sealed_revision AS sealed
-      FROM (SELECT b.room AS reading, t.id AS reader ${boardReaders(sql)}
-        AND b.room=${room} AND b.project=${project} AND b.group_id=${group} AND t.id=${member})
-      JOIN team_boards b ON b.room=reading JOIN threads t ON t.id=reader
-      JOIN board_objectives o ON o.room=b.room
-      LEFT JOIN board_reviewers a ON a.objective=o.id
+      SELECT opened.objective, a.criteria, a.reviewer, a.generation + a.changes AS version,
+        a.sealed_revision AS sealed
+      FROM (SELECT b.objective ${boardReaders(sql)}
+        AND b.room=${room} AND b.project=${project} AND b.group_id=${group} AND t.id=${member}) opened
+      LEFT JOIN board_reviewers a ON a.objective=opened.objective
     `,
     ([board]) => board,
   )
@@ -188,7 +179,7 @@ export const boardView = Effect.fnUntraced(function* (sql: Sql, request: BoardTa
     return off
   }
 
-  const { objective, origin, revision, title } = board
+  const { objective } = board
   const open = yield* openTasks(sql, objective)
   const selected = request.task ? yield* tasksById(sql, objective, [request.task]) : []
 
@@ -205,23 +196,11 @@ export const boardView = Effect.fnUntraced(function* (sql: Sql, request: BoardTa
     stopped: yield* stoppedTasks(sql, [objective]),
   }
 
-  const owners = open.flatMap((task) => {
-    const held = heldAttempt(task)
-
-    return held ? [{ owner: held.member, stopped: marks.stopped.get(task.id) }] : []
-  })
-
-  const unreviewed = board.criteria !== null && board.reviewer === null && board.sealed === null
-
   return yield* opened({
     _tag: 'Opened',
     room: request.room,
-    revision,
-    title,
-    origin,
     open: open.map((task) => rowOf(task, marks)),
     finished: yield* finishedTasks(sql, objective),
-    attention: boardAttention(unreviewed, owners),
     ...(yield* guaranteeOf(sql, board)),
     ...(selected[0] && { detail: detailOf(selected[0], known, marks) }),
   })

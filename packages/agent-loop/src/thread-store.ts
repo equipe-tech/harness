@@ -38,7 +38,7 @@ import {
   serverDatabase,
   threadDatabaseReader,
 } from './thread-database.ts'
-import { lifecycleEvent, receiptEvent } from './thread-event-filters.ts'
+import { cancelledByUser, lifecycleEvent, receiptEvent } from './thread-event-filters.ts'
 import { makeLogSearch } from './thread-log.ts'
 import { isReaderAdmissionFailure, ThreadStoreError } from './thread-store-error.ts'
 import { toolFailureOr } from './tool-registry.ts'
@@ -436,8 +436,7 @@ const makeStore = (
       sql`
         SELECT 1 FROM thread_events INDEXED BY thread_events_lifecycle
         WHERE thread_id = ${threadId} AND ${lifecycleEvent(sql)} AND recorded_at >= ${since}
-          AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'RunCancelled'
-            AND json_type(payload, '$.source') IS NULL AND json_type(payload, '$.cause') IS NULL END
+          AND CASE WHEN json_valid(payload) THEN ${sql.literal(cancelledByUser('payload'))} END
         LIMIT 1
       `.pipe(
         Effect.map((rows) => rows.length > 0),

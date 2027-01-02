@@ -5,7 +5,7 @@ import { Command } from 'effect/ui'
 import { AppDef } from './app-definition.ts'
 import type { AppUpdate } from './app-definition.ts'
 import { selectedId } from './app-queries.ts'
-import { finishedRoomLoss, roomLossUpdates, startedRoomLoss } from './app-room-loss.ts'
+import { finishedRoomLoss, roomLossUpdates } from './app-room-loss.ts'
 import {
   acceptsDrops,
   groupingLocked,
@@ -13,7 +13,7 @@ import {
   visibleWorkspace,
 } from './app-sidebar-groups.ts'
 import { AppMessage } from './app-state.ts'
-import { startedTeamPrompt } from './app-team-prompt.ts'
+import { startedConfirmation } from './app-team-prompt.ts'
 import { bulkTargets } from './workspace/bulk-threads.ts'
 import type { RoomLoss } from './workspace/room-panel.ts'
 import { currentGroup } from './workspace/sidebar-groups.ts'
@@ -74,10 +74,7 @@ export const submitPlacement = (
     return $.model
   }
 
-  const edit = { _tag: 'Place', request } as const
-
-  const count =
-    !confirmed && (startedTeamPrompt($, edit, workspace) ?? startedRoomLoss($, edit, workspace))
+  const count = !confirmed && startedConfirmation($, { _tag: 'Place', request }, workspace)
 
   if (count) {
     return count

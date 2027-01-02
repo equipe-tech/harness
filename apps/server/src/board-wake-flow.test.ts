@@ -13,14 +13,9 @@ import { turn } from './board-expansion.fixture.ts'
 import { invitationAccess, invitationRun } from './invitation-run.ts'
 import { deliveryRoom } from './room-delivery.fixture.ts'
 import { pollUntil, reply, run, tagged } from './scenario.test-utils.ts'
+import { teamServer } from './team-board.fixture.ts'
 import { makeTeamBoard } from './team-board.ts'
-import {
-  completed,
-  conversation,
-  names,
-  requestServer,
-  runsEnded,
-} from './thread-requests.fixture.ts'
+import { completed, conversation, names, runsEnded } from './thread-requests.fixture.ts'
 import type { Turn } from './thread-requests.fixture.ts'
 
 type Room = Effect.Success<typeof deliveryRoom>
@@ -67,15 +62,7 @@ const connect = Effect.fnUntraced(function* (
     ]),
   )
 
-  const server = yield* requestServer(
-    room.database,
-    room.directory,
-    provider,
-    undefined,
-    undefined,
-    undefined,
-    { teamPlanning: true },
-  )
+  const server = yield* teamServer(room, provider)
 
   return { ...server, provider }
 })
@@ -111,7 +98,7 @@ const beforeWork = Effect.fnUntraced(function* (room: Room, full = false) {
 
   expect(yield* sql`SELECT state FROM board_waits`.values).toEqual([['Waiting']])
   expect(tagged(yield* store.read(source), 'ThreadRequestClosed')).toEqual([])
-  expect(yield* sql`SELECT revision FROM board_objectives`.values).toEqual([[2]])
+  expect(yield* sql`SELECT revision FROM team_boards`.values).toEqual([[2]])
 
   if (full) {
     const now = yield* Clock.currentTimeMillis
