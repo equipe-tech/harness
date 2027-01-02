@@ -142,8 +142,11 @@ test('a failure stays with its agent while the others continue and while another
     .props({ ...props, limit: { ...limit, paused: [paused(web)] } })
     .expect(Locator.inside(ofWeb, alert))
     .toHaveText('Could not continue 1 agent. Try again.')
-    .expect(resume)
-    .toHaveAttribute('aria-disabled', 'false')
+    .click(Locator.inside(ofWeb, resume))
+    .expectExact(ChangePauses.make({ action: 'Continue', members: [paused(web)] }))
+    .expect(alert)
+    .toBeAbsent()
+    .resolve(ChangePauses, [])
 })
 
 test('each row states the share and the time that are true for its agents', () => {
