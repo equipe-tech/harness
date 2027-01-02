@@ -119,6 +119,7 @@ export const storeTasks = Effect.fnUntraced(function* (
   { objective, revision }: Pick<BoardReceipt, 'objective' | 'revision'>,
   before: ReadonlyArray<BoardTask>,
   changes: ReadonlyArray<BoardTask>,
+  signalled: ReadonlyArray<BoardTask> = before,
 ) {
   const after = new Map(before.map((task) => [task.id, task]))
   const stored: Array<BoardTask> = []
@@ -153,7 +154,7 @@ export const storeTasks = Effect.fnUntraced(function* (
   yield* refreshBoardSignals(sql, objective, {
     actor: threadId,
     revision,
-    before,
+    before: signalled,
     after: [...after.values()],
   })
 

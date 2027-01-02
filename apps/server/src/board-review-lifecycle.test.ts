@@ -220,3 +220,27 @@ test('criteria change or end only after the user approves the exact proposal', (
       expect(yield* read).not.toHaveProperty('review')
     }),
   ))
+
+test('a member that takes over a guarantee with finished work can wait for its review', () =>
+  run(
+    Effect.gen(function* () {
+      const team = yield* guarded
+      const { board, asTarget, member, source, sql, policy, project } = team
+      const { tasks } = yield* asTarget(board.read(member('read')))
+      const done = yield* Effect.fromNullishOr(tasks[0]?.id)
+
+      yield* policy.group({ action: 'remove', project, threads: [source] })
+
+      yield* asTarget(
+        board.planning(member('guarantee'), {
+          action: { _tag: 'Guarantee', criteria: 'The guide is clear', tasks: [done] },
+        }),
+      )
+
+      expect((yield* asTarget(board.read(member('verify')))).review?.status).toBe('Ready')
+
+      expect(
+        yield* sql`SELECT task, active FROM board_signal_causes WHERE kind='Review'`.values,
+      ).toEqual([[done, 1]])
+    }),
+  ))

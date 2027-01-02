@@ -74,9 +74,9 @@ export const startGuarantee = Effect.fnUntraced(function* (
       generation=generation+1, sealed_revision=NULL
   `
 
-  const before = saved.map(withoutGuarantee)
+  const unmarked = saved.map(withoutGuarantee)
 
-  const changes = before.flatMap((task, index): ReadonlyArray<BoardTask> => {
+  const changes = unmarked.flatMap((task, index): ReadonlyArray<BoardTask> => {
     if (counted.includes(task.id)) {
       return [{ ...task, guaranteed: true }]
     }
@@ -84,7 +84,7 @@ export const startGuarantee = Effect.fnUntraced(function* (
     return saved[index]?.guaranteed ? [task] : []
   })
 
-  yield* storeTasks(sql, actor, receipt, saved, changes)
+  yield* storeTasks(sql, actor, receipt, saved, changes, unmarked)
 })
 
 export const applyGuarantee = Effect.fnUntraced(function* (

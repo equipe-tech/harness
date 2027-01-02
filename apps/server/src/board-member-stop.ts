@@ -30,21 +30,24 @@ export const recordedMemberStop = (
   { changes, stopMember }: Execution,
 ): Execution => ({
   changes,
-  stopMember: (member, since) =>
-    recordStop(sql, member).pipe(
+  stopMember: Effect.fnUntraced(function* (member, since) {
+    const recorded = yield* recordStop(sql, member).pipe(
       sql.withTransaction,
       Effect.mapError(unavailable),
-      Effect.tap((withdrawn) =>
-        Effect.sync(() => {
-          for (const { source } of withdrawn) {
-            changes.publish(source, 'Durable')
-          }
+      Effect.exit,
+    )
 
-          if (withdrawn.length > 0) {
-            changes.recheckBoard({ thread: member })
-          }
-        }),
-      ),
-      Effect.andThen(stopMember(member, since)),
-    ),
+    const stopped = yield* stopMember(member, since)
+    const withdrawn = yield* recorded
+
+    for (const { source } of withdrawn) {
+      changes.publish(source, 'Durable')
+    }
+
+    if (withdrawn.length > 0) {
+      changes.recheckBoard({ thread: member })
+    }
+
+    return stopped
+  }),
 })

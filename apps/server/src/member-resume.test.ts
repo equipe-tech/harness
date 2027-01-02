@@ -138,6 +138,32 @@ test('a stop withdraws the return that the user approved before it', () =>
     }),
   ))
 
+test('a stop that cannot be recorded still stops the member and is not confirmed', () =>
+  timed(
+    Effect.gen(function* () {
+      const { sql, target } = yield* reservedBoard
+      const stopped: Array<string> = []
+
+      yield* sql`
+        CREATE TRIGGER failing_stop BEFORE INSERT ON board_stops
+        BEGIN SELECT RAISE(ABORT, 'The database is busy'); END
+      `
+
+      const { stopMember } = recordedMemberStop(sql, {
+        changes: makeThreadChanges(),
+        stopMember: (member) =>
+          Effect.sync(() => {
+            stopped.push(member)
+
+            return 'Stopped'
+          }),
+      })
+
+      expect(yield* Effect.flip(stopMember(target, 0))).toMatchObject({ reason: 'Unavailable' })
+      expect(stopped).toEqual([target])
+    }),
+  ))
+
 test('a second stop of a stopped member counts, so an earlier message asks nothing', () =>
   run(
     Effect.gen(function* () {
