@@ -13,7 +13,7 @@ import type { RoomAction, RoomSummary } from '@harness/contracts/room'
 import { PausedMember, TeamLimitPause, teamLimitRange } from '@harness/contracts/team-limit'
 import type { TeamLimit } from '@harness/contracts/team-limit'
 import { matchingQuota, ResumeSchedule } from '@harness/contracts/workspace-rpc'
-import { Clock, Effect, Schema } from 'effect'
+import { Clock, Effect, Schedule, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { resumedAfterPause } from './board-stopped-tasks.ts'
@@ -116,7 +116,7 @@ export const makeTeamLimit = (
   return {
     check: (request) =>
       refused(request).pipe(
-        Effect.retry({ times: 2 }),
+        Effect.retry({ times: 2, schedule: Schedule.exponential('50 millis') }),
         Effect.catch((error) =>
           Effect.as(
             Effect.logWarning('Could not check the team limit.', { id: request.threadId, error }),

@@ -82,11 +82,15 @@ export const recoverResponse = (
 ) => {
   const fallBack = (phase: Streaming, { teamLimit }: ProviderError) =>
     Effect.gen(function* () {
+      const history = yield* store.readForRun(threadId)
+      const input = interruptInput(history)
+
       if (teamLimit) {
-        return Option.none()
+        return input.length > 0
+          ? Option.some(yield* openResponse(phase.run, history, input, carried(phase)))
+          : Option.none()
       }
 
-      const history = yield* store.readForRun(threadId)
       const current = Option.getOrUndefined(runAccount(history, phase.run.id))
 
       if (current === undefined) {
@@ -106,14 +110,7 @@ export const recoverResponse = (
         fallbackFrom: current,
       })
 
-      return Option.some(
-        yield* openResponse(
-          phase.run,
-          [...history, bound],
-          interruptInput(history),
-          carried(phase),
-        ),
-      )
+      return Option.some(yield* openResponse(phase.run, [...history, bound], input, carried(phase)))
     })
 
   const retryOrFail = (phase: Streaming, failure: ProviderError) =>

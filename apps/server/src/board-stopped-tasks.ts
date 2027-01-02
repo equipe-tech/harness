@@ -15,7 +15,9 @@ export const resumedAfterPause = (stop: string) => `EXISTS (
         AND json_extract(e.payload,'$.runId')=json_extract(${stop}.payload,'$.runId')
     )`
 
-export const stoppedTasksView = `CREATE VIEW IF NOT EXISTS board_stopped_tasks AS
+export const stoppedTasksView = [
+  'DROP VIEW IF EXISTS board_stopped_tasks',
+  `CREATE VIEW board_stopped_tasks AS
   SELECT t.id AS task,t.objective,t.owner,stop.sequence,
     CASE WHEN ${cancelledByUser('stop.payload')} THEN 'ByUser' ELSE 'Unexpected' END AS stop
   FROM board_tasks t JOIN thread_events stop ON stop.thread_id=t.owner AND stop.sequence=(
@@ -34,7 +36,8 @@ export const stoppedTasksView = `CREATE VIEW IF NOT EXISTS board_stopped_tasks A
     AND NOT ${startsQueuedInput('t.owner')}
   UNION ALL SELECT t.id,t.objective,t.owner,0,'Unexpected' FROM board_tasks t
   WHERE t.finished IS NULL AND t.owner IS NOT NULL
-    AND NOT EXISTS (SELECT 1 FROM threads WHERE id=t.owner)`
+    AND NOT EXISTS (SELECT 1 FROM threads WHERE id=t.owner)`,
+]
 
 export const stoppedTasks = (sql: SqlClient.SqlClient, objectives: ReadonlyArray<ObjectiveId>) =>
   Effect.map(

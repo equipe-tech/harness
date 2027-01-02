@@ -7,7 +7,7 @@ import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Context, Effect, Layer, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
-import { pauseNeutralTags, quotaPause } from './quota-pause.ts'
+import { pauseNeutralTags, quotaPause, teamPauseClosings } from './quota-pause.ts'
 import { isWorkerRow } from './worker-row.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
@@ -85,12 +85,14 @@ export const makeQuotaResumeStore = Effect.fnUntraced(function* (database: strin
 
   const paused = (id: string, stopSequence: number) => sql`
     EXISTS (
-      SELECT 1 FROM thread_events WHERE thread_id = ${id} AND sequence = ${stopSequence}
-        AND json_extract(payload, '$._tag') = 'RunPaused'
-    ) AND NOT EXISTS (
-      SELECT 1 FROM thread_events WHERE thread_id = ${id} AND sequence > ${stopSequence}
-        AND (json_extract(payload, '$._tag') NOT IN ${sql.in(pauseNeutralTags)}
-          OR json_extract(payload, '$.continuation') IS NOT NULL)
+      SELECT 1 FROM thread_events p WHERE p.thread_id = ${id} AND p.sequence = ${stopSequence}
+        AND json_extract(p.payload, '$._tag') = 'RunPaused' AND NOT EXISTS (
+          SELECT 1 FROM thread_events e WHERE e.thread_id = p.thread_id AND e.sequence > p.sequence
+            AND (json_extract(e.payload, '$.continuation') IS NOT NULL
+              OR json_extract(e.payload, '$._tag') NOT IN ${sql.in(pauseNeutralTags)}
+              AND (json_type(p.payload, '$.teamLimit') IS NULL
+                OR json_extract(e.payload, '$._tag') NOT IN ${sql.in(teamPauseClosings)}))
+        )
     )
   `
 

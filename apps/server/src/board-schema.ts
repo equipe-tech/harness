@@ -129,7 +129,7 @@ export const installBoardSchema = Effect.fnUntraced(function* (sql: SqlClient.Sq
         ...boardReportSchema,
         quotaResumeTable,
         ...teamLimitSchema,
-        stoppedTasksView,
+        ...stoppedTasksView,
         suspendAttempt,
       ]) {
         yield* sql.unsafe(statement)

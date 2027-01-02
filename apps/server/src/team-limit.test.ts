@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { InputId, RunId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
+import { RoomId } from '@harness/contracts/room'
 import { Effect } from 'effect'
 import { TestClock } from 'effect/testing'
 
@@ -509,7 +510,11 @@ test('a change of the limit for another group or an old Room changes nothing', (
       const action = { _tag: 'SetLimit', room, percent: 80 } as const
       const other = yield* Effect.flip(rooms.change({ project, group: 'other', action }))
 
-      expect(other).toMatchObject({ reason: 'Changed' })
+      const old = { ...action, room: RoomId.make('old') }
+      const replaced = yield* Effect.flip(rooms.change({ project, group, action: old }))
+
+      expect([other, replaced]).toMatchObject([{ reason: 'Changed' }, { reason: 'Changed' }])
+      expect(yield* sql`SELECT percent FROM board_limits`.values).toEqual([])
 
       yield* rooms.change({ project, group, action })
 

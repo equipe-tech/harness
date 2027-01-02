@@ -14,8 +14,24 @@ export const pauseNeutralTags: ReadonlyArray<ThreadEvent['_tag']> = [
   'InheritedHistoryCompacted',
 ]
 
+export const teamPauseClosings: ReadonlyArray<ThreadEvent['_tag']> = [
+  'CommandSessionClosed',
+  'CellEnded',
+  'CellOutputLost',
+]
+
+const lastPause = (events: ReadonlyArray<ThreadEvent>) => {
+  const closing = events.findLast(({ _tag }) => !pauseNeutralTags.includes(_tag))
+
+  const last = events.findLast(
+    ({ _tag }) => !pauseNeutralTags.includes(_tag) && !teamPauseClosings.includes(_tag),
+  )
+
+  return last === closing || (last?._tag === 'RunPaused' && last.teamLimit) ? last : closing
+}
+
 export const heldPause = (events: ReadonlyArray<ThreadEvent>) => {
-  const pause = events.findLast(({ _tag }) => !pauseNeutralTags.includes(_tag))
+  const pause = lastPause(events)
 
   if (
     pause?._tag !== 'RunPaused' ||
