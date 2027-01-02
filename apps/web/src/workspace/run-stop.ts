@@ -71,9 +71,10 @@ export const recordedStop = (thread: StoppedThread) => {
   }
 
   const matches =
-    thread.stopSequence === undefined || stoppedWithoutRun(thread)
+    stoppedWithoutRun(thread) ||
+    (thread.stopSequence === undefined
       ? stop.sequence >= turn
-      : stop.sequence === thread.stopSequence
+      : stop.sequence === thread.stopSequence)
 
   return matches ? stop : undefined
 }
