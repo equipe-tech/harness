@@ -22,6 +22,7 @@ import {
 } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
+import { menuItem } from './button-locator.fixture.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { SendThreadInput } from './workspace/components/Composer.ts'
 import { PanelWidth } from './workspace/components/PanelFrame.ts'
@@ -80,7 +81,6 @@ const section = Locator.inside(panel, HtmlLocator.role('region', { name: 'Pull r
 
 const pullRequestMenu = 'pull-request-menu-acme/app#236'
 const openedMenu = MenuEvents.RequestedOpen({ reason: 'trigger-press', triggerId: null })
-const menuItem = (name: string) => HtmlLocator.role('menuitem', { name })
 
 const environmentKey = 'thread-environment:"alpha",0,0'
 

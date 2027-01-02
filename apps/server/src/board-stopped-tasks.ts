@@ -12,6 +12,7 @@ export const resumedAfterPause = (stop: string) => `EXISTS (
           'ToolCallStarted','ItemCompleted','RoomPostsRead','ThreadNoticeRead','ProviderAccountBound',
           'InstructionsLoaded','HistoryCompacted'
         )
+        AND json_type(e.payload,'$.nested') IS NULL
         AND json_extract(e.payload,'$.runId')=json_extract(${stop}.payload,'$.runId')
     )`
 

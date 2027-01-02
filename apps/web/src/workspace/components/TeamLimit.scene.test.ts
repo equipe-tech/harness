@@ -140,7 +140,6 @@ test('a failure stays with its agent while the others continue and while another
     .expect(Locator.inside(ofCodex, resume))
     .toHaveAttribute('aria-disabled', 'true')
     .props({ ...props, limit: { ...limit, paused: [paused(web)] } })
-    .mounted(ofWeb, ReturnFocus)
     .expect(Locator.inside(ofWeb, alert))
     .toHaveText('Could not continue 1 agent. Try again.')
     .expect(resume)

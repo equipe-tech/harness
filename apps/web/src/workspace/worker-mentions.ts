@@ -15,7 +15,7 @@ import type { MentionScope } from './mention-catalog.ts'
 import { ChipTarget } from './message-draft.ts'
 import { foldText } from './palette-ranking.ts'
 import { groupMention, threadMention } from './reference-text.ts'
-import { activityAge } from './thread-summary.ts'
+import { activityAge, threadLabel } from './thread-summary.ts'
 
 export type NamedSources = {
   readonly workers: ReadonlyArray<ThreadSummary>
@@ -97,10 +97,13 @@ const sideChatSection = <M>(
   }
 }
 
-const threadState = ({ status, lifecycle }: ThreadSummary) =>
-  lifecycle === undefined || lifecycle.state === 'Active'
-    ? threadStatusLabel[status]
+const threadState = (thread: ThreadSummary) => {
+  const { lifecycle } = thread
+
+  return lifecycle === undefined || lifecycle.state === 'Active'
+    ? threadLabel(thread)
     : lifecycle.state
+}
 
 const lastActive = ({ lastActivityAt }: ThreadSummary, now: number | null) =>
   lastActivityAt === null || now === null

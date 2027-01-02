@@ -54,9 +54,9 @@ export type PausedGroup = {
 const momentAfter = (at: number, now: number | null) =>
   now !== null && at > now ? quotaMoment(at, now) : undefined
 
-const resumeText = (scheduled: boolean, moment: string | undefined) => {
+const resumeText = (scheduled: boolean, moment: string | undefined, now: number | null) => {
   if (moment === undefined) {
-    return scheduled ? ' Waiting for quota.' : ''
+    return scheduled && now !== null ? ' Waiting for quota.' : ''
   }
 
   return ` ${scheduled ? 'Resumes' : 'Resets'} ${moment}.`
@@ -74,20 +74,26 @@ export const pausedGroups = ({ limit, members, usage, now }: Team): ReadonlyArra
     ]),
   )
 
+  const rows = new Map<string, number>()
+
   return Object.values(groups).map((paused) => {
-    const [{ thread, stopSequence, account, window, percent, schedule }] = paused
+    const [{ thread, account, window, percent, schedule }] = paused
     const provider = providerOf(members, thread)
     const name = provider ? accountLabel(usage, { provider, account }) : 'plan'
     const scheduled = schedule !== undefined
     const resetsAt = schedule?.resetsAt ?? Math.max(...paused.map((member) => member.resetsAt))
     const moment = momentAfter(resetsAt, now)
+    const key = JSON.stringify([provider, account, window, percent])
+    const row = rows.get(key) ?? 0
+
+    rows.set(key, row + 1)
 
     return {
-      key: `${thread}:${stopSequence}`,
+      key: `${key}:${row}`,
       action: scheduled ? 'Cancel' : moment === undefined ? undefined : 'Schedule',
       moment,
       members: paused,
-      text: `${counted(paused.length, 'agent')} paused at ${percent}% of the ${name} ${quotaLimitName(window)} limit.${resumeText(scheduled, moment)}`,
+      text: `${counted(paused.length, 'agent')} paused at ${percent}% of the ${name} ${quotaLimitName(window)} limit.${resumeText(scheduled, moment, now)}`,
     }
   })
 }
