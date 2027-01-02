@@ -151,6 +151,7 @@ export const threadLinks = (
     from,
     ...sharedTargets(workspace, known, from),
     pick: AppMessage.PickedThread,
+    follow: (citation) => AppMessage.FollowedCitation({ from, citation }),
   }
 
   known.links.delete(from)

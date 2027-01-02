@@ -1,3 +1,4 @@
+import { citationPlainText } from '@harness/contracts/assistant-citation'
 import {
   groupReference,
   namedMentionLabel,
@@ -128,36 +129,66 @@ const reference = (target: ChipTarget | Mention['target']) => {
   }
 }
 
-export const copiedText = (
+type CopiedTarget = ChipTarget | Mention['target']
+
+type CitationCopy = 'Quotes' | 'Chips'
+
+type Marker = {
+  readonly start: number
+  readonly end: number
+  readonly marker: string
+  readonly target?: CopiedTarget | null
+}
+
+const copiedMarker = (
   text: string,
-  mentions: ReadonlyArray<Chip<ChipTarget | Mention['target']>>,
+  { start, end, target }: Chip<CopiedTarget>,
+  citations: CitationCopy,
+): ReadonlyArray<Marker> => {
+  if (target._tag === 'Citation') {
+    return citations === 'Chips'
+      ? [{ start, end, marker: text.slice(start, end), target }]
+      : [{ start, end, marker: citationPlainText(target.citation) }]
+  }
+
+  const marker = reference(target)
+
+  return marker === undefined ? [] : [{ start, end, marker, target: null }]
+}
+
+export const copiedChips = (
+  text: string,
+  mentions: ReadonlyArray<Chip<CopiedTarget>>,
+  citations: CitationCopy,
 ) => {
   const markers = [
-    ...writtenReferences(text, mentions).map(({ start, end }) => ({
+    ...writtenReferences(text, mentions).map(({ start, end }): Marker => ({
       start,
       end,
       marker: text.slice(start, end),
+      target: null,
     })),
-    ...mentions.flatMap(({ start, end, target }) => {
-      const marker = reference(target)
-
-      return marker === undefined ? [] : [{ start, end, marker }]
-    }),
+    ...mentions.flatMap((mention) => copiedMarker(text, mention, citations)),
   ].toSorted((first, second) => first.start - second.start)
 
-  const kept: Array<Chip<null>> = []
+  const kept: Array<Chip<CopiedTarget | null>> = []
   let copied = ''
   let offset = 0
 
-  for (const { start, end, marker } of markers) {
+  for (const { start, end, marker, target } of markers) {
     copied += text.slice(offset, start)
 
-    kept.push({ start: copied.length, end: copied.length + marker.length, target: null })
+    if (target !== undefined) {
+      kept.push({ start: copied.length, end: copied.length + marker.length, target })
+    }
 
     copied += marker
 
     offset = end
   }
 
-  return withInertReferences({ text: copied + text.slice(offset), mentions: kept }).text
+  return withInertReferences({ text: copied + text.slice(offset), mentions: kept })
 }
+
+export const copiedText = (text: string, mentions: ReadonlyArray<Chip<CopiedTarget>>) =>
+  copiedChips(text, mentions, 'Quotes').text

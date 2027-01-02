@@ -12,6 +12,7 @@ import { appHead, changedAttention } from './app-attention.ts'
 import { commandUpdates, DeleteBackgroundCommand } from './app-background.ts'
 import { openedBranchChat } from './app-branch-chat.ts'
 import { bulkThreadUpdates } from './app-bulk-threads.ts'
+import { citationUpdates } from './app-citations.ts'
 import {
   changedModelMenu,
   closedDrawer,
@@ -220,6 +221,7 @@ export const AppNoDeps = AppDef.make({
     ...savedDraftUpdates,
     ...enteredDraftUpdates,
     ...sideChatUpdates,
+    ...citationUpdates,
     ...sideChatChangeUpdates,
     ...roomUpdates,
     MovedCaret: movedCaret,

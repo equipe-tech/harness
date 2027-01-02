@@ -10,7 +10,7 @@ import { RunFoldChoice, RunFoldChoices, RunFoldLimit } from '../run-folds.ts'
 import type { RunFold } from '../run-folds.ts'
 import { isNearTimelineEnd } from '../timeline-scroll.ts'
 
-const RunFoldsMessage = UiSchema.TaggedEnum({
+export const RunFoldsMessage = UiSchema.TaggedEnum({
   ToggledRunFold: { sequence: Schema.Natural, choice: RunFoldChoice },
   ChangedFoldLimit: { limit: Schema.NullOr(RunFoldLimit) },
 })

@@ -5,6 +5,7 @@ import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import { Effect } from 'effect'
 import { Command } from 'effect/ui'
 
+import { rejectsReference } from './mention-support.ts'
 import { requireServerSupport, WorkspaceClient } from './services/WorkspaceClient.ts'
 import type { SideStart } from './side-start.ts'
 
@@ -16,7 +17,10 @@ class BeginSideChat extends Command.Service<BeginSideChat>()('workspace/BeginSid
   static readonly layer = this.toLayer(
     Effect.map(
       WorkspaceClient,
-      (client) => (request) => requireServerSupport(client.StartSideChat(request)),
+      (client) => (request) =>
+        requireServerSupport(client.StartSideChat(request), (defect) =>
+          rejectsReference(defect, request.mentions),
+        ),
     ),
   )
 }

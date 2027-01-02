@@ -30,6 +30,7 @@ const SavedMention = Schema.Struct({
     ChipTarget.cases.Worker,
     ChipTarget.cases.Thread,
     ChipTarget.cases.Group,
+    ChipTarget.cases.Citation,
     ChipTarget.cases.Skill,
   ]),
 })

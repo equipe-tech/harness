@@ -14,6 +14,8 @@ import { isGitHubUrl } from '../github-links.ts'
 import type { messageLinkParts } from '../message-links.ts'
 import { copiedText } from '../reference-text.ts'
 import { userMessageParts } from '../user-message-parts.ts'
+import { citationCard } from './CitationCard.ts'
+import type { FollowCitation } from './CitationCard.ts'
 import { CopyButton } from './CopyButton.ts'
 import { externalLink } from './ExternalLink.ts'
 import { gitHubLink } from './GitHubLink.ts'
@@ -69,6 +71,7 @@ const mentionView = <M>(
   entry: Message,
   part: MentionPart,
   pick: PickThread<M> | undefined,
+  follow: FollowCitation<M> | undefined,
 ) =>
   MentionTarget.match(part.mention.target, {
     Image: ({ attachmentId }) =>
@@ -83,6 +86,7 @@ const mentionView = <M>(
       threadMention(h, mentionKey(thread, entry, part), id, pick, part.label.slice(1)),
     Group: ({ group }) =>
       groupMention(h, mentionKey(thread, entry, part), group, part.label.slice(1)),
+    Citation: ({ citation }) => citationCard(h, citation, follow),
     Skill: ({ name }) => mentionChip(h, 'tool', icon(h, 'package'), name),
   })
 
@@ -134,21 +138,33 @@ function* visibleParts(entry: Message, limit: number | undefined) {
   yield '…'
 }
 
+type UserPart = ReturnType<typeof visibleParts> extends Generator<infer Part> ? Part : never
+
+const isCard = (part: UserPart | undefined) =>
+  typeof part === 'object' && 'mention' in part && part.mention.target._tag === 'Citation'
+
+const textBesideCards = (text: string, previous?: UserPart, next?: UserPart) => {
+  const opened = isCard(previous) ? text.replace(/^[\t ]*\n?/u, '') : text
+
+  return isCard(next) ? opened.replace(/\n?[\t ]*$/u, '') : opened
+}
+
 const userText = <M>(
   h: Html.H<M>,
   thread: ThreadId,
   workers: Workers,
   entry: Message,
   pick: PickThread<M> | undefined,
+  follow: FollowCitation<M> | undefined,
   end?: number,
 ) =>
-  Array.from(visibleParts(entry, end), (part, index) => {
+  Array.from(visibleParts(entry, end)).map((part, index, parts) => {
     if (typeof part === 'string') {
-      return part
+      return textBesideCards(part, parts[index - 1], parts[index + 1])
     }
 
     return 'mention' in part
-      ? mentionView(h, thread, workers, entry, part, pick)
+      ? mentionView(h, thread, workers, entry, part, pick, follow)
       : linkView(h, thread, `${thread}-${entry.sequence}-link-${index}`, part)
   })
 
@@ -247,6 +263,7 @@ export const userMessage = <M>(
   sentAt: number | null,
   delivery?: QueuedDelivery,
   pick?: PickThread<M>,
+  follow?: FollowCitation<M>,
 ) => {
   const { text, sequence, attachments = [] } = entry
   const queued = delivery !== undefined
@@ -275,7 +292,7 @@ export const userMessage = <M>(
       h.p
         .class('message message-user')
         .attrs({ id: fold?.id, 'aria-label': attachments.length === 0 ? entry.role : undefined })
-        .children(userText(h, thread, workers, entry, pick, fold?.end))
+        .children(userText(h, thread, workers, entry, pick, follow, fold?.end))
 
     const body =
       attachments.length === 0

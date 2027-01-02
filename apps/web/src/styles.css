@@ -5014,26 +5014,6 @@ textarea:focus-visible {
   align-items: center;
   gap: var(--space-2);
 }
-.passage-action {
-  position: absolute;
-  inset-block-start: var(--passage-top);
-  inset-inline-start: var(--passage-left);
-  z-index: 2;
-  display: grid;
-  grid-template-columns: minmax(0, var(--passage-inset)) max-content;
-  width: var(--passage-width);
-  pointer-events: none;
-}
-.passage-action[hidden] {
-  display: none;
-}
-.passage-action > button {
-  grid-column: 2;
-  pointer-events: auto;
-}
-.timeline:active ~ .passage-action > button {
-  pointer-events: none;
-}
 .row-side-chat {
   display: inline-flex;
   flex: none;

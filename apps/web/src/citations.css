@@ -1,0 +1,212 @@
+@property --citation-strength {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+
+.passage-actions {
+  display: contents;
+}
+
+.passage-action {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border-radius: var(--rounded-lg);
+  background: var(--surface-popover);
+  box-shadow:
+    0 0 0 var(--edge-hairline-width) var(--elevation-2-ring),
+    0 1px 2px var(--elevation-2-contact),
+    0 12px 32px -8px var(--elevation-2-drop);
+}
+
+[data-citation-highlighted]::highlight(harness-citation),
+[data-citation-highlighted] ::highlight(harness-citation) {
+  background-color: color-mix(
+    in oklab,
+    var(--reference-conversation) calc(var(--citation-strength) * 45%),
+    transparent
+  );
+}
+
+.message-assistant::highlight(harness-citation-comment),
+.message-assistant ::highlight(harness-citation-comment) {
+  background-color: color-mix(in oklab, var(--reference-conversation) 45%, transparent);
+}
+
+.message-assistant > .markdown:focus {
+  outline: none;
+}
+
+.citation-chip-source,
+.citation-chip-comment {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rounded-xs);
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  cursor: pointer;
+}
+
+.citation-chip-source {
+  max-width: 16em;
+}
+
+.citation-chip-comment {
+  flex: none;
+  opacity: 0.7;
+}
+
+.citation-chip-comment:is(:hover, :focus-visible) {
+  opacity: 1;
+}
+
+:is(.citation-chip-source, .citation-chip-comment) > .icon {
+  flex: none;
+  width: var(--badge-icon);
+  height: var(--badge-icon);
+}
+
+.citation-comment {
+  position: fixed;
+  inset: auto;
+  gap: var(--space-2);
+  width: min(320px, calc(100vw - 2rem));
+  margin: 0;
+  padding: var(--space-2);
+  border: 0;
+  overflow-y: auto;
+  color: var(--ink-text);
+}
+
+.citation-comment:not(:popover-open) {
+  display: none;
+}
+
+.citation-comment-field {
+  field-sizing: content;
+  width: 100%;
+  min-height: 64px;
+  max-height: 160px;
+  padding: var(--space-1);
+  border: 0;
+  outline: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  resize: none;
+}
+
+.citation-comment-field::placeholder {
+  color: var(--ink-text-muted);
+}
+
+.citation-comment > p {
+  margin: 0;
+  color: var(--ink-text-muted);
+  font-size: var(--type-mini-size);
+  line-height: var(--type-mini-leading);
+}
+
+.citation-comment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
+
+.citation-keys {
+  opacity: 0.7;
+}
+
+.citation-sent,
+.citation-card-comment,
+.citation-card-text {
+  display: block;
+}
+
+.citation-sent {
+  margin-block: var(--space-2);
+  white-space: pre-wrap;
+}
+
+.citation-sent:first-child {
+  margin-block-start: 0;
+}
+
+.citation-sent:last-child {
+  margin-block-end: 0;
+}
+
+.citation-card {
+  display: block;
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--rounded-md);
+  background: color-mix(in oklab, currentColor 8%, transparent);
+  color: inherit;
+  font: inherit;
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+button.citation-card {
+  cursor: pointer;
+}
+
+button.citation-card:hover {
+  background: color-mix(in oklab, currentColor 14%, transparent);
+}
+
+.citation-card-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.citation-card mark {
+  padding-inline: 2px;
+  border-radius: var(--rounded-xs);
+  background: color-mix(in oklab, currentColor 14%, transparent);
+  color: inherit;
+}
+
+.citation-card-comment {
+  margin-block-start: var(--space-1);
+}
+
+.citation-reveal {
+  position: sticky;
+  inset-block-end: var(--space-2);
+  z-index: 1;
+  display: flex;
+  justify-content: center;
+  height: 0;
+  align-items: flex-end;
+  pointer-events: none;
+}
+
+.citation-notice {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--rounded-md);
+  background: var(--surface-popover);
+  color: var(--ink-text);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+  box-shadow: 0 0 0 var(--edge-hairline-width) var(--elevation-2-ring);
+}

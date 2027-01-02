@@ -11,6 +11,7 @@ import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Match } from 'effect'
 import type { Schema } from 'effect'
 
+import { citedInput } from './citation-block.ts'
 import { appendNotes, mentionNotes } from './mention-notes.ts'
 import type { PendingInput } from './thread-projections.ts'
 
@@ -34,24 +35,31 @@ export const clipExcerpt = (text: string, limit: number) => {
   return `${start}${omission}${end}`
 }
 
-export const inputText = (
-  {
-    text,
-    attachments,
-    mentions,
-  }: {
-    readonly text: string
-    readonly attachments: ReadonlyArray<InputAttachment>
-    readonly mentions: ReadonlyArray<Mention>
-  },
-  limit?: number,
-) => {
-  const body =
-    attachments.length === 0
-      ? text
-      : `Attachments: ${attachments.map(({ name }) => JSON.stringify(name)).join(', ')}\n${text}`
+type ReadInput = {
+  readonly text: string
+  readonly attachments: ReadonlyArray<InputAttachment>
+  readonly mentions: ReadonlyArray<Mention>
+}
 
-  const notes = mentionNotes(text, mentions)
+const attachedText = (text: string, attachments: ReadonlyArray<InputAttachment>) =>
+  attachments.length === 0
+    ? text
+    : `Attachments: ${attachments.map(({ name }) => JSON.stringify(name)).join(', ')}\n${text}`
+
+const limitedCitations = ({ text, mentions }: ReadInput, limit: number) => {
+  const cited = citedInput(text, mentions)
+  const cost = cited.notes.reduce((total, note) => total + note.length + 2, 0)
+
+  return cost + Math.min(text.length, Math.ceil(limit / 2)) <= limit ? cited : { text, notes: [] }
+}
+
+export const inputText = (input: ReadInput, limit?: number) => {
+  const { text, attachments, mentions } = input
+
+  const cited = limit === undefined ? citedInput(text, mentions) : limitedCitations(input, limit)
+
+  const body = attachedText(cited.text, attachments)
+  const notes = [...cited.notes, ...mentionNotes(text, mentions)]
 
   if (limit === undefined) {
     return appendNotes(body, notes)

@@ -1,3 +1,4 @@
+import { AssistantCitation } from '@harness/contracts/assistant-citation'
 import { ThreadGroup } from '@harness/contracts/coordination'
 import { ThreadId } from '@harness/contracts/ids'
 import { SkillSource } from '@harness/contracts/mention'
@@ -15,6 +16,7 @@ export const ChipTarget = UiSchema.TaggedEnum({
   Worker: { thread: ThreadId, provider: ProviderName },
   Thread: { thread: ThreadId },
   Group: { group: ThreadGroup.fields.id },
+  Citation: { citation: AssistantCitation },
   Skill: { name: Schema.NonEmptyString, source: SkillSource },
 })
 

@@ -1,3 +1,4 @@
+import type { AssistantCitation } from '@harness/contracts/assistant-citation'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { ImageMediaType } from '@harness/contracts/input-attachment'
 import {
@@ -302,6 +303,7 @@ type Controls<M> = {
   readonly notice: string | undefined
   readonly edit: (message: MessageDraft, caret: Caret, rejected: ReadonlyArray<FileRejection>) => M
   readonly moved: (caret: Caret) => M
+  readonly followed: (citation: AssistantCitation) => M
   readonly drawer: Drawer<M> | undefined
   readonly modelMenu: boolean
   readonly changedModelMenu: (open: boolean) => M
@@ -439,6 +441,7 @@ const liveComposer = <M, R>(
           readOnly: controls.sending,
           edit: controls.edit,
           moved: controls.moved,
+          followed: controls.followed,
           entered: controls.entered,
           images: acceptedImages(controls.images),
           drawer: fieldDrawer(h, controls.drawer),

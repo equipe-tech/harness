@@ -26,6 +26,7 @@ import { UsageView } from './settings/usage-totals.ts'
 import { CommandRemoval, CommandSnapshot, CommandTarget } from './workspace/background-commands.ts'
 import type { CommandList } from './workspace/background-commands.ts'
 import { BulkRun, bulkThreadMessages } from './workspace/bulk-threads.ts'
+import { citationMessages, CitationVisits, noVisits } from './workspace/citation-visit.ts'
 import { CommandPalette, paletteMessages } from './workspace/command-palette.ts'
 import {
   ArchiveChange,
@@ -87,6 +88,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ...pullRequestMessages,
   ...terminalMessages,
   ...sideChatMessages,
+  ...citationMessages,
   ...roomMessages,
   PickedThread: { id: ThreadId, from: Schema.optionalKey(ThreadId) },
   HoveredThread: { id: Schema.NullOr(ThreadId) },
@@ -343,6 +345,7 @@ export const AppModel = Schema.Struct({
   commandRequest: Schema.Natural,
   workerPanel: WorkerPanel,
   sideChats: SideChatState,
+  citations: CitationVisits,
   rooms: RoomPanel,
   terminals: TerminalPanel,
   pullRequestBadges: Schema.Record(Schema.String, PullRequestBadge),
@@ -464,6 +467,7 @@ export const initialModel = (
   commandRequest: 0,
   workerPanel: closedWorkerPanel,
   sideChats: initialSideChats,
+  citations: noVisits,
   rooms: initialRooms(roomDrafts),
   terminals: emptyTerminalPanel,
   pullRequestBadges: {},

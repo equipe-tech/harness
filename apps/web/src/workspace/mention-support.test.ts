@@ -53,6 +53,24 @@ const thread: SubmittedMention = {
 }
 
 const group: SubmittedMention = { start: 6, end: 11, target: { _tag: 'Group', group: 'ship' } }
+
+const citation: SubmittedMention = {
+  start: 6,
+  end: 11,
+  target: {
+    _tag: 'Citation',
+    citation: {
+      thread: ThreadId.make('plan'),
+      reply: 4,
+      text: '@Ship',
+      start: 0,
+      end: 5,
+      prefix: '',
+      suffix: '',
+    },
+  },
+}
+
 const input = { inputId: InputId.make('input'), text: '@Plan @Ship' }
 
 const reasonOf = <A, R>(request: Effect.Effect<A, WorkspaceError, R>) =>
@@ -83,12 +101,17 @@ const start = (sent: ReadonlyArray<SubmittedMention>) =>
     }).effect,
   )
 
-test('asks for an update when an older server cannot read a thread or group mention', async () => {
+test('asks for an update when an older server cannot read a thread, group or citation', async () => {
   const reasons = await answered(
-    Effect.all([reply([file, thread]), reply([file, group]), start([file, thread])]),
+    Effect.all([
+      reply([file, thread]),
+      reply([file, group]),
+      reply([file, citation]),
+      start([file, thread]),
+    ]),
   )
 
-  expect(reasons).toEqual(['ServerOutdated', 'ServerOutdated', 'ServerOutdated'])
+  expect(reasons).toEqual(['ServerOutdated', 'ServerOutdated', 'ServerOutdated', 'ServerOutdated'])
 })
 
 test('reports a defect of a server that read the reference as a send that could not be confirmed', async () => {

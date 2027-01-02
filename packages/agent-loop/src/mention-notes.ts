@@ -6,6 +6,8 @@ import {
 } from '@harness/contracts/mention'
 import type { Mention } from '@harness/contracts/mention'
 
+import { citedInput } from './citation-block.ts'
+
 const identity = (label: string, marker: string) => {
   const name = label.replaceAll('[', String.raw`\u005b`).replaceAll(']', String.raw`\u005d`)
 
@@ -18,6 +20,7 @@ const mentionNote = (label: string, target: MentionTarget) =>
     File: () => [],
     Thread: ({ thread }) => identity(label, threadReference(thread)),
     Group: ({ group }) => identity(label, groupReference(group)),
+    Citation: () => [],
     Worker: ({ thread }) => [
       {
         key: `worker ${thread}`,
@@ -46,7 +49,8 @@ export const appendNotes = (text: string, notes: ReadonlyArray<string>) =>
   notes.length === 0 ? text : [text, ...notes].filter((part) => /\S/u.test(part)).join('\n\n')
 
 export const withMentionNotes = (text: string, mentions: ReadonlyArray<Mention>) => {
-  const notes = mentionNotes(text, mentions)
+  const cited = citedInput(text, mentions)
+  const notes = [...cited.notes, ...mentionNotes(text, mentions)]
   const references = [...mentions, ...writtenReferences(text, mentions)]
 
   const thread = references.some(({ target }) => target._tag === 'Thread')
@@ -70,5 +74,5 @@ export const withMentionNotes = (text: string, mentions: ReadonlyArray<Mention>)
     )
   }
 
-  return appendNotes(text, notes)
+  return appendNotes(cited.text, notes)
 }
