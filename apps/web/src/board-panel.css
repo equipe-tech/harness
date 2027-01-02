@@ -126,7 +126,7 @@ button.board-person {
   flex-basis: 100%;
 }
 
-.board-reason {
+.board-task > .board-reason {
   display: -webkit-box;
   flex-basis: 100%;
   margin-block-end: var(--space-1);
