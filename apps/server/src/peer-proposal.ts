@@ -123,6 +123,8 @@ export const peerProposals = (
 
               changes.publish(source, 'Durable')
 
+              changes.publishBoard({ objective: result.receipt.objective })
+
               return {
                 _tag: 'Saved' as const,
                 content: JSON.stringify({ ...result.receipt, peers }),

@@ -5,6 +5,7 @@
   "exports": {
     "./background-command": "./src/background-command.ts",
     "./board": "./src/board.ts",
+    "./board-view": "./src/board-view.ts",
     "./cell-script": "./src/cell-script.ts",
     "./coordination": "./src/coordination.ts",
     "./desktop-update": "./src/desktop-update.ts",

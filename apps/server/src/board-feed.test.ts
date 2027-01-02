@@ -1,0 +1,412 @@
+import { expect, test } from 'bun:test'
+
+import { BoardReceipt } from '@harness/contracts/board'
+import type { BoardAction } from '@harness/contracts/board'
+import type { BoardTarget } from '@harness/contracts/board-view'
+import { InputId, ThreadId } from '@harness/contracts/ids'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Deferred, Effect, Schema, Stream } from 'effect'
+import { Statement } from 'effect/sql'
+import { TestClock } from 'effect/testing'
+
+import { turn } from './board-expansion.fixture.ts'
+import { timed } from './room-delivery.fixture.ts'
+import type { Rooms } from './rooms.ts'
+import { reply, run, threadProject } from './scenario.test-utils.ts'
+import {
+  approveTeam,
+  directedBoard,
+  planningServer,
+  privateReference,
+} from './team-board.fixture.ts'
+import { ended } from './thread-requests.events.fixture.ts'
+import { completed } from './thread-requests.fixture.ts'
+import type { Turn } from './thread-requests.fixture.ts'
+import { makeWorkspaceFeed } from './workspace-watch.ts'
+
+const receipt = Schema.decodeUnknownSync(Schema.fromJsonString(BoardReceipt))
+
+const gated =
+  (gate: Deferred.Deferred<void>, next: Turn): Turn =>
+  (request) =>
+    Stream.unwrap(Effect.as(Deferred.await(gate), next(request)))
+
+const claimCreated: Turn = (request) =>
+  turn('work_board', 'claim', {
+    revision: receipt(completed(request, 'create')).revision,
+    action: { _tag: 'Claim' },
+  })(request)
+
+const openedBoard = Effect.gen(function* () {
+  const team = yield* directedBoard
+  const { asSource, board, group, plan, project, room, source, store, target } = team
+  const { objective, revision } = yield* asSource(approveTeam(team, plan('open')))
+  let current = revision
+
+  const change = (action: BoardAction) =>
+    asSource(board.mutate(plan('change-' + current), { revision: current, action })).pipe(
+      Effect.tap((saved) =>
+        Effect.sync(() => {
+          current = saved.revision
+        }),
+      ),
+      Effect.flatMap(({ task }) => Effect.fromNullishOr(task)),
+    )
+
+  const create = (title: string, fields: Partial<Extract<BoardAction, { _tag: 'Create' }>> = {}) =>
+    change({ _tag: 'Create', title, expected: title + ' passes', needs: [], ...fields })
+
+  const claim = Effect.suspend(() => change({ _tag: 'Claim' }))
+  const finish = store.append(source, ended(plan('open').runId))
+  const reader = { project, group, room, member: target }
+
+  return { ...team, objective, source, change, create, claim, finish, reader }
+})
+
+const first = (rooms: Rooms['Service'], target: BoardTarget) =>
+  rooms.watchBoard(target).pipe(Stream.runHead, Effect.flatMap(Effect.fromOption))
+
+const pullUntil = Effect.fnUntraced(function* <A, E, R>(
+  pull: Effect.Effect<ReadonlyArray<A>, E, R>,
+  done: (frame: A) => boolean,
+) {
+  while (true) {
+    const found = (yield* pull).find(done)
+
+    if (found) {
+      return found
+    }
+  }
+})
+
+test('an open Board follows the plan and its stopped owner without a new revision or private text', () =>
+  run(
+    Effect.gen(function* () {
+      const fixture = yield* threadProject
+      const { id } = fixture
+      const plan = yield* Deferred.make<void>()
+      const end = yield* Deferred.make<void>()
+
+      const { rooms, execution } = yield* planningServer(fixture, [
+        turn('open_team', 'open', {}),
+        gated(
+          plan,
+          turn('plan_board', 'create', {
+            revision: 1,
+            action: { _tag: 'Create', title: 'Reproduce', expected: 'Failure', needs: [] },
+          }),
+        ),
+        claimCreated,
+        gated(end, reply('Private answer.')),
+      ])
+
+      const workspace = yield* execution.changes.subscribeWorkspace(() => false, [])
+
+      yield* execution.submit({
+        id,
+        inputId: InputId.make('form'),
+        text: 'Plan the repair of ' + privateReference,
+      })
+
+      while (!rooms.summaries[0]?.board) {
+        yield* workspace.take
+      }
+
+      const { board, project, group } = rooms.summaries[0]
+      const { room, member } = board
+      const pull = yield* Stream.toPull(rooms.watchBoard({ project, group, room, member }))
+      const empty = yield* pull
+
+      expect(member).toBe(id)
+      expect(empty).toMatchObject([{ revision: 1, open: [], attention: [], origin: id }])
+      expect(empty[0]).not.toHaveProperty('guarantee')
+
+      yield* Deferred.succeed(plan, undefined)
+
+      const working = yield* pullUntil(
+        pull,
+        (frame) => frame._tag === 'Opened' && frame.open[0]?.state._tag === 'Claimed',
+      )
+
+      expect(working).toMatchObject({
+        revision: 3,
+        open: [{ title: 'Reproduce', author: id, ready: false, stopped: false }],
+        attention: [],
+      })
+
+      yield* Deferred.succeed(end, undefined)
+
+      const halted = yield* pullUntil(
+        pull,
+        (frame) => frame._tag === 'Opened' && frame.open[0]?.stopped === true,
+      )
+
+      expect(halted).toMatchObject({
+        revision: 3,
+        open: [{ state: { _tag: 'Claimed', member: id } }],
+        attention: [{ reason: 'Stopped', thread: id }],
+      })
+
+      expect(JSON.stringify([empty, working, halted])).not.toContain(privateReference)
+      expect(JSON.stringify(halted)).not.toContain('Private answer.')
+    }),
+  ))
+
+test('the Board title comes from the origin while it is a member and from the group after that', () =>
+  timed(
+    Effect.gen(function* () {
+      const team = yield* openedBoard
+      const { rooms, catalog } = yield* planningServer(team, [])
+      const { finish, reader, source, sql } = team
+
+      yield* finish
+
+      yield* sql`UPDATE threads SET title=NULL WHERE id=${source}`
+
+      expect(yield* first(rooms, reader)).toMatchObject({ title: 'Build' })
+
+      yield* sql`UPDATE threads SET title='Import repair' WHERE id=${source}`
+
+      expect(yield* first(rooms, reader)).toMatchObject({ title: 'Import repair' })
+
+      yield* catalog.archives.archive(source, 1)
+
+      expect(yield* first(rooms, reader)).toMatchObject({ title: 'Build' })
+    }),
+  ))
+
+test('open work comes first, and finished tasks follow by the order in which they ended', () =>
+  timed(
+    Effect.gen(function* () {
+      const team = yield* openedBoard
+      const { change, create, objective, reader, source, sql } = team
+      const older = yield* create('Older')
+      const newer = yield* create('Newer')
+      const next = yield* create('Next', { needs: [newer] })
+      const spare = yield* create('Spare')
+
+      yield* change({ _tag: 'Cancel', task: newer, reason: 'Merged', replacedBy: [spare] })
+
+      yield* change({ _tag: 'Cancel', task: older, reason: 'Duplicate' })
+
+      yield* change({ _tag: 'Edit', task: next, reason: 'Clearer', expected: 'Green build' })
+
+      const { rooms } = yield* planningServer(team, [])
+
+      expect(yield* first(rooms, { ...reader, task: next })).toMatchObject({
+        open: [
+          { id: next, ready: false },
+          { id: spare, ready: true },
+        ],
+        finished: { tasks: [{ id: older }, { id: newer, state: { _tag: 'Cancelled' } }] },
+        detail: {
+          id: next,
+          expected: 'Green build',
+          needs: [{ id: spare, title: 'Spare', state: 'Open' }],
+          lastEdit: { member: source, reason: 'Clearer' },
+        },
+      })
+
+      expect(yield* first(rooms, { ...reader, task: older })).toMatchObject({
+        detail: { id: older, outcome: { reason: 'Duplicate' } },
+      })
+
+      yield* sql`
+        INSERT INTO board_tasks(id, objective, position, body, finished)
+        SELECT 'done:'||value, ${objective}, 100+value, json_object(
+          'id','done:'||value, 'author',${source}, 'title','Done '||value, 'expected','Done',
+          'needs',json('[]'), 'state',json_object('_tag','Cancelled','reason','Done')
+        ), 100+value
+        FROM (WITH RECURSIVE n(value) AS (SELECT 1 UNION ALL SELECT value+1 FROM n WHERE value<30)
+          SELECT value FROM n)
+      `
+
+      const frame = yield* first(rooms, reader)
+      const finished = frame._tag === 'Opened' ? frame.finished : { tasks: [] }
+
+      expect(finished.tasks.map(({ title }) => title)).toEqual(
+        Array.from({ length: 20 }, (_, index) => 'Done ' + (30 - index)),
+      )
+
+      const rest = yield* rooms.finishedTasks({ ...reader, before: finished.before ?? 0 })
+
+      expect(rest.tasks.map(({ title }) => title)).toEqual([
+        ...Array.from({ length: 10 }, (_, index) => 'Done ' + (10 - index)),
+        'Older',
+        'Newer',
+      ])
+
+      expect(rest).not.toHaveProperty('before')
+    }),
+  ))
+
+test('a guarantee without a reviewer asks for attention, and nothing else does', () =>
+  timed(
+    Effect.gen(function* () {
+      const team = yield* openedBoard
+
+      const {
+        change,
+        create,
+        finish,
+        objective,
+        reader,
+        room,
+        project,
+        group,
+        source,
+        sql,
+        target,
+      } = team
+
+      yield* create('Build')
+
+      yield* change({ _tag: 'Create', title: 'Docs', expected: 'Guide', needs: [] })
+
+      yield* sql`
+        INSERT INTO board_reviewers(objective, criteria, reviewer, generation)
+        VALUES (${objective}, 'The build passes', ${source}, 1)
+      `
+
+      yield* finish
+
+      const { rooms, catalog } = yield* planningServer(team, [])
+
+      expect(rooms.summaries).toMatchObject([{ board: { room, attention: [] } }])
+
+      expect(yield* first(rooms, reader)).toMatchObject({
+        guarantee: { criteria: 'The build passes', reviewer: source, status: 'Working' },
+      })
+
+      yield* catalog.archives.archive(source, 1)
+
+      yield* rooms.refresh
+
+      const attention = [{ reason: 'Reviewer' }] as const
+
+      expect(rooms.summaries).toEqual([
+        { project, group, board: { room, member: target, attention } },
+      ])
+
+      expect(yield* first(rooms, reader)).toMatchObject({
+        attention,
+        guarantee: { reviewer: null },
+      })
+    }),
+  ))
+
+test('the sidebar marks a stopped owner from the channel alone', () =>
+  timed(
+    Effect.gen(function* () {
+      const team = yield* openedBoard
+      const { claim, create, finish, source } = team
+
+      yield* create('Import')
+
+      yield* claim
+
+      const { rooms, execution } = yield* planningServer(team, [])
+      let offline = false
+
+      const feed = yield* makeWorkspaceFeed(
+        {
+          readWorkspace: () =>
+            offline
+              ? Effect.fail(new WorkspaceError({ reason: 'Unavailable' }))
+              : Effect.succeed({ preview: false, threads: [] }),
+        },
+        execution.changes,
+        rooms,
+      )
+
+      const pull = yield* Stream.toPull(feed.watch)
+
+      expect((yield* pull)[0].rooms?.[0]?.board?.attention).toEqual([])
+
+      offline = true
+
+      yield* finish
+
+      execution.changes.publishBoard({ thread: source })
+
+      yield* TestClock.adjust('300 millis')
+
+      expect((yield* pull)[0].rooms?.[0]?.board?.attention).toEqual([
+        { reason: 'Stopped', thread: source },
+      ])
+    }),
+  ))
+
+test('activity of a thread that owns no task rereads no Board', () =>
+  timed(
+    Effect.gen(function* () {
+      const team = yield* openedBoard
+      const reads: Array<string> = []
+
+      yield* team.create('Import')
+
+      yield* team.claim
+
+      const observe: Statement.Transformer = (statement) => {
+        const [text] = statement.compile()
+
+        if (text.includes('body AS task') || text.includes('AS unreviewed')) {
+          reads.push(text)
+        }
+
+        return Effect.succeed(statement)
+      }
+
+      yield* Effect.gen(function* () {
+        const { rooms, execution } = yield* planningServer(team, [])
+        const pull = yield* Stream.toPull(rooms.watchBoard(team.reader))
+
+        yield* pull
+
+        yield* Effect.forkChild(pull, { startImmediately: true })
+
+        reads.length = 0
+
+        execution.changes.publishBoard({ thread: team.target })
+
+        yield* TestClock.adjust('500 millis')
+
+        expect(reads).toEqual([])
+
+        execution.changes.publishBoard({ thread: team.source })
+
+        yield* TestClock.adjust('500 millis')
+
+        expect(reads).not.toEqual([])
+      }).pipe(Effect.provideService(Statement.CurrentTransformer, observe))
+    }),
+  ))
+
+test('only a current member of the exact group opens the Board, and never while planning is off', () =>
+  timed(
+    Effect.gen(function* () {
+      const team = yield* openedBoard
+      const { reader, project, group } = team
+      const off = { _tag: 'Off' as const }
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const { rooms } = yield* planningServer(team, [])
+          const stranger = { ...reader, member: ThreadId.make('stranger') }
+
+          expect(yield* first(rooms, stranger)).toEqual(off)
+          expect(yield* first(rooms, { ...reader, project: '/another' })).toEqual(off)
+          expect(yield* first(rooms, { ...reader, group: 'another' })).toEqual(off)
+
+          expect(
+            yield* Effect.flip(rooms.finishedTasks({ ...stranger, before: 100 })),
+          ).toMatchObject({ reason: 'NotMember' })
+        }),
+      )
+
+      const { rooms } = yield* planningServer(team, [], false)
+
+      expect(rooms.summaries).toEqual([{ project, group }])
+      expect(yield* first(rooms, reader)).toEqual(off)
+    }),
+  ))

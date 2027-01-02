@@ -188,6 +188,8 @@ export const threadDeletionLayer = (authority: ThreadAuthority) =>
             return undefined
           }
 
+          execution.changes.publishBoard({ departed: id })
+
           for (const deleted of removed) {
             execution.changes.startup.forget(deleted)
           }

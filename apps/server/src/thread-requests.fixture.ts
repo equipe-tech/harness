@@ -166,7 +166,7 @@ export const requestServer = Effect.fnUntraced(function* (
   const service = Context.get(context, ThreadCreation)
   const runtime = Context.get(context, ThreadExecution)
 
-  const rooms = yield* manager.connect(liveRooms ? undefined : Rooms.readOnly).pipe(
+  const { rooms, teamStop } = yield* manager.connect(liveRooms ? undefined : Rooms.readOnly).pipe(
     Effect.provideService(ThreadExecution, {
       ...runtime,
       signalRead: (id) =>
@@ -182,6 +182,7 @@ export const requestServer = Effect.fnUntraced(function* (
   return {
     titled,
     rooms,
+    teamStop,
     authority,
     coordination: manager.service,
     execution: runtime,

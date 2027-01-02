@@ -21,6 +21,7 @@
     "./history-scan": "./src/history-scan.ts",
     "./inherited-history": "./src/inherited-history.ts",
     "./inherited-compaction": "./src/inherited-compaction.ts",
+    "./member-stop": "./src/member-stop.ts",
     "./model-provider": "./src/model-provider.ts",
     "./nested-waits": "./src/nested-waits.ts",
     "./outcome-wakes": "./src/outcome-wakes.ts",

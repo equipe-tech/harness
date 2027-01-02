@@ -285,6 +285,30 @@ test('two requests follow the one run that reports the waits of both and stay ma
   }
 })
 
+const memberStop = (runId: RunId) => ({ _tag: 'RunCancelled', runId, afterEnd: true }) as const
+
+test('stopping a member that only waits closes its held request, whichever run ended last', () => {
+  const holding = [accepted, held([1, targetRun])]
+
+  const later = [
+    ...admitted(InputId.make('peer'), otherRun, {
+      origin: { thread: ThreadId.make('peer'), request: InputId.make('peer'), kind: 'Request' },
+    }),
+    { ...held([1, targetRun]), runId: otherRun },
+  ]
+
+  const cancelled = { ...closed, status: 'cancelled' } as const
+
+  expect(collect(...holding, memberStop(targetRun))).toEqual(cancelled)
+  expect(collect(...holding, ...later, memberStop(otherRun))).toEqual(cancelled)
+
+  expect(
+    collect(...holding, ...later.slice(0, 2), { _tag: 'RunCancelled', runId: otherRun }),
+  ).toMatchObject({
+    _tag: 'Held',
+  })
+})
+
 test('an answer of the user to another run during the wait takes the request over', () => {
   expect(
     collect(

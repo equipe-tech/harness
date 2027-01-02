@@ -11,15 +11,23 @@ export const stoppedTasksView = `CREATE VIEW IF NOT EXISTS board_stopped_tasks A
   FROM board_tasks t JOIN thread_events stop ON stop.thread_id=t.owner AND stop.sequence=(
     SELECT max(e.sequence) FROM thread_events e WHERE e.thread_id=t.owner AND ${lifecycle}
   )
-  WHERE json_extract(stop.payload,'$._tag') IN ('RunEnded','RunPaused','RunCancelled')
+  WHERE t.finished IS NULL
+    AND json_extract(stop.payload,'$._tag') IN ('RunEnded','RunPaused','RunCancelled')
     AND EXISTS (SELECT 1 FROM threads WHERE id=t.owner)
-    AND NOT EXISTS (
+    AND NOT (json_extract(stop.payload,'$._tag')='RunPaused' AND EXISTS (
       SELECT 1 FROM thread_events e WHERE e.thread_id=t.owner AND e.sequence>stop.sequence
-        AND json_extract(e.payload,'$._tag') IN ('ToolCallStarted','ItemCompleted')
+        AND json_extract(e.payload,'$._tag') IN (
+          'ToolCallStarted','ItemCompleted','RoomPostsRead','ThreadNoticeRead','ProviderAccountBound',
+          'InstructionsLoaded','HistoryCompacted'
+        )
         AND json_extract(e.payload,'$.runId')=json_extract(stop.payload,'$.runId')
-    )
+    ))
     AND ${heldWaitsSql('t.owner')} IS NULL
-    AND NOT EXISTS (SELECT 1 FROM thread_quota_resumes WHERE thread_id=t.owner)
+    AND NOT EXISTS (
+      SELECT 1 FROM thread_quota_resumes
+      WHERE thread_id=t.owner AND json_extract(job,'$.stopSequence')=stop.sequence
+    )
     AND NOT ${startsQueuedInput('t.owner')}
   UNION ALL SELECT t.id,t.objective,t.owner,0 FROM board_tasks t
-  WHERE t.owner IS NOT NULL AND NOT EXISTS (SELECT 1 FROM threads WHERE id=t.owner)`
+  WHERE t.finished IS NULL AND t.owner IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM threads WHERE id=t.owner)`

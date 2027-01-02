@@ -313,6 +313,33 @@ test('recovery refuses an owner with an open command, a saved wait or a live run
     }),
   ))
 
+test('an owner whose resumed run only read its notices is not stopped', () =>
+  run(
+    Effect.gen(function* () {
+      const { store, target, runId, task, read } = yield* suspendedWork((id) => [
+        { _tag: 'RunPaused', runId: id, reason: 'UsageLimitReached', message: 'Paused' },
+      ])
+
+      expect(yield* read).toMatchObject({ stopped: [task] })
+
+      yield* store.append(target, { _tag: 'ProviderAccountBound', runId, account: 'work' })
+
+      expect(yield* read).toMatchObject({ stopped: [] })
+    }),
+  ))
+
+test('an event that the provider saves just after the stop does not hide the stopped owner', () =>
+  run(
+    Effect.gen(function* () {
+      const { task, read } = yield* suspendedWork((runId) => [
+        userStops(runId),
+        { _tag: 'ProviderAccountBound', runId, account: 'work' },
+      ])
+
+      expect(yield* read).toMatchObject({ stopped: [task] })
+    }),
+  ))
+
 test('recovery leaves the task with a paused owner that Harness resumes at a scheduled time', () =>
   run(
     Effect.gen(function* () {
@@ -320,7 +347,11 @@ test('recovery leaves the task with a paused owner that Harness resumes at a sch
         { _tag: 'RunPaused', runId, reason: 'RateLimited', message: 'Paused' },
       ])
 
-      yield* sql`INSERT INTO thread_quota_resumes (thread_id, job) VALUES (${target}, '{}')`
+      yield* sql`
+        INSERT INTO thread_quota_resumes (thread_id, job)
+        SELECT thread_id, json_object('stopSequence', MAX(sequence)) FROM thread_events
+        WHERE thread_id=${target}
+      `
 
       expect(yield* read).toMatchObject({ stopped: [] })
       expect(yield* Effect.flip(recover())).toMatchObject({ reason: 'Busy' })

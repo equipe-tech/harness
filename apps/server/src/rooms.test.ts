@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
-import type { ThreadId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { RoomId, RoomPostId, roomRpcs } from '@harness/contracts/room'
 import type { RoomPost } from '@harness/contracts/room'
 import { Deferred, Effect, Fiber, Layer, Schema, Stream } from 'effect'
@@ -24,6 +23,7 @@ import { pollUntil, reply, run, startedInput, tagged } from './scenario.test-uti
 import { serveWorkspace } from './server.ts'
 import { ThreadArchive } from './thread-archive.ts'
 import { names, scripted } from './thread-requests.fixture.ts'
+import { workspaceStream } from './workspace-rpc.fixture.ts'
 import { makeWorkspaceFeed } from './workspace-watch.ts'
 
 const identity = (threadId: ThreadId, id = 'post') => ({
@@ -252,17 +252,20 @@ test('a preview exposes the demo log but refuses writes even when the supplied r
       }
 
       const page = { room: RoomId.make('demo'), posts: [post], total: 1, hasOlder: false }
+      const board = { room: page.room, member: ThreadId.make('private'), attention: [] }
 
       const { url } = yield* serveWorkspace({
         port: 0,
         workspace: previewWorkspace,
         folders: previewProjectFolders,
         rooms: Layer.succeed(Rooms, {
-          summaries: [target],
+          summaries: [{ ...target, board }],
           change: () => Effect.void,
           post: () => Effect.succeed(post),
           agent: () => Effect.succeed('Saved'),
           watch: () => Stream.empty,
+          watchBoard: () => Stream.die('Preview must not read the supplied Board'),
+          finishedTasks: () => Effect.die('Preview must not read the supplied Board'),
           read: () => Effect.succeed(page),
           refresh: Effect.void,
           requestRefresh: Effect.void,
@@ -270,6 +273,19 @@ test('a preview exposes the demo log but refuses writes even when the supplied r
       })
 
       const client = yield* workspaceClient(url)
+
+      const workspace = yield* workspaceStream(url, (live) => live.WatchWorkspace()).pipe(
+        Stream.runHead,
+        Effect.flatMap(Effect.fromOption),
+      )
+
+      expect(workspace.rooms).toEqual([target])
+
+      expect(
+        yield* workspaceStream(url, (live) =>
+          live.WatchBoard({ ...target, room: board.room, member: board.member }),
+        ).pipe(Stream.runCollect),
+      ).toEqual([{ _tag: 'Off' }])
 
       expect(yield* client.ReadRoomPosts({ ...target, limit: 10 })).toEqual(page)
 
@@ -381,7 +397,7 @@ test('a disconnected poster leaves a committed message with its recipient and a 
       const gate = yield* holdPost(room)
 
       const rpc = yield* RpcTest.makeClient(userRpc).pipe(
-        Effect.provide(userRpc.toLayer(roomHandlers(server.rooms))),
+        Effect.provide(userRpc.toLayer(roomHandlers(server.rooms, server.teamStop))),
         gate.hold,
       )
 

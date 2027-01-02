@@ -399,6 +399,10 @@ _Avoid_: Blocked task, which has a reason that its former owner recorded
 Criteria that the user asked the result of a team to meet, with one member that checks it and delivers a report. A Board has none by default.
 _Avoid_: Goal, captain
 
+**Team stop**:
+An action of the user that stops every current member of a group with a Board and withdraws the agents that did not start yet. Each member stays stopped until the user writes to it or continues it.
+_Avoid_: Pause, which Harness can end by itself, and Stop, which reaches one thread
+
 **Addressed post**:
 A post that mentions members. Only they receive it, and every member can look it up.
 

@@ -8,12 +8,20 @@ import {
 import { setRoomBudget } from '@harness/agent-loop/room-wakes'
 import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import type { ToolCallIdentity, ToolFailure } from '@harness/agent-loop/tool-registry'
+import type {
+  BoardFrame,
+  BoardTarget,
+  FinishedTasks,
+  ReadFinishedTasks,
+} from '@harness/contracts/board-view'
 import { InputId } from '@harness/contracts/ids'
+import type { RoomId } from '@harness/contracts/ids'
 import { RoomError } from '@harness/contracts/room'
 import type {
   ChangeRoom,
   PostToRoom,
   ReadRoomPosts,
+  RoomChannel,
   RoomFailure,
   RoomFrame,
   RoomPage,
@@ -26,6 +34,10 @@ import { Context, Effect, Equal, Latch, Layer, Schedule, Semaphore, Stream } fro
 import type { Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { boardChannels } from './board-channels.ts'
+import type { ObservedBoard } from './board-channels.ts'
+import { makeBoardFeed } from './board-feed.ts'
+import { readFinishedTasks } from './board-view.ts'
 import { jsonDigest } from './json-digest.ts'
 import { RoomDelivery } from './room-delivery.ts'
 import { makeRoomFeed, readableRoom } from './room-feed.ts'
@@ -36,7 +48,13 @@ import { readOnly, unavailable } from './workspace-unavailable.ts'
 const translate = (error: { readonly _tag: string }): RoomFailure =>
   error instanceof RoomError || error instanceof WorkspaceError ? error : unavailable()
 
-const makeRooms = Effect.fnUntraced(function* (database: string, authority: ThreadAuthority) {
+const disabledBoard = () => Stream.succeed<BoardFrame>({ _tag: 'Off' })
+
+const makeRooms = Effect.fnUntraced(function* (
+  database: string,
+  authority: ThreadAuthority,
+  teamPlanning: boolean,
+) {
   const execution = yield* ThreadExecution
   const delivery = yield* RoomDelivery
   const scope = yield* Effect.scope
@@ -57,21 +75,66 @@ const makeRooms = Effect.fnUntraced(function* (database: string, authority: Thre
     yield* watches.subscribe(feed.wake)
   }
 
-  let summaries = yield* roomSummaries(reader)
+  const channels = teamPlanning
+    ? reader.withTransaction(
+        roomSummaries(reader).pipe(Effect.flatMap((rooms) => boardChannels(reader, rooms))),
+      )
+    : roomSummaries(reader).pipe(
+        Effect.map((rows) => ({ rows, observed: new Map<RoomId, ObservedBoard>() })),
+      )
+
+  const initial = yield* channels
+  let summaries: ReadonlyArray<RoomChannel> = initial.rows
+  let observed = initial.observed
+  let generation = 0
   const syncing = yield* Semaphore.make(1)
 
   const pending = yield* Latch.make()
 
-  const reload = Effect.gen(function* () {
-    const current = yield* roomSummaries(reader)
-
-    pending.closeUnsafe()
-
+  const publish = (current: ReadonlyArray<RoomChannel>, onlyChannels = false) => {
     if (!Equal.equals(summaries, current)) {
       summaries = current
 
-      execution.changes.publishWorkspace()
+      execution.changes.publishWorkspace(onlyChannels ? 'Channels' : 'Interactive')
     }
+  }
+
+  const currentChannels = (rooms: ReadonlySet<RoomId>) =>
+    syncing.withPermit(
+      Effect.gen(function* () {
+        const at = generation
+        const current = yield* reader.withTransaction(boardChannels(reader, summaries, rooms))
+
+        if (generation === at) {
+          observed = new Map([
+            ...Array.from(observed).filter(([room]) => !rooms.has(room)),
+            ...current.observed,
+          ])
+
+          publish(current.rows, true)
+        }
+      }),
+    )
+
+  const boards = teamPlanning
+    ? yield* makeBoardFeed(reader, execution.changes, () => observed, currentChannels)
+    : undefined
+
+  const reload = Effect.gen(function* () {
+    const at = generation
+    const current = yield* channels
+
+    if (generation !== at) {
+      return
+    }
+
+    pending.closeUnsafe()
+
+    observed = current.observed
+
+    boards?.wake()
+
+    publish(current.rows)
   })
 
   const retry = syncing.withPermit(Effect.suspend(() => (pending.isOpen() ? reload : Effect.void)))
@@ -89,20 +152,26 @@ const makeRooms = Effect.fnUntraced(function* (database: string, authority: Thre
     Effect.forkScoped,
   )
 
-  const refresh = syncing.withPermit(
-    Effect.sync(() => {
-      feed.wake()
+  const refresh = Effect.suspend(() => {
+    generation++
 
-      watches?.released()
+    boards?.wake()
 
-      execution.changes.recheckBoard('Retired')
-    }).pipe(
-      Effect.andThen(reload),
-      Effect.catch(() =>
-        pending.open.pipe(Effect.andThen(Effect.logWarning('Could not refresh rooms.'))),
+    return syncing.withPermit(
+      Effect.sync(() => {
+        feed.wake()
+
+        watches?.released()
+
+        execution.changes.recheckBoard('Retired')
+      }).pipe(
+        Effect.andThen(reload),
+        Effect.catch(() =>
+          pending.open.pipe(Effect.andThen(Effect.logWarning('Could not refresh rooms.'))),
+        ),
       ),
-    ),
-  )
+    )
+  })
 
   const requested = yield* Latch.make()
 
@@ -198,6 +267,13 @@ const makeRooms = Effect.fnUntraced(function* (database: string, authority: Thre
     post,
     read,
     watch: feed.watch,
+    watchBoard: boards?.watch ?? disabledBoard,
+    finishedTasks: (request: ReadFinishedTasks) =>
+      teamPlanning
+        ? reader
+            .withTransaction(readFinishedTasks(reader, request))
+            .pipe(Effect.mapError(translate))
+        : Effect.fail(new RoomError({ reason: 'Off' })),
     agent: makeRoomTools(reader, writer, authority, handoff),
     refresh,
     requestRefresh: Effect.asVoid(requested.open),
@@ -210,6 +286,8 @@ const readOnlyRooms = {
   post: readOnly,
   read: readOnly,
   watch: () => Stream.fromEffect(readOnly()),
+  watchBoard: disabledBoard,
+  finishedTasks: readOnly,
   agent: readOnly,
   refresh: Effect.void,
   requestRefresh: Effect.void,
@@ -218,11 +296,15 @@ const readOnlyRooms = {
 export class Rooms extends Context.Service<
   Rooms,
   {
-    readonly summaries: ReadonlyArray<RoomSummary>
+    readonly summaries: ReadonlyArray<RoomChannel>
     readonly change: (request: ChangeRoom) => Effect.Effect<void, RoomFailure>
     readonly post: (request: PostToRoom) => Effect.Effect<RoomPost, RoomFailure>
     readonly read: (request: ReadRoomPosts) => Effect.Effect<RoomPage, RoomFailure>
     readonly watch: (request: RoomSummary) => Stream.Stream<RoomFrame, WorkspaceError>
+    readonly watchBoard: (request: BoardTarget) => Stream.Stream<BoardFrame, WorkspaceError>
+    readonly finishedTasks: (
+      request: ReadFinishedTasks,
+    ) => Effect.Effect<FinishedTasks, RoomFailure>
     readonly agent: (
       identity: ToolCallIdentity,
       name: string,
@@ -232,8 +314,8 @@ export class Rooms extends Context.Service<
     readonly requestRefresh: Effect.Effect<void>
   }
 >()('@harness/server/Rooms') {
-  static readonly layer = (database: string, authority: ThreadAuthority) =>
-    Layer.effect(Rooms, makeRooms(database, authority)).pipe(
+  static readonly layer = (database: string, authority: ThreadAuthority, teamPlanning = false) =>
+    Layer.effect(Rooms, makeRooms(database, authority, teamPlanning)).pipe(
       Layer.provide([threadDatabaseReader(database), RoomDelivery.layer(database)]),
     )
 
@@ -245,7 +327,7 @@ export class Rooms extends Context.Service<
       Effect.map(Rooms, (source) => ({
         ...readOnlyRooms,
         get summaries() {
-          return source.summaries
+          return source.summaries.map(({ project, group }) => ({ project, group }))
         },
         read: source.read,
         watch: source.watch,

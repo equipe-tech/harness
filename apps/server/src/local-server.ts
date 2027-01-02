@@ -67,6 +67,7 @@ import { serviceStatus } from './service-manager.ts'
 import { awaitServiceStop } from './service-stop.ts'
 import { sideChatsLayer } from './side-chats.ts'
 import { listSkills } from './skills.ts'
+import { TeamStop } from './team-stop.ts'
 import { archiveGraceMs, ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
 import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
 import { threadDeletionLayer } from './thread-deletion.ts'
@@ -337,7 +338,7 @@ const serve = Effect.fnUntraced(function* (
     Layer.mergeAll(creation, archive, organization).pipe(Layer.provideMerge(execution)),
   )
 
-  const rooms = yield* requests.connect().pipe(Effect.provideContext(runtime))
+  const { rooms, teamStop } = yield* requests.connect().pipe(Effect.provideContext(runtime))
 
   const server = yield* serveWorkspace({
     port,
@@ -362,6 +363,7 @@ const serve = Effect.fnUntraced(function* (
     lifecycle: ThreadLifecycleStore.layer(database, authority),
     threadGroups: ThreadGroupStore.sqlite(database),
     rooms: Layer.succeed(Rooms, rooms),
+    teamStop: Layer.succeed(TeamStop, teamStop),
     workerLimit: WorkerLimitStore.sqlite(database),
     sources: mentionSourcesLayer(homedir()).pipe(
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),

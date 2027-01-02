@@ -422,6 +422,10 @@ export const executionObserver = (
     if (output._tag === 'EventAppended') {
       confirmProgress(attempts.get(output.threadId), output.event)
 
+      if (output.event._tag === 'InputAccepted' || output.event._tag === 'RunPaused') {
+        changes.publishBoard({ thread: output.threadId })
+      }
+
       if (
         [
           'InputQueued',

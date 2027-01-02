@@ -41,6 +41,7 @@ import { PullRequests } from './pull-requests.ts'
 import { Rooms } from './rooms.ts'
 import { ServerStatusReader } from './server-status.ts'
 import { SideChats } from './side-chats.ts'
+import { TeamStop } from './team-stop.ts'
 import { ThreadArchive } from './thread-archive.ts'
 import { ThreadCreation } from './thread-creation.ts'
 import { ThreadDeletion } from './thread-deletion.ts'
@@ -251,6 +252,7 @@ type ServeOptions = {
   readonly lifecycle?: Layer.Layer<ThreadLifecycleStore, never, ThreadExecution | PullRequests>
   readonly threadGroups?: Layer.Layer<ThreadGroupStore>
   readonly rooms?: Layer.Layer<Rooms>
+  readonly teamStop?: Layer.Layer<TeamStop>
   readonly workerLimit?: Layer.Layer<WorkerLimitStore>
   readonly sources?: Layer.Layer<MentionSources>
   readonly execution?: Layer.Layer<ThreadExecution>
@@ -292,6 +294,7 @@ const commandLayers = (options: ServeOptions, live: boolean) => {
     threadGroups: choose(options.threadGroups, ThreadGroupStore.readOnly),
     rooms: options.rooms ? (live ? options.rooms : Rooms.preview(options.rooms)) : Rooms.readOnly,
     workerLimit: choose(options.workerLimit, WorkerLimitStore.readOnly),
+    teamStop: choose(options.teamStop, TeamStop.readOnly),
     accounts: choose(options.accounts, ProviderAccounts.readOnly),
     github: options.github ?? GitHubConnection.readOnly(GitHubStatus.cases.SignedOut.make({})),
     gitHubCli: options.gitHubCli ?? GitHubCliUpdates.readOnly(currentGitHubCli),
@@ -384,6 +387,7 @@ export const serveWorkspace = (options: ServeOptions) =>
         layers.memory,
         layers.threadGroups,
         layers.rooms,
+        layers.teamStop,
         layers.workerLimit,
         accounts,
         github,

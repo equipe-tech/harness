@@ -5,7 +5,7 @@ import { Effect, Equal, Stream } from 'effect'
 import type { Rooms } from './rooms.ts'
 import { withoutSideChats } from './side-chat-handlers.ts'
 import { pace, watchChanges } from './thread-changes.ts'
-import type { ThreadChanges } from './thread-changes.ts'
+import type { PendingChanges, ThreadChanges } from './thread-changes.ts'
 import { makeWorkspaceBases } from './workspace-bases.ts'
 import type { WorkspaceReader } from './workspace.ts'
 
@@ -51,6 +51,8 @@ const withWorkspaceChanges = (
   archiveRevision === 0 && !rooms
     ? snapshot
     : { ...snapshot, ...(archiveRevision && { archiveRevision }), ...(rooms && { rooms }) }
+
+const channelsOnly = (pending: PendingChanges) => pending.size === 1 && pending.has('Channels')
 
 const deliveries = (
   requested: () => number,
@@ -102,8 +104,14 @@ const deliveries = (
             return yield* Effect.never
           }
 
+          let unchangedList: Workspace | undefined
+
           if (sent !== undefined) {
-            yield* take
+            const pending = yield* take
+
+            if (channelsOnly(pending)) {
+              unchangedList = previousSnapshot
+            }
 
             bypasses = reads.remaining() > 0n ? bypasses + 1 : 0
           }
@@ -119,7 +127,7 @@ const deliveries = (
           const ticket = requested()
           const archiveRevision = changes.archiveRevision()
           const summaries = rooms?.summaries
-          const snapshot = yield* reader.readWorkspace()
+          const snapshot = unchangedList ?? (yield* reader.readWorkspace())
 
           previousSnapshot = snapshot
 

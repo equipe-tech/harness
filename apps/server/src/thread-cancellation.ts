@@ -1,4 +1,6 @@
 import type { AgentLoop } from '@harness/agent-loop/agent-loop'
+import { answeredAttempt, stopSavedMember } from '@harness/agent-loop/member-stop'
+import type { MemberStopAttempt } from '@harness/agent-loop/member-stop'
 import {
   cancelledRun,
   cancelSavedAgent,
@@ -113,7 +115,19 @@ export const registerRunOwner = Effect.fnUntraced(function* (
 
 type Target = (events: ReadonlyArray<ThreadEvent>) => RunId | undefined
 
-const untouched = new Set<unknown>(['denied', 'unchanged', 'refused', 'repeated', 'full'])
+const reportsRun = (result: unknown) =>
+  typeof result === 'object' && result !== null && 'running' in result
+
+const untouched = new Set<unknown>([
+  'denied',
+  'unchanged',
+  'refused',
+  'repeated',
+  'full',
+  'AlreadyStopped',
+  'Continued',
+  'Busy',
+])
 
 export const ownerError = (error: unknown) =>
   error instanceof WorkspaceError
@@ -143,7 +157,11 @@ export const makeThreadCancellation = <A>(options: {
       )
 
   const withOwner = <
-    R extends Option.Option<CancelledRun> | AgentCancellationResult | NoticeReceipt,
+    R extends
+      | Option.Option<CancelledRun>
+      | AgentCancellationResult
+      | NoticeReceipt
+      | MemberStopAttempt,
   >(
     id: ThreadId,
     saved: Effect.Effect<R, ThreadStoreError, ThreadStore>,
@@ -167,7 +185,7 @@ export const makeThreadCancellation = <A>(options: {
 
           const result = yield* save(id, saved)
 
-          if (!untouched.has(result)) {
+          if (!untouched.has(result) && !reportsRun(result)) {
             options.ownershipChanged(id)
           }
 
@@ -206,7 +224,15 @@ export const makeThreadCancellation = <A>(options: {
       }),
     )
 
+  const savedAnswer = (id: ThreadId, since: number) =>
+    Effect.flatMap(ThreadStore, (store) => store.read(id)).pipe(
+      Effect.provide(ThreadStore.sqlite(database)),
+      Effect.map((events) => answeredAttempt(events, since)),
+    )
+
   return {
+    stopMember: (id: ThreadId, since: number) =>
+      withOwner<MemberStopAttempt>(id, stopSavedMember(id, since), () => savedAnswer(id, since)),
     queueNotice: (
       id: ThreadId,
       notice: ThreadNotice,
