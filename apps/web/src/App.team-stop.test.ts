@@ -77,16 +77,30 @@ test('the channel offers Stop team in both tabs only while a member works or wai
 
 const returnsFocus = ReturnFocus({ container: '.room-header', target: 'h2' })
 
-const stopping = () =>
+const inRoom = (room: typeof emptyRoom) =>
   threadScene(team(running, web))(threadDetail(running))
     .expectMount(blankEditor)
     .click(button('Room for Release'))
     .resolve(HtmlCommand.Focus, { found: true })
-    .loaded('room', emptyRoom)
+    .loaded('room', room)
     .expectMount(PanelWidth({ width: 420 }))
     .expectMount(ChipEditor(roomEditor))
     .expectMount(returnsFocus)
     .click(stop)
+
+const stopping = () => inRoom(emptyRoom)
+
+test('a stop waits for the connection without leaving the keyboard order', () => {
+  inRoom({ ...emptyRoom, reconnecting: true })
+    .expect(stop)
+    .toBeEnabled()
+    .expectIgnored()
+    .loaded('room', emptyRoom)
+    .click(stop)
+    .expect(button('Stopping…'))
+    .toExist()
+    .keepPending(StopTeam)
+})
 
 test('a stop answers at once, asks only once and shows nothing more when everyone stopped', () => {
   stopping()

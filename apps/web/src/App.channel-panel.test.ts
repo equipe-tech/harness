@@ -185,10 +185,12 @@ test('Stop team waits while the header says that the Board reconnects', () => {
     .expect(boardPanel)
     .toHaveText(/Reconnecting…/u)
     .expect(stop)
-    .toBeDisabled()
+    .toBeEnabled()
+    .expect(stop)
+    .toHaveAttribute('aria-disabled', 'true')
     .loaded('board', { target: reader, page: openedBoard() })
     .expect(stop)
-    .toBeEnabled()
+    .toHaveAttribute('aria-disabled', 'false')
 })
 
 test('an ended Board keeps its reasons above the way back', () => {

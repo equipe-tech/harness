@@ -77,10 +77,13 @@ const stopTeam = (h: H, { key, reconnecting }: RoomView, label: string, busy: bo
   h.button
     .key(label)
     .class(buttonClass({ variant: 'secondary', size: 'xs' }), 'room-action')
-    .attrs({ type: 'button', 'aria-busy': `${busy}`, 'aria-disabled': `${busy}` })
-    .disabled(!busy && reconnecting)
+    .attrs({
+      type: 'button',
+      'aria-busy': `${busy}`,
+      'aria-disabled': `${busy || reconnecting}`,
+    })
     .onMount(ReturnFocus({ container: '.room-header', target: 'h2' }))
-    .on('click', AppMessage.RequestedTeamStop({ key }))
+    .on('click', () => (reconnecting ? undefined : AppMessage.RequestedTeamStop({ key })))
 
 const teamStopButton = (h: H, view: RoomView): RoomPart => {
   const { room, sending, notice } = heldStop(view)
