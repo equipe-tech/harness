@@ -1,7 +1,10 @@
+import { FileCitation } from '@harness/contracts/source-citation'
 import { Effect, Schema } from 'effect'
 import { Component, Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { holdsExcerpt } from '../file-excerpt.ts'
+import { fileTextClass } from '../file-selection.ts'
 import { MessageFilePreview } from '../message-file-preview.ts'
 import { PreviewImage, PreviewMedia } from './PreviewImage.ts'
 import { ZoomViewer } from './ZoomViewer.ts'
@@ -118,7 +121,9 @@ const RevealFileLine = Mount.make('RevealFileLine', {}, (target: HTMLElement) =>
   Effect.sync(() => {
     const focus = target.querySelector('[data-column]') ?? target
 
-    focus.scrollIntoView({ block: 'center', inline: 'nearest' })
+    const tall = focus.clientHeight > (focus.parentElement?.clientHeight ?? 0)
+
+    focus.scrollIntoView({ block: tall ? 'start' : 'center', inline: 'nearest' })
 
     return Component.noop
   }),
@@ -156,8 +161,46 @@ const markedColumn = <M>(h: Html.H<M>, row: string, column?: number) => {
   ]
 }
 
+export const citedText = <M>(h: Html.H<M>, { text }: FileCitation) =>
+  h.details
+    .class('message-file-cited')
+    .children(h.summary.children('Cited text'), h.pre.children(text))
+
+const citedLines = <M>(h: Html.H<M>, text: string, citation: FileCitation) => {
+  const { startLine, endLine } = citation
+  const pre = h.pre.class(fileTextClass).attr('tabindex', '0')
+
+  if (!holdsExcerpt(text, citation)) {
+    return h.div
+      .class('message-file-missing-line')
+      .children(
+        h.div
+          .class('message-file-changed')
+          .children(
+            h.span
+              .attr('role', 'status')
+              .children('The cited lines have changed. The saved text is unchanged.'),
+            citedText(h, citation),
+          ),
+        pre.children(text),
+      )
+  }
+
+  const start = lineStart(text, startLine) ?? 0
+  const end = lineStart(text, endLine + 1) ?? text.length
+
+  return pre.children(
+    text.slice(0, start),
+    h.mark
+      .attr('data-lines', `${startLine}-${endLine}`)
+      .onMount(RevealFileLine())
+      .children(text.slice(start, end)),
+    text.slice(end),
+  )
+}
+
 const fileText = <M>(h: Html.H<M>, text: string, line?: number, column?: number) => {
-  const pre = h.pre.class('message-file-text').attr('tabindex', '0')
+  const pre = h.pre.class(fileTextClass).attr('tabindex', '0')
 
   if (text === '') {
     return h.span.class('message-file-status').children('This file is empty.')
@@ -194,6 +237,15 @@ const fileText = <M>(h: Html.H<M>, text: string, line?: number, column?: number)
     text.slice(end),
   )
 }
+
+type ShownLines = {
+  readonly line?: number | undefined
+  readonly column?: number | undefined
+  readonly quoted?: FileCitation | undefined
+}
+
+const shownText = <M>(h: Html.H<M>, text: string, { line, column, quoted }: ShownLines) =>
+  quoted === undefined ? fileText(h, text, line, column) : citedLines(h, text, quoted)
 
 type Media = Extract<MessageFilePreview, { _tag: 'Image' | 'Video' | 'Audio' }>
 
@@ -256,6 +308,7 @@ export const MessageFileContent = Html.component({
     column: Schema.optional(Schema.Number),
     alt: Schema.optional(Schema.String),
     inline: Schema.optional(Schema.Boolean),
+    quoted: Schema.optional(FileCitation),
   }),
   model: Schema.Struct({ failed: Schema.Boolean }),
   message: MessageFileContentMessage,
@@ -263,7 +316,7 @@ export const MessageFileContent = Html.component({
   init: () => ({ failed: false }),
   update: { FailedPreview: ($) => $.evolve({ failed: true }) },
   view: (h, model) => {
-    const { preview, line, column, alt, inline } = h.props
+    const { preview, line, alt, inline } = h.props
     const { file } = preview
     const status = h.span.class('message-file-status')
 
@@ -286,9 +339,9 @@ export const MessageFileContent = Html.component({
       case 'Html':
         return line === undefined
           ? frame.attr('sandbox', '').onMount(PreviewHtml({ text: preview.text }))
-          : fileText(h, preview.text, line, column)
+          : shownText(h, preview.text, h.props)
       case 'Text':
-        return fileText(h, preview.text, line, column)
+        return shownText(h, preview.text, h.props)
       case 'Unsupported':
         return status.children('No preview for this file type. Download the file to open it.')
     }

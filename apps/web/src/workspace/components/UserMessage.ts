@@ -24,6 +24,7 @@ import type { mentionParts } from './MentionChip.ts'
 import { groupMention, threadMention } from './MentionTargets.ts'
 import { messageTime } from './MessageTime.ts'
 import { SentImageMention, SentImages } from './SentImages.ts'
+import { fileCitationCard, terminalCitationChip } from './SourceCitation.ts'
 import type { PickThread } from './ThreadLink.ts'
 
 type Message = Extract<TimelineEntry, { _tag: 'Message' }>
@@ -87,6 +88,9 @@ const mentionView = <M>(
     Group: ({ group }) =>
       groupMention(h, mentionKey(thread, entry, part), group, part.label.slice(1)),
     Citation: ({ citation }) => citationCard(h, citation, follow),
+    FileCitation: ({ citation }) =>
+      fileCitationCard(h, mentionKey(thread, entry, part), thread, citation),
+    TerminalCitation: ({ citation }) => terminalCitationChip(h, citation),
     Skill: ({ name }) => mentionChip(h, 'tool', icon(h, 'package'), name),
   })
 
@@ -141,7 +145,9 @@ function* visibleParts(entry: Message, limit: number | undefined) {
 type UserPart = ReturnType<typeof visibleParts> extends Generator<infer Part> ? Part : never
 
 const isCard = (part: UserPart | undefined) =>
-  typeof part === 'object' && 'mention' in part && part.mention.target._tag === 'Citation'
+  typeof part === 'object' &&
+  'mention' in part &&
+  (part.mention.target._tag === 'Citation' || part.mention.target._tag === 'FileCitation')
 
 const textBesideCards = (text: string, previous?: UserPart, next?: UserPart) => {
   const opened = isCard(previous) ? text.replace(/^[\t ]*\n?/u, '') : text

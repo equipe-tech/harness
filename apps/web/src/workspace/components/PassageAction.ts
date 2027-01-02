@@ -22,7 +22,7 @@ const Box = Schema.Struct({
   bottom: Schema.Finite,
 })
 
-const Place = Schema.Struct({
+export const ToolbarPlace = Schema.Struct({
   bounds: Box,
   selection: Box,
   anchorLeft: Schema.Finite,
@@ -30,7 +30,7 @@ const Place = Schema.Struct({
   touchClearance: Schema.Finite,
 })
 
-const Passage = Schema.Struct({ citation: Schema.NullOr(AssistantCitation), place: Place })
+const Passage = Schema.Struct({ citation: Schema.NullOr(AssistantCitation), place: ToolbarPlace })
 
 const Clicked = Schema.NullOr(Schema.Struct({ x: Schema.Finite, y: Schema.Finite }))
 
@@ -41,9 +41,12 @@ const PassageActionMessage = UiSchema.TaggedEnum({
   ClickedAsk: {},
 })
 
-const toolbarClass = 'passage-action'
+export const toolbarClass = 'passage-action'
 
-const paintPlace = (toolbar: HTMLElement, { place }: { readonly place: typeof Place.Type }) => {
+const paintPlace = (
+  toolbar: HTMLElement,
+  { place }: { readonly place: typeof ToolbarPlace.Type },
+) => {
   if (!('offsetWidth' in toolbar)) {
     return
   }
@@ -62,22 +65,22 @@ const paintPlace = (toolbar: HTMLElement, { place }: { readonly place: typeof Pl
   toolbar.style.top = `${top}px`
 }
 
-const PlaceToolbar = Mount.make(
+export const PlaceToolbar = Mount.make(
   'PlacePassageToolbar',
-  { args: { place: Place, label: Schema.String }, paint: paintPlace },
+  { args: { place: ToolbarPlace, label: Schema.String }, paint: paintPlace },
   (toolbar: HTMLElement, _initial, changes) =>
     Stream.runForEach(changes, (args) => Effect.sync(() => paintPlace(toolbar, args))).pipe(
       Effect.as(Component.noop),
     ),
 )
 
-const citesSelection = ({ code, altKey, shiftKey, ctrlKey, metaKey }: KeyboardEvent) =>
+export const citesSelection = ({ code, altKey, shiftKey, ctrlKey, metaKey }: KeyboardEvent) =>
   code === 'KeyC' && altKey && shiftKey && !ctrlKey && !metaKey
 
 const entersToolbar = ({ key, altKey, shiftKey, ctrlKey, metaKey }: KeyboardEvent) =>
   key === 'Tab' && !altKey && !shiftKey && !ctrlKey && !metaKey
 
-const pressToolbar = (toolbar: HTMLElement, event: KeyboardEvent) => {
+export const pressToolbar = (toolbar: HTMLElement, event: KeyboardEvent) => {
   if (event.isComposing || event.defaultPrevented) {
     return
   }

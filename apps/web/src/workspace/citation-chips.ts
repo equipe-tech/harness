@@ -4,35 +4,82 @@ import {
   withCitationComment,
 } from '@harness/contracts/assistant-citation'
 import type { AssistantCitation } from '@harness/contracts/assistant-citation'
+import {
+  fileCitationLabel,
+  terminalCitationLabel,
+  withFileComment,
+} from '@harness/contracts/source-citation'
 
 import { applyEdit, insertedChips } from './chip-text.ts'
 import type { ChipLabel, Edited, TextRange } from './chip-text.ts'
 import { ChipTarget } from './message-draft.ts'
 import type { MessageDraft } from './message-draft.ts'
+import { fitsRequest } from './request-size.ts'
 
-export const isCitation = ChipTarget.is('Citation')
+export type CitationTarget = Extract<
+  ChipTarget,
+  { _tag: 'Citation' | 'FileCitation' | 'TerminalCitation' }
+>
 
-export type CitationTarget = Extract<ChipTarget, { _tag: 'Citation' }>
+const citationTags = new Set<string>([
+  'Citation',
+  'FileCitation',
+  'TerminalCitation',
+] satisfies ReadonlyArray<CitationTarget['_tag']>)
+
+export const isCitation = <T extends { readonly _tag: string }>(
+  target: T,
+): target is Extract<T, { _tag: CitationTarget['_tag'] }> => citationTags.has(target._tag)
+
+export type CommentedTarget = Exclude<CitationTarget, { _tag: 'TerminalCitation' }>
+
+export type SourceTarget = Exclude<CitationTarget, { _tag: 'Citation' }>
+
+export const isCommented = ChipTarget.isAnyOf(['Citation', 'FileCitation'])
+
+type CitationChip<T extends CitationTarget> = ChipLabel<ChipTarget> & { readonly target: T }
 
 export const citationChip = (
   citation: AssistantCitation,
-): ChipLabel<ChipTarget> & { readonly target: CitationTarget } => ({
+): CitationChip<Extract<ChipTarget, { _tag: 'Citation' }>> => ({
   label: citationLabel(citation),
   target: ChipTarget.Citation({ citation }),
 })
 
-export const citationCount = ({ mentions }: MessageDraft) =>
-  mentions.filter(({ target }) => isCitation(target)).length
+export const sourceChip = (target: SourceTarget): CitationChip<SourceTarget> => ({
+  label:
+    target._tag === 'FileCitation'
+      ? fileCitationLabel(target.citation)
+      : terminalCitationLabel(target.citation),
+  target,
+})
 
-export const hasCitationRoom = (message: MessageDraft) =>
-  citationCount(message) < citationCountLimit
+const commentedChip = (target: CommentedTarget, comment: string) =>
+  target._tag === 'Citation'
+    ? citationChip(withCitationComment(target.citation, comment))
+    : sourceChip(ChipTarget.FileCitation({ citation: withFileComment(target.citation, comment) }))
+
+const fitsCitations = (text: string, targets: ReadonlyArray<ChipTarget>) => {
+  const citations = targets.filter((target) => isCitation(target))
+
+  return citations.length <= citationCountLimit && fitsRequest(text, citations)
+}
+
+export const citationsFit = ({ text, mentions }: MessageDraft) =>
+  fitsCitations(
+    text,
+    mentions.map(({ target }) => target),
+  )
+
+export const hasCitationRoom = ({ text, mentions }: MessageDraft, added: CitationTarget) =>
+  fitsCitations(text, [...mentions.map(({ target }) => target), added])
 
 export type AddedSpaces = { readonly before: boolean; readonly after: boolean }
 
 export const citedMessage = (
   message: MessageDraft,
   at: TextRange,
-  chip: ReturnType<typeof citationChip>,
+  chip: CitationChip<CitationTarget>,
 ) => {
   const edited = insertedChips(message, at, [chip])
   const placed = edited.value.mentions.find(({ target }) => target === chip.target)
@@ -58,7 +105,7 @@ type Recommented = { readonly edited: Edited<ChipTarget>; readonly saved: boolea
 
 export const recommented = (
   message: MessageDraft,
-  target: CitationTarget,
+  target: CommentedTarget,
   comment: string,
   caret: number,
 ): Recommented => {
@@ -68,20 +115,18 @@ export const recommented = (
     return { edited: unchanged(message, caret), saved: false }
   }
 
-  const citation = withCitationComment(target.citation, comment)
-
-  if (citation.comment === target.citation.comment) {
+  if (comment.trim() === (target.citation.comment ?? '')) {
     return { edited: unchanged(message, caretAfter(message, chip.end)), saved: true }
   }
 
-  const next = citationChip(citation)
+  const next = commentedChip(target, comment)
 
   const edited = applyEdit(message, chip, {
     text: next.label,
     mentions: [{ start: 0, end: next.label.length, target: next.target }],
   })
 
-  return edited.cut
+  return edited.cut || !citationsFit(edited.value)
     ? { edited: { ...unchanged(message, caret), cut: true }, saved: false }
     : {
         edited: { ...edited, caret: caretAfter(edited.value, edited.caret) },

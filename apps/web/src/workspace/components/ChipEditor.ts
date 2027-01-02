@@ -10,6 +10,7 @@ import type { DraftImage, FileRejection } from '../attachment-draft.ts'
 import { FileRejections } from '../attachment-draft.ts'
 import type { ChipNodes } from '../chip-field-surface.ts'
 import { attachChipField } from '../chip-field.ts'
+import { isCitation, isCommented } from '../citation-chips.ts'
 import { copyCitations, pastedCitations } from '../citation-clipboard.ts'
 import { attachCitationField, citationFace } from '../citation-field.ts'
 import { pastedCitationEdit } from '../citation-paste.ts'
@@ -71,24 +72,28 @@ const chipFace = (
       name: label.slice(1),
     }),
     Citation: () => ({ mark: iconElement(document, 'quote'), name: label }),
+    FileCitation: () => ({ mark: iconElement(document, 'quote'), name: label }),
+    TerminalCitation: () => ({ mark: iconElement(document, 'terminal'), name: label }),
     Skill: ({ name }) => ({ mark: iconElement(document, 'package'), name }),
   })
 
 const citationParts = (document: Document, target: ChipTarget, mark: Element, label: string) => {
-  if (target._tag !== 'Citation') {
+  if (!isCitation(target)) {
     return undefined
   }
+
+  const commented = isCommented(target)
 
   const { source, edit } = citationFace(
     document,
     mark,
     label,
-    target.citation.comment !== undefined,
+    commented && target.citation.comment !== undefined,
   )
 
   edit.append(iconElement(document, 'pen'))
 
-  return [source, edit]
+  return commented ? [source, edit] : [source]
 }
 
 type PlacedChips = {

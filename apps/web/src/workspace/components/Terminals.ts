@@ -136,7 +136,10 @@ export const terminalsView = <M>(
       panelAlert(h, panel, actions),
       shown && exitNotice(h, shown, actions),
       shown &&
-        TerminalView(h, { key: shown.id, props: { target: { id, terminal: shown.id }, look } }),
+        TerminalView(h, {
+          key: shown.id,
+          props: { target: { id, terminal: shown.id }, name: terminalName(shown), look },
+        }),
     )
 }
 

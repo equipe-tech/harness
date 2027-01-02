@@ -1,5 +1,6 @@
 import { RunId, ThreadId } from '@harness/contracts/ids'
 import type { InputId } from '@harness/contracts/ids'
+import type { MessageFile } from '@harness/contracts/message-file'
 import type { StartSideChat } from '@harness/contracts/side-chat'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { SubmitThreadInput, ThreadDetail } from '@harness/contracts/workspace-rpc'
@@ -10,6 +11,7 @@ import { Component } from 'effect/ui'
 import { App } from './App.ts'
 import { workspaceHttp, workspaceProtocol, workspaceRequests } from './workspace-rpc.test-utils.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
+import type { TerminalWatch } from './workspace/services/TerminalWatch.ts'
 import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 
 export const parentId = ThreadId.make('parent')
@@ -66,6 +68,10 @@ const requests = workspaceRequests(
   'StartSideChat',
   'ChangeSideChat',
   'DeleteSideChat',
+  'GetMessageFile',
+  'OpenTerminal',
+  'WriteTerminal',
+  'ResizeTerminal',
 )
 
 type SideRequest =
@@ -130,6 +136,8 @@ type Answers = {
   readonly beforeThreadWatch?: ((id: ThreadId) => Effect.Effect<void>) | undefined
   readonly changes?: Effect.Effect<void, WorkspaceError> | undefined
   readonly deletes?: ((id: ThreadId) => Effect.Effect<void, WorkspaceError>) | undefined
+  readonly files?: ((path: string) => MessageFile | undefined) | undefined
+  readonly terminals?: Layer.Layer<TerminalWatch> | undefined
 }
 
 const unavailable = new WorkspaceError({ reason: 'Unavailable' })
@@ -143,6 +151,8 @@ export const sideChatServer = (
     beforeThreadWatch,
     changes = Effect.void,
     deletes = () => Effect.void,
+    files = () => undefined,
+    terminals,
   }: Answers = {},
 ) =>
   Effect.gen(function* () {
@@ -245,6 +255,16 @@ export const sideChatServer = (
               ),
             )
           },
+          GetMessageFile: ({ path }) => {
+            const file = files(path)
+
+            return file === undefined
+              ? Effect.fail(new WorkspaceError({ reason: 'NotFound' }))
+              : Effect.succeed(file)
+          },
+          OpenTerminal: () => Effect.fail(unavailable),
+          WriteTerminal: () => Effect.void,
+          ResizeTerminal: () => Effect.void,
         }),
       ),
     )
@@ -279,6 +299,7 @@ export const sideChatServer = (
           Layer.mergeAll(
             http,
             watches,
+            ...(terminals ? [terminals] : []),
             RememberThread.toLayer(() => Effect.void),
             store,
           ),

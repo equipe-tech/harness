@@ -41,6 +41,11 @@ const start = async () => {
     openedFile: ({ path, line, column }) => {
       body.dataset['file'] = `${path}|${line}|${column}`
     },
+    selected: (selection) => {
+      body.dataset['selection'] = JSON.stringify(
+        selection && [selection.text, selection.startLine, selection.endLine],
+      )
+    },
   })
 
   body.dataset['sized'] = body.dataset['cols']
@@ -72,6 +77,14 @@ const start = async () => {
 
   document.addEventListener('find', () => {
     screen.find({ query: 'app', direction: 'Next', step: 0 })
+  })
+
+  document.addEventListener('append', (event) => {
+    if ('detail' in event) {
+      void screen.show({ _tag: 'Output', output: String(event.detail) }).then(() => {
+        body.dataset['appended'] = String(Number(body.dataset['appended'] ?? 0) + 1)
+      })
+    }
   })
 
   document.addEventListener('recolor', () => {

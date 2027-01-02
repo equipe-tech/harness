@@ -31,6 +31,8 @@ const SavedMention = Schema.Struct({
     ChipTarget.cases.Thread,
     ChipTarget.cases.Group,
     ChipTarget.cases.Citation,
+    ChipTarget.cases.FileCitation,
+    ChipTarget.cases.TerminalCitation,
     ChipTarget.cases.Skill,
   ]),
 })

@@ -16,6 +16,7 @@
 }
 .terminal-view {
   flex: 1;
+  position: relative;
 }
 .terminal-tabs {
   display: flex;

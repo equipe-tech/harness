@@ -104,6 +104,35 @@ test('recalls the thread, group and citation chips of a sent message', () => {
   ).toEqual({ text: '@Plan @Ship why?', mentions })
 })
 
+test('recalls the file and terminal citations of a sent message', () => {
+  const lines = { startLine: 2, endLine: 3 }
+  const text = 'a.ts L2 to L3 Terminal 1 lines 2-3'
+
+  const mentions = [
+    {
+      start: 0,
+      end: 13,
+      target: {
+        _tag: 'FileCitation' as const,
+        citation: { path: 'src/a.ts', ...lines, text: 'b\nc', comment: 'why?' },
+      },
+    },
+    {
+      start: 14,
+      end: 34,
+      target: {
+        _tag: 'TerminalCitation' as const,
+        citation: { terminal: 'first', name: 'Terminal 1', ...lines, text: '$ ls\na.ts' },
+      },
+    },
+  ]
+
+  expect(steppedPrompt(blank, thread(sent(1, text, mentions)), [], 'Previous')?.message).toEqual({
+    text,
+    mentions,
+  })
+})
+
 test('steps back to older messages and forward again to the empty draft', () => {
   const history = thread(
     sent(1, 'one'),

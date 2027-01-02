@@ -101,17 +101,37 @@ const start = (sent: ReadonlyArray<SubmittedMention>) =>
     }).effect,
   )
 
+const fileCitation: SubmittedMention = {
+  start: 6,
+  end: 11,
+  target: {
+    _tag: 'FileCitation',
+    citation: { path: 'a.ts', startLine: 1, endLine: 1, text: 'const a = 1' },
+  },
+}
+
+const terminalCitation: SubmittedMention = {
+  start: 6,
+  end: 11,
+  target: {
+    _tag: 'TerminalCitation',
+    citation: { terminal: 'first', name: 'Terminal 1', startLine: 1, endLine: 1, text: '$ ls' },
+  },
+}
+
 test('asks for an update when an older server cannot read a thread, group or citation', async () => {
   const reasons = await answered(
     Effect.all([
       reply([file, thread]),
       reply([file, group]),
       reply([file, citation]),
+      reply([file, fileCitation]),
+      reply([file, terminalCitation]),
       start([file, thread]),
     ]),
   )
 
-  expect(reasons).toEqual(['ServerOutdated', 'ServerOutdated', 'ServerOutdated', 'ServerOutdated'])
+  expect(new Set(reasons)).toEqual(new Set(['ServerOutdated']))
 })
 
 test('reports a defect of a server that read the reference as a send that could not be confirmed', async () => {

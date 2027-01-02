@@ -16,7 +16,11 @@ const CopiedCitations = Schema.fromJsonString(
       Schema.Struct({
         start: Schema.Natural,
         end: Schema.Natural,
-        target: ChipTarget.cases.Citation,
+        target: Schema.Union([
+          ChipTarget.cases.Citation,
+          ChipTarget.cases.FileCitation,
+          ChipTarget.cases.TerminalCitation,
+        ]),
       }),
     ),
   }),

@@ -1,16 +1,20 @@
 import { TerminalTarget } from '@harness/contracts/user-terminal'
 import type { TerminalFrame, TerminalSize } from '@harness/contracts/user-terminal'
 import { Effect, Equal, Queue, Schema, Stream } from 'effect'
-import { Mount, UiSchema } from 'effect/ui'
+import { Command, Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { TerminalPreferences } from '../../settings/terminal-preferences.ts'
+import { acceptsSources, CiteSource } from '../cite-source.ts'
+import { ChipTarget } from '../message-draft.ts'
 import { TerminalInput } from '../services/TerminalInput.ts'
 import { TerminalWatch } from '../services/TerminalWatch.ts'
 import { WorkspaceClient } from '../services/WorkspaceClient.ts'
 import { loadTerminalScreen } from '../terminal-screen.ts'
 import { TerminalMatches, TerminalSearch } from '../terminal-search.ts'
+import type { TerminalSelection } from '../terminal-selection.ts'
 import { MessageFileViewer } from './MessageFileLink.ts'
+import { terminalCiteToolbar, TerminalExcerpt, terminalExcerpt } from './TerminalCiteToolbar.ts'
 import { terminalSearchBar } from './TerminalSearchBar.ts'
 
 const ScreenState = Schema.Literals(['Connected', 'Disconnected', 'NotStarted', 'NotLoaded'])
@@ -31,11 +35,16 @@ const TerminalViewMessage = UiSchema.TaggedEnum({
   ClosedSearch: {},
   OpenedFile: { request: Schema.Natural, file: TerminalFile },
   ClosedFile: {},
+  ChangedSelection: { excerpt: Schema.NullOr(TerminalExcerpt) },
+  ClickedCite: {},
+  CitedSelection: { added: Schema.Boolean },
 })
 
 type Notice = typeof TerminalViewMessage.Type
 
 const resizeRetry = '1 second'
+
+const writing = () => document.activeElement?.matches('message-field') === true
 
 const ShowTerminal = Mount.makeStream(
   'ShowTerminal',
@@ -45,9 +54,10 @@ const ShowTerminal = Mount.makeStream(
       look: TerminalPreferences,
       search: Schema.NullOr(TerminalSearch),
       file: Schema.Boolean,
+      cited: Schema.Natural,
     },
   },
-  (container: HTMLElement, { target, look, search, file }, changes) =>
+  (container: HTMLElement, { target, look, search, file, cited }, changes) =>
     Stream.callback<Notice, never, TerminalInput | TerminalWatch | WorkspaceClient>((notices) => {
       const changed = (screen: typeof ScreenState.Type) =>
         Queue.offer(notices, TerminalViewMessage.ChangedScreen({ screen }))
@@ -64,7 +74,7 @@ const ShowTerminal = Mount.makeStream(
         let shown = false
         let started = false
         let requests = 0
-        let current = { look, search, file }
+        let current = { look, search, file, cited }
 
         const typed = (data: string) => {
           if (started) {
@@ -81,6 +91,17 @@ const ShowTerminal = Mount.makeStream(
         }
 
         yield* Effect.addFinalizer(() => Effect.sync(sendEarly))
+
+        const selected = (selection: TerminalSelection | null) =>
+          Queue.offerUnsafe(
+            notices,
+            TerminalViewMessage.ChangedSelection({
+              excerpt:
+                selection && acceptsSources(target.id)
+                  ? terminalExcerpt(container, selection)
+                  : null,
+            }),
+          )
 
         const screen = yield* Effect.acquireRelease(
           Effect.try(() =>
@@ -102,6 +123,7 @@ const ShowTerminal = Mount.makeStream(
                     file: { path, line, column },
                   }),
                 ),
+              selected,
             }),
           ),
           (opened) => Effect.sync(() => opened.dispose()),
@@ -130,7 +152,11 @@ const ShowTerminal = Mount.makeStream(
               screen.find(next.search)
             }
 
-            if ((previous.search && !next.search) || (previous.file && !next.file)) {
+            if (previous.cited !== next.cited) {
+              screen.clearSelection()
+            }
+
+            if ((previous.search && !next.search) || (previous.file && !next.file && !writing())) {
               screen.focus()
             }
           }),
@@ -201,7 +227,11 @@ const emptySearch: TerminalSearch = { query: '', direction: 'Next', step: 0 }
 
 export const TerminalView = Html.component({
   name: 'TerminalView',
-  props: Schema.Struct({ target: TerminalTarget, look: TerminalPreferences }),
+  props: Schema.Struct({
+    target: TerminalTarget,
+    name: Schema.NonEmptyString,
+    look: TerminalPreferences,
+  }),
   model: Schema.Struct({
     screen: ScreenState,
     lost: Schema.Boolean,
@@ -209,6 +239,9 @@ export const TerminalView = Html.component({
     matches: Schema.NullOr(TerminalMatches),
     file: Schema.NullOr(TerminalFile),
     request: Schema.Natural,
+    excerpt: Schema.NullOr(TerminalExcerpt),
+    refused: Schema.Boolean,
+    cited: Schema.Natural,
   }),
   message: TerminalViewMessage,
 }).make({
@@ -219,6 +252,9 @@ export const TerminalView = Html.component({
     matches: null,
     file: null,
     request: 0,
+    excerpt: null,
+    refused: false,
+    cited: 0,
   }),
   update: {
     ChangedScreen: ($, { screen }) => $.evolve({ screen }),
@@ -233,8 +269,30 @@ export const TerminalView = Html.component({
     ClosedSearch: ($) => $.evolve({ search: null, matches: null }),
     OpenedFile: ($, { file, request }) => $.evolve({ file, request }),
     ClosedFile: ($) => $.evolve({ file: null }),
+    ChangedSelection: ($, { excerpt }) =>
+      $.evolve({ excerpt: () => excerpt, refused: excerpt !== null && $.model.refused }),
+    ClickedCite: ($) => {
+      const { target, name } = $.props
+      const { excerpt } = $.model
+
+      return excerpt === null
+        ? $.model
+        : $.run(
+            CiteSource.make({
+              thread: target.id,
+              target: ChipTarget.TerminalCitation({
+                citation: { terminal: target.terminal, name, ...excerpt.source },
+              }),
+              focused: true,
+            }).pipe(Command.map((added) => TerminalViewMessage.CitedSelection({ added }))),
+          )
+    },
+    CitedSelection: ($, { added }) =>
+      added
+        ? $.evolve({ excerpt: null, refused: false, cited: (cited) => cited + 1 })
+        : $.evolve({ refused: true }),
   },
-  view: (h, { screen, lost, search, matches, file, request }) => {
+  view: (h, { screen, lost, search, matches, file, request, excerpt, refused, cited }) => {
     const { target, look } = h.props
 
     return h.div.class('terminal-view').children(
@@ -254,7 +312,8 @@ export const TerminalView = Html.component({
       h.div
         .key('screen')
         .class('terminal-screen')
-        .onMount(ShowTerminal({ target, look, search, file: file !== null })),
+        .onMount(ShowTerminal({ target, look, search, file: file !== null, cited })),
+      excerpt && terminalCiteToolbar(h, excerpt, refused, TerminalViewMessage.ClickedCite()),
       file &&
         MessageFileViewer(h, {
           key: `file-${request}`,

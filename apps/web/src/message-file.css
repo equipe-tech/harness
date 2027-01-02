@@ -77,6 +77,7 @@
 }
 .message-file-preview,
 .message-file-missing-line {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;

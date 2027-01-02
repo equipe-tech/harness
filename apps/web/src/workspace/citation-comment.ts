@@ -1,4 +1,3 @@
-import { citationCommentLimit } from '@harness/contracts/assistant-citation'
 import type { AssistantCitation } from '@harness/contracts/assistant-citation'
 
 import { buttonClass } from '#components/Button'
@@ -11,7 +10,9 @@ import { isElement } from './reference-drag.ts'
 
 type CommentEditor = {
   readonly document: Document
-  readonly citation: AssistantCitation
+  readonly citation: AssistantCitation | undefined
+  readonly comment: string | undefined
+  readonly limit: number
   readonly passage: CommentSource | undefined
   readonly field: Element
   readonly pencil: () => DOMRect | undefined
@@ -61,7 +62,8 @@ const saveOffset = (popup: HTMLElement, save: HTMLElement) => {
   }
 }
 
-const limitNotice = `Comments can contain up to ${citationCommentLimit.toLocaleString('en-US')} characters.`
+const limitNotice = (limit: number) =>
+  `Comments can contain up to ${limit.toLocaleString('en-US')} characters.`
 
 const isApple = () => /mac|iphone|ipad/iu.test(navigator.userAgent)
 
@@ -141,12 +143,12 @@ const popupShell = (document: Document) => {
 }
 
 export const openCitationComment = (editor: CommentEditor) => {
-  const { document, citation } = editor
+  const { document, citation, comment, limit } = editor
   const view = document.defaultView
   const listening = new AbortController()
   const { signal } = listening
   const popup = popupShell(document)
-  const field = commentField(document, citation.comment ?? '')
+  const field = commentField(document, comment ?? '')
   const notice = document.createElement('p')
   const actions = document.createElement('div')
   let confirming = false
@@ -211,7 +213,7 @@ export const openCitationComment = (editor: CommentEditor) => {
   })
 
   const submit = (sends: boolean) => {
-    if (field.value.length > citationCommentLimit || !editor.save(field.value, true)) {
+    if (field.value.length > limit || !editor.save(field.value, true)) {
       return
     }
 
@@ -243,7 +245,7 @@ export const openCitationComment = (editor: CommentEditor) => {
   const keep = control(document, 'Keep editing', {}, keepEditing)
 
   const cancel = () => {
-    if (!commentChanged(field.value, citation.comment)) {
+    if (!commentChanged(field.value, comment)) {
       discard()
 
       return
@@ -276,9 +278,9 @@ export const openCitationComment = (editor: CommentEditor) => {
   const choices = [cancelButton, save, send]
 
   const render = () => {
-    const long = field.value.length > citationCommentLimit
+    const long = field.value.length > limit
 
-    notice.textContent = confirming ? 'Discard your comment?' : long ? limitNotice : ''
+    notice.textContent = confirming ? 'Discard your comment?' : long ? limitNotice(limit) : ''
 
     notice.hidden = notice.textContent === ''
 
@@ -292,7 +294,7 @@ export const openCitationComment = (editor: CommentEditor) => {
   }
 
   const left = (focused: boolean) => {
-    const outcome = leftComment(field.value, citation.comment)
+    const outcome = leftComment(field.value, comment, limit)
 
     if (outcome !== 'KeepOpen' && (outcome === 'Close' || editor.save(field.value, focused))) {
       close()
