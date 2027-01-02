@@ -1,6 +1,7 @@
 import { Schema } from 'effect'
 import { Rpc } from 'effect/rpc'
 
+import { agentSessionRpcs } from './agent-session.ts'
 import {
   FolderPath,
   NamingChange,
@@ -15,6 +16,7 @@ import {
 import { WorkspaceError } from './workspace-error.ts'
 
 export const projectRpcs = [
+  ...agentSessionRpcs,
   Rpc.make('InspectProjectTarget', {
     payload: { path: FolderPath },
     success: ProjectTarget,

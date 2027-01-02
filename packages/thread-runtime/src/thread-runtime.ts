@@ -48,6 +48,7 @@ import { onFindError, onUpdateError, ThreadCatalogError } from './thread-catalog
 import { migrateThreadCatalog } from './thread-catalog-schema.ts'
 import { storedThreadDeletions } from './thread-deletions.ts'
 import type { ThreadDeletions } from './thread-deletions.ts'
+import { storedThreadImports } from './thread-imports.ts'
 import { storedThreadOrganization } from './thread-organization.ts'
 import type { ThreadOrganization } from './thread-organization.ts'
 import { storedThreadPlacement } from './thread-placement.ts'
@@ -122,6 +123,7 @@ export class ThreadCatalog extends Context.Service<
     readonly removals: WorktreeRemovals
     readonly taskWorktrees: ReturnType<typeof storedTaskWorktrees>
     readonly organization: ThreadOrganization
+    readonly imports: ReturnType<typeof storedThreadImports>
   }
 >()('@harness/thread-runtime/ThreadCatalog') {}
 
@@ -225,6 +227,7 @@ const makeThreadCatalog = Effect.fnUntraced(function* (filename: string, residen
   const archives = storedThreadArchives(sql)
   const sideChats = storedSideChats(sql)
   const deletions = storedThreadDeletions(sql, output.purge)
+  const imports = storedThreadImports(sql)
 
   return ThreadCatalog.of({
     starts: storedThreadStarts(sql, savedProjects.includes, filename),
@@ -314,6 +317,10 @@ const makeThreadCatalog = Effect.fnUntraced(function* (filename: string, residen
     removals: storedWorktreeRemovals(sql),
     taskWorktrees: storedTaskWorktrees(sql),
     organization: storedThreadOrganization(sql),
+    imports: {
+      create: (thread, events) => change(imports.create(thread, events), thread.id),
+      extend: (id, added) => change(imports.extend(id, added), id),
+    },
   })
 })
 

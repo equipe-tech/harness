@@ -1,3 +1,4 @@
+import type { ThreadId } from '@harness/contracts/ids'
 import type { ProjectChoice } from '@harness/contracts/workspace-rpc'
 import { Command } from 'effect/ui'
 
@@ -7,6 +8,7 @@ import { openedSettings } from './app-settings.ts'
 import type { H } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import { navigated } from './app-thread-navigation.ts'
 import { projectSourceDialog } from './projects/components/ProjectSourceDialog.ts'
 import { RenameProject } from './projects/project-commands.ts'
 import {
@@ -16,7 +18,9 @@ import {
   settledRename,
   startedRename,
 } from './workspace/inline-rename.ts'
+import { RememberThread } from './workspace/remember-thread.ts'
 import { changedHeadingMenu } from './workspace/sidebar-groups.ts'
+import { closedPanel } from './workspace/worker-panel.ts'
 
 export const changedProjectMenu = AppDef.update('ChangedProjectMenu', ($, { open }) =>
   $.evolve({ projectMenu: open }),
@@ -35,6 +39,17 @@ export const addedProject = AppDef.update('AddedProject', ($, { project }) =>
     ($) => $.evolve({ projectSource: null }),
     ($) => startedChat($, AppMessage.StartedChat({ project: project.path })),
   ),
+)
+
+export const importedThread = AppDef.update('ImportedThread', ($, { id }) =>
+  $.evolve({
+    ...navigated,
+    projectSource: null,
+    selected: id,
+    created: id,
+    composing: false,
+    workerPanel: closedPanel,
+  }).run(RememberThread.make({ id }).pipe(Command.asNoop)),
 )
 
 export const changedProjectOptions = AppDef.update(
@@ -103,5 +118,6 @@ export const appProjectDialog = (h: H, state: Pick<AppModel, 'projectSource'>) =
   state.projectSource !== null &&
   projectSourceDialog(h, state.projectSource, {
     added: (project: ProjectChoice) => AppMessage.AddedProject({ project }),
+    imported: (id: ThreadId) => AppMessage.ImportedThread({ id }),
     closed: AppMessage.ClosedProjectSource(),
   })

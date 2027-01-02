@@ -95,6 +95,10 @@ _Avoid_: Project deletion
 A way to add a project: create a new folder, clone a GitHub repository, or open a folder on the server machine.
 _Avoid_: Import, origin
 
+**Session import**:
+Copying the visible conversation of a session that Claude Code or Codex CLI saved on the server machine into a new thread. The original session stays unchanged, and the thread never resumes it.
+_Avoid_: Resume, sync, migration
+
 **Default folder**:
 The folder on the server machine where Open folder starts and where a clone goes unless the person picks another destination.
 _Avoid_: Workspace root, home folder

@@ -16,9 +16,16 @@ export type TranscriptFolder = {
 const homeFolder = (name: string, fallback: string) =>
   Config.schema(Schema.NonEmptyString, name).pipe(Effect.orElseSucceed(() => fallback))
 
+export const providerHomes = (home: string) =>
+  Effect.all({
+    claude: homeFolder('CLAUDE_CONFIG_DIR', join(home, '.claude')),
+    codex: homeFolder('CODEX_HOME', join(home, '.codex')),
+  })
+
+export type ProviderHomes = Effect.Success<ReturnType<typeof providerHomes>>
+
 export const transcriptFolders = Effect.fnUntraced(function* (home: string) {
-  const claude = yield* homeFolder('CLAUDE_CONFIG_DIR', join(home, '.claude'))
-  const codex = yield* homeFolder('CODEX_HOME', join(home, '.codex'))
+  const { claude, codex } = yield* providerHomes(home)
 
   return [
     {

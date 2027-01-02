@@ -30,13 +30,13 @@ const claudeLine = (message: string, at: number, output: number, cwd = '/work/ap
     },
   })}\n`
 
-const response = (responseId: string, input: number) =>
+const response = (responseId: string, input: number, output = 1) =>
   JSON.stringify({
     _tag: 'ResponseEnded',
     runId: 'run',
     responseId,
     model: 'gpt-6.2-sol',
-    usage: { input, output: 1, cacheRead: 0, cacheWrite: 0 },
+    usage: { input, output, cacheRead: 0, cacheWrite: 0 },
     promptCharacters: 1,
   })
 
@@ -150,6 +150,20 @@ test('counts Harness responses and outside transcripts once across repeated refr
     { source: 'Harness', count: 1, providers: ['Codex'] },
     { source: 'Outside', count: 1, providers: ['Claude'] },
   ])
+})
+
+test('leaves out the responses of an imported session', async () => {
+  const report = await Effect.gen(function* () {
+    const { events, index, refresh } = yield* world
+
+    yield* events([[1, response('import:response', 0, 0)]])
+
+    yield* refresh
+
+    return yield* readUsageReport(index, request)
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+
+  expect([report.entries, report.sessions]).toEqual([[], []])
 })
 
 test('prices a long prompt at its own tier and the speed of its thread', async () => {

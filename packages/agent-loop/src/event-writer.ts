@@ -30,8 +30,9 @@ export const eventWriter = (sql: SqlClient.SqlClient) => {
   return Effect.fnUntraced(function* <Event extends ThreadEventData>(
     threadId: ThreadId,
     event: Event,
+    at?: number,
   ) {
-    const recordedAt = yield* Clock.currentTimeMillis
+    const recordedAt = at ?? (yield* Clock.currentTimeMillis)
     const { sequence } = yield* insert({ threadId, event, recordedAt })
 
     return { ...event, sequence, recordedAt }
