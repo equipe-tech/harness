@@ -22,6 +22,7 @@ const SavedRow = Schema.Struct({
   inheritedThrough: Schema.NullOr(Schema.Natural).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(null)),
   ),
+  forkTitle: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
 }).pipe(
   Schema.encodeKeys({
     systemPrompt: 'system_prompt',
@@ -31,6 +32,7 @@ const SavedRow = Schema.Struct({
     sideFinishedAt: 'side_finished_at',
     inheritedFrom: 'inherited_from',
     inheritedThrough: 'inherited_through',
+    forkTitle: 'fork_title',
   }),
 )
 
@@ -39,6 +41,7 @@ const savedThread = ({
   sideFinishedAt,
   inheritedFrom,
   inheritedThrough,
+  forkTitle,
   ...thread
 }: typeof SavedRow.Type) => ({
   ...thread,
@@ -46,7 +49,11 @@ const savedThread = ({
   inherited:
     inheritedFrom === null || inheritedThrough === null
       ? null
-      : { from: inheritedFrom, through: inheritedThrough },
+      : {
+          from: inheritedFrom,
+          through: inheritedThrough,
+          ...(forkTitle !== null && { forked: true as const }),
+        },
 })
 
 export type SavedThread = ReturnType<typeof savedThread>

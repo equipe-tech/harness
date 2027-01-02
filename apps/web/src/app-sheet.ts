@@ -1,5 +1,7 @@
 import type { ThreadId } from '@harness/contracts/ids'
+import type { InheritedConversation } from '@harness/contracts/thread-fork'
 import type { ThreadDetail, ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Option } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import type { Html } from 'effect/ui/html'
 
@@ -39,6 +41,7 @@ import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
 import { hostsSideChats } from './workspace/side-chats.ts'
 import { openedInput, sendingInput, startupBranch } from './workspace/starting-chat.ts'
 import { acceptsImages, blankDraft, pendingMessage } from './workspace/thread-draft.ts'
+import { forkPending, hostsForks } from './workspace/thread-forks.ts'
 import { isSideChat, isWorker } from './workspace/thread-summary.ts'
 import { turnQuestions } from './workspace/turn-questions.ts'
 import { hasMultipleTurns, turnPreviews } from './workspace/turns.ts'
@@ -52,6 +55,10 @@ export type H = Html.H<typeof AppMessage.Type>
 export type WorkspaceResult = AsyncResult.AsyncResult<typeof WatchedWorkspace.Type, WorkspaceError>
 
 type DisplayedThread = typeof PartialThread.Type
+
+export type ChatSources = MentionSources & {
+  readonly inherited?: AsyncResult.AsyncResult<InheritedConversation, WorkspaceError>
+}
 
 export type ThreadResult = AsyncResult.AsyncResult<DisplayedThread, WorkspaceError>
 
@@ -233,13 +240,24 @@ const openingView = (
         summary && disabledComposer(h, summary),
       ]
 
+const forkControl = (thread: ThreadDetail, state: AppModel, workspace: WorkspaceResult) => {
+  if (!hostsForks(thread, state.archives[thread.id])) {
+    return undefined
+  }
+
+  return connectedWorkspace(workspace) && !forkPending(state.forks[thread.id]) ? 'Ready' : 'Busy'
+}
+
+const loadedInheritance = (inherited: ChatSources['inherited']) =>
+  inherited && Option.getOrUndefined(AsyncResult.value(inherited))
+
 export const chatView = (
   h: H,
   workspace: WorkspaceResult,
   thread: ThreadResult,
   state: AppModel,
   images: ImageControls<typeof AppMessage.Type> | undefined,
-  sources: MentionSources,
+  { inherited, ...sources }: ChatSources,
   summary: ThreadSummary | undefined,
   next: string | undefined,
 ) => {
@@ -305,6 +323,8 @@ export const chatView = (
       retained,
       pending,
       retry,
+      fork: forkControl(data, state, workspace),
+      inherited: loadedInheritance(inherited),
     }),
     !side && turnRail(h, data, display),
     !data.incomplete && h.lazy(questionPill, data.timeline, data.id, display),
@@ -403,7 +423,7 @@ export const sheet = (
   workspace: WorkspaceResult,
   thread: ThreadResult,
   state: AppModel,
-  sources: MentionSources,
+  sources: ChatSources,
   triage: Triage,
 ) => {
   const summary = listedSummary(workspace, state.selected)

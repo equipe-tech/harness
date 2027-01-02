@@ -29,6 +29,32 @@ const closesResponse = (event: ThreadEvent) => {
   }
 }
 
+const endsRun = ({ _tag }: ThreadEvent) => _tag === 'RunEnded' || _tag === 'RunCancelled'
+
+export const responseForkPoint = (events: ReadonlyArray<ThreadEvent>, sequence: number) => {
+  const index = events.findIndex((event) => event.sequence === sequence)
+  const response = events[index]
+
+  if (response?._tag !== 'ItemCompleted' || response.item._tag !== 'AssistantText') {
+    return undefined
+  }
+
+  const { runId, responseId } = response
+
+  const following = events
+    .slice(index + 1)
+    .filter((event) => 'runId' in event && event.runId === runId)
+
+  const replaced = following.some(
+    (event) =>
+      event._tag === 'ItemCompleted' &&
+      event.item._tag === 'AssistantText' &&
+      event.responseId !== responseId,
+  )
+
+  return replaced ? undefined : following.find(endsRun)?.sequence
+}
+
 export const forkPoint = (events: ReadonlyArray<ThreadEvent>, live = true) => {
   const last = events.at(-1)?.sequence ?? 0
 

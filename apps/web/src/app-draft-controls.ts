@@ -26,6 +26,7 @@ import { asksBeside } from './workspace/side-command.ts'
 import { unsentSide } from './workspace/side-start.ts'
 import { blankDraft, draftBlocked, queuedRetry } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
+import { forkNotice } from './workspace/thread-forks.ts'
 import { isRunning } from './workspace/thread-summary.ts'
 import { composerFocus, threadComposerOwner } from './workspace/worker-panel.ts'
 
@@ -85,6 +86,9 @@ const sideSettings = (id: ThreadId, { side }: ThreadDraft, summary: ThreadSummar
     ? (settings: typeof PickedSettings.Type) => AppMessage.PickedSideSettings({ id, settings })
     : undefined
 
+const draftNotice = (id: ThreadId, draft: ThreadDraft, state: AppModel) =>
+  outboxNotice(draft, state.manualNavigation) ?? forkNotice(state.forks[id], state.manualNavigation)
+
 export const renderDraft = (
   thread: ThreadDetail,
   state: AppModel,
@@ -120,7 +124,7 @@ export const renderDraft = (
     recovery,
     stopping,
     picker: state.preferences.models.picker,
-    notice: outboxNotice(draft, state.manualNavigation) ?? notice,
+    notice: draftNotice(id, draft, state) ?? notice,
     edit: (message: MessageDraft, caret: Caret, rejected: ReadonlyArray<FileRejection>) =>
       AppMessage.EditedDraft({ id, message, caret, rejected }),
     moved: (caret: Caret) => AppMessage.MovedCaret({ id, caret }),

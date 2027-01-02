@@ -2596,18 +2596,18 @@ textarea:focus-visible {
   margin-inline-end: 0.3em;
   vertical-align: -0.125em;
 }
-:is(.markdown, .message-user, .command-row, .background-description) a.reference-chip {
+:is(.markdown, .message-user, .command-row, .background-description, .inherited) a.reference-chip {
   color: var(--reference);
   font-weight: var(--type-weight-medium);
   font-variant-numeric: tabular-nums;
   text-decoration: none;
   white-space: nowrap;
 }
-:is(.markdown, .message-user, .command-row, .background-description)
+:is(.markdown, .message-user, .command-row, .background-description, .inherited)
   a.reference-chip:is(:hover, [data-popup-open]) {
   text-decoration: underline;
 }
-.markdown a.thread-chip {
+:is(.markdown, .inherited) a.thread-chip {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
@@ -3208,7 +3208,29 @@ textarea:focus-visible {
 .thought-fold:hover {
   color: var(--ink-text);
 }
+.inherited {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+.inherited-origin {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.inherited-origin > :last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.inherited-origin::after {
+  content: '';
+  flex: 1 1 var(--space-6);
+  border-block-end: var(--edge-hairline-width) solid var(--edge-default);
+}
 .run-stop,
+.inherited-origin,
+.inherited-earlier,
 .run-continue,
 .background-finished,
 .working-line {

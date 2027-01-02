@@ -23,7 +23,7 @@ import { hasRequestImages } from './model-provider.ts'
 import type { ModelCapability, ModelSettings } from './model-provider.ts'
 import type { InheritedHistory, ParentRun, ParentThreads } from './parent-threads.ts'
 import { projectRequestInput, withheldThrough } from './request-attachments.ts'
-import { openedThreadNote, sideChatNote } from './side-chat-role.ts'
+import { inheritedThreadNote, sideChatNote } from './side-chat-role.ts'
 import { contextMessages } from './thread-projections.ts'
 import type { ModelContext } from './thread-projections.ts'
 import { projectThreadRun } from './thread-status.ts'
@@ -63,7 +63,7 @@ export const makeRequestInheritance = (
   }
 
   const model = requestModel(capability)
-  const note = sideChat ? sideChatNote(link, sideChat) : openedThreadNote(link)
+  const note = sideChat ? sideChatNote(link, sideChat) : inheritedThreadNote(link)
 
   const view = (
     history: InheritedHistory | undefined,

@@ -70,6 +70,7 @@ import { StartingChat } from './workspace/starting-chat.ts'
 import { emptyTerminalPanel, terminalMessages, TerminalPanel } from './workspace/terminal-panel.ts'
 import { HeldUnread, ThreadChange } from './workspace/thread-changes.ts'
 import { PendingMessage, ThreadDraft } from './workspace/thread-draft.ts'
+import { threadForkMessages, ThreadForks } from './workspace/thread-forks.ts'
 import {
   ThreadAction,
   ThreadActionFailure,
@@ -87,6 +88,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ...pullRequestMessages,
   ...terminalMessages,
   ...sideChatMessages,
+  ...threadForkMessages,
   ...roomMessages,
   PickedThread: { id: ThreadId, from: Schema.optionalKey(ThreadId) },
   HoveredThread: { id: Schema.NullOr(ThreadId) },
@@ -343,6 +345,7 @@ export const AppModel = Schema.Struct({
   commandRequest: Schema.Natural,
   workerPanel: WorkerPanel,
   sideChats: SideChatState,
+  forks: ThreadForks,
   rooms: RoomPanel,
   terminals: TerminalPanel,
   pullRequestBadges: Schema.Record(Schema.String, PullRequestBadge),
@@ -464,6 +467,7 @@ export const initialModel = (
   commandRequest: 0,
   workerPanel: closedWorkerPanel,
   sideChats: initialSideChats,
+  forks: {},
   rooms: initialRooms(roomDrafts),
   terminals: emptyTerminalPanel,
   pullRequestBadges: {},

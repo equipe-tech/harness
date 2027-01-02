@@ -26,6 +26,7 @@ const columns = {
   side_finished_at: 'INTEGER',
   inherited_from: 'TEXT',
   inherited_through: 'INTEGER',
+  fork_title: 'TEXT',
 }
 
 export const migrateSideChats = (sql: SqlClient.SqlClient, named: (column: string) => boolean) =>

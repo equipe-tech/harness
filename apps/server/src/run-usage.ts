@@ -12,6 +12,7 @@ type Run = {
   ended?: ResponseId
   final?: ResponseId
   lastText?: number
+  closed?: true
   readonly responses: Array<Response>
 }
 
@@ -60,7 +61,18 @@ const responseEvent = (event: ThreadEvent) =>
   event._tag === 'ResponseEnded' ||
   event._tag === 'ItemCompleted' ||
   event._tag === 'ResponseRetryScheduled' ||
+  event._tag === 'RunCancelled' ||
   event._tag === 'RunEnded'
+
+type RunStop = Extract<ThreadEvent, { _tag: 'RunCancelled' | 'RunEnded' }>
+
+const closeRun = (run: Run, event: RunStop) => {
+  run.closed = true
+
+  if (event._tag === 'RunEnded' && run.ended && event.failure === undefined) {
+    run.final = run.ended
+  }
+}
 
 const collectRuns = (history: ReadonlyArray<ThreadEvent>) => {
   const runs = new Map<RunId, Run>()
@@ -72,10 +84,8 @@ const collectRuns = (history: ReadonlyArray<ThreadEvent>) => {
       run.responses.push(event)
 
       run.ended = event.responseId
-    } else if (event._tag === 'RunEnded') {
-      if (run.ended && event.failure === undefined) {
-        run.final = run.ended
-      }
+    } else if (event._tag === 'RunCancelled' || event._tag === 'RunEnded') {
+      closeRun(run, event)
     } else {
       delete run.ended
 
@@ -100,15 +110,19 @@ export const projectResponses = (history: ReadonlyArray<ThreadEvent>) => {
   const answer = ({ runId, responseId, sequence }: Item) => {
     const run = runs.get(runId)
 
+    const last = sequence === run?.lastText
+    const forkable = last && run?.closed === true && { forkable: true as const }
+
     if (run?.final !== responseId) {
-      return {}
+      return { ...forkable }
     }
 
     const runUsage = usage.get(runId)
 
     return {
       final: true as const,
-      ...(runUsage && sequence === run.lastText && { runUsage }),
+      ...forkable,
+      ...(runUsage && last && { runUsage }),
     }
   }
 

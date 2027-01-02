@@ -1,3 +1,4 @@
+import { ownEntry } from './inherited-entries.ts'
 import { anchorFollow } from './timeline-follow.ts'
 import { isTimelineNavigating, onTimelineNavigation } from './timeline-glide.ts'
 import { isNearTimelineEnd } from './timeline-scroll.ts'
@@ -28,13 +29,13 @@ const focusable = 'button, a[href], [tabindex]'
 const controls = (entry: HTMLElement) => [entry, ...entry.querySelectorAll<HTMLElement>(focusable)]
 
 const foldPlace = (fold: number, top?: number): Wanted => ({
-  selector: `[data-fold="${fold}"]`,
+  selector: `[data-fold="${fold}"]${ownEntry}`,
   reveal: `fold-${fold}`,
   top,
 })
 
 const entryPlace = (entry: number, top?: number): Wanted => ({
-  selector: `[data-entry="${entry}"]`,
+  selector: `[data-entry="${entry}"]${ownEntry}`,
   reveal: entry,
   top,
 })
@@ -57,7 +58,7 @@ export const keepReadingPlace = (
 
   const find = (selector: string) => timeline.querySelector<HTMLElement>(selector)
   const latestNode = () => find(':scope > .timeline-content > .turn-latest')
-  const entryNode = (entry: number) => find(`[data-entry="${entry}"]`)
+  const entryNode = (entry: number) => find(`[data-entry="${entry}"]${ownEntry}`)
 
   const offsetOf = (node: HTMLElement) =>
     node.getBoundingClientRect().top - timeline.getBoundingClientRect().top
@@ -71,7 +72,7 @@ export const keepReadingPlace = (
     const height = timeline.clientHeight - covered
     const next: Array<Seen> = []
 
-    for (const node of timeline.querySelectorAll<HTMLElement>('[data-entry]')) {
+    for (const node of timeline.querySelectorAll<HTMLElement>(`[data-entry]${ownEntry}`)) {
       const top = offsetOf(node)
 
       if (top >= height) {
@@ -218,7 +219,7 @@ export const keepReadingPlace = (
   timeline.ownerDocument.addEventListener(
     'click',
     (event) => {
-      const row = within('[data-fold]', event)
+      const row = within(`[data-fold]${ownEntry}`, event)
 
       if (row !== undefined) {
         wanted = foldPlace(Number(row.dataset['fold']), offsetOf(row))
@@ -244,8 +245,8 @@ export const keepReadingPlace = (
         return
       }
 
-      const fold = within('[data-fold]', event)?.dataset['fold']
-      const entry = within('[data-entry]', event)
+      const fold = within(`[data-fold]${ownEntry}`, event)?.dataset['fold']
+      const entry = within(`[data-entry]${ownEntry}`, event)
 
       focus = {
         node,

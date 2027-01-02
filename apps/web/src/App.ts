@@ -76,6 +76,7 @@ import { CloseTerminal, OpenTerminal, RestartTerminal, terminalUpdates } from '.
 import { threadArchiveUpdates } from './app-thread-archive.ts'
 import { threadChangeUpdates } from './app-thread-changes.ts'
 import { threadDeletionUpdates } from './app-thread-deletion.ts'
+import { threadForkUpdates } from './app-thread-forks.ts'
 import { dropsDelayedAction, navigated, threadNavigationUpdates } from './app-thread-navigation.ts'
 import { threadOrganizationUpdates } from './app-thread-organization.ts'
 import { threadPlacementUpdates } from './app-thread-placement.ts'
@@ -84,6 +85,7 @@ import { RenameProject } from './projects/project-commands.ts'
 import { GetCheckoutFiles } from './queries/GetCheckoutFiles.ts'
 import { GetDiffFiles } from './queries/GetDiffFiles.ts'
 import { GetInboxPreviews } from './queries/GetInboxPreviews.ts'
+import { GetInheritedConversation } from './queries/GetInheritedConversation.ts'
 import { GetMemberQuestion } from './queries/GetMemberQuestion.ts'
 import { GetNewChat } from './queries/GetNewChat.ts'
 import { GetPullRequestDetail } from './queries/GetPullRequestDetail.ts'
@@ -127,6 +129,7 @@ import { restoredShell, SaveShellLayout } from './workspace/shell-layout.ts'
 import { sideChatLayers } from './workspace/side-chat-commands.ts'
 import { showsSidebarOverlay } from './workspace/sidebar-rail.ts'
 import { blankDraft, updateDraft } from './workspace/thread-draft.ts'
+import { BeginFork } from './workspace/thread-forks.ts'
 import { threadOrganizationLayers } from './workspace/thread-organization.ts'
 import { PlaceThreads } from './workspace/thread-placement.ts'
 import {
@@ -221,6 +224,7 @@ export const AppNoDeps = AppDef.make({
     ...enteredDraftUpdates,
     ...sideChatUpdates,
     ...sideChatChangeUpdates,
+    ...threadForkUpdates,
     ...roomUpdates,
     MovedCaret: movedCaret,
     HighlightedDrawerRow: highlightedDrawerRow,
@@ -390,7 +394,12 @@ export const AppNoDeps = AppDef.make({
         showsSidebarOverlay(model) && sidebarScrim(h),
         AsyncResult.isSuccess(workspace) && railResizer(h, model.rail),
         threadPreviewCard(h, { workspace, thread }, state),
-        content(h, { workspace: titled, thread, ...sources }, state, maximized),
+        content(
+          h,
+          { workspace: titled, thread, inherited: h.queries.inherited, ...sources },
+          state,
+          maximized,
+        ),
         dock,
         deletionDialog(h, deletion, deletionTitle(titled, deletion), {
           closed: AppMessage.ClosedDeletion(),
@@ -441,6 +450,7 @@ export const App = AppNoDeps.pipe(
       GetCheckoutFiles.layer,
       GetDiffFiles.layer,
       GetThread.layer,
+      GetInheritedConversation.layer,
       TimelinePositions.layer,
       SearchFiles.layer,
       ListSkills.layer,
@@ -462,6 +472,7 @@ export const App = AppNoDeps.pipe(
       ...threadOrganizationLayers,
       ...pullRequestLayers,
       ...sideChatLayers,
+      BeginFork.layer,
       settingsLayer,
     ).pipe(
       Layer.provideMerge(TerminalInput.layer),

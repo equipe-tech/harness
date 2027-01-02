@@ -41,6 +41,7 @@ import { ThreadArchive } from './thread-archive.ts'
 import { ThreadCreation } from './thread-creation.ts'
 import { ThreadDeletion } from './thread-deletion.ts'
 import { ThreadExecution } from './thread-execution.ts'
+import { ThreadForks } from './thread-forks.ts'
 import { ThreadGroupStore } from './thread-group-store.ts'
 import { ThreadLifecycleStore } from './thread-lifecycle.ts'
 import { ThreadOrganization } from './thread-organization.ts'
@@ -109,6 +110,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const creation = yield* ThreadCreation
         const archive = yield* ThreadArchive
         const sideChats = yield* SideChats
+        const forks = yield* ThreadForks
         const deletion = yield* ThreadDeletion
         const organization = yield* ThreadOrganization
         const accounts = yield* ProviderAccounts
@@ -149,6 +151,11 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           GetMemory: ({ project }) => memory.read(project),
           ...terminalHandlers(execution.terminals),
           ...sideChatHandlers(sideChats, creation.ensureReady),
+          ForkThread: (request) =>
+            creation
+              .ensureReady(request.thread)
+              .pipe(Effect.andThen(forks.fork(request)), Effect.ensuring(rooms.refresh)),
+          GetInheritedConversation: ({ id }) => forks.inherited(id),
           ...roomHandlers(rooms),
           ChangeThreadLifecycle: lifecycle.change,
           GetThreadRules: () => lifecycle.get,

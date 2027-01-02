@@ -5,6 +5,7 @@ import { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
+import { ownEntry } from '../inherited-entries.ts'
 import { isTimelineNavigating } from '../timeline-glide.ts'
 import { isNearTimelineEnd } from '../timeline-scroll.ts'
 import { trackTurnJumps } from '../turn-jump.ts'
@@ -42,7 +43,7 @@ const passedQuestion = (timeline: HTMLElement, questions: ReadonlyMap<number, nu
   }
 
   const start = timeline.getBoundingClientRect().top + contentPadding(timeline).start
-  const node = timeline.querySelector(`[data-entry="${question}"]`)
+  const node = timeline.querySelector(`[data-entry="${question}"]${ownEntry}`)
 
   return node !== null && node.getBoundingClientRect().bottom > start ? undefined : question
 }

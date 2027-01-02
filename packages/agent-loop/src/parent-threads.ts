@@ -6,7 +6,11 @@ import type { Effect } from 'effect'
 import type { InheritedCompaction } from './operational-state.ts'
 import type { ThreadStoreError } from './thread-store-error.ts'
 
-export type Inheritance = { readonly from: ThreadId; readonly through: number }
+export type Inheritance = {
+  readonly from: ThreadId
+  readonly through: number
+  readonly forked?: true
+}
 
 export type InheritedHistory = Inheritance & {
   readonly events: ReadonlyArray<ThreadEvent>

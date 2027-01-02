@@ -31,6 +31,7 @@ import type { AppModel } from './app-state.ts'
 import { terminalSubscriptions } from './app-terminals.ts'
 import { archiveSubscriptions, archiveUndoTarget } from './app-thread-archive.ts'
 import { threadChangeSubscriptions } from './app-thread-changes.ts'
+import { threadForkSubscriptions } from './app-thread-forks.ts'
 import { threadPrefetch } from './app-thread-prefetch.ts'
 import { notificationChanges } from './settings/preferences.ts'
 import { systemDark } from './settings/window-appearance.ts'
@@ -203,6 +204,7 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
   draftConnectionSubscription(model, { workspace: queries.workspace, thread: queries.sideChat }),
   draftEchoSubscription(model, queries.sideChat),
   ...sideChatSubscriptions({ model, props, queries }),
+  ...threadForkSubscriptions({ model, props, queries }),
   ...roomSubscriptions(model, queries),
   ...archiveSubscriptions(model, queries.workspace),
   lifecycleNoticeSubscription(model),

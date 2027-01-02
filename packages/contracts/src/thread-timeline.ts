@@ -101,6 +101,7 @@ export const TimelineEntry = Schema.TaggedUnion({
     inputId: Schema.optionalKey(InputId),
     text: Schema.String,
     final: Schema.optionalKey(Schema.Literal(true)),
+    forkable: Schema.optionalKey(Schema.Literal(true)),
     runUsage: Schema.optionalKey(RunUsage),
     attachments: Schema.optionalKey(Schema.Array(InputAttachment)),
     mentions: Schema.optionalKey(Schema.Array(Mention)),

@@ -71,6 +71,7 @@ import { archiveGraceMs, ThreadArchive, threadArchiveLayer } from './thread-arch
 import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
 import { threadDeletionLayer } from './thread-deletion.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
+import { threadForksLayer } from './thread-forks.ts'
 import { ThreadGroupStore } from './thread-group-store.ts'
 import { ThreadLifecycleStore } from './thread-lifecycle.ts'
 import { residentThread } from './thread-lookup.ts'
@@ -358,6 +359,7 @@ const serve = Effect.fnUntraced(function* (
     ),
     deletion,
     sideChats,
+    forks: threadForksLayer(database).pipe(Layer.provide(catalog)),
     organization: Layer.succeed(ThreadOrganization, Context.get(runtime, ThreadOrganization)),
     accounts: ProviderAccounts.fromControls(provider.accountControls ?? [], invalidate),
     github: GitHubConnection.layer.pipe(Layer.provide(BunServices.layer)),

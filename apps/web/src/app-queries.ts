@@ -16,6 +16,7 @@ import type { AppModel } from './app-state.ts'
 import { GetCheckoutFiles } from './queries/GetCheckoutFiles.ts'
 import { GetDiffFiles } from './queries/GetDiffFiles.ts'
 import { GetInboxPreviews } from './queries/GetInboxPreviews.ts'
+import { GetInheritedConversation } from './queries/GetInheritedConversation.ts'
 import { GetNewChat } from './queries/GetNewChat.ts'
 import { GetPullRequestDetail } from './queries/GetPullRequestDetail.ts'
 import { GetRecentThread } from './queries/GetRecentThread.ts'
@@ -154,6 +155,12 @@ export const workspaceQueries = {
     dropPrevious: true as const,
     restore: false as const,
     args: selectedThread,
+  },
+  inherited: {
+    query: GetInheritedConversation,
+    dropPrevious: true as const,
+    args: ({ queries: { thread } }: { readonly queries: { readonly thread: ThreadResult } }) =>
+      AsyncResult.isSuccess(thread) && thread.value.inherited ? { id: thread.value.id } : undefined,
   },
   recentThread: {
     query: GetRecentThread,

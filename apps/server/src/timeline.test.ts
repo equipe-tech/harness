@@ -215,7 +215,14 @@ test('groups the reasoning and tool calls between two messages into one closed w
         },
       ],
     },
-    { _tag: 'Message', sequence: 7, role: 'Assistant', text: 'It rounds once now.', sentAt: 700 },
+    {
+      _tag: 'Message',
+      sequence: 7,
+      role: 'Assistant',
+      forkable: true,
+      text: 'It rounds once now.',
+      sentAt: 700,
+    },
   ])
 })
 

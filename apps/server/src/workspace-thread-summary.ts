@@ -113,6 +113,19 @@ export const rowSideChat = ({
       }
     : {}
 
+export const rowInheritance = ({
+  coordinator,
+  inheritedFrom,
+  forkTitle,
+}: {
+  readonly coordinator: ThreadId | null
+  readonly inheritedFrom: ThreadId | null
+  readonly forkTitle: string | null
+}): Pick<ThreadDetail, 'inherited'> =>
+  coordinator === null && inheritedFrom !== null
+    ? { inherited: { thread: inheritedFrom, ...(forkTitle !== null && { forked: true }) } }
+    : {}
+
 const summaryPlace = ({ pinnedAt, position }: SummaryRow) => ({
   ...(pinnedAt !== null && { pinnedAt }),
   ...(typeof position === 'number' && { position }),

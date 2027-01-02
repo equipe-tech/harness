@@ -5,6 +5,8 @@ import type { Html } from 'effect/ui/html'
 import { isWorker } from '../thread-summary.ts'
 import type { Message } from '../turns.ts'
 import { CopyButton } from './CopyButton.ts'
+import { forkButton } from './ForkButton.ts'
+import type { ForkControl } from './ForkButton.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
 import { messageTime } from './MessageTime.ts'
 import type { PickThread } from './ThreadLink.ts'
@@ -21,6 +23,9 @@ export const assistantMessage = <M>(
   slot: number,
   origin: 'Thread' | 'Worker',
   pick?: PickThread<M>,
+  forked?: ForkControl<M>['requested'],
+  from?: ThreadId,
+  busy = false,
 ) =>
   h.div
     .key(String(entry.sequence))
@@ -35,5 +40,13 @@ export const assistantMessage = <M>(
           key: `copy-${thread}-${entry.sequence}`,
           props: { text: entry.text, label: 'Copy message' },
         }),
+        entry.forkable &&
+          forked &&
+          from &&
+          forkButton(
+            h,
+            busy,
+            forked({ thread: from, response: { thread, sequence: entry.sequence } }),
+          ),
       ),
     )
