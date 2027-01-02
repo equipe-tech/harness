@@ -18,25 +18,19 @@ const scope = { project: '/work', group: 'release', room, member }
 
 const row = (id: BoardTaskId) => ({
   id,
-  author: member,
   title: 'Fix the parser',
   ready: true,
   state: { _tag: 'Open' as const },
 })
 
 const page = (
-  revision: number,
   tasks: ReadonlyArray<BoardTaskId>,
   detail?: BoardTaskId,
 ): Extract<BoardFrame, { _tag: 'Opened' }> => ({
   _tag: 'Opened',
   room,
-  revision,
-  title: 'Import repair',
-  origin: member,
   open: tasks.map(row),
   finished: { tasks: [] },
-  attention: [],
   ...(detail && { detail: { ...row(detail), expected: 'A fix', needs: [] } }),
 })
 
@@ -108,7 +102,7 @@ const run = <A, E>(
 ) => effect.pipe(Effect.provide(layer), Effect.provide(TestClock.layer()), Effect.runPromise)
 
 test('nothing is requested until a reader starts, and only the exact target is sent', async () => {
-  const server = boardServer({ frames: [page(1, [task], task)] })
+  const server = boardServer({ frames: [page([task], task)] })
 
   const channel = {
     ...scope,
@@ -135,7 +129,7 @@ test('nothing is requested until a reader starts, and only the exact target is s
 })
 
 test('each page replaces the previous one as a whole', async () => {
-  const frames = [page(1, [task, BoardTaskId.make('task:2')]), page(2, [])]
+  const frames = [page([task, BoardTaskId.make('task:2')]), page([])]
 
   expect(await run(boardServer({ frames }), read(scope))).toEqual({ frames, end: 'Open' })
 })
@@ -146,13 +140,13 @@ test.each([
   ['an unexpected defect', died('Socket closed')],
 ])('%s marks the held page once until a fresh page replaces it', async (_, exit) => {
   const server = boardServer(
-    { frames: [page(1, [task])], exit },
+    { frames: [page([task])], exit },
     { frames: [], exit },
-    { frames: [page(2, [])] },
+    { frames: [page([])] },
   )
 
   expect(await run(server, read(scope))).toEqual({
-    frames: [page(1, [task]), { ...page(1, [task]), reconnecting: true }, page(2, [])],
+    frames: [page([task]), { ...page([task]), reconnecting: true }, page([])],
     end: 'Open',
   })
 
@@ -161,12 +155,12 @@ test.each([
 
 test('Off ends the watch without another request, also after a lost connection', async () => {
   const server = boardServer(
-    { frames: [page(1, [task])], exit: failed('Unavailable') },
+    { frames: [page([task])], exit: failed('Unavailable') },
     { frames: [off], exit: ended },
   )
 
   expect(await run(server, read(scope))).toEqual({
-    frames: [page(1, [task]), { ...page(1, [task]), reconnecting: true }, off],
+    frames: [page([task]), { ...page([task]), reconnecting: true }, off],
     end: 'Ended',
   })
 
@@ -175,33 +169,33 @@ test('Off ends the watch without another request, also after a lost connection',
 
 test('a new watch after Off starts without the page of the old one', async () => {
   const server = boardServer(
-    { frames: [page(1, [task]), off], exit: ended },
+    { frames: [page([task]), off], exit: ended },
     { frames: [], exit: failed('Unavailable') },
-    { frames: [page(3, [])] },
+    { frames: [page([])] },
   )
 
   const [old, next] = await run(server, Effect.all([read(scope), read(scope)]))
 
-  expect(old).toEqual({ frames: [page(1, [task]), off], end: 'Ended' })
-  expect(next).toEqual({ frames: [page(3, [])], end: 'Open' })
+  expect(old).toEqual({ frames: [page([task]), off], end: 'Ended' })
+  expect(next).toEqual({ frames: [page([])], end: 'Open' })
 })
 
 test.each([
   ['ServerOutdated', died('Unknown request tag: WatchBoard')],
   ['Unauthorized', failed('Unauthorized')],
 ])('%s stops the watch without a retry or the held page', async (end, exit) => {
-  const server = boardServer({ frames: [page(1, [task])], exit })
+  const server = boardServer({ frames: [page([task])], exit })
 
-  expect(await run(server, read(scope))).toEqual({ frames: [page(1, [task])], end })
+  expect(await run(server, read(scope))).toEqual({ frames: [page([task])], end })
 
   expect(server.requests).toHaveLength(1)
 })
 
 test.each([
-  ['another room', { ...scope, room: RoomId.make('other') }, page(1, [task])],
-  ['a task nobody selected', scope, page(1, [task], task)],
-  ['another task', { ...scope, task: BoardTaskId.make('task:2') }, page(1, [task], task)],
-  ['a selected task without its detail', { ...scope, task }, page(1, [task])],
+  ['another room', { ...scope, room: RoomId.make('other') }, page([task])],
+  ['a task nobody selected', scope, page([task], task)],
+  ['another task', { ...scope, task: BoardTaskId.make('task:2') }, page([task], task)],
+  ['a selected task without its detail', { ...scope, task }, page([task])],
 ])('a page for %s is never shown', async (_, target, wrong) => {
   const server = boardServer({ frames: [wrong] }, { frames: [off], exit: ended })
 

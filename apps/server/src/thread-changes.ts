@@ -16,10 +16,7 @@ export type BoardChange =
 
 type BoardNotification = BoardChange | { readonly released: ThreadId }
 
-export type BoardViewChange =
-  | BoardChange
-  | { readonly departed: ThreadId }
-  | { readonly edited: ThreadId }
+export type BoardViewChange = BoardChange | { readonly departed: ThreadId }
 
 type WorkspaceChange = 'Interactive' | 'Resume' | 'Channels'
 
@@ -200,10 +197,6 @@ export const makeThreadChanges = (
 
     if (change === 'Released') {
       recheckBoard({ released: id })
-    }
-
-    if (change === 'Interactive') {
-      publishBoard({ edited: id })
     }
 
     if (change !== 'Text' && change !== 'Branch') {

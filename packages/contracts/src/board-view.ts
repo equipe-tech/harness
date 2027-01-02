@@ -42,7 +42,6 @@ export const blockedReasonLimit = 200
 
 export const BoardTaskRow = Schema.Struct({
   id: BoardTaskId,
-  author: ThreadId,
   title: ThreadTitle,
   ready: Schema.Boolean,
   stopped: Schema.optionalKey(BoardStop),
@@ -95,12 +94,8 @@ export const BoardFrame = Schema.TaggedUnion({
   Off: {},
   Opened: {
     room: RoomId,
-    revision: Schema.Natural,
-    title: Schema.NonEmptyString,
-    origin: ThreadId,
     open: Schema.Array(BoardTaskRow).check(Schema.isMaxLength(boardLimits.tasks)),
     finished: FinishedTasks,
-    attention: Schema.Array(BoardAttention),
     guarantee: Schema.optionalKey(
       Schema.Struct({
         criteria: text,
@@ -130,7 +125,6 @@ export type StopTeam = typeof StopTeam.Type
 
 export const StoppedMember = Schema.Struct({
   thread: ThreadId,
-  title: Schema.NullOr(Schema.String),
   result: Schema.Literals(['Stopped', 'AlreadyStopped', 'Continued', 'Unconfirmed']),
 })
 

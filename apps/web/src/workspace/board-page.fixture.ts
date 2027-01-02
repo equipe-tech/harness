@@ -18,7 +18,6 @@ export const boardTask = (
   change: Partial<BoardTaskRow> = {},
 ): BoardTaskRow => ({
   id: BoardTaskId.make(name),
-  author: releaseBoard.member,
   title: name,
   ready: false,
   state,
@@ -34,11 +33,7 @@ export const claimedParser = boardTask(
 export const openedBoard = (change: Partial<OpenedBoard> = {}): OpenedBoard => ({
   _tag: 'Opened',
   room: releaseBoard.room,
-  revision: 1,
-  title: 'Release',
-  origin: releaseBoard.member,
   open: [claimedParser],
   finished: { tasks: [] },
-  attention: [],
   ...change,
 })

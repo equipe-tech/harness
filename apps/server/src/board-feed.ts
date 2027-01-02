@@ -111,7 +111,6 @@ export const makeBoardFeed = Effect.fnUntraced(function* <E>(
   const reads = pace(yield* Clock.Clock, 100_000_000n)
   let threads = new Set<ThreadId>()
   let objectives = new Set<ObjectiveId>()
-  let edited = new Set<ThreadId>()
 
   const wake: Listener = (rooms, departed) => {
     for (const listener of listeners) {
@@ -130,9 +129,7 @@ export const makeBoardFeed = Effect.fnUntraced(function* <E>(
       return
     }
 
-    if ('edited' in change) {
-      edited.add(change.edited)
-    } else if ('objective' in change) {
+    if ('objective' in change) {
       objectives.add(change.objective)
     } else {
       threads.add('owner' in change ? change.owner : change.thread)
@@ -146,17 +143,8 @@ export const makeBoardFeed = Effect.fnUntraced(function* <E>(
   const update = Effect.fnUntraced(function* (
     changedThreads: ReadonlySet<ThreadId>,
     changedObjectives: ReadonlySet<ObjectiveId>,
-    editedThreads: ReadonlySet<ThreadId>,
   ) {
     const current = yield* observed
-
-    wake(
-      new Set(
-        Array.from(current).flatMap(([room, { origin }]) =>
-          editedThreads.has(origin) ? [room] : [],
-        ),
-      ),
-    )
 
     const rooms = new Set([
       ...affectedRooms(current, changedThreads, changedObjectives),
@@ -175,13 +163,11 @@ export const makeBoardFeed = Effect.fnUntraced(function* <E>(
 
     reads.mark()
 
-    const pending = update(threads, objectives, edited)
+    const pending = update(threads, objectives)
 
     threads = new Set()
 
     objectives = new Set()
-
-    edited = new Set()
 
     yield* pending.pipe(
       Effect.retry(

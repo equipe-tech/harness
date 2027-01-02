@@ -52,7 +52,7 @@ const answer = (
   complete = true,
 ) => ({
   complete,
-  members: results.map(([{ id, title }, result]) => ({ thread: id, title, result })),
+  members: results.map(([{ id }, result]) => ({ thread: id, result })),
 })
 
 const stop = button('Stop team')

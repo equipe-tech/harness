@@ -27,15 +27,16 @@ export class TeamStop extends Context.Service<
   static readonly off = TeamStop.of({ stop: off, end: off })
 }
 
-type Member = Pick<StoppedMember, 'thread' | 'title'> & { readonly since: number }
+type Member = { readonly thread: ThreadId; readonly since: number }
 
-type Unstarted = Pick<StoppedMember, 'thread' | 'title'> & {
+type Unstarted = {
+  readonly thread: ThreadId
   readonly request: InputId
   readonly source: ThreadId
 }
 
 const members = (sql: Sql, { room, member }: StopTeam) => sql<Member>`
-  SELECT t.id AS thread, t.title,
+  SELECT t.id AS thread,
     (SELECT COALESCE(MAX(sequence), 0) FROM thread_events WHERE thread_id = t.id) AS since
   FROM threads t
   WHERE t.id IN (SELECT thread_id FROM room_members WHERE room = ${room}) ${member ? sql`AND t.id = ${member}` : sql``}
@@ -43,12 +44,9 @@ const members = (sql: Sql, { room, member }: StopTeam) => sql<Member>`
 `
 
 export const unstartedAgents = (sql: Sql, { room, member }: StopTeam) => sql<Unstarted>`
-  SELECT i.input_id AS request, i.thread_id AS thread, i.source,
-    COALESCE(t.title, json_extract(intent.payload, '$.title')) AS title
+  SELECT i.input_id AS request, i.thread_id AS thread, i.source
   FROM board_invitations i JOIN board_objectives o ON o.id = i.objective
   JOIN board_dispatches d ON d.input_id = i.input_id
-  JOIN thread_events intent ON intent.thread_id = i.source AND intent.sequence = d.source_sequence
-  LEFT JOIN threads t ON t.id = i.thread_id
   WHERE o.room = ${room} AND i.retired = 0 ${member ? sql`AND i.thread_id = ${member}` : sql``}
     AND NOT EXISTS (
       SELECT 1 FROM board_runs WHERE thread_id = i.thread_id AND input_id = i.input_id
@@ -99,7 +97,7 @@ export const makeTeamStop = (
     const detached = <A, E>(work: Effect.Effect<A, E>) =>
       Effect.flatMap(Effect.forkIn(work, scope), Fiber.join)
 
-    const confirm = ({ thread, title, since }: Member) =>
+    const confirm = ({ thread, since }: Member) =>
       detached(stopMember(thread, since)).pipe(
         Effect.timeoutOrElse({
           duration: '15 seconds',
@@ -111,7 +109,7 @@ export const makeTeamStop = (
             'Unconfirmed' as const,
           ),
         ),
-        Effect.map((result): StoppedMember => ({ thread, title, result })),
+        Effect.map((result): StoppedMember => ({ thread, result })),
       )
 
     const withdraw = Effect.fnUntraced(function* (request: StopTeam) {
@@ -147,9 +145,9 @@ export const makeTeamStop = (
 
         const agents = Option.getOrElse(withdrawn, () => [])
 
-        for (const { thread, title } of agents) {
+        for (const { thread } of agents) {
           if (!attempted.has(thread)) {
-            stopped.set(thread, { thread, title, result: 'Stopped' })
+            stopped.set(thread, { thread, result: 'Stopped' })
           }
         }
 
