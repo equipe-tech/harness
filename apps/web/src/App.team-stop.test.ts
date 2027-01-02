@@ -13,13 +13,11 @@ import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { button } from './button-locator.fixture.ts'
 import { ReturnFocus } from './components/ReturnFocus.ts'
-import { apiMember, openPage, releaseRoom, roomId } from './room-posts.fixture.ts'
+import { apiMember, emptyRoom, releaseRoom, roomEditor } from './room-posts.fixture.ts'
 import { releaseBoard } from './workspace/board-page.fixture.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { PanelWidth } from './workspace/components/PanelFrame.ts'
-import { emptyMessage } from './workspace/message-draft.ts'
 import { StopTeam } from './workspace/room-commands.ts'
-import { roomKey } from './workspace/room-panel.ts'
 import { staleMemberStops, teamStopNotice } from './workspace/team-stop.ts'
 import { GetThreadLocation } from './workspace/thread-organization.ts'
 import { openedChannel } from './workspace/worker-panel.ts'
@@ -41,9 +39,7 @@ const shown = (workspace: Workspace, tab: 'Room' | 'Board' = 'Room') =>
     {
       workspace,
       thread: threadDetail(workspace.threads[0] ?? apiMember),
-      ...(tab === 'Room' && {
-        room: openPage({ room: roomId, posts: [], total: 0, hasOlder: false }),
-      }),
+      ...(tab === 'Room' && { room: emptyRoom }),
     },
   )
 
@@ -81,23 +77,14 @@ test('the channel offers Stop team in both tabs only while a member works or wai
 
 const returnsFocus = ReturnFocus({ container: '.room-header', target: 'h2' })
 
-const roomEditor = ChipEditor({
-  value: emptyMessage,
-  readOnly: false,
-  acceptsImages: false,
-  historyScope: roomKey(releaseRoom),
-  autofocus: true,
-  openOnlyIfFree: true,
-})
-
 const stopping = () =>
   threadScene(team(running, web))(threadDetail(running))
     .expectMount(blankEditor)
     .click(button('Room for Release'))
     .resolve(HtmlCommand.Focus, { found: true })
-    .loaded('room', openPage({ room: roomId, posts: [], total: 0, hasOlder: false }))
+    .loaded('room', emptyRoom)
     .expectMount(PanelWidth({ width: 420 }))
-    .expectMount(roomEditor)
+    .expectMount(ChipEditor(roomEditor))
     .expectMount(returnsFocus)
     .click(stop)
 

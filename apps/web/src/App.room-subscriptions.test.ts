@@ -10,7 +10,7 @@ import type { AppModel } from './app-state.ts'
 import { asking, mountRoom, roomProps, runRoom, target } from './App.room-questions.fixture.ts'
 import { button } from './button-locator.fixture.ts'
 import { post } from './room-post.fixture.ts'
-import { openPage, roomId } from './room-posts.fixture.ts'
+import { emptyRoom, openPage, roomId } from './room-posts.fixture.ts'
 import { roomKey } from './workspace/room-panel.ts'
 import type { WatchedRoom } from './workspace/services/RoomWatch.ts'
 
@@ -19,7 +19,6 @@ const props = roomProps(member, [member])
 const { initial } = props
 const key = roomKey(target)
 const first = openPage({ room: roomId, total: 5, hasOlder: true, posts: [post(5)] })
-const empty = openPage({ room: roomId, total: 0, hasOlder: false, posts: [] })
 
 const older = {
   key,
@@ -98,7 +97,7 @@ test('a failed read on a healthy connection cannot reuse the page from before su
     }),
   ))
 
-test.each([connection({ ...post(7), sequence: 6 }), empty])(
+test.each([connection({ ...post(7), sequence: 6 }), emptyRoom])(
   'a new connection unlocks editing for a missing post at total $total, and a late echo still wins',
   (proof) =>
     runRoom(
@@ -231,7 +230,7 @@ test('turning off discards older pages even without receipts and fires just once
 
       expect(caught()).toEqual([null])
 
-      play.root.setProps(given(empty))
+      play.root.setProps(given(emptyRoom))
 
       yield* TestHost.settle
 

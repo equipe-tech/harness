@@ -2,38 +2,26 @@ import { expect, test } from 'bun:test'
 
 import { BoardTaskId } from '@harness/contracts/board'
 import type { BoardFrame, BoardTarget } from '@harness/contracts/board-view'
-import { RoomId, ThreadId } from '@harness/contracts/ids'
+import { RoomId } from '@harness/contracts/ids'
 import { Effect, Fiber, Stream } from 'effect'
 import type { RpcMessage } from 'effect/rpc'
 import { TestClock } from 'effect/testing'
 
 import { requestProtocol } from '../../workspace-rpc.test-utils.ts'
+import { boardTask, openedBoard, parserTask, releaseBoard } from '../board-page.fixture.ts'
 import { BackgroundWatch } from './BackgroundWatch.ts'
 import { BoardWatch } from './BoardWatch.ts'
 import { workspaceWatches } from './WorkspaceClient.ts'
 
-const room = RoomId.make('room')
-const member = ThreadId.make('api')
-const task = BoardTaskId.make('task:1')
+const { room, member } = releaseBoard
+const task = parserTask
 const scope = { project: '/work', group: 'release', room, member }
 
-const row = (id: BoardTaskId) => ({
-  id,
-  title: 'Fix the parser',
-  ready: true,
-  state: { _tag: 'Open' as const },
-})
-
-const page = (
-  tasks: ReadonlyArray<BoardTaskId>,
-  detail?: BoardTaskId,
-): Extract<BoardFrame, { _tag: 'Opened' }> => ({
-  _tag: 'Opened',
-  room,
-  open: tasks.map(row),
-  finished: { tasks: [] },
-  ...(detail && { detail: { ...row(detail), expected: 'A fix', needs: [] } }),
-})
+const page = (tasks: ReadonlyArray<BoardTaskId>, detail?: BoardTaskId) =>
+  openedBoard({
+    open: tasks.map((id) => boardTask(id)),
+    ...(detail && { detail: { ...boardTask(detail), expected: 'A fix', needs: [] } }),
+  })
 
 const off: BoardFrame = { _tag: 'Off' }
 

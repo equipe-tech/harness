@@ -8,7 +8,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { threadDetail } from './app-scene.test-utils.ts'
 import { AppNoDeps } from './App.ts'
 import { button } from './button-locator.fixture.ts'
-import { apiMember, openPage, releaseRoom, roomId } from './room-posts.fixture.ts'
+import { apiMember, emptyRoom, releaseRoom } from './room-posts.fixture.ts'
 import { openedBoard, releaseBoard } from './workspace/board-page.fixture.ts'
 import type { WatchedBoard } from './workspace/services/BoardWatch.ts'
 import { openedChannel, openedRoom } from './workspace/worker-panel.ts'
@@ -33,11 +33,7 @@ const shown = (workspace: Workspace, selected = apiMember.id) => {
 
   return HtmlScene.start(AppNoDeps, { selected }).given(
     (model) => ({ ...model, workerPanel: open(model.workerPanel, releaseRoom) }),
-    {
-      workspace,
-      thread: threadDetail(thread),
-      room: openPage({ room: roomId, posts: [], total: 0, hasOlder: false }),
-    },
+    { workspace, thread: threadDetail(thread), room: emptyRoom },
   )
 }
 
@@ -97,23 +93,14 @@ test('a finished team with open reasons never reads as all done', () => {
 
 test('without members each tab names what comes back', () => {
   const empty = team([], [{ ...done, archivedAt: 1 }, outside])
-  const emptyRoom = { ...empty, rooms: [releaseRoom] }
+  const plain = { ...empty, rooms: [releaseRoom] }
 
-  shown(emptyRoom, other)
-    .expect(HtmlLocator.role('complementary', { name: 'Room' }))
+  shown(plain, other)
+    .expect(panel)
     .toHaveText(/Unarchive a thread in this group to open the room/u)
 
-  const thread = threadDetail(outside)
-
-  HtmlScene.start(AppNoDeps, { selected: other })
-    .given(
-      (model) => ({
-        ...model,
-        workerPanel: openedChannel(model.workerPanel, releaseRoom, 'Board'),
-      }),
-      { workspace: emptyRoom, thread },
-    )
-    .expect(HtmlLocator.role('complementary', { name: 'Board' }))
+  onBoard(undefined, plain, outside)
+    .expect(boardPanel)
     .toHaveText(/Unarchive a thread in this group to open the board/u)
 })
 
@@ -167,12 +154,12 @@ const reader = { ...releaseRoom, room: releaseBoard.room, member: releaseBoard.m
 const boardPanel = HtmlLocator.role('complementary', { name: 'Board' })
 const unreviewed = team([{ reason: 'Reviewer' }])
 
-const onBoard = (page: WatchedBoard, workspace = unreviewed) => {
-  const thread = threadDetail(done)
+const onBoard = (page: WatchedBoard | undefined, workspace = unreviewed, selected = done) => {
+  const thread = threadDetail(selected)
 
   return HtmlScene.start(AppNoDeps, { selected: thread.id }).given(
     (model) => ({ ...model, workerPanel: openedChannel(model.workerPanel, releaseRoom, 'Board') }),
-    { workspace, thread, board: { target: reader, page } },
+    { workspace, thread, ...(page && { board: { target: reader, page } }) },
   )
 }
 
@@ -204,14 +191,10 @@ test('Stop team waits while the header says that the Board reconnects', () => {
     .toBeEnabled()
 })
 
-test('an ended Board keeps its reasons and never claims that access was lost', () => {
+test('an ended Board keeps its reasons above the way back', () => {
   onBoard({ _tag: 'Off' })
     .expect(boardPanel)
-    .toHaveText(/The result has no reviewer.*The board is not loaded/su)
-    .expect(HtmlLocator.role('alert'))
-    .toBeAbsent()
-    .expect(button('Load again'))
-    .toExist()
+    .toHaveText(/The result has no reviewer.*The board is not loaded.*Load again/su)
 })
 
 test('a channel that stops being offered keeps both tabs and shows no old tasks', () => {

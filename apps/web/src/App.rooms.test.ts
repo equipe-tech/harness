@@ -18,6 +18,7 @@ import { AppNoDeps, RailWidth } from './App.ts'
 import { button } from './button-locator.fixture.ts'
 import {
   apiMember,
+  emptyRoom,
   openPage,
   releaseRoom,
   roomEditor,
@@ -191,7 +192,7 @@ test('a room follows members without yielding a submitting card and leaves its d
     .loaded('thread', a)
     .send(AppMessage.OpenedRoom({ ...target, from: 'Thread' }))
     .resolve(HtmlCommand.Focus, { found: true })
-    .loaded('room', openPage({ room: roomId, posts: [], total: 0, hasOlder: false }))
+    .loaded('room', emptyRoom)
     .loaded('roomPreviews', [])
     .send(AppMessage.EditedRoomDraft({ key: room, base: null, message: draft, caret: null }))
     .send(AppMessage.ToggledRoomQuestion({ thread: b.id, sequence: 4 }))
@@ -214,7 +215,7 @@ test('a room follows members without yielding a submitting card and leaves its d
         workspace: listing([a, b, outside]),
         thread: b,
         memberQuestion: question,
-        room: openPage({ room: roomId, posts: [], total: 0, hasOlder: false }),
+        room: emptyRoom,
       }).view,
       QuestionCard,
     ).map(({ key }) => key)
@@ -325,7 +326,7 @@ test('an explicit focus request is released by the room and a hidden room never 
       {
         workspace,
         thread: threadDetail(apiMember),
-        room: openPage({ room: roomId, posts: [], total: 0, hasOlder: false }),
+        room: emptyRoom,
       },
     )
     .mounted(RailWidth)
