@@ -19,15 +19,15 @@ import {
 import { makeBoardReports, pendingBoardReports } from './board-reports.ts'
 import { timed } from './room-delivery.fixture.ts'
 import { pollUntil, reply, run, serve, tagged } from './scenario.test-utils.ts'
-import { approveTeam, criteria, directedBoard, planningServer } from './team-board.fixture.ts'
+import { approvedBoard, criteria, planningServer } from './team-board.fixture.ts'
 
 const deliveryId = 'report-1'
 const text = 'Import and build verified.'
 
 const sealed = Effect.gen(function* () {
-  const team = yield* directedBoard
-  const { asSource, plan, source, store, sql } = team
-  const { objective } = yield* asSource(approveTeam(team, plan('open')))
+  const team = yield* approvedBoard
+  const { plan, source, store, sql } = team
+  const { objective } = team.opened
 
   yield* sql`
     INSERT INTO board_reviewers(objective, criteria, reviewer, generation, sealed_revision)

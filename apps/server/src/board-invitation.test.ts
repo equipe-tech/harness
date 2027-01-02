@@ -10,15 +10,8 @@ import { responseEnded, toolCall } from '../../../packages/agent-loop/src/agent-
 import { pendingQuestion } from './board-consent.fixture.ts'
 import { deliveryRoom } from './room-delivery.fixture.ts'
 import { pollUntil, reply, run, tagged } from './scenario.test-utils.ts'
-import { privateReference } from './team-board.fixture.ts'
-import {
-  completed,
-  conversation,
-  names,
-  requestServer,
-  runsEnded,
-  send,
-} from './thread-requests.fixture.ts'
+import { privateReference, teamServer } from './team-board.fixture.ts'
+import { completed, conversation, names, runsEnded, send } from './thread-requests.fixture.ts'
 import type { Turn } from './thread-requests.fixture.ts'
 
 const turn =
@@ -75,15 +68,7 @@ const team = Effect.fnUntraced(function* (
     ]),
   )
 
-  const server = yield* requestServer(
-    database,
-    directory,
-    provider,
-    undefined,
-    undefined,
-    undefined,
-    { teamPlanning: true },
-  )
+  const server = yield* teamServer({ database, directory }, provider)
 
   yield* server.execution.submit({
     id: source,

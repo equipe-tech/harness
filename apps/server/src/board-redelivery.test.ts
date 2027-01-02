@@ -12,6 +12,7 @@ import { dispatched, opened, reviewer } from './board-dispatch.fixture.ts'
 import { jsonDigest } from './json-digest.ts'
 import { makeCanResume, parkedResumption } from './parked-resumption.ts'
 import { pollUntil, reply, run, startedInput, tagged } from './scenario.test-utils.ts'
+import { teamServer } from './team-board.fixture.ts'
 import {
   ended,
   sent,
@@ -19,13 +20,7 @@ import {
   systemStops,
   userStops,
 } from './thread-requests.events.fixture.ts'
-import {
-  attemptOutcomes,
-  completed,
-  conversation,
-  names,
-  requestServer,
-} from './thread-requests.fixture.ts'
+import { attemptOutcomes, completed, conversation, names } from './thread-requests.fixture.ts'
 
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(BoardSnapshot))
 
@@ -47,15 +42,7 @@ const recover = Effect.fnUntraced(
       ]),
     )
 
-    const server = yield* requestServer(
-      database,
-      directory,
-      provider,
-      undefined,
-      undefined,
-      undefined,
-      { teamPlanning: true },
-    )
+    const server = yield* teamServer({ database, directory }, provider)
 
     const events = yield* pollUntil(
       server.store.read(source),

@@ -8,8 +8,8 @@ import { scriptedProvider, stubModel } from '../../../packages/agent-loop/src/ag
 import { answer, pendingQuestion } from './board-consent.fixture.ts'
 import { turn, opening, plan, peers, proposed } from './board-expansion.fixture.ts'
 import { resultOf, pollUntil, run, threadProject, tagged, reply } from './scenario.test-utils.ts'
-import { privateReference } from './team-board.fixture.ts'
-import { requestServer, names, completed, runsEnded } from './thread-requests.fixture.ts'
+import { privateReference, teamServer } from './team-board.fixture.ts'
+import { names, completed, runsEnded } from './thread-requests.fixture.ts'
 import type { Turn } from './thread-requests.fixture.ts'
 
 test('a solo DM asks once about the exact future readers before starting either peer', () =>
@@ -227,15 +227,7 @@ test('two approved peers competing for the only task get one claim and only its 
         [{ ...stubModel, contextWindow: 200_000 }],
       )
 
-      const server = yield* requestServer(
-        database,
-        directory,
-        provider,
-        undefined,
-        undefined,
-        undefined,
-        { teamPlanning: true },
-      )
+      const server = yield* teamServer({ database, directory }, provider)
 
       const { execution, store } = server
 

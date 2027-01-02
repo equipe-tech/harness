@@ -15,12 +15,7 @@ import { holdRead } from './held-read.fixture.ts'
 import { timed } from './room-delivery.fixture.ts'
 import type { Rooms } from './rooms.ts'
 import { pollUntil, reply, run, threadProject } from './scenario.test-utils.ts'
-import {
-  approveTeam,
-  directedBoard,
-  planningServer,
-  privateReference,
-} from './team-board.fixture.ts'
+import { approvedBoard, planningServer, privateReference } from './team-board.fixture.ts'
 import { ended } from './thread-requests.events.fixture.ts'
 import type { Turn } from './thread-requests.fixture.ts'
 import { makeWorkspaceFeed } from './workspace-watch.ts'
@@ -33,9 +28,9 @@ const gated =
 const claimCreated = turn('work_board', 'claim', { action: { _tag: 'Claim' } })
 
 const openedBoard = Effect.gen(function* () {
-  const team = yield* directedBoard
-  const { asSource, board, group, plan, project, room, source, store, target } = team
-  const { objective, revision } = yield* asSource(approveTeam(team, plan('open')))
+  const team = yield* approvedBoard
+  const { asSource, board, group, opened, plan, project, room, source, store, target } = team
+  const { objective, revision } = opened
   let current = revision
 
   const change = (action: BoardAction) =>

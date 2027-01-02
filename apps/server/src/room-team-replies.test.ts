@@ -16,7 +16,8 @@ import { answer, approved, pendingQuestion, proposal } from './board-consent.fix
 import { deliveryRoom, released, timed } from './room-delivery.fixture.ts'
 import { roomRunEnded, task } from './rooms.fixture.ts'
 import { reply, tagged } from './scenario.test-utils.ts'
-import { conversation, names, requestServer } from './thread-requests.fixture.ts'
+import { teamServer } from './team-board.fixture.ts'
+import { conversation, names } from './thread-requests.fixture.ts'
 
 const watch = () =>
   Stream.make(
@@ -54,15 +55,7 @@ test.each(decisions)(
           ]),
         )
 
-        const server = yield* requestServer(
-          database,
-          directory,
-          provider,
-          undefined,
-          undefined,
-          undefined,
-          { teamPlanning: true },
-        )
+        const server = yield* teamServer({ database, directory }, provider)
 
         const { execution } = server
 

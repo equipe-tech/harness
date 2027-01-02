@@ -10,8 +10,8 @@ import { answer, approved, ask, askedAgain, proposal, repeat } from './board-con
 import { turn } from './board-expansion.fixture.ts'
 import { deliveryRoom } from './room-delivery.fixture.ts'
 import { pollUntil, reply, resultOf, run, tagged } from './scenario.test-utils.ts'
-import { privateReference } from './team-board.fixture.ts'
-import { completed, conversation, requestServer, runsEnded } from './thread-requests.fixture.ts'
+import { privateReference, teamServer } from './team-board.fixture.ts'
+import { completed, conversation, runsEnded } from './thread-requests.fixture.ts'
 import type { Turn } from './thread-requests.fixture.ts'
 
 const receipt = Schema.decodeUnknownSync(Schema.fromJsonString(BoardReceipt))
@@ -48,15 +48,7 @@ const team = Effect.fnUntraced(function* (
   )
 
   const server = {
-    ...(yield* requestServer(
-      room.database,
-      room.directory,
-      provider,
-      undefined,
-      undefined,
-      undefined,
-      { teamPlanning: true },
-    )),
+    ...(yield* teamServer(room, provider)),
     provider,
   }
 

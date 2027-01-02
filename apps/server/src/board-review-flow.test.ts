@@ -7,8 +7,8 @@ import { answer, approved, ask } from './board-consent.fixture.ts'
 import { turn } from './board-expansion.fixture.ts'
 import { deliveryRoom } from './room-delivery.fixture.ts'
 import { pollUntil, reply, run, tagged } from './scenario.test-utils.ts'
-import { criteria } from './team-board.fixture.ts'
-import { completed, conversation, requestServer, runsEnded } from './thread-requests.fixture.ts'
+import { criteria, teamServer } from './team-board.fixture.ts'
+import { completed, conversation, runsEnded } from './thread-requests.fixture.ts'
 import type { Turn } from './thread-requests.fixture.ts'
 
 const result = 'The CSV importer skips empty rows. Build and review passed.'
@@ -113,15 +113,7 @@ const exercise = (again: boolean) =>
         ]),
       )
 
-      const server = yield* requestServer(
-        database,
-        directory,
-        provider,
-        undefined,
-        undefined,
-        undefined,
-        { teamPlanning: true },
-      )
+      const server = yield* teamServer({ database, directory }, provider)
 
       const { pending } = yield* ask({ ...server, provider }, fixture)
 
