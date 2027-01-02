@@ -38,7 +38,6 @@
     "./task-checkouts": "./src/task-checkouts.ts",
     "./task-delegation": "./src/task-delegation.ts",
     "./thread-coordination": "./src/thread-coordination.ts",
-    "./thread-event-filters": "./src/thread-event-filters.ts",
     "./thread-database": "./src/thread-database.ts",
     "./thread-input": "./src/thread-input.ts",
     "./thread-notices": "./src/thread-notices.ts",

@@ -1,9 +1,4 @@
-import { pendingBoardWait } from '@harness/agent-loop/thread-coordination'
-import {
-  projectPendingQuestion,
-  projectThreadRun,
-  runIsObserved,
-} from '@harness/agent-loop/thread-status'
+import { projectThreadStatus } from '@harness/agent-loop/thread-status'
 import { readSavedHistory } from '@harness/agent-loop/thread-store'
 import { BoardError } from '@harness/contracts/board'
 import type { BoardProposal, BoardRecover, BoardTask } from '@harness/contracts/board'
@@ -30,10 +25,7 @@ import { heldAttempt } from './board-tasks.ts'
 type Sql = SqlClient.SqlClient
 
 const interruptedRun = (events: ReadonlyArray<ThreadEvent>) =>
-  projectThreadRun(events).runId !== undefined &&
-  !projectPendingQuestion(events) &&
-  !pendingBoardWait(events) &&
-  !runIsObserved(events, false)
+  projectThreadStatus(events, 0, false).failure?.reason === 'RunInterrupted'
 
 const stoppedOwner = Effect.fnUntraced(function* (
   sql: Sql,

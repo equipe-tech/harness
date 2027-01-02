@@ -30,7 +30,7 @@ type Placement = BoardExpansion['placements'][number]
 const allowance = `Your approval adds ${boardLimits.starts} new agents to what this group can start, now or later. Any agent of the group that works on your request can start them, with other instructions, another model or another checkout than you see here. You are asked again when a start needs more than what is left.`
 
 const protection =
-  'After this, only the new agents that you allow can join the group. No other thread can join or be restored to it, and neither the group nor its room can be deleted. You cannot undo this.'
+  'From then on, only the new agents that you allow can join the group. No other thread can join or be restored to it, and neither the group nor its room can be deleted.'
 
 const markHidden = (text: string) =>
   text.replaceAll(
@@ -70,10 +70,8 @@ const previewOf = (paragraphs: ReadonlyArray<string>, sections: ReadonlyArray<st
 }
 
 const opening = ({ criteria }: Proposal<'Open'>, { name, readers }: QuestionDetails) => {
-  const count = readers.length === 1 ? '1 thread' : `${readers.length} threads`
-
   return {
-    question: `Open the shared board of the group ${quoted(name)} and allow up to ${boardLimits.starts} new agents in it? ${count} can read the board and its room. ${protection}`,
+    question: `Open the shared board of the group ${quoted(name)} and allow up to ${boardLimits.starts} new agents in it? This closes the group to other threads. You cannot undo this.`,
     options: [{ label: useTeamGroup }, { label: 'Keep it unchanged' }],
     preview: previewOf(
       [

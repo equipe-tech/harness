@@ -55,31 +55,46 @@ const lastEnd = (threadId: string) => `
   ORDER BY sequence DESC LIMIT 1
 `
 
-const unacceptedInput = (threadId: string) => `
+const holdsQueue = (reason: string) => `${reason} IN ('AccountChanged', 'BillingRestricted')`
+
+const unacceptedInput = (threadId: string, source: string, condition: string) => `
   SELECT input, MAX(queued_at) AS queued_at, MAX(own) AS own FROM (
     SELECT json_extract(payload, '$.inputId') AS input, sequence AS queued_at,
       json_type(payload, '$.origin') IS NULL AS own
-    FROM blocked CROSS JOIN thread_events INDEXED BY thread_events_input_receipt
-    WHERE thread_id = ${threadId} AND ${savedReceipt} AND sequence < ended_at
-      AND json_extract(payload, '$._tag') = 'InputQueued'
-      AND (reason = 'AccountChanged' OR (
-        json_type(payload, '$.origin') IS NULL AND json_type(payload, '$.background') IS NULL
-      ))
+    FROM ${source} CROSS JOIN thread_events INDEXED BY thread_events_input_receipt
+    WHERE thread_id = ${threadId} AND ${savedReceipt}
+      AND json_extract(payload, '$._tag') = 'InputQueued' AND ${condition}
     UNION ALL
     SELECT json_extract(payload, '$.inputId'), NULL, NULL
-    FROM blocked CROSS JOIN thread_events INDEXED BY thread_events_accepted_run
+    FROM ${source} CROSS JOIN thread_events INDEXED BY thread_events_accepted_run
     WHERE thread_id = ${threadId} AND ${savedAccepted}
   ) GROUP BY input HAVING COUNT(*) = COUNT(queued_at)
 `
 
+const heldInput = `sequence < ended_at AND (reason = 'AccountChanged' OR (
+  json_type(payload, '$.origin') IS NULL AND json_type(payload, '$.background') IS NULL
+))`
+
+const notWithdrawn = (threadId: string) => `NOT EXISTS (
+  SELECT 1 FROM thread_events
+  WHERE thread_id = ${threadId} AND sequence > queued_at AND ${settledDelivery}
+    AND json_extract(payload, '$._tag') = 'InputWithdrawn'
+    AND json_extract(payload, '$.inputId') = input
+)`
+
 const strandedInput = (threadId: string) => `
-  SELECT MAX(own) FROM unaccepted WHERE NOT EXISTS (
-    SELECT 1 FROM thread_events
-    WHERE thread_id = ${threadId} AND sequence > queued_at AND ${settledDelivery}
-      AND json_extract(payload, '$._tag') = 'InputWithdrawn'
-      AND json_extract(payload, '$.inputId') = input
-  )
+  SELECT MAX(own) FROM unaccepted WHERE ${notWithdrawn(threadId)}
 `
+
+export const startsQueuedInput = (threadId: string) => `EXISTS (
+  WITH last_stop AS (
+    SELECT sequence AS stopped_at, json_extract(payload, '$._tag') = 'RunEnded'
+      AND NOT ${holdsQueue("COALESCE(json_extract(payload, '$.failure.reason'), '')")} AS starts_next
+    FROM thread_events WHERE thread_id = ${threadId} AND sequence = ${lastLifecycle(threadId)}
+  )
+  SELECT 1 FROM (${unacceptedInput(threadId, 'last_stop', '(starts_next OR sequence > stopped_at)')})
+  WHERE ${notWithdrawn(threadId)}
+)`
 
 const waitsForNewInput = (threadId: string) => `EXISTS (
   SELECT 1 FROM last_end WHERE reason = 'AccountChanged' AND NOT EXISTS (
@@ -111,8 +126,8 @@ export const wakeDecision = (threadId: string) => `
   ), decided AS (
     SELECT none_left OR ${succeeded(threadId, 'verdict.sequence')} AS succeeded FROM verdict
   ), last_end AS (${lastEnd(threadId)}), blocked AS (
-    SELECT ended_at, reason FROM last_end WHERE reason IN ('AccountChanged', 'BillingRestricted')
-  ), unaccepted AS (${unacceptedInput(threadId)}), judged AS MATERIALIZED (
+    SELECT ended_at, reason FROM last_end WHERE ${holdsQueue('reason')}
+  ), unaccepted AS (${unacceptedInput(threadId, 'blocked', heldInput)}), judged AS MATERIALIZED (
     SELECT succeeded, CASE WHEN succeeded THEN (${strandedInput(threadId)}) END AS stranded FROM decided
   ), decision AS MATERIALIZED (
     SELECT succeeded, succeeded AND stranded IS NULL AS waits,

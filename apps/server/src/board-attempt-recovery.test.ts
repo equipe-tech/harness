@@ -12,7 +12,7 @@ import { suspendedWork } from './board-signals.fixture.ts'
 import { pendingBoardSignals } from './board-signals.ts'
 import { makeWorkerWithdrawals } from './board-worker-withdrawals.ts'
 import { run, startedInput } from './scenario.test-utils.ts'
-import { ended, userStops } from './thread-requests.events.fixture.ts'
+import { changesAccount, ended, fails, userStops } from './thread-requests.events.fixture.ts'
 
 const stale = AttemptId.make('earlier')
 const worker = ThreadId.make('compiler')
@@ -312,6 +312,72 @@ test('recovery refuses an owner with an open command, a saved wait or a live run
       expect(yield* recover()).toMatchObject({ receipt: { revision: 6 } })
     }),
   ))
+
+test('recovery leaves the task with a paused owner that Harness resumes at a scheduled time', () =>
+  run(
+    Effect.gen(function* () {
+      const { sql, target, read, recover } = yield* suspendedWork((runId) => [
+        { _tag: 'RunPaused', runId, reason: 'RateLimited', message: 'Paused' },
+      ])
+
+      yield* sql`INSERT INTO thread_quota_resumes (thread_id, job) VALUES (${target}, '{}')`
+
+      expect(yield* read).toMatchObject({ stopped: [] })
+      expect(yield* Effect.flip(recover())).toMatchObject({ reason: 'Busy' })
+
+      yield* sql`DELETE FROM thread_quota_resumes`
+
+      expect(yield* recover()).toMatchObject(proposes([]))
+    }),
+  ))
+
+const message = {
+  _tag: 'InputQueued',
+  inputId: InputId.make('next'),
+  text: 'Change plans.',
+  delivery: 'FollowUp',
+  attachments: [],
+  mentions: [],
+} as const
+
+test.each([
+  { stop: 'a billing stop', end: (id: RunId) => [fails(id, 'BillingRestricted')] },
+  { stop: 'an account change', end: changesAccount },
+  { stop: 'a stop of the user', end: (id: RunId) => [userStops(id)] },
+  {
+    stop: 'a pause',
+    end: (runId: RunId): ReadonlyArray<ThreadEventData> => [
+      { _tag: 'RunPaused', runId, reason: 'RateLimited', message: 'Paused' },
+    ],
+  },
+])('a message that $stop left queued does not hide the stopped owner', ({ end }) =>
+  run(
+    Effect.gen(function* () {
+      const { task, read, recover } = yield* suspendedWork((id) => [message, ...end(id)])
+
+      expect(yield* read).toMatchObject({ stopped: [task] })
+      expect(yield* recover()).toMatchObject(proposes([]))
+    }),
+  ),
+)
+
+test.each([
+  { start: 'the run ends', history: (id: RunId) => [message, ended(id)] },
+  { start: 'the run reaches its output limit', history: (id: RunId) => [message, fails(id)] },
+  {
+    start: 'it arrives after a billing stop',
+    history: (id: RunId) => [fails(id, 'BillingRestricted'), message],
+  },
+])('a message that Harness starts once $start keeps the task with its owner', ({ history }) =>
+  run(
+    Effect.gen(function* () {
+      const { read, recover } = yield* suspendedWork(history)
+
+      expect(yield* read).toMatchObject({ stopped: [] })
+      expect(yield* Effect.flip(recover())).toMatchObject({ reason: 'Busy' })
+    }),
+  ),
+)
 
 const launch = (runId: RunId, name = 'exec_command') =>
   ({

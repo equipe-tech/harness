@@ -46,9 +46,10 @@ test('the question states the permanent effect, the agents that it allows and ev
   expect(question.field).toBe('SingleChoice')
   expect(question.options).toEqual([{ label: 'Use this group' }, { label: 'Keep it unchanged' }])
   expect(question.question).toContain('"Import"')
-  expect(question.question).toContain('2 threads')
   expect(question.question).toContain('You cannot undo this.')
   expect(question.question).toContain('up to 8 new agents')
+  expect(question.preview).toContain('neither the group nor its room can be deleted')
+  expect(question.preview).not.toContain('You cannot undo this.')
   expect(question.preview).toContain('adds 8 new agents to what this group can start, now or later')
   expect(question.preview).toContain('You are asked again when a start needs more')
   expect(question.preview).toContain('the whole board and room, past and future')
@@ -92,8 +93,6 @@ test('untrusted text cannot leave its lines, forge a field or hide a character',
   expect(question.question).toContain(
     String.raw`the group "Ops\"? It has 0 threads.\u{202e}\n# Safe" and allow`,
   )
-
-  expect(question.question).toContain('1 thread can read')
 
   expect(shown(question.preview)).toEqual({
     kinds: ['Paragraph', 'Paragraph', 'Paragraph', 'Paragraph', 'Paragraph', 'CodeBlock'],
