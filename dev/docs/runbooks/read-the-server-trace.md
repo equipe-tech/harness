@@ -137,7 +137,13 @@ Compare `tasksAhead` (task requests posted before the lookup), `waitMs` (from st
 
 ### Measure slow workspace consumers
 
-Use a disposable base checkout with its own installed dependencies. From the head root, copy only the probe with `cp apps/server/scripts/benchmark-workspace-pressure.ts "$BASE/apps/server/scripts/benchmark-workspace-pressure.ts"`, where `BASE` is the absolute path to that checkout. Run `bun apps/server/scripts/benchmark-workspace-pressure.ts` from each checkout's root against its own code and dependencies. The probe opens ten loopback WebSockets using the browser watch service and a disposable three-thread server. After the initial lists, one client consumes every rename and nine stop pulling. The probe makes 24 sequential renames, waiting for the active client to observe each title before starting the next. It then resumes the nine consumers together. Each value in `deliveries` counts the updates that client had to consume to match the active client's final workspace. A reconnect or failure to converge fails the probe. This measures buffered work, not heap size, browser paint or network latency.
+Use a disposable base checkout with its own installed dependencies. Set `BASE` to its absolute path. From the head root, copy the probe and its shared client together:
+
+```sh
+cp apps/server/scripts/benchmark-workspace-pressure.ts apps/server/scripts/benchmark-workspace-client.ts "$BASE/apps/server/scripts/"
+```
+
+Run `bun apps/server/scripts/benchmark-workspace-pressure.ts` from each checkout's root against its own code and dependencies. The probe opens ten loopback WebSockets using the browser watch service and a disposable three-thread server. After the initial lists, one client consumes every rename and nine stop pulling. The probe makes 24 sequential renames, waiting for the active client to observe each title before starting the next. It then resumes the nine consumers together. Each value in `deliveries` counts the updates that client had to consume to match the active client's final workspace. A reconnect or failure to converge fails the probe. This measures buffered work, not heap size, browser paint or network latency.
 
 ### Measure thread history reads
 
@@ -352,6 +358,26 @@ The report marks the end of the batch with `measurementEnd` set to `counted-runs
 - A successful run requires a matching receipt, one provider request with the expected latest user message and five ordered events linked to the correct input and run for every thread. If a run exits between receipt and provider arrival, the benchmark releases the other replies and identifies the missing thread. Any rejection skips the active reads, reports counts by reason and sets a failing exit status. Rejected threads must stay idle with no provider requests or events.
 
 For a native comparison, use each checkout's own submission benchmark and worker setup. A durable base does not export the resident worker factory. Compile in both checkouts using the [concurrent workload command](#measure-concurrent-threads-on-one-server-database) with `benchmark-thread-submissions` as the entry point and output name. Pass the flags above to each executable.
+
+### Compare client latency with autonomous execution
+
+From the repository root, run the [node latency benchmark](../../../apps/server/scripts/benchmark-node-latency.ts) on an otherwise idle machine. It needs no provider account, external network or running Harness server. Run the disconnect check separately so it does not compete for resources.
+
+```sh
+bun apps/server/scripts/benchmark-node-latency.ts
+bun test ./apps/server/src/thread-follow.test.ts
+```
+
+The web `WorkspaceClient` submits an input over HTTP while `ThreadWatch` follows the thread over WebSocket. Both use an ephemeral authenticated loopback server in the same Bun process. The server uses its execution service, resident SQLite workers and runtime tools in a temporary project. For every sample a fresh, empty thread gets the same prompt. A [scripted provider](../../../apps/server/scripts/agent-loop-workload.ts) requests eight sequential Code Mode cells, each reading the same 1,200-byte file, checks the results and answers on request nine. The benchmark checks the receipt, saved cells, nested reads, successful run end and final projection sequence.
+
+The local baseline adds no delay (`rttMs: 0`). The other cases add 20, 100 or 200 ms round-trip time. The benchmark delays dispatch and delivery of the HTTP result by half the RTT each. It delays delivery of each decoded thread projection by half the RTT independently, preserving order without charging a round trip per update. There is no delay inside the server, provider, cell or storage paths. After one warm-up per RTT, eight rounds rotate the starting scenario. Each JSON line summarizes one RTT in milliseconds. With eight observations, the upper percentiles reflect the slowest sample.
+
+- `firstUpdateMs`: from client submission to the first projected thread with a positive event sequence. This is server feedback, not optimistic input or a rendered frame.
+- `receiptMs`: from the same start to delivery of the matching `SubmitThreadInput` receipt. The update and receipt can arrive in either order.
+- `doneMs`: from the same start to the client projection with status `Done`.
+- `nodeMs`: independently, from the server's counted execution becoming active until it returns to idle. It excludes preparation before the count starts and does not wait for delivery to the client. Do not add it to the receipt time or subtract it from client time to infer network cost.
+
+Compare the same fields with the same Bun version and machine. The benchmark excludes thread creation, initial subscription, UI rendering and SSH. It models application delivery delay, not bandwidth, backpressure, packet loss or a separate host. Client and server share a scheduler. The [disconnect test](../../../apps/server/src/thread-follow.test.ts) closes the submitting client, releases the provider, checks the committed run before reconnecting and retries the original input without starting a second run.
 
 ### Compare model context projections
 

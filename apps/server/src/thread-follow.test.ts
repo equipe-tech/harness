@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test'
+import { join } from 'node:path'
 
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import { InputId } from '@harness/contracts/ids'
 import type { ThreadOutput } from '@harness/contracts/workspace-rpc'
-import { Deferred, Effect, Fiber, FileSystem, Stream } from 'effect'
+import { Deferred, Effect, Fiber, FileSystem, Layer, Option, Stream } from 'effect'
 
 import {
   assistantText,
@@ -12,7 +13,13 @@ import {
   signal,
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { run, serve, threadProject } from './scenario.test-utils.ts'
+import { access, watch, workspaceClient } from './attachments.fixture.ts'
+import { previewProjectFolders } from './preview-project-folders.ts'
+import { resultOf, run, serve, threadProject } from './scenario.test-utils.ts'
+import { serveWorkspace } from './server.ts'
+import { savedEvents } from './thread-attempt.ts'
+import { ThreadExecution } from './thread-execution.ts'
+import { localWorkspace } from './workspace.ts'
 
 const fixture = (provider: ReturnType<typeof scriptedProvider>) =>
   Effect.gen(function* () {
@@ -152,6 +159,86 @@ test('finishes a resumed run after the follower that resumed it disconnects', as
 
   expect(followed).toContain('ItemCompleted')
   expect(followed.at(-1)).toBe('RunEnded')
+})
+
+test('runs a cell and commits the answer after the submitting client closes and before it retries', async () => {
+  const release = Deferred.makeUnsafe<void>()
+  const inputId = InputId.make('offline')
+
+  const provider = scriptedProvider([
+    () =>
+      Stream.unwrap(
+        Deferred.await(release).pipe(
+          Effect.as(
+            Stream.make(
+              toolCall('exec', 'read', { code: 'text(await tools.read({ path: "note.txt" }))' }),
+              responseEnded('ToolUse'),
+            ),
+          ),
+        ),
+      ),
+    () => Stream.make(assistantText('Read it.'), responseEnded()),
+  ])
+
+  const result = await run(
+    Effect.gen(function* () {
+      const { fs, id, cwd, database, directory } = yield* threadProject
+
+      yield* fs.writeFileString(join(cwd, 'note.txt'), 'Available offline.')
+
+      const execution = yield* serve(database, provider, directory)
+
+      const { url } = yield* serveWorkspace({
+        port: 0,
+        token: access,
+        workspace: localWorkspace(database, execution.authority),
+        folders: previewProjectFolders,
+        execution: Layer.succeed(ThreadExecution, execution),
+      })
+
+      const request = { id, inputId, text: 'Read the note.' }
+
+      const running = yield* Effect.gen(function* () {
+        const client = yield* workspaceClient(url)
+
+        yield* client.SubmitThreadInput(request)
+
+        return yield* watch(url, id).pipe(Stream.runHead, Effect.map(Option.getOrThrow))
+      }).pipe(Effect.scoped)
+
+      yield* signal(release)
+
+      yield* execution.working.pipe(
+        Stream.filter((working) => !working),
+        Stream.runHead,
+      )
+
+      const saved = yield* savedEvents(database, id)
+      const reconnected = yield* workspaceClient(url)
+      const receipt = yield* reconnected.SubmitThreadInput(request)
+      const detail = yield* reconnected.GetThread({ id })
+
+      return { running, saved, receipt, detail }
+    }),
+  )
+
+  expect(result.running.status).toBe('Running')
+
+  expect(resultOf(provider.requestAt(1), 'read')?.outcome).toEqual({
+    _tag: 'Completed',
+    content: 'Script completed.\nAvailable offline.',
+  })
+
+  const answers = result.saved.flatMap((event) =>
+    event._tag === 'ItemCompleted' && event.item._tag === 'AssistantText' ? [event.item.text] : [],
+  )
+
+  expect(answers).toEqual(['Read it.'])
+  expect(result.saved.at(-1)?._tag).toBe('RunEnded')
+  expect(result.receipt).toBe(inputId)
+  expect(result.detail.status).toBe('Done')
+  expect(result.detail.sequence).toBe(result.saved.length)
+  expect(provider.requests).toHaveLength(2)
 })
 
 test('a late follower keeps the open item text after a later item commits first', async () => {
