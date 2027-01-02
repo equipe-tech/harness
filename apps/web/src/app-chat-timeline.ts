@@ -23,6 +23,7 @@ type Timeline = {
   readonly pending: { readonly text: string; readonly inputId?: InputId } | undefined
   readonly retry: StopRetry<Message> | undefined
   readonly visit: CitationVisit | null
+  readonly replies: boolean
 }
 
 const timeline = (
@@ -40,12 +41,14 @@ const timeline = (
   blocked: boolean,
   sending: boolean,
   visit: CitationVisit | null,
+  replies: boolean,
 ) =>
   conversation(h, data, markRead, workers, display, {
     links,
     summary,
     retained,
     citation: { visit, settled: AppMessage.SettledCitation },
+    ...(replies && { replyTo: AppMessage.RepliedToResponse }),
     ...(isSideChat(data) && {
       label: 'Side chat conversation',
       empty: 'Ask about this thread.',
@@ -60,7 +63,18 @@ const timeline = (
 export const chatTimeline = (
   h: H,
   data: ThreadDetail,
-  { markRead, workers, display, links, summary, retained, pending, retry, visit }: Timeline,
+  {
+    markRead,
+    workers,
+    display,
+    links,
+    summary,
+    retained,
+    pending,
+    retry,
+    visit,
+    replies,
+  }: Timeline,
 ) =>
   h.lazy(
     timeline,
@@ -77,4 +91,5 @@ export const chatTimeline = (
     retry?.blocked === true,
     retry?.sending === true,
     visit,
+    replies,
   )

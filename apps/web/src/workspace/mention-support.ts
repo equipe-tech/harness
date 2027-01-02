@@ -2,7 +2,12 @@ import type { SubmittedMention } from '@harness/contracts/mention'
 
 const rejectedTarget = /\n\s*at \["mentions"\]\[(\d+)\]\["target"\]$/u
 
-const newTargets = new Set<SubmittedMention['target']['_tag']>(['Thread', 'Group', 'Citation'])
+const newTargets = new Set<SubmittedMention['target']['_tag']>([
+  'Thread',
+  'Group',
+  'Citation',
+  'Reply',
+])
 
 export const rejectsReference = (
   defect: unknown,

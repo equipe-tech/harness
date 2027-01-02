@@ -231,7 +231,7 @@ test('shared history stays in the active project, with separate user, tool and w
 
     expect(yield* recall({ ...order, sequence: 3 })).toContain('Order accepted')
 
-    for (const thread of [other, worker, caller]) {
+    for (const thread of [other, worker]) {
       expect(yield* denied({ log: { thread } })).toBe(inaccessible)
     }
 

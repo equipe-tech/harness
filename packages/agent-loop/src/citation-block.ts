@@ -1,6 +1,8 @@
 import type { AssistantCitation } from '@harness/contracts/assistant-citation'
 import type { Mention } from '@harness/contracts/mention'
 
+import { replyBlock, replyMarker } from './reply-block.ts'
+
 const escapedCharacters = /[<>&\u007f-\u009f\u2028\u2029]/gu
 
 const escapedJson = (value: unknown) =>
@@ -41,10 +43,19 @@ const citationBlock = (citations: ReadonlyArray<AssistantCitation>) => {
 
 export const citedInput = (text: string, mentions: ReadonlyArray<Mention>) => {
   const citations = new Map<string, AssistantCitation>()
+  const replies: Array<string> = []
   let cited = ''
   let offset = 0
 
   for (const { start, end, target } of mentions) {
+    if (target._tag === 'Reply') {
+      replies.push(replyBlock(target.response, escapedJson))
+
+      cited = replyMarker(text.slice(start, end))
+
+      offset = end
+    }
+
     if (target._tag !== 'Citation') {
       continue
     }
@@ -58,7 +69,8 @@ export const citedInput = (text: string, mentions: ReadonlyArray<Mention>) => {
     offset = end
   }
 
-  return citations.size === 0
-    ? { text, notes: [] }
-    : { text: cited + text.slice(offset), notes: [citationBlock([...citations.values()])] }
+  return {
+    text: cited + text.slice(offset),
+    notes: citations.size === 0 ? replies : [...replies, citationBlock([...citations.values()])],
+  }
 }

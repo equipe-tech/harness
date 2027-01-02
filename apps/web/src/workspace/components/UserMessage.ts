@@ -13,6 +13,7 @@ import { fileName } from '../file-mentions.ts'
 import { isGitHubUrl } from '../github-links.ts'
 import type { messageLinkParts } from '../message-links.ts'
 import { copiedText } from '../reference-text.ts'
+import { withoutReply } from '../reply-draft.ts'
 import { userMessageParts } from '../user-message-parts.ts'
 import { citationCard } from './CitationCard.ts'
 import type { FollowCitation } from './CitationCard.ts'
@@ -23,6 +24,7 @@ import { mentionChip } from './MentionChip.ts'
 import type { mentionParts } from './MentionChip.ts'
 import { groupMention, threadMention } from './MentionTargets.ts'
 import { messageTime } from './MessageTime.ts'
+import { replyCard } from './ReplyCard.ts'
 import { SentImageMention, SentImages } from './SentImages.ts'
 import type { PickThread } from './ThreadLink.ts'
 
@@ -87,6 +89,7 @@ const mentionView = <M>(
     Group: ({ group }) =>
       groupMention(h, mentionKey(thread, entry, part), group, part.label.slice(1)),
     Citation: ({ citation }) => citationCard(h, citation, follow),
+    Reply: ({ response }) => replyCard(h, response, follow),
     Skill: ({ name }) => mentionChip(h, 'tool', icon(h, 'package'), name),
   })
 
@@ -141,7 +144,9 @@ function* visibleParts(entry: Message, limit: number | undefined) {
 type UserPart = ReturnType<typeof visibleParts> extends Generator<infer Part> ? Part : never
 
 const isCard = (part: UserPart | undefined) =>
-  typeof part === 'object' && 'mention' in part && part.mention.target._tag === 'Citation'
+  typeof part === 'object' &&
+  'mention' in part &&
+  (part.mention.target._tag === 'Citation' || part.mention.target._tag === 'Reply')
 
 const textBesideCards = (text: string, previous?: UserPart, next?: UserPart) => {
   const opened = isCard(previous) ? text.replace(/^[\t ]*\n?/u, '') : text
@@ -267,7 +272,8 @@ export const userMessage = <M>(
 ) => {
   const { text, sequence, attachments = [] } = entry
   const queued = delivery !== undefined
-  const hasText = text.trim().length > 0
+  const written = withoutReply(entry)
+  const hasText = written.text.trim().length > 0
   const hasBubble = attachments.length === 0 || hasText || Boolean(entry.mentions?.length)
   const limit = hasText ? previewEnd(text) : undefined
 
@@ -282,7 +288,7 @@ export const userMessage = <M>(
       hasText &&
         CopyButton(h, {
           key: `copy-${thread}-${sequence}`,
-          props: { text: copiedText(text, entry.mentions ?? []), label: 'Copy prompt' },
+          props: { text: copiedText(written.text, written.mentions), label: 'Copy prompt' },
         }),
     )
 

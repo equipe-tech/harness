@@ -8,6 +8,7 @@ import { attachmentIds, isUploading } from './attachment-draft.ts'
 import { withoutChips } from './chip-text.ts'
 import { submittedMentions } from './image-chips.ts'
 import { inputRetry } from './input-retry.ts'
+import { replyOf, sameReply, withoutReply, withReply } from './reply-draft.ts'
 import { runContinuation } from './run-continuation.ts'
 import { draftBlocked } from './thread-draft.ts'
 import type { DraftSubmission, ThreadDraft } from './thread-draft.ts'
@@ -30,12 +31,15 @@ const messageInput = (
   draft: ThreadDraft,
   { id, inputId }: Pick<Request, 'id' | 'inputId'>,
 ): SubmitThreadInput => {
-  const mentions = submittedMentions(draft)
+  const { text, mentions } = withReply(
+    { text: draft.message.text, mentions: submittedMentions(draft) },
+    draft.reply,
+  )
 
   return {
     id,
     inputId,
-    text: draft.message.text,
+    text,
     ...(draft.images.length > 0 && { attachmentIds: attachmentIds(draft) }),
     ...(mentions.length > 0 && { mentions }),
   }
@@ -83,13 +87,12 @@ export const unchangedDraft = (draft: ThreadDraft, input: SubmitThreadInput) => 
   }
 
   if (draft.submission?.restored && draft.images.length === 0) {
-    const saved = withoutChips(
-      { text: input.text, mentions: input.mentions ?? [] },
-      (target) => target._tag === 'Image',
-    )
+    const saved = withoutChips(withoutReply(input), (target) => target._tag === 'Image')
 
     return (
-      draft.message.text === saved.text && sameMentions(submittedMentions(draft), saved.mentions)
+      draft.message.text === saved.text &&
+      sameReply(draft.reply, replyOf(input.mentions)) &&
+      sameMentions(submittedMentions(draft), saved.mentions)
     )
   }
 

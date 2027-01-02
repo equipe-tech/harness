@@ -91,11 +91,12 @@ const askedQuestion = (
     return $.model
   }
 
-  const { images } = draft
+  const { images, reply } = draft
 
   const cleared = {
     ...draft,
     message: emptyMessage,
+    reply: null,
     images: [],
     uploadErrors: [],
     error: null,
@@ -109,7 +110,7 @@ const askedQuestion = (
         drafts: (drafts) => ({
           ...drafts,
           [parent]: cleared,
-          [id]: { ...blankDraft, side, images, message: sideQuestion(draft.message) },
+          [id]: { ...blankDraft, side, images, reply, message: sideQuestion(draft.message) },
         }),
         workerPanel: (panel) => openedSideChat(panel, { id, parent }),
       }),

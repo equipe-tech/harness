@@ -142,6 +142,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0138](0138-give-each-project-a-captain.md) | Give each project a captain that plans and delegates | Proposed |
 | [0141](0141-show-the-images-an-agent-viewed.md) | Show the images an agent viewed | Accepted |
 | [0150](0150-cite-a-passage-of-a-reply.md) | Cite a passage of a reply | Accepted |
+| [0161](0161-reply-to-a-whole-response.md) | Reply to a whole response | Accepted |
 
 ## When to write an ADR
 

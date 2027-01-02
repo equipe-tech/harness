@@ -1,5 +1,6 @@
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { InputAttachment } from '@harness/contracts/input-attachment'
+import { RepliedResponse } from '@harness/contracts/replied-response'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
@@ -13,6 +14,8 @@ import { DraftFailure } from './thread-draft.ts'
 
 export const composerMessages = {
   EditedDraft: { id: ThreadId, message: MessageDraft, caret: Caret, rejected: FileRejections },
+  RepliedToResponse: { thread: ThreadId, response: RepliedResponse },
+  CancelledReply: { thread: ThreadId },
   MovedCaret: { id: ThreadId, caret: Caret },
   SteppedPromptHistory: { id: ThreadId, step: HistoryStep },
   HighlightedDrawerRow: {

@@ -125,6 +125,22 @@ const canCombine = ({
   sequence !== undefined &&
   Object.keys(rest).length === 0
 
+const withoutOwnThread = (
+  request: typeof recallArguments.Type,
+  caller: ThreadId,
+): typeof recallArguments.Type => {
+  if (request.log?.thread !== caller) {
+    return request
+  }
+
+  const { log, ...rest } = request
+  const { thread: _own, ...query } = log
+
+  return Object.keys(query).length === 0 && Object.keys(rest).length > 0
+    ? rest
+    : { ...rest, log: query }
+}
+
 const recallTool = compileTool({
   name: recallToolName,
   scriptInputKey: 'topic',
@@ -195,7 +211,9 @@ export const makeRecall = Effect.gen(function* () {
     )
   }
 
-  return recallTool.bind((args, { threadId, runId }) => {
+  return recallTool.bind((given, { threadId, runId }) => {
+    const args = withoutOwnThread(given, threadId)
+
     if (args.memory) {
       return Object.keys(args).length === 1
         ? recallMemory(memory, threadId, args.memory)

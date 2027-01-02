@@ -25,7 +25,7 @@ import { AppNoDeps } from './App.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { SendThreadInput } from './workspace/components/Composer.ts'
 import { PanelWidth } from './workspace/components/PanelFrame.ts'
-import { FocusComposer } from './workspace/composer-field.ts'
+import { FocusComposer, FocusThreadComposer } from './workspace/composer-field.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
 import {
   LinkThreadPullRequest,
@@ -599,6 +599,21 @@ test('deleting a thread drops its pending agent request but desktop close waits 
   expect(view.model.pullRequests.deliveries[id]).toBeUndefined()
 
   view.fail(SaveDraft, 'Unsaved').emitted({ _tag: 'FlushedDrafts', saved: false }).expectNone()
+})
+
+test('an agent request never sends a pending reply on its own', () => {
+  const response = { thread: id, reply: 2, text: 'Done', start: 0, end: 4, prefix: '', suffix: '' }
+
+  const view = overview()
+    .send(received(failing))
+    .send(AppMessage.RepliedToResponse({ thread: id, response }))
+    .resolve(FocusThreadComposer, Component.noop)
+    .send(asked('Checks'))
+    .resolve(HtmlCommand.WaitForPaint, undefined)
+    .resolve(FocusComposer, Component.noop)
+
+  expect(view.model.drafts[id]).toMatchObject({ sending: false, reply: response })
+  expect(view.model.pullRequests.notice).toEqual({ id, text: 'Added to the message draft.' })
 })
 
 test('appends an agent request once to a draft with text instead of sending it', () => {

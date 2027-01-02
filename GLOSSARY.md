@@ -279,6 +279,10 @@ _Avoid_: Tag, marker, token
 A mention that quotes a passage of an assistant reply, with an optional comment from the user. It keeps the exact text, so the quote survives a change or the loss of its source.
 _Avoid_: Quote block, snippet
 
+**Reply mention**:
+A mention that names the whole assistant response a user message answers. It leads the message and keeps the opening of the response. The model reads the rest through recall. A draft holds at most one, as its pending reply.
+_Avoid_: Quote, thread reply
+
 **Skill**:
 A directory with a `SKILL.md` file whose front matter has a `name` and a `description`. A project skill lives in `.agents/skills` under the working directory, and a personal skill lives in `~/.agents/skills` on the server machine. A skill mention tells the model to read that file and follow it. The system prompt of a new thread lists each skill whose front matter omits `disable-model-invocation` or sets it to `false`, so the model can read one without a mention. `disable-model-invocation: true` opts a skill out of that list.
 _Avoid_: Command, prompt, recipe

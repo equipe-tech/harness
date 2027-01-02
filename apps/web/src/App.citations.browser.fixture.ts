@@ -140,6 +140,41 @@ const imported: ThreadDetail = {
   ],
 }
 
+const opening = 'The draft import skips empty rows.'
+
+const replied: ThreadDetail = {
+  ...otherThread,
+  id: ThreadId.make('replied'),
+  title: 'Keep the empty rows',
+  sequence: 5,
+  timeline: [
+    user(1, 'Import the customers.'),
+    { ...user(2, opening), role: 'Assistant' },
+    reply(3, 'Imported 40 customers.'),
+    {
+      ...user(4, `${opening} Keep them.`),
+      mentions: [
+        {
+          start: 0,
+          end: opening.length,
+          target: {
+            _tag: 'Reply',
+            response: {
+              ...importQuote,
+              thread: ThreadId.make('replied'),
+              reply: 2,
+              text: opening,
+              start: 0,
+              end: opening.length,
+            },
+          },
+        },
+      ],
+    },
+    reply(5, 'The empty rows stay.'),
+  ],
+}
+
 let refusing = false
 
 document.addEventListener('refuse', () => {
@@ -157,7 +192,7 @@ root.id = 'app'
 document.body.append(root)
 
 Effect.gen(function* () {
-  const { app, received } = yield* sideChatServer([parent, side, imported], {
+  const { app, received } = yield* sideChatServer([parent, side, imported, replied], {
     submits: Effect.suspend(() =>
       refusing ? Effect.fail(new WorkspaceError({ reason: 'Unavailable' })) : Effect.void,
     ),

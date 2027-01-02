@@ -30,6 +30,7 @@ import { CodeWraps } from './CodeBlock.ts'
 import { HistoryWindow } from './HistoryWindow.ts'
 import { messageTime } from './MessageTime.ts'
 import { ModelContinued } from './ModelContinued.ts'
+import type { ReplyTo } from './ReplyButton.ts'
 import { replyView } from './ReplyView.ts'
 import { roomPostsRow } from './RoomPostsRow.ts'
 import { foldedThrough, RunFoldPause, runFoldRow, RunFolds, shownFolds } from './RunFold.ts'
@@ -89,6 +90,7 @@ type Workers = ReadonlyArray<ThreadSummary>
 type Participants<M> = {
   readonly workers: Workers
   readonly links: ThreadLinks<M> | undefined
+  readonly replyTo: ReplyTo<M> | undefined
 }
 
 const noWorkers: Workers = []
@@ -121,7 +123,7 @@ const messageView = <M>(
   const { workers, links } = participants
 
   if (entry.role === 'Assistant') {
-    return replyView(h, entry, thread, sentAt, links)
+    return replyView(h, entry, thread, sentAt, links, participants.replyTo)
   }
 
   const mentionsWorker = entry.mentions?.some(({ target }) => target._tag === 'Worker')
@@ -427,6 +429,7 @@ export const conversation = <M>(
     retained = false,
     empty = 'No messages in this thread.',
     citation,
+    replyTo,
   }: {
     readonly label?: string
     readonly summary?: ThreadSummary | undefined
@@ -436,6 +439,7 @@ export const conversation = <M>(
     readonly retained?: boolean
     readonly empty?: string | undefined
     readonly citation?: FollowedVisit<M>
+    readonly replyTo?: ReplyTo<M> | undefined
   } = {},
 ) => {
   const reply = workDisplay === 'Zen' ? undefined : streamingReply(h, thread, links)
@@ -449,7 +453,7 @@ export const conversation = <M>(
       const content = contentView(
         h,
         thread,
-        { workers, links },
+        { workers, links, replyTo },
         workDisplay,
         pending,
         retry,

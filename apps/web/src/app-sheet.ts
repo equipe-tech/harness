@@ -306,6 +306,7 @@ export const chatView = (
       pending,
       retry,
       visit: state.citations.pending,
+      replies: images !== undefined,
     }),
     !side && turnRail(h, data, display),
     !data.incomplete && h.lazy(questionPill, data.timeline, data.id, display),

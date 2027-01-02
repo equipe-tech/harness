@@ -421,3 +421,19 @@ test('retrieves decisions, corrections and reasons in either language, never inf
         .values(),
     ).toEqual([[1], [3], [5], [7]])
   }).pipe(Effect.scoped, Effect.runPromise))
+
+test('a thread that names itself in the log reads its own event in full', () =>
+  Effect.gen(function* () {
+    const { save, recall } = yield* history
+
+    save(queued('ask', 'When?'), accepted('ask'), answer)
+
+    const own = { log: { thread: threadId }, sequence: 3 }
+
+    expect(yield* recall(own)).toContain('Arriving at noon')
+    expect(yield* recall(own)).toBe(yield* recall({ sequence: 3 }))
+
+    expect(yield* recall({ log: { thread: threadId, source: 'assistant' } })).toContain(
+      'Arriving at noon',
+    )
+  }).pipe(Effect.scoped, Effect.runPromise))

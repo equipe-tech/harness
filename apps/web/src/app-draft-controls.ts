@@ -5,6 +5,7 @@ import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-r
 import { threadCommandContext, threadDrawer } from './app-commands.ts'
 import type { Mentionable } from './app-commands.ts'
 import { escapeMessage } from './app-escape.ts'
+import { pendingReply } from './app-pending-reply.ts'
 import type { WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
@@ -19,6 +20,7 @@ import type { Caret } from './workspace/composer-trigger.ts'
 import type { MessageDraft } from './workspace/message-draft.ts'
 import { steppedPrompt } from './workspace/prompt-history.ts'
 import type { HistoryStep } from './workspace/prompt-history.ts'
+import { replyNotice } from './workspace/reply-draft.ts'
 import { runContinuation } from './workspace/run-continuation.ts'
 import { composerNotice, outboxNotice } from './workspace/run-notice.ts'
 import { stopBlocksRun } from './workspace/run-stop-state.ts'
@@ -81,6 +83,9 @@ const askControls = (
     retryCancellation: undefined,
   }
 
+const blockingNotice = (draft: ThreadDraft, navigation: number) =>
+  replyNotice(draft) ?? outboxNotice(draft, navigation)
+
 const sideSettings = (id: ThreadId, { side }: ThreadDraft, summary: ThreadSummary | undefined) =>
   summary === undefined && unsentSide(side)
     ? (settings: typeof PickedSettings.Type) => AppMessage.PickedSideSettings({ id, settings })
@@ -107,6 +112,7 @@ export const renderDraft = (
 
   return {
     message: draft.message,
+    reply: pendingReply(id, draft),
     blocked: draftBlocked(draft, busy || stopping),
     continuation: runContinuation(thread, draft, { saving: busy, stopping }),
     now: state.sidebarNow,
@@ -121,7 +127,7 @@ export const renderDraft = (
     recovery,
     stopping,
     picker: state.preferences.models.picker,
-    notice: outboxNotice(draft, state.manualNavigation) ?? notice,
+    notice: blockingNotice(draft, state.manualNavigation) ?? notice,
     edit: (message: MessageDraft, caret: Caret, rejected: ReadonlyArray<FileRejection>) =>
       AppMessage.EditedDraft({ id, message, caret, rejected }),
     moved: (caret: Caret) => AppMessage.MovedCaret({ id, caret }),

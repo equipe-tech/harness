@@ -13,6 +13,7 @@ import type { Schema } from 'effect'
 
 import { citedInput } from './citation-block.ts'
 import { appendNotes, mentionNotes } from './mention-notes.ts'
+import { markedReply } from './reply-block.ts'
 import type { PendingInput } from './thread-projections.ts'
 
 const omission = '\n[excerpt omitted]\n'
@@ -50,7 +51,9 @@ const limitedCitations = ({ text, mentions }: ReadInput, limit: number) => {
   const cited = citedInput(text, mentions)
   const cost = cited.notes.reduce((total, note) => total + note.length + 2, 0)
 
-  return cost + Math.min(text.length, Math.ceil(limit / 2)) <= limit ? cited : { text, notes: [] }
+  return cost + Math.min(text.length, Math.ceil(limit / 2)) <= limit
+    ? cited
+    : { text: markedReply(text, mentions), notes: [] }
 }
 
 export const inputText = (input: ReadInput, limit?: number) => {

@@ -45,6 +45,8 @@ import { cancellationAction, pendingActions } from './PendingMessageActions.ts'
 import { PreviewImage } from './PreviewImage.ts'
 import { quotaResume } from './QuotaResume.ts'
 import type { QuotaControls } from './QuotaResume.ts'
+import { replyBar } from './ReplyBar.ts'
+import type { PendingReply } from './ReplyBar.ts'
 import { stopButton } from './StopButton.ts'
 import { ThreadModelMenu } from './ThreadModelMenu.ts'
 import type { SettingsFailure } from './ThreadModelMenu.ts'
@@ -290,6 +292,7 @@ type Controls<M> = {
   readonly now: number | null
   readonly quota: Omit<QuotaControls<M>, 'retry'>
   readonly message: MessageDraft
+  readonly reply: PendingReply<M> | undefined
   readonly blocked: boolean
   readonly recovery: WorkspaceError['reason'] | undefined
   readonly retry: M | undefined
@@ -431,6 +434,7 @@ const liveComposer = <M, R>(
     }),
     submit: controls.submit,
     raised: [
+      replyBar(h, controls.reply),
       composerImages(h, controls.images),
       composerRow(
         h,

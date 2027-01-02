@@ -1,6 +1,8 @@
 import type { ThreadDetail, TimelineEntry } from '@harness/contracts/workspace-rpc'
 import { Function } from 'effect'
 
+import { writtenText } from './reply-draft.ts'
+
 type Timeline = ThreadDetail['timeline']
 
 export type Message = Extract<TimelineEntry, { _tag: 'Message' }>
@@ -90,8 +92,9 @@ export const continuationText = (entry: Extract<TimelineEntry, { _tag: 'RunConti
     ? 'Run resumed automatically after a background command finished.'
     : 'Run continued.'
 
-export const messagePreview = ({ text, attachments = [] }: Message) =>
-  preview(text) || preview(attachments.map(({ name }) => name).join(', '))
+export const messagePreview = ({ text, mentions, attachments = [] }: Message) =>
+  preview(writtenText({ text, mentions })) ||
+  preview(attachments.map(({ name }) => name).join(', '))
 
 const promptPreview = (prompt: TimelineEntry) => {
   if (prompt._tag === 'RunContinued') {

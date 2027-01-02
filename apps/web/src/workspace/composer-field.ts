@@ -1,3 +1,4 @@
+import { ThreadId } from '@harness/contracts/ids'
 import { Effect, Option } from 'effect'
 import { Command, Component, Renderer } from 'effect/ui'
 
@@ -21,4 +22,21 @@ export const FocusComposer = Command.make('FocusComposer', {}, () =>
       return Component.noop
     }),
   ),
+)
+
+export const FocusThreadComposer = Command.make(
+  'FocusThreadComposer',
+  { args: { thread: ThreadId } },
+  ({ thread }) =>
+    Effect.sync(() => {
+      const timeline = [...document.querySelectorAll<HTMLElement>('.timeline')].find(
+        ({ dataset }) => dataset['thread'] === thread,
+      )
+
+      timeline?.parentElement
+        ?.querySelector(':scope > .composer-area message-field')
+        ?.dispatchEvent(new Event(composerFocusRequest))
+
+      return Component.noop
+    }),
 )

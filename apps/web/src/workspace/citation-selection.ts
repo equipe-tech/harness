@@ -38,7 +38,7 @@ const isElement = (node: Node): node is Element => node.nodeType === 1
 
 const formulaOf = (node: Node) => node.parentElement?.closest(formula) ?? null
 
-const readReply = (root: Element) => {
+export const readReply = (root: Element) => {
   const parts: Array<string> = []
   const chunks: Array<Chunk> = []
   let length = 0

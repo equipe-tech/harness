@@ -10,6 +10,7 @@ import { ThreadGroup } from './coordination.ts'
 import { ThreadId } from './ids.ts'
 import { AttachmentId } from './input-attachment.ts'
 import type { InputAttachment } from './input-attachment.ts'
+import { RepliedResponse } from './replied-response.ts'
 
 export const SkillSource = Schema.Literals(['Project', 'Personal'])
 
@@ -29,6 +30,7 @@ const targets = {
   Thread: { thread: ThreadId },
   Group: { group: ThreadGroup.fields.id },
   Citation: { citation: AssistantCitation },
+  Reply: { response: RepliedResponse },
 }
 
 const SubmittedMentionTarget = Schema.TaggedUnion({ ...targets, Skill: skill })
@@ -125,8 +127,14 @@ const labelFits = (
     Thread: () => namesTarget(label),
     Group: () => namesTarget(label),
     Citation: () => isCitationLabel(label),
+    Reply: () => isCitationLabel(label),
     Skill: ({ name }) => label === `/${name}`,
   })
+
+const leadsMessage = (mentions: ReadonlyArray<SubmittedMention>) =>
+  mentions.every(
+    ({ start, target }, index) => target._tag !== 'Reply' || (index === 0 && start === 0),
+  )
 
 export const mentionsFit = (
   text: string,
@@ -134,6 +142,7 @@ export const mentionsFit = (
   attachments: ReadonlyArray<Pick<InputAttachment, 'id' | 'name'>>,
 ) =>
   mentions.filter(({ target }) => target._tag === 'Citation').length <= citationCountLimit &&
+  leadsMessage(mentions) &&
   mentions.every(
     ({ start, end, target }, index) =>
       start < end &&

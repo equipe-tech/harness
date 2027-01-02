@@ -1,5 +1,6 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { mentionsFit } from '@harness/contracts/mention'
+import { RepliedResponse } from '@harness/contracts/replied-response'
 import { ThreadSequence } from '@harness/contracts/thread-event'
 import { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import { Array as Arr, Clock, Effect, Option, Order, Schema, Struct } from 'effect'
@@ -18,6 +19,7 @@ import {
   NewChatDraft,
   newChatTarget,
 } from './new-chat-draft.ts'
+import { writtenText } from './reply-draft.ts'
 import { SideStart } from './side-start.ts'
 import { blankDraft } from './thread-draft.ts'
 import type { ThreadDraft } from './thread-draft.ts'
@@ -44,6 +46,7 @@ type SavedMessage = typeof SavedMessage.Type
 
 const draftFields = {
   message: SavedMessage,
+  reply: Schema.optionalKey(RepliedResponse),
   side: Schema.optionalKey(SideStart),
   submitted: Schema.optionalKey(SubmitThreadInput),
   pending: Schema.optionalKey(Schema.Literal(true)),
@@ -209,22 +212,26 @@ const pendingSubmission = (
   images: ThreadDraft['images'],
 ) => ({
   pending: true as const,
-  ...(submission.input.text.trim() === '' && {
+  ...(writtenText(submission.input).trim() === '' && {
     imageNames: submission.imageNames ?? images.map(({ file }) => file.name).join(', '),
   }),
 })
 
-const savedText = (thread: ThreadId, message: MessageDraft, side: ThreadDraft['side']) => ({
+const savedText = (
+  thread: ThreadId,
+  { message, reply, side }: Pick<ThreadDraft, 'message' | 'reply' | 'side'>,
+) => ({
   thread,
   message: savedMessage(message),
+  ...(reply && { reply }),
   ...(side && { side }),
 })
 
 export const savedDraft = (
   thread: ThreadId,
-  { message, submission, sending, awaitingEcho, outbox, images, side }: ThreadDraft,
+  { message, reply, submission, sending, awaitingEcho, outbox, images, side }: ThreadDraft,
 ): SavedDraft => {
-  const draft = savedText(thread, message, side)
+  const draft = savedText(thread, { message, reply, side })
 
   if (awaitingEcho?.retry) {
     const submitted = awaitingEcho.retry.input
@@ -233,7 +240,7 @@ export const savedDraft = (
       ...draft,
       submitted,
       queued: true,
-      ...(submitted.text.trim() === '' && { imageNames: awaitingEcho.text }),
+      ...(writtenText(submitted).trim() === '' && { imageNames: awaitingEcho.text }),
     }
   }
 
@@ -291,6 +298,7 @@ const restoredOutbox = (
 const restoredDraft = ({
   thread,
   message,
+  reply,
   side,
   submitted,
   stopSequence,
@@ -298,7 +306,7 @@ const restoredDraft = ({
   pending,
   imageNames,
 }: SavedDraft): ThreadDraft => {
-  const draft = { ...blankDraft, message, ...(side && { side }) }
+  const draft = { ...blankDraft, message, reply: reply ?? null, ...(side && { side }) }
 
   if (submitted?.id !== thread) {
     return draft
@@ -309,7 +317,7 @@ const restoredDraft = ({
       ...draft,
       awaitingEcho: {
         inputId: submitted.inputId,
-        text: imageNames ?? submitted.text,
+        text: imageNames ?? writtenText(submitted),
         retry: { input: submitted, status: 'Ready' },
       },
     }
@@ -344,7 +352,7 @@ export class SaveDraft extends Command.Service<SaveDraft>()('workspace/SaveDraft
       const drafts = storedDrafts(store)
 
       return ({ thread, ...draft }) =>
-        (draft.message.text.trim() === '' && draft.submitted === undefined
+        (draft.message.text.trim() === '' && !draft.reply && draft.submitted === undefined
           ? drafts.remove(thread)
           : Effect.flatMap(Clock.currentTimeMillis, (savedAt) =>
               drafts.set(thread, { ...draft, savedAt }),

@@ -55,6 +55,7 @@ import { pullRequestAgentUpdates } from './app-pull-request-agent.ts'
 import { pullRequestPageUpdates } from './app-pull-request-page.ts'
 import { pullRequestWatchUpdates, watchGeneration } from './app-pull-request-watch.ts'
 import { deletionTitle, selectedId, startingThread, titledWorkspace } from './app-queries.ts'
+import { replyUpdates } from './app-replies.ts'
 import { roomUpdates } from './app-room-updates.ts'
 import { roomDock, roomOffDialog } from './app-room-view.ts'
 import { changedDraft, savedDraftUpdates } from './app-saved-drafts.ts'
@@ -222,6 +223,7 @@ export const AppNoDeps = AppDef.make({
     ...enteredDraftUpdates,
     ...sideChatUpdates,
     ...citationUpdates,
+    ...replyUpdates,
     ...sideChatChangeUpdates,
     ...roomUpdates,
     MovedCaret: movedCaret,

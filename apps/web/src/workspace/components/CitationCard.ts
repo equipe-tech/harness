@@ -4,7 +4,7 @@ import type { Html } from 'effect/ui/html'
 
 export type FollowCitation<M> = (citation: AssistantCitation) => M
 
-const flat = (text: string) => text.replaceAll(/\s+/gu, ' ')
+export const flat = (text: string) => text.replaceAll(/\s+/gu, ' ')
 
 const passage = <M>(h: Html.H<M>, { text, prefix, suffix }: AssistantCitation) =>
   h.span
