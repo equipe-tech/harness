@@ -53,9 +53,10 @@ const tables = [
     objective TEXT NOT NULL REFERENCES board_objectives(id),
     position INTEGER NOT NULL,
     body TEXT NOT NULL CHECK (json_valid(body)),
-    owner TEXT UNIQUE,
+    owner TEXT,
     since INTEGER,
-    UNIQUE (objective, position)
+    UNIQUE (objective, position),
+    UNIQUE (owner, objective)
   ) STRICT, WITHOUT ROWID`,
   `CREATE TABLE IF NOT EXISTS board_operations (
     id TEXT PRIMARY KEY NOT NULL,
@@ -81,21 +82,23 @@ const lostCommand = `json_extract(NEW.payload,'$.reason')='Lost' AND EXISTS (
     AND json_extract(e.payload,'$.sessionId')=json_extract(NEW.payload,'$.sessionId')
 )`
 
+const claimed = `owner=NEW.thread_id AND json_extract(body,'$.state._tag')='Claimed'`
+
 const suspendAttempt = `CREATE TRIGGER IF NOT EXISTS board_suspend_attempt BEFORE INSERT ON thread_events
 WHEN EXISTS (
-  SELECT 1 FROM board_tasks t WHERE t.owner=NEW.thread_id AND json_extract(t.body,'$.state._tag')='Claimed'
+  SELECT 1 FROM board_tasks t WHERE ${claimed}
     AND CASE WHEN json_valid(NEW.payload) THEN CASE json_extract(NEW.payload,'$._tag')
       WHEN 'RunCancelled' THEN 1
       WHEN 'CommandSessionClosed' THEN ${lostCommand}
     END END
 )
 BEGIN
-  UPDATE team_boards SET revision=revision+1 WHERE room=(
-    SELECT o.room FROM board_objectives o JOIN board_tasks t ON t.objective=o.id WHERE t.owner=NEW.thread_id
+  UPDATE team_boards SET revision=revision+1 WHERE room IN (
+    SELECT o.room FROM board_objectives o JOIN board_tasks t ON t.objective=o.id WHERE ${claimed}
   );
   UPDATE board_objectives SET revision=revision+1
-    WHERE id=(SELECT objective FROM board_tasks WHERE owner=NEW.thread_id);
-  UPDATE board_tasks SET body=json_set(body,'$.state._tag','Suspended') WHERE owner=NEW.thread_id;
+    WHERE id IN (SELECT t.objective FROM board_tasks t WHERE ${claimed});
+  UPDATE board_tasks SET body=json_set(body,'$.state._tag','Suspended') WHERE ${claimed};
 END`
 
 export const installBoardSchema = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {

@@ -228,3 +228,44 @@ test('a colleague cannot wake a member that the user stopped, by invitation or b
       expect(tagged(yield* store.read(target), 'InputQueued')).toHaveLength(1)
     }),
   ))
+
+test('a request saved before the user stopped a member closes instead of waking it', () =>
+  run(
+    Effect.gen(function* () {
+      const working = yield* Deferred.make<void>()
+      const room = yield* deliveryRoom
+      const { source, target } = room
+
+      const { server, write, store } = yield* team(
+        [
+          reply('Planned.'),
+          turn('message_thread', 'send', { thread: target, text: 'Go on.', notify: false }),
+          reply('Sent.'),
+        ],
+        [() => hold(working)],
+        room,
+      )
+
+      const { execution } = server
+
+      yield* runsEnded(server, source, 1)
+
+      yield* write('dm')
+
+      yield* Deferred.await(working)
+
+      yield* execution.submit({ id: source, inputId: InputId.make('ask'), text: 'Ask for help.' })
+
+      yield* runsEnded(server, source, 2)
+
+      yield* execution.stop(target)
+
+      const sent = yield* pollUntil(
+        store.read(source),
+        (events) => tagged(events, 'ThreadRequestClosed').length > 0,
+      )
+
+      expect(tagged(sent, 'ThreadRequestClosed')).toMatchObject([{ status: 'cancelled' }])
+      expect(tagged(yield* store.read(target), 'InputAccepted')).toHaveLength(1)
+    }),
+  ))

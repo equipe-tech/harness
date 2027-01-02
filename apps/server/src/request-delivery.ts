@@ -17,6 +17,7 @@ import { Deferred, Effect, Semaphore } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import type { AgentDelivery } from './agent-delivery.ts'
+import { memberStopped } from './board-dispatch.ts'
 import { makeOutcomeDelivery, permanent } from './outcome-delivery.ts'
 import { admissionDenied, waitingForPeers } from './peer-admission.ts'
 import { recordedOutcome, recordedRequest } from './request-intent.ts'
@@ -101,15 +102,31 @@ const bound = (
     prior.origin.invitation === invitation &&
     prior.origin.kind === 'Request')
 
+const stoppedByUser = ({ invitationReader }: DeliveryServices, { intent }: Delivery) =>
+  invitationReader && !intent.invitation
+    ? memberStopped(invitationReader, intent.target).pipe(
+        Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })),
+      )
+    : Effect.succeed(false)
+
 const authorizeDelivery = Effect.fnUntraced(function* (
   policy: Policy,
   services: DeliveryServices,
-  { source, intent: { target, invitation, request } }: Delivery,
+  delivery: Delivery,
   runId?: RunId,
   inputId?: InputId,
 ) {
+  const {
+    source,
+    intent: { target, invitation, request },
+  } = delivery
+
   if (!invitation) {
     yield* policy.access(source, target)
+
+    if (!runId && (yield* stoppedByUser(services, delivery))) {
+      return yield* new WorkspaceError({ reason: 'Busy' })
+    }
 
     return { coordination: { source, target } }
   }
@@ -202,13 +219,42 @@ export const makeRequestDelivery = (
     yield* submitAgent(intent.target, [{ inputId, origin, text }], guard)
   })
 
+  const start = Effect.fnUntraced(function* (
+    delivery: Delivery,
+    events: ReadonlyArray<ThreadEvent>,
+  ) {
+    const {
+      source,
+      intent: { target, request, text, invitation },
+    } = delivery
+
+    if (yield* stoppedByUser(services, delivery)) {
+      return yield* close(
+        delivery,
+        { _tag: 'ThreadRequestClosed', request, status: 'cancelled' },
+        events,
+      )
+    }
+
+    yield* submitAgent(
+      target,
+      [
+        {
+          inputId: request,
+          text,
+          origin: { thread: source, request, kind: 'Request', ...(invitation && { invitation }) },
+        },
+      ],
+      authorizeDelivery(policy, services, delivery),
+    )
+  })
+
   const admit = Effect.fnUntraced(function* (
     delivery: Delivery,
     { events, state }: ObservedRequest,
   ) {
     const {
-      source,
-      intent: { target, request, text, invitation },
+      intent: { target, request, invitation },
     } = delivery
 
     if (agentBusy(target)) {
@@ -236,17 +282,7 @@ export const makeRequestDelivery = (
     const held = waitsForNewInput(events) && isQueuedInput(events, request)
 
     if (idle(events) && !held) {
-      yield* submitAgent(
-        target,
-        [
-          {
-            inputId: request,
-            text,
-            origin: { thread: source, request, kind: 'Request', ...(invitation && { invitation }) },
-          },
-        ],
-        authorizeDelivery(policy, services, delivery),
-      )
+      yield* start(delivery, events)
     }
   })
 

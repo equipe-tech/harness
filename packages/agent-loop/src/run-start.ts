@@ -55,7 +55,7 @@ const releaseWake = Effect.fnUntraced(function* (
       return { events, joined }
     }
 
-    yield* recordRunCancellation(store, threadId, runId, events)
+    yield* recordRunCancellation(store, threadId, runId, events, { cause: 'BoardWait' })
   }
 })
 
@@ -214,7 +214,7 @@ const resumedBoard = Effect.fnUntraced(function* (
 
   if (Result.isFailure(result)) {
     if (pending?.sequence === sequence) {
-      yield* recordRunCancellation(store, threadId, runId, events)
+      yield* recordRunCancellation(store, threadId, runId, events, { cause: 'BoardWait' })
     }
 
     return

@@ -1,5 +1,5 @@
 import { coordinationCheck } from '@harness/agent-loop/coordination-append'
-import { queuedMessages } from '@harness/agent-loop/run-authority'
+import { parkedWithoutMessage, queuedMessages } from '@harness/agent-loop/run-authority'
 import type { BoardWake } from '@harness/agent-loop/thread-coordination'
 import { WriterOperation } from '@harness/agent-loop/thread-database'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
@@ -274,14 +274,14 @@ const wakeForStoppedOwners = Effect.fnUntraced(function* (
   writer: SqlClient.SqlClient,
   affected: Batch | undefined,
 ) {
-  if (affected && !affected.owners.size) {
+  if (affected && !affected.owners.size && !affected.retired) {
     return
   }
 
   const waiting = yield* reader<{ readonly objective: ObjectiveId }>`
     SELECT DISTINCT s.objective FROM board_stopped_tasks s
     JOIN board_waits w ON w.objective=s.objective AND w.state='Waiting' AND w.until<>'Review'
-    WHERE ${affected ? reader`s.owner IN ${reader.in([...affected.owners])}` : reader`1`}
+    WHERE ${affected && !affected.retired ? reader`s.owner IN ${reader.in([...affected.owners])}` : reader`1`}
       AND NOT EXISTS (
         SELECT 1 FROM board_signal_causes c WHERE c.task=s.task AND c.kind='Stop'
           AND c.occurrence=s.sequence AND c.active=1
@@ -348,7 +348,18 @@ export const startBoardWakes = Effect.fnUntraced(function* (
     }
 
     if (state === 'Cancelled') {
-      return yield* execution.cancel(threadId, runId)
+      return yield* execution
+        .cancel(threadId, {
+          runId,
+          cause: 'BoardWait',
+          paused: (saved) => parkedWithoutMessage(saved, runId, toolCallId),
+        })
+        .pipe(
+          Effect.catchIf(
+            (error) => error.reason === 'InvalidInput',
+            () => Effect.void,
+          ),
+        )
     }
 
     if (

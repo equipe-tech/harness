@@ -148,10 +148,11 @@ export const storeTasks = Effect.fnUntraced(function* (
 const requireSettlement = Effect.fnUntraced(function* (
   sql: Sql,
   actor: BoardExecution,
+  objective: ObjectiveId,
   action: BoardAction,
 ) {
   const [held] = yield* sql<{ readonly since: number }>`
-    SELECT since FROM board_tasks WHERE owner = ${actor.threadId}
+    SELECT since FROM board_tasks WHERE owner = ${actor.threadId} AND objective = ${objective}
   `
 
   if (!held || (action._tag !== 'Claim' && !('attempt' in action))) {
@@ -186,7 +187,7 @@ export const applyBoardAction = Effect.fnUntraced(function* (
   const tasks = yield* savedBoardTasks(sql, objective)
   const changes = yield* changeBoardTask(tasks, action, actor)
 
-  yield* requireSettlement(sql, actor, action)
+  yield* requireSettlement(sql, actor, objective, action)
 
   yield* storeTasks(sql, actor, receipt, tasks, changes)
 

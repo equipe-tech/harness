@@ -2,10 +2,11 @@ import { homedir } from 'node:os'
 
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
+import type { RunTarget } from '@harness/agent-loop/run-cancellation'
 import type { ThreadCoordination } from '@harness/agent-loop/thread-coordination'
 import { ReaderPriority, serverDatabase } from '@harness/agent-loop/thread-database'
 import type { Submission } from '@harness/agent-loop/thread-input'
-import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { Mention } from '@harness/contracts/mention'
 import type { ThreadSettingsError, UpdateThreadSettings } from '@harness/contracts/thread-settings'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -103,7 +104,7 @@ export class ThreadExecution extends Context.Service<
         request: SubmitThreadInput,
         reopen: Parameters<typeof submitReply>[3],
       ) => ReturnType<typeof submitReply>
-      readonly cancel: (id: ThreadId, runId: RunId) => Effect.Effect<void, WorkspaceError>
+      readonly cancel: (id: ThreadId, target: RunTarget) => Effect.Effect<void, WorkspaceError>
       readonly stop: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
       readonly setQuotaResume: (request: SetQuotaResume) => Effect.Effect<void, WorkspaceError>
       readonly continueWithModel: (

@@ -77,7 +77,7 @@ export const commitAnswer = Effect.fnUntraced(function* (
 
   const unavailable = () =>
     answer?.reply._tag === 'Dismissed'
-      ? Effect.asVoid(recordRunCancellation(store, threadId, runId, events, undefined, [event]))
+      ? Effect.asVoid(recordRunCancellation(store, threadId, runId, events, {}, [event]))
       : Effect.fail(new AnswerRejected({ reason: 'TeamPlanningUnavailable' }))
 
   if (

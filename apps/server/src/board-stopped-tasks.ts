@@ -1,3 +1,4 @@
+import { heldWaitsSql } from '@harness/agent-loop/background-waits'
 import { runLifecycleTags } from '@harness/agent-loop/thread-status'
 
 const lifecycle = `CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$._tag') IN (
@@ -5,7 +6,7 @@ const lifecycle = `CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'
 ) ELSE 1 END`
 
 const queued = `
-  SELECT 1 FROM thread_events q WHERE q.thread_id=t.owner AND q.sequence>COALESCE((
+  SELECT 1 FROM thread_events q INDEXED BY thread_events_input_receipt WHERE q.thread_id=t.owner AND q.sequence>COALESCE((
     SELECT min(e.sequence) FROM thread_events e WHERE e.thread_id=t.owner AND ${lifecycle}
       AND json_extract(e.payload,'$._tag')='InputAccepted'
       AND json_extract(e.payload,'$.runId')=json_extract(stop.payload,'$.runId')
@@ -23,12 +24,14 @@ export const stoppedTasksView = `CREATE VIEW IF NOT EXISTS board_stopped_tasks A
     SELECT max(e.sequence) FROM thread_events e WHERE e.thread_id=t.owner AND ${lifecycle}
   )
   WHERE json_extract(stop.payload,'$._tag') IN ('RunEnded','RunPaused','RunCancelled')
+    AND EXISTS (SELECT 1 FROM threads WHERE id=t.owner)
     AND NOT EXISTS (
       SELECT 1 FROM thread_events e WHERE e.thread_id=t.owner AND e.sequence>stop.sequence
         AND json_extract(e.payload,'$._tag') IN ('ToolCallStarted','ItemCompleted')
         AND json_extract(e.payload,'$.runId')=json_extract(stop.payload,'$.runId')
     )
-    AND NOT EXISTS (SELECT 1 FROM background_waits WHERE thread_id=t.owner)
-    AND NOT EXISTS (SELECT 1 FROM request_waits WHERE thread_id=t.owner)
+    AND ${heldWaitsSql('t.owner')} IS NULL
     AND NOT EXISTS (SELECT 1 FROM thread_quota_resumes WHERE thread_id=t.owner)
-    AND NOT EXISTS (${queued})`
+    AND NOT EXISTS (${queued})
+  UNION ALL SELECT t.id,t.objective,t.owner,0 FROM board_tasks t
+  WHERE t.owner IS NOT NULL AND NOT EXISTS (SELECT 1 FROM threads WHERE id=t.owner)`

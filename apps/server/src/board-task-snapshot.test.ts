@@ -1,11 +1,12 @@
 import { expect, test } from 'bun:test'
 
-import type { RunId } from '@harness/contracts/ids'
+import { InputId, RunId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
 
+import { startedInput } from './scenario.test-utils.ts'
 import type { reservedBoard } from './team-board.fixture.ts'
 import { withTeam } from './team-board.fixture.ts'
-import { userStops } from './thread-requests.events.fixture.ts'
+import { peer, sent, userStops } from './thread-requests.events.fixture.ts'
 
 const claimedByReviewer = Effect.fnUntraced(function* ({
   board,
@@ -55,6 +56,75 @@ test.each([
       }),
     ),
 )
+
+test('an open request does not hide that the user stopped the owner', () =>
+  withTeam((team) =>
+    Effect.gen(function* () {
+      const { board, target, store, plan } = team
+      const { task, runId } = yield* claimedByReviewer(team)
+
+      yield* store.appendBatch(target, [sent(runId, peer, 'question'), userStops(runId)])
+
+      expect(yield* board.read(plan('read'))).toMatchObject({ stopped: [task] })
+    }),
+  ))
+
+test('a task whose owner was deleted is listed as stopped', () =>
+  withTeam((team) =>
+    Effect.gen(function* () {
+      const { board, target, sql, plan } = team
+      const { task } = yield* claimedByReviewer(team)
+
+      yield* sql`DELETE FROM threads WHERE id=${target}`
+
+      expect(yield* board.read(plan('read'))).toMatchObject({ stopped: [task] })
+    }),
+  ))
+
+test('only a stop of the user keeps colleagues from waking a member', () =>
+  withTeam(({ board, target, store, review }) =>
+    Effect.gen(function* () {
+      const { runId } = review('run')
+      const check = board.checkMemberStopped(target)
+
+      yield* store.append(target, { _tag: 'RunCancelled', runId, cause: 'BoardWait' })
+
+      yield* check
+
+      const next = RunId.make('next')
+
+      yield* store.appendBatch(target, [...startedInput(InputId.make('dm'), next), userStops(next)])
+
+      expect(yield* Effect.flip(check)).toMatchObject({ reason: 'Stopped' })
+    }),
+  ))
+
+test('a member that left with a task can claim one on the Board of its next group', () =>
+  withTeam((team) =>
+    Effect.gen(function* () {
+      const { board, target, store, policy, project, review } = team
+      const runId = RunId.make('solo')
+      const call = (name: string) => ({ ...review(name), runId })
+
+      yield* claimedByReviewer(team)
+
+      yield* policy.group({ action: 'remove', project, threads: [target] })
+
+      yield* store.appendBatch(target, startedInput(InputId.make('solo'), runId))
+
+      const opened = yield* board.openTeam(call('open'), {})
+
+      expect(opened).toMatchObject({ _tag: 'Opened' })
+
+      const create = { _tag: 'Create', title: 'Draft', expected: 'Text', needs: [] }
+
+      yield* board.planning(call('create'), { revision: 1, action: create })
+
+      const claim = board.planning(call('claim'), { revision: 2, action: { _tag: 'Claim' } }, true)
+
+      expect(yield* claim).toMatchObject({ attempt: expect.any(String) })
+    }),
+  ))
 
 test('the next member reads the blocker resolution without bypassing new prerequisites', () =>
   withTeam((team) =>

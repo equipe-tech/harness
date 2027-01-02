@@ -188,6 +188,25 @@ test('criteria change or end only after the user approves the exact proposal', (
 
       const stricter = 'Build passes on Linux too'
 
+      const refuse = (criteria: string) =>
+        Effect.flip(
+          approve({ revision: 5, action: { _tag: 'Criteria', criteria } }, 'Keep the criteria'),
+        )
+
+      expect(yield* refuse('Ship today')).toMatchObject({ reason: 'Denied' })
+      expect(yield* refuse('Ship tomorrow')).toMatchObject({ reason: 'Denied' })
+
+      expect(
+        yield* Effect.flip(
+          asSource(
+            board.changeCriteria(plan('insist'), {
+              revision: 5,
+              action: { _tag: 'Criteria', criteria: 'Ship today' },
+            }),
+          ),
+        ),
+      ).toMatchObject({ reason: 'Denied' })
+
       const opened = yield* approve(
         { revision: 5, action: { _tag: 'Criteria', criteria: stricter } },
         'Change the criteria',

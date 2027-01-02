@@ -388,8 +388,6 @@ test('a stopped owner wakes who waits for its task or for Help, unless it is bac
 
       yield* store.appendBatch(target, startedInput(InputId.make('back'), RunId.make('back')))
 
-      yield* offerBoardSignals(sql, objective)
-
       expect(yield* admit(ready.operation)).toBeUndefined()
 
       yield* store.append(target, ended(RunId.make('back')))

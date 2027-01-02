@@ -93,7 +93,7 @@ const interruptedRun = (
   return failure?.reason !== 'RunInterrupted' ||
     runId === undefined ||
     input === undefined ||
-    startedByThread(events, runId)
+    (startedByThread(events, runId) && !queuedMessages(events).length)
     ? undefined
     : { runId, input }
 }
@@ -238,7 +238,7 @@ export const makeInterruptedRuns = Effect.fnUntraced(function* (
   ) {
     const events = yield* savedEvents(database, id)
 
-    if (agentBusy(id)) {
+    if (agentBusy(id) && !queuedMessages(events).length) {
       return
     }
 

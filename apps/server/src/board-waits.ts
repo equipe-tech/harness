@@ -121,7 +121,8 @@ const canReview = Effect.fnUntraced(function* (
   }
 
   const [held] = yield* sql`
-    SELECT 1 FROM board_tasks WHERE owner=${threadId} AND json_extract(body,'$.guaranteed')=1
+    SELECT 1 FROM board_tasks WHERE owner=${threadId} AND objective=${board.objective}
+      AND json_extract(body,'$.guaranteed')=1
   `
 
   if (held) {

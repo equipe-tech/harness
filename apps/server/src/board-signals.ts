@@ -126,14 +126,16 @@ export const refreshBoardSignals = Effect.fnUntraced(function* (
   }
 })
 
-export const offerBoardSignals = Effect.fnUntraced(function* (sql: Sql, objective: ObjectiveId) {
-  yield* sql`
+const retireStops = (sql: Sql, objective: Statement.Fragment) => sql`
     UPDATE board_signal_causes SET active=0
-    WHERE objective=${objective} AND kind='Stop' AND active=1 AND NOT EXISTS (
+    WHERE objective=(${objective}) AND kind='Stop' AND active=1 AND NOT EXISTS (
       SELECT 1 FROM board_stopped_tasks s
       WHERE s.task=board_signal_causes.task AND s.sequence=occurrence
     )
   `
+
+export const offerBoardSignals = Effect.fnUntraced(function* (sql: Sql, objective: ObjectiveId) {
+  yield* retireStops(sql, sql`SELECT ${objective}`)
 
   yield* sql`
     INSERT INTO board_signal_causes(objective, task, kind, actor, revision, occurrence, active)
@@ -199,6 +201,8 @@ export const admitBoardSignal = Effect.fnUntraced(function* (
   operation: string,
 ): Effect.fn.Return<Signal | undefined, SqlError.SqlError> {
   const now = yield* Clock.currentTimeMillis
+
+  yield* retireStops(sql, sql`SELECT objective FROM board_waits WHERE operation=${operation}`)
 
   yield* sql`
     UPDATE board_signals AS s SET state='Blocked'

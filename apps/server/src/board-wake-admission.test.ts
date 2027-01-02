@@ -141,12 +141,13 @@ const waitingPeer = Effect.gen(function* () {
 })
 
 test.each([
-  { stage: 'no signal', room: waitingPeer, notice: 'interrupted' },
-  { stage: 'a pending signal', room: readyPeer, notice: 'interrupted' },
-  { stage: 'a consumed signal', room: charged, notice: '"cause":"Ready"' },
+  { stage: 'no signal', room: waitingPeer, notice: 'interrupted', ended: false },
+  { stage: 'already ended for it', room: waitingPeer, notice: 'interrupted', ended: true },
+  { stage: 'a pending signal', room: readyPeer, notice: 'interrupted', ended: false },
+  { stage: 'a consumed signal', room: charged, notice: '"cause":"Ready"', ended: false },
 ])(
   'a restart answers once the DM that an invited peer received while its wait had $stage',
-  ({ room, notice }) =>
+  ({ room, notice, ended: closed }) =>
     run(
       Effect.gen(function* () {
         const { source, target, store, identity, database, directory } = yield* room
@@ -162,6 +163,15 @@ test.each([
           attachments: [],
           mentions: [],
         })
+
+        if (closed) {
+          yield* store.append(target, {
+            _tag: 'ToolCallFinished',
+            runId: reviewer,
+            toolCallId,
+            outcome: { _tag: 'Completed', content: '{"interrupted":"By the user."}' },
+          })
+        }
 
         const runs = yield* makeInterruptedRuns(database, () => false)
 
@@ -187,6 +197,40 @@ test.each([
       }),
     ),
 )
+
+test('a saved message continues its run even while the recovery of the invitation holds the agent', () =>
+  run(
+    Effect.gen(function* () {
+      const { target, store, database } = yield* waitingPeer
+      const continued: Array<string> = []
+
+      yield* store.appendBatch(target, [
+        {
+          _tag: 'InputQueued',
+          inputId: InputId.make('dm'),
+          text: 'Change plans.',
+          delivery: 'Interrupt',
+          attachments: [],
+          mentions: [],
+        },
+        {
+          _tag: 'ToolCallFinished',
+          runId: reviewer,
+          toolCallId,
+          outcome: { _tag: 'Completed', content: '{"interrupted":"By the user."}' },
+        },
+      ])
+
+      const runs = yield* makeInterruptedRuns(database, () => false)
+
+      yield* runs.resume({
+        agentBusy: () => true,
+        continueRun: (id) => Effect.sync(() => continued.push(id)),
+      })
+
+      expect(continued).toEqual([target])
+    }),
+  ))
 
 test('accepted invitation recovery cannot replay an unread Board wake', () =>
   run(

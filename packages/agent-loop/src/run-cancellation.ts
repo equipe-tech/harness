@@ -48,18 +48,26 @@ export const ownedCancellation = <E>(cancel: Effect.Effect<void, E>) =>
 const cancellationGuard = (source: ThreadId | undefined, target: ThreadId) =>
   source === undefined ? undefined : { coordination: { source, target } }
 
+type CancellationOrigin = Pick<
+  Extract<ThreadEventData, { _tag: 'RunCancelled' }>,
+  'source' | 'cause'
+>
+
 const commitCancellation = (
   store: ThreadStore['Service'],
   threadId: ThreadId,
   runId: RunId,
   events: ReadonlyArray<ThreadEvent>,
   before: ReadonlyArray<ThreadEventData>,
-  source?: ThreadId,
+  { source, cause }: CancellationOrigin = {},
 ) =>
   Effect.gen(function* () {
     const saved = yield* store.appendBatch(
       threadId,
-      [...before, { _tag: 'RunCancelled', runId, ...(source && { source }) }],
+      [
+        ...before,
+        { _tag: 'RunCancelled', runId, ...(source && { source }), ...(cause && { cause }) },
+      ],
       undefined,
       cancellationGuard(source, threadId),
     )
@@ -83,7 +91,7 @@ export const recordRunCancellation = (
   threadId: ThreadId,
   runId: RunId,
   events: ReadonlyArray<ThreadEvent>,
-  source?: ThreadId,
+  origin: CancellationOrigin = {},
   recovery: ReadonlyArray<ThreadEventData> = [],
 ) => {
   const pending = projectPendingQuestion(events) ?? pendingBoardWait(events)
@@ -104,7 +112,7 @@ export const recordRunCancellation = (
     })
   }
 
-  return commitCancellation(store, threadId, runId, events, waits, source)
+  return commitCancellation(store, threadId, runId, events, waits, origin)
 }
 
 export const cancelledRun = (events: ReadonlyArray<ThreadEvent>, runId: RunId | undefined) =>
@@ -119,6 +127,7 @@ const cancelFromHistory = (
   threadId: ThreadId,
   runId: RunId,
   events: ReadonlyArray<ThreadEvent>,
+  origin?: CancellationOrigin,
 ) =>
   Effect.gen(function* () {
     if (Option.getOrUndefined(activeRun(events)) !== runId) {
@@ -127,15 +136,18 @@ const cancelFromHistory = (
 
     const recovered = yield* recoverRun(store, threadId, events)
 
-    return yield* recordRunCancellation(store, threadId, runId, [...events, ...recovered])
+    return yield* recordRunCancellation(store, threadId, runId, [...events, ...recovered], origin)
   })
 
 export type PausedRun = {
   readonly runId: RunId
   readonly paused: (events: ReadonlyArray<ThreadEvent>) => boolean
+  readonly cause?: CancellationOrigin['cause']
 }
 
 export type RunTarget = RunId | PausedRun
+
+const pausedOrigin = ({ cause }: PausedRun): CancellationOrigin => (cause ? { cause } : {})
 
 export const cancelSavedRun = (threadId: ThreadId, target: RunTarget) =>
   Effect.gen(function* () {
@@ -147,7 +159,7 @@ export const cancelSavedRun = (threadId: ThreadId, target: RunTarget) =>
     }
 
     return target.paused(events)
-      ? yield* cancelFromHistory(store, threadId, target.runId, events)
+      ? yield* cancelFromHistory(store, threadId, target.runId, events, pausedOrigin(target))
       : Option.none<CancelledRun>()
   })
 
@@ -243,7 +255,7 @@ type NoRun = 'unchanged' | 'withdrawn' | 'denied'
 
 export type AgentCancellationResult = NoRun | { readonly runId: RunId }
 
-type Target = { readonly runId: RunId | undefined; readonly source: ThreadId | undefined }
+type Target = { readonly runId: RunId | undefined; readonly origin?: CancellationOrigin }
 
 const matchesRequest = (
   events: ReadonlyArray<ThreadEvent>,
@@ -312,7 +324,7 @@ const agentCancellationTarget = Effect.fnUntraced(function* (
 
   const runId = queuedOnly ? undefined : exclusiveRequestRun(events, inputId)
 
-  return runId === undefined ? 'unchanged' : { runId, source }
+  return runId === undefined ? 'unchanged' : { runId, origin: source ? { source } : {} }
 })
 
 type LiveOwner = {
@@ -333,7 +345,7 @@ const cancelIdle = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   threadId: ThreadId,
   events: ReadonlyArray<ThreadEvent>,
-  { runId: requested, source }: Target,
+  { runId: requested, origin }: Target,
   owner?: LiveOwner,
 ): Effect.fn.Return<Cancellation, ThreadStoreError> {
   const { runId } = projectThreadRun(events)
@@ -344,7 +356,7 @@ const cancelIdle = Effect.fnUntraced(function* (
 
   const paused = owner?.pausedRuns.get(threadId)
   const recovery = paused?.id === runId ? [] : [...recoveryEvents(events), ...recoverCells(events)]
-  const saved = yield* recordRunCancellation(store, threadId, runId, events, source, recovery)
+  const saved = yield* recordRunCancellation(store, threadId, runId, events, origin, recovery)
 
   if (Option.isNone(saved)) {
     return { result: 'denied' }
@@ -364,12 +376,12 @@ const cancelIdle = Effect.fnUntraced(function* (
 })
 
 const pausedTarget = (
-  { runId, paused }: PausedRun,
+  target: PausedRun,
   events: ReadonlyArray<ThreadEvent>,
   owner: LiveOwner | undefined,
 ): NoRun | Target =>
-  (owner?.control.phase._tag ?? 'Idle') === 'Idle' && paused(events)
-    ? { runId, source: undefined }
+  (owner?.control.phase._tag ?? 'Idle') === 'Idle' && target.paused(events)
+    ? { runId: target.runId, origin: pausedOrigin(target) }
     : 'unchanged'
 
 const cancellationTarget = (
@@ -380,7 +392,7 @@ const cancellationTarget = (
   owner: LiveOwner | undefined,
 ): Effect.Effect<NoRun | Target, ThreadStoreError> => {
   if (typeof target !== 'object') {
-    return Effect.succeed({ runId: target, source: undefined })
+    return Effect.succeed({ runId: target })
   }
 
   return 'paused' in target
@@ -418,7 +430,7 @@ export const cancelAtGate = Effect.fnUntraced(function* (
     return { result: 'unchanged', done }
   }
 
-  const saved = yield* recordRunCancellation(store, threadId, runId, events, requested.source)
+  const saved = yield* recordRunCancellation(store, threadId, runId, events, requested.origin)
 
   if (Option.isNone(saved)) {
     return { result: 'denied' }

@@ -12,6 +12,7 @@ import { Statement } from 'effect/sql'
 import { responseEnded, toolCall } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { reviewer } from './board-dispatch.fixture.ts'
 import { dispatchBarrier, recovery } from './board-wake-dispatch.fixture.ts'
+import { makeBoardChanges, startBoardWakes } from './board-wakes.ts'
 import { makeInterruptedRuns } from './interrupted-runs.ts'
 import { deliveryRoom } from './room-delivery.fixture.ts'
 import { createThread, pollUntil, reply, run, startedInput, tagged } from './scenario.test-utils.ts'
@@ -252,6 +253,48 @@ test('a revoked wait does not cancel the run that answered a DM and asks the use
       yield* pollUntil(store.read(target), () => !server.execution.agentBusy(target))
 
       expect(yield* store.read(target)).toEqual(asked)
+    }),
+  ))
+
+test('a message accepted while the dispatcher retires its wait is answered, not cancelled', () =>
+  run(
+    Effect.gen(function* () {
+      const { execution, target, store, sql, withdraw, provider } = yield* recovery()
+      const retiring = yield* Deferred.make<void>()
+
+      yield* withdraw
+
+      const cancel: typeof execution.cancel = (id, run) =>
+        Effect.gen(function* () {
+          yield* execution.submit({ id, inputId: draft.inputId, text: draft.text })
+
+          yield* pollUntil(
+            store.read(id),
+            (events) => tagged(events, 'InputAccepted').length > 1 && !execution.agentBusy(id),
+          ).pipe(Effect.orDie)
+
+          yield* execution
+            .cancel(id, run)
+            .pipe(Effect.ensuring(Deferred.succeed(retiring, undefined)))
+        })
+
+      yield* startBoardWakes(
+        sql,
+        sql,
+        { ...execution, cancel },
+        makeBoardChanges(),
+        true,
+        store,
+        undefined,
+      )
+
+      yield* Deferred.await(retiring)
+
+      const history = yield* store.read(target)
+
+      expect(tagged(history, 'RunCancelled')).toEqual([])
+      expect(tagged(history, 'RunEnded')).toMatchObject([{ runId: reviewer }])
+      expect(provider.requests).toHaveLength(1)
     }),
   ))
 

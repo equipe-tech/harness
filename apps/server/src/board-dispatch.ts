@@ -21,16 +21,13 @@ import { advanceBoard } from './board-journal.ts'
 export const invitationText =
   'You are invited to work on the shared Board of this group. Read it with board. Share only deliberate findings or tasks. Your reply stays private.'
 
-export const checkMemberStopped = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  member: ThreadId,
-) {
-  const [stopped] = yield* sql`
+export const memberStopped = (sql: SqlClient.SqlClient, member: ThreadId) =>
+  sql`
     SELECT 1 FROM thread_events stop
     JOIN room_members m ON m.thread_id = stop.thread_id JOIN team_boards b ON b.room = m.room
     WHERE stop.thread_id = ${member} AND ${lifecycleEvent(sql, sql`stop.payload`)}
       AND json_extract(stop.payload, '$._tag') = 'RunCancelled'
-      AND json_type(stop.payload, '$.source') IS NULL
+      AND json_type(stop.payload, '$.source') IS NULL AND json_type(stop.payload, '$.cause') IS NULL
       AND NOT EXISTS (
         SELECT 1 FROM thread_events q WHERE q.thread_id = stop.thread_id AND q.sequence > stop.sequence
           AND ${receiptEvent(sql, sql`q.payload`)} AND json_extract(q.payload, '$._tag') = 'InputQueued'
@@ -38,9 +35,13 @@ export const checkMemberStopped = Effect.fnUntraced(function* (
           AND json_type(q.payload, '$.continuation') IS NULL
       )
     LIMIT 1
-  `
+  `.pipe(Effect.map((rows) => rows.length > 0))
 
-  if (stopped) {
+export const checkMemberStopped = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  member: ThreadId,
+) {
+  if (yield* memberStopped(sql, member)) {
     return yield* new BoardError({ reason: 'Stopped' })
   }
 })

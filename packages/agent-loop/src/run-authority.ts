@@ -1,11 +1,12 @@
 import type { BoardProposal } from '@harness/contracts/board'
-import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import type { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { fitsQuestions, replyText } from '@harness/contracts/question'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect, HashMap, Option } from 'effect'
 
 import { boardAuthorityHistory, plainContinue } from './board-continuation.ts'
 import { operationalState } from './history-lineage.ts'
+import { pendingBoardWait, unreadBoardWake } from './thread-coordination.ts'
 import { pendingInput, submittedInput } from './thread-projections.ts'
 import type { RunAdmission } from './thread-projections.ts'
 import { projectPendingQuestion, projectThreadRun, teamQuestionAction } from './thread-status.ts'
@@ -292,6 +293,17 @@ export const answersMessage = (events: ReadonlyArray<ThreadEvent>, runId: RunId)
 
   return step !== undefined && acceptsMessage(events, step)
 }
+
+export const parkedWithoutMessage = (
+  events: ReadonlyArray<ThreadEvent>,
+  runId: RunId,
+  toolCallId: ToolCallId,
+) =>
+  projectThreadRun(events).runId === runId &&
+  (pendingBoardWait(events)?.toolCallId === toolCallId ||
+    unreadBoardWake(events, runId, toolCallId)) &&
+  !queuedMessages(events).length &&
+  !answersMessage(events, runId)
 
 type Origin =
   | { readonly kind: 'User'; readonly source: null }

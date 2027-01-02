@@ -1,4 +1,3 @@
-import { latestDecision } from '@harness/agent-loop/run-authority'
 import type {
   BoardCriteria,
   BoardGuarantee,
@@ -124,14 +123,14 @@ export const changeGuarantee = Effect.fnUntraced(function* (
   const { objective } = board
   const { generation } = guarantee
   const proposal: BoardProposal = { _tag: 'Criteria', objective, generation, criteria }
-  const decision = latestDecision(actor.decisions, 'Criteria')
-  const matches = decision && Equal.equals(decision.proposal, proposal)
 
-  if (matches && decision.action === 'Declined') {
+  const decision = actor.decisions.findLast((entry) => Equal.equals(entry.proposal, proposal))
+
+  if (decision?.action === 'Declined') {
     return yield* boardFailure('Denied')
   }
 
-  if (!matches || decision.action !== 'Approved') {
+  if (decision?.action !== 'Approved') {
     return yield* proposeTeam(sql, actor, proposal, { current: guarantee.criteria })
   }
 
