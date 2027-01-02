@@ -13,7 +13,7 @@ import { RoomError } from '@harness/contracts/room'
 import { Effect, Schema } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
 
-import { boardReaders } from './board-channels.ts'
+import { boardReaders } from './board-access.ts'
 import { reviewState } from './board-review.ts'
 import { stoppedTasks } from './board-stopped-tasks.ts'
 import { readyBoardTasks, reviewedTask } from './board-tasks.ts'

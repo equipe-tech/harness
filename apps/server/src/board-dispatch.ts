@@ -16,7 +16,7 @@ import type { ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Array as Arr, Effect, Equal } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
-import { accessBoard } from './board-access.ts'
+import { accessBoard, activeMember } from './board-access.ts'
 import type { BoardExecution } from './board-execution.ts'
 import { advanceBoard, checkBoardBudget } from './board-journal.ts'
 import { proposeTeam } from './board-proposal.ts'
@@ -167,7 +167,7 @@ export const invitePeers = Effect.fnUntraced(function* (
   const eligible = yield* sql`
     SELECT 1 FROM room_members m JOIN threads t ON t.id = m.thread_id
     WHERE m.room = ${room} AND t.id IN ${sql.in(members)} AND t.id <> ${actor.threadId}
-      AND t.read_only = 0 AND NOT EXISTS (SELECT 1 FROM thread_starts WHERE id = t.id)
+      AND ${sql.literal(activeMember)}
   `
 
   if (!actor.mayCoordinate || eligible.length !== members.length) {

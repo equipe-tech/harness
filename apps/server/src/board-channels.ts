@@ -5,18 +5,10 @@ import type { RoomChannel } from '@harness/contracts/room'
 import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
+import { activeGuaranteeSql, boardReaders } from './board-access.ts'
 import { stoppedTasks } from './board-stopped-tasks.ts'
 
 type Sql = SqlClient.SqlClient
-
-export const boardReaders = (sql: Sql) => sql`
-  FROM team_boards b JOIN rooms r ON r.id=b.room AND r.project=b.project AND r.group_id=b.group_id
-  JOIN room_members m ON m.room=b.room JOIN threads t ON t.id=m.thread_id
-  WHERE t.side_access IS NULL AND t.read_only=0
-    AND NOT EXISTS (SELECT 1 FROM projects WHERE path=b.project AND removed_at IS NOT NULL)
-    AND NOT EXISTS (SELECT 1 FROM thread_starts WHERE id=t.id)
-    AND NOT EXISTS (SELECT 1 FROM agent_thread_starts WHERE id=t.id AND request_digest IS NOT NULL)
-`
 
 type Ownership = { readonly owner: ThreadId; readonly stopped?: BoardStop | undefined }
 
@@ -72,7 +64,7 @@ export const boardChannels = Effect.fnUntraced(function* (
   }>`
     SELECT b.room, b.group_id AS "group", b.objective, MIN(t.id) AS member, EXISTS (
       SELECT 1 FROM board_reviewers a WHERE a.objective=b.objective
-        AND a.criteria IS NOT NULL AND a.reviewer IS NULL AND a.sealed_revision IS NULL
+        AND a.reviewer IS NULL AND ${sql.literal(activeGuaranteeSql)}
     ) AS unreviewed
     ${boardReaders(sql)} ${affected ? sql`AND b.room IN ${sql.in([...affected])}` : sql``}
     GROUP BY b.room

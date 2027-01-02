@@ -11,6 +11,7 @@ import type { PeerAdmission } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Equal } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
+import { activeMember } from './board-access.ts'
 import { savedExpansion } from './board-expansion.ts'
 import { isRemoteWorktree, verifyPeerRepository } from './peer-repository.ts'
 
@@ -51,8 +52,7 @@ const startRow = Effect.fnUntraced(function* (sql: Sql, { source, intent }: Star
     JOIN room_members m ON m.thread_id=t.id AND m.room=b.room
     WHERE p.input_id=${request} AND i.thread_id=${target} AND i.source=${source}
       AND c.run_id=${runId} AND i.objective=${invitation ?? null} AND i.source_sequence=${sequence}
-      AND t.read_only=0 AND i.retired=0
-      AND NOT EXISTS (SELECT 1 FROM thread_starts WHERE id=t.id)
+      AND i.retired=0 AND ${sql.literal(activeMember)}
       AND NOT ${sql.literal(invitationClosed)}
   `
 

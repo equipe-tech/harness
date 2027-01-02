@@ -11,6 +11,7 @@ import { ThreadId } from '@harness/contracts/ids'
 import { Context, Effect, Layer, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { boardReaders } from './board-access.ts'
 import type { ThreadExecution } from './thread-execution.ts'
 
 export const boardReportSchema: ReadonlyArray<string> = [
@@ -31,18 +32,10 @@ export const boardReportSchema: ReadonlyArray<string> = [
 ]
 
 const pending = (sql: SqlClient.SqlClient) => sql`
-  FROM board_reports p
-  JOIN team_boards b ON b.objective=p.objective
-  JOIN rooms r ON r.id=b.room AND r.project=b.project AND r.group_id=b.group_id
-  JOIN room_members m ON m.room=r.id AND m.thread_id=p.reviewer
-  JOIN threads t ON t.id=m.thread_id
-  WHERE t.read_only=0 AND t.side_access IS NULL
-    AND p.delivered_sequence IS NULL
+  FROM board_reports p WHERE p.delivered_sequence IS NULL
+    AND EXISTS (SELECT 1 ${boardReaders(sql)} AND b.objective=p.objective AND t.id=p.reviewer)
     AND NOT EXISTS (SELECT 1 FROM workspace_settings WHERE name='coordination' AND value='false')
-    AND NOT EXISTS (SELECT 1 FROM projects WHERE path=r.project AND removed_at IS NOT NULL)
-    AND NOT EXISTS (SELECT 1 FROM board_reservations WHERE thread_id=t.id)
-    AND NOT EXISTS (SELECT 1 FROM thread_starts WHERE id=t.id)
-    AND NOT EXISTS (SELECT 1 FROM agent_thread_starts WHERE id=t.id AND request_digest IS NOT NULL)
+    AND NOT EXISTS (SELECT 1 FROM board_reservations WHERE thread_id=p.reviewer)
 `
 
 type Affected = {
@@ -64,7 +57,9 @@ const reportScope = (sql: SqlClient.SqlClient, batch?: Affected) => {
   }
 
   if (batch.rooms.size) {
-    where.push(sql`b.room IN ${sql.in([...batch.rooms])}`)
+    where.push(
+      sql`p.objective IN (SELECT objective FROM team_boards WHERE room IN ${sql.in([...batch.rooms])})`,
+    )
   }
 
   if (batch.objectives.size) {

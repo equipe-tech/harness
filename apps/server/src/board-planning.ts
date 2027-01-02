@@ -15,6 +15,7 @@ import { quotedJson } from '@harness/contracts/quoted-text'
 import { Array, Effect, Result, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
+import { activeGuaranteeSql } from './board-access.ts'
 import { isFinished } from './board-tasks.ts'
 import type { Rooms } from './rooms.ts'
 import type { makeTeamBoard } from './team-board.ts'
@@ -126,7 +127,7 @@ export const coordinationAccess =
         `SELECT CASE
         WHEN NOT EXISTS (SELECT 1 FROM room_members WHERE thread_id = ?) THEN 'Requests'
         WHEN ? THEN COALESCE((
-          SELECT CASE WHEN a.reviewer = m.thread_id AND a.criteria IS NOT NULL AND a.sealed_revision IS NULL
+          SELECT CASE WHEN a.reviewer = m.thread_id AND ${activeGuaranteeSql}
             THEN 'Review' ELSE 'Board' END
           FROM room_members m JOIN team_boards b USING(room)
           LEFT JOIN board_reviewers a ON a.objective = b.objective WHERE m.thread_id = ? AND NOT EXISTS (

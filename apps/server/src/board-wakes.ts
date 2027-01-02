@@ -12,6 +12,7 @@ import { Latch } from 'effect'
 import { Statement } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
+import { activeMember } from './board-access.ts'
 import type { makeBoardReports } from './board-reports.ts'
 import { pendingBoardReports } from './board-reports.ts'
 import { offerBoardSignals, pendingBoardSignals } from './board-signals.ts'
@@ -181,7 +182,7 @@ const boardWakeQuery = (
    JOIN threads t ON t.id=w.thread_id
    WHERE w.thread_id=${threadId} AND w.run_id=${runId}
      AND ${identity} AND ${settlement}
-     AND t.read_only=0 AND NOT EXISTS(SELECT 1 FROM thread_starts WHERE id=w.thread_id)
+     AND ${sql.literal(activeMember)}
      AND EXISTS (${sql.unsafe(query, params)})
  `
 }
