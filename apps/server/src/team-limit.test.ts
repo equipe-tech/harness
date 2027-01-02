@@ -87,18 +87,15 @@ test('without a limit, and after the user removes it, the team uses the whole pl
 test('only the members on the account and model of the full window pause', () =>
   timed(
     Effect.gen(function* () {
-      const { observe, serve, source, target, useClaude } = yield* limitedTeam
+      const { serve, source, target, useClaude } = yield* limitedTeam
+      const max = { provider: 'Claude', account: 'max' } as const
 
       yield* useClaude(target)
 
-      yield* observe(99, { provider: 'Claude', account: 'max', window: 'seven_day_opus' })
-
-      yield* observe(99, { account: 'spare' })
-
       const { limit, requestsOf, send, settled } = yield* serve(
         new Map([
-          [source, [observes(90)]],
-          [target, [observes(10, { provider: 'Claude', account: 'max' }), reply('Done.')]],
+          [source, [observes(99, { account: 'spare' }), observes(90)]],
+          [target, [observes(10, max), observes(98, { ...max, window: 'seven_day_opus' })]],
         ]),
       )
 
@@ -112,7 +109,7 @@ test('only the members on the account and model of the full window pause', () =>
 
       yield* settled(target, 'RunEnded')
 
-      expect([requestsOf(source), requestsOf(target)]).toEqual([1, 2])
+      expect([requestsOf(source), requestsOf(target)]).toEqual([2, 3])
     }),
   ))
 
@@ -258,7 +255,7 @@ test('raising the limit never continues a run that the user stopped', () =>
 test('a limit that is still reached after a change keeps the pause, and a higher one ends it', () =>
   timed(
     Effect.gen(function* () {
-      const { serve, source } = yield* limitedTeam
+      const { serve, source, sql } = yield* limitedTeam
       const { limit, requestsOf, send, settled } = yield* serve(waiting(source))
 
       yield* limit(80)
@@ -271,6 +268,7 @@ test('a limit that is still reached after a change keeps the pause, and a higher
 
       yield* TestClock.adjust('1 second')
 
+      expect(yield* sql`SELECT job FROM thread_quota_resumes`.values).toEqual([])
       expect(requestsOf(source)).toBe(1)
 
       yield* limit(95)
@@ -319,8 +317,7 @@ const pausedTeam = Effect.gen(function* () {
 test('a scheduled resume survives a restart, waits for the reset and waits again if it is full', () =>
   timed(
     Effect.gen(function* () {
-      const { observe, serve, source } = yield* pausedTeam
-
+      const { observe, serve, source, sql } = yield* pausedTeam
       const { requestsOf, settled } = yield* serve()
 
       yield* TestClock.adjust(resetsAt - 1)
@@ -330,6 +327,13 @@ test('a scheduled resume survives a restart, waits for the reset and waits again
       yield* observe(88, { observedAt: resetsAt - 1, resetsAt: 20_000 })
 
       yield* TestClock.adjust(5000)
+
+      yield* TestClock.withLive(
+        pollUntil(
+          sql`SELECT json_extract(job, '$.resetsAt') FROM thread_quota_resumes`.values,
+          ([job]) => job?.[0] === 20_000,
+        ),
+      )
 
       expect(requestsOf(source)).toBe(0)
 
