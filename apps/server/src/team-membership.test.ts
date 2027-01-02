@@ -193,6 +193,42 @@ test('a restored member comes back without its attempt, its wait or its role as 
     }),
   ))
 
+test('a run of the user that leaves and comes back still has the tools of the Board it can use', () =>
+  run(
+    Effect.gen(function* () {
+      const team = yield* openTeam
+      const { asSource, board, confirmsTeam, group, leave, plan, policy, project, source } = team
+      const { coordination } = yield* team.serve()
+      const tools = coordination.allowed(source, plan('open').runId)
+
+      const create = {
+        _tag: 'Create',
+        tasks: [{ title: 'Build', expected: 'Artifact', needs: [] }],
+      }
+
+      yield* asSource(board.planning(plan('create'), { action: create }))
+
+      yield* leave(source)
+
+      expect(yield* tools).toBe('Requests')
+
+      yield* policy.group({
+        action: 'add',
+        project,
+        group,
+        threads: [source],
+        expectedMemberships: [{ thread: source, group: null }],
+        confirmsTeam: { ...confirmsTeam, readers: [team.target] },
+      })
+
+      expect(yield* asSource(board.read(plan('read')))).toMatchObject({
+        tasks: [{ title: 'Build' }],
+      })
+
+      expect(yield* tools).toBe('Board')
+    }),
+  ))
+
 test('no tool of an agent adds a thread to the group, deletes it or repeats the confirmation', () =>
   run(
     Effect.gen(function* () {

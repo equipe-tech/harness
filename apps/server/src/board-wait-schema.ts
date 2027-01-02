@@ -90,12 +90,6 @@ const boardWaitSchema = [
         ('RunEnded','RunPaused','RunCancelled','QuestionAsked','QuestionAnswered')
     END;
   END`,
-  `CREATE TRIGGER IF NOT EXISTS board_wait_revoked AFTER UPDATE OF revoked ON board_runs
-  WHEN NEW.revoked=1
-  BEGIN
-    UPDATE board_waits SET state='Cancelled'
-      WHERE thread_id=NEW.thread_id AND run_id=NEW.run_id AND settled=0;
-  END`,
   `CREATE TRIGGER IF NOT EXISTS board_wait_retired AFTER UPDATE OF retired ON board_invitations
   WHEN NEW.retired=1
   BEGIN

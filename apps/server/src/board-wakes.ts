@@ -176,11 +176,10 @@ const boardWakeQuery = (
   const settlement = typeof wake === 'string' ? sql`w.settled=0` : wakeSettlement(sql, wake)
 
   return sql`
-   SELECT 1 FROM board_waits w JOIN board_runs b ON b.thread_id=w.thread_id AND b.run_id=w.run_id
-   JOIN board_objectives o ON o.id=b.objective AND o.id=w.objective
+   SELECT 1 FROM board_waits w JOIN board_objectives o ON o.id=w.objective
    JOIN room_members m ON m.room=o.room AND m.thread_id=w.thread_id
    JOIN threads t ON t.id=w.thread_id
-   WHERE w.thread_id=${threadId} AND w.run_id=${runId} AND b.revoked=0
+   WHERE w.thread_id=${threadId} AND w.run_id=${runId}
      AND ${identity} AND ${settlement}
      AND t.read_only=0 AND NOT EXISTS(SELECT 1 FROM thread_starts WHERE id=w.thread_id)
      AND EXISTS (${sql.unsafe(query, params)})

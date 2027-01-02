@@ -45,12 +45,6 @@ export const recordedBoardChange = Effect.fnUntraced(function* (
   return command === saved.command ? saved.receipt : yield* new BoardError({ reason: 'Conflict' })
 })
 
-export const bindBoardRun = (sql: Sql, actor: BoardExecution, objective: ObjectiveId) => sql`
-  INSERT INTO board_runs(thread_id, run_id, objective, input_id, revoked)
-  VALUES (${actor.threadId}, ${actor.runId}, ${objective}, ${actor.inputId}, 0)
-  ON CONFLICT DO NOTHING
-`
-
 export const recordBoardChange = Effect.fnUntraced(function* (
   sql: Sql,
   actor: BoardExecution,
@@ -72,8 +66,6 @@ export const recordBoardChange = Effect.fnUntraced(function* (
   if (!recorded || !advanced) {
     return yield* new BoardError({ reason: 'Unavailable' })
   }
-
-  yield* bindBoardRun(sql, actor, receipt.objective)
 
   return receipt
 })

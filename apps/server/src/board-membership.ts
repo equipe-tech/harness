@@ -38,6 +38,8 @@ const settleDeparture = `
 
   UPDATE board_runs SET revoked = 1
     WHERE thread_id = OLD.id AND objective IN (${lostObjectives});
+  UPDATE board_waits SET state = 'Cancelled'
+    WHERE thread_id = OLD.id AND state <> 'Cancelled' AND objective IN (${lostObjectives});
   UPDATE board_invitations SET retired = 1
     WHERE (thread_id = OLD.id OR source = OLD.id) AND objective IN (${lostObjectives});
   UPDATE board_tasks SET body = json_set(body, '$.state._tag', 'Suspended')

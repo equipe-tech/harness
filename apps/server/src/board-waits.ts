@@ -15,7 +15,6 @@ import type { SqlClient } from 'effect/sql'
 import { accessBoard, activeGuarantee } from './board-access.ts'
 import type { TeamBoard } from './board-access.ts'
 import type { BoardExecution } from './board-execution.ts'
-import { bindBoardRun } from './board-journal.ts'
 import { admitBoardSignal, offerBoardSignals } from './board-signals.ts'
 
 type Sql = SqlClient.SqlClient
@@ -198,8 +197,6 @@ export const parkBoardWait = Effect.fnUntraced(function* (
   })
 
   yield* write(threadId, end)
-
-  yield* bindBoardRun(sql, actor, objective)
 
   yield* sql`
     INSERT INTO board_waits(operation,thread_id,run_id,tool_call_id,objective,until,task,sequence,request,state)

@@ -516,7 +516,7 @@ test('after startup, unrelated input and a budget reset skip unaffected budgets 
 
         if (
           query.includes('board_waits') &&
-          query.includes('board_runs') &&
+          query.includes('AND w.run_id=') &&
           params.includes(paid.threadId)
         ) {
           confirmations++
