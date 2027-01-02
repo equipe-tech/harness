@@ -24,7 +24,10 @@ test('two citations land at the last caret, keep their comments and are sent wit
     'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))',
   )
 
-  await page.evaluate(`getSelection().collapse(${field}.firstChild, 'Compare '.length)`)
+  await page.evaluate(`new Promise((resolve) => {
+    document.addEventListener('selectionchange', () => resolve(true), { once: true })
+    getSelection().collapse(${field}.firstChild, 'Compare '.length)
+  })`)
 
   await citeText(lastReply, 'Half to even')
 
