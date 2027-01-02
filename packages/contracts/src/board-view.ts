@@ -34,12 +34,16 @@ export type ReadFinishedTasks = typeof ReadFinishedTasks.Type
 const text = BoardTask.fields.expected
 const attributed = { member: ThreadId }
 
+const BoardStop = Schema.Literals(['ByUser', 'Unexpected'])
+
+export type BoardStop = typeof BoardStop.Type
+
 export const BoardTaskRow = Schema.Struct({
   id: BoardTaskId,
   author: ThreadId,
   title: ThreadTitle,
   ready: Schema.Boolean,
-  stopped: Schema.Boolean,
+  stopped: Schema.optionalKey(BoardStop),
   guaranteed: BoardTask.fields.guaranteed,
   state: Schema.TaggedUnion({
     Open: {},

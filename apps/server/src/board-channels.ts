@@ -1,9 +1,11 @@
 import type { BoardTaskId, ObjectiveId } from '@harness/contracts/board'
-import type { BoardAttention } from '@harness/contracts/board-view'
+import type { BoardAttention, BoardStop } from '@harness/contracts/board-view'
 import type { RoomId, ThreadId } from '@harness/contracts/ids'
 import type { RoomChannel } from '@harness/contracts/room'
 import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
+
+import { stoppedTasks } from './board-stopped-tasks.ts'
 
 type Sql = SqlClient.SqlClient
 
@@ -17,7 +19,7 @@ export const boardReaders = (sql: Sql) => sql`
     AND NOT EXISTS (SELECT 1 FROM agent_thread_starts WHERE id=t.id AND request_digest IS NOT NULL)
 `
 
-type Ownership = { readonly owner: ThreadId; readonly stopped: boolean }
+type Ownership = { readonly owner: ThreadId; readonly stopped?: BoardStop | undefined }
 
 export const boardAttention = (
   unreviewed: boolean,
@@ -25,7 +27,7 @@ export const boardAttention = (
 ): ReadonlyArray<BoardAttention> => [
   ...(unreviewed ? [{ reason: 'Reviewer' as const }] : []),
   ...owners.flatMap(({ owner, stopped }) =>
-    stopped ? [{ reason: 'Stopped' as const, thread: owner }] : [],
+    stopped === 'Unexpected' ? [{ reason: 'Stopped' as const, thread: owner }] : [],
   ),
 ]
 
@@ -44,14 +46,10 @@ const boardOwners = Effect.fnUntraced(function* (sql: Sql, objectives: ReadonlyA
     ORDER BY objective, position
   `
 
-  const halted = yield* sql<{ readonly task: BoardTaskId }>`
-    SELECT task FROM board_stopped_tasks WHERE objective IN ${sql.in(objectives)}
-  `
-
-  const stopped = new Set(halted.map(({ task }) => task))
+  const stopped = yield* stoppedTasks(sql, objectives)
 
   return Map.groupBy(
-    owned.map(({ task, ...row }) => ({ ...row, stopped: stopped.has(task) })),
+    owned.map(({ task, ...row }) => ({ ...row, stopped: stopped.get(task) })),
     ({ objective }) => objective,
   )
 })

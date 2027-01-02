@@ -845,7 +845,7 @@ The [stopped tasks view](../../apps/server/src/board-stopped-tasks.ts) lists own
 
 A page lists the unfinished tasks in plan order and then the newest 20 finished ones. `board_tasks.finished` holds the Board revision at which a task ended and orders them. `ReadFinishedTasks` returns the older ones in pages of 20. The result, the evidence and the prerequisites come only for the task that the client selects. The title is that of the originating thread while it is a member, otherwise the name of the group. No page carries a message of a DM, a prompt or reasoning. A page includes a guarantee only if the Board has one.
 
-`attention` has two reasons: an owner that stopped, and a guarantee without a reviewer. [Rooms.summaries](../../apps/server/src/board-channels.ts) carries the same list as `board`, with a member to read as, so the sidebar needs no open Board.
+A task of a stopped owner has `stopped`: `ByUser` after a stop of the user, for one member or for the team, and `Unexpected` for any other end, such as a failure, a lost command, a run that ended with the task in hand or a deleted owner. `attention` has two reasons: an `Unexpected` stop, and a guarantee without a reviewer. [Rooms.summaries](../../apps/server/src/board-channels.ts) carries the same list as `board`, with a member to read as, so the sidebar needs no open Board.
 
 An owner can stop without a new Board revision. The [feed](../../apps/server/src/board-feed.ts) therefore listens to Board changes and to the threads. It keeps the objective and the current owners of each Room in memory and ignores an event of any other thread without a query. A matching event wakes only the readers of that Room, at most once every 100 milliseconds.
 

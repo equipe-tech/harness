@@ -2,6 +2,7 @@ import { BoardTask } from '@harness/contracts/board'
 import type { BoardTaskId, ObjectiveId } from '@harness/contracts/board'
 import { BoardFrame, finishedPageSize } from '@harness/contracts/board-view'
 import type {
+  BoardStop,
   BoardTarget,
   BoardTaskRow,
   FinishedTasks,
@@ -14,6 +15,7 @@ import type { SqlClient, Statement } from 'effect/sql'
 
 import { boardAttention, boardReaders } from './board-channels.ts'
 import { reviewState } from './board-review.ts'
+import { stoppedTasks } from './board-stopped-tasks.ts'
 import { heldAttempt, readyBoardTasks, reviewedTask } from './board-tasks.ts'
 
 type Sql = SqlClient.SqlClient
@@ -47,23 +49,24 @@ const tasksById = (sql: Sql, objective: ObjectiveId, ids: ReadonlyArray<BoardTas
 
 type Marks = {
   readonly ready: ReadonlySet<BoardTaskId>
-  readonly stopped: ReadonlySet<BoardTaskId>
+  readonly stopped: ReadonlyMap<BoardTaskId, BoardStop>
 }
 
-const unmarked: Marks = { ready: new Set(), stopped: new Set() }
+const unmarked: Marks = { ready: new Set(), stopped: new Map() }
 
-const rowOf = (
-  { id, author, title, guaranteed, state }: BoardTask,
-  { ready, stopped }: Marks,
-): BoardTaskRow => ({
-  id,
-  author,
-  title,
-  ready: ready.has(id),
-  stopped: stopped.has(id),
-  ...(guaranteed && { guaranteed }),
-  state: 'member' in state ? { _tag: state._tag, member: state.member } : { _tag: state._tag },
-})
+const rowOf = ({ id, author, title, guaranteed, state }: BoardTask, marks: Marks): BoardTaskRow => {
+  const stopped = marks.stopped.get(id)
+
+  return {
+    id,
+    author,
+    title,
+    ready: marks.ready.has(id),
+    ...(stopped && { stopped }),
+    ...(guaranteed && { guaranteed }),
+    state: 'member' in state ? { _tag: state._tag, member: state.member } : { _tag: state._tag },
+  }
+}
 
 const finishedTasks = Effect.fnUntraced(function* (
   sql: Sql,
@@ -186,19 +189,15 @@ export const boardView = Effect.fnUntraced(function* (sql: Sql, request: BoardTa
   const needs = yield* tasksById(sql, objective, [...needed])
   const known = new Map([...needs, ...open].map((task) => [task.id, task]))
 
-  const halted = yield* sql<{ readonly task: BoardTaskId }>`
-    SELECT task FROM board_stopped_tasks WHERE objective=${objective}
-  `
-
   const marks: Marks = {
     ready: new Set(readyBoardTasks([...known.values()])),
-    stopped: new Set(halted.map(({ task }) => task)),
+    stopped: yield* stoppedTasks(sql, [objective]),
   }
 
   const owners = open.flatMap((task) => {
     const held = heldAttempt(task)
 
-    return held ? [{ owner: held.member, stopped: marks.stopped.has(task.id) }] : []
+    return held ? [{ owner: held.member, stopped: marks.stopped.get(task.id) }] : []
   })
 
   const unreviewed = board.criteria !== null && board.reviewer === null && board.sealed === null

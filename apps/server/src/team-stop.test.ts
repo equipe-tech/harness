@@ -388,23 +388,24 @@ test('an open Board shows an owner that only waited as soon as the stop ends its
       const reader = { project, group, room, member: team.target }
       const pull = yield* Stream.toPull(rooms.watchBoard(reader))
 
-      expect(yield* pull).toMatchObject([{ open: [{ stopped: false }], attention: [] }])
+      expect(yield* pull).toMatchObject([{ open: [{ state: { _tag: 'Claimed' } }], attention: [] }])
 
       yield* stop(source)
 
       const last = yield* rooms.watchBoard(reader).pipe(
-        Stream.filter((frame) => frame._tag === 'Opened' && frame.attention.length > 0),
+        Stream.filter((frame) => frame._tag === 'Opened' && frame.open[0]?.stopped !== undefined),
         Stream.runHead,
       )
 
       expect(yield* pull).toMatchObject([
         {
-          open: [{ stopped: true, state: { _tag: 'Suspended', member: source } }],
-          attention: [{ reason: 'Stopped', thread: source }],
+          open: [{ stopped: 'ByUser', state: { _tag: 'Suspended', member: source } }],
+          attention: [],
         },
       ])
 
       expect(last).toMatchObject({ _tag: 'Some' })
+      expect(rooms.summaries[0]?.board?.attention).toEqual([])
     }),
   ))
 

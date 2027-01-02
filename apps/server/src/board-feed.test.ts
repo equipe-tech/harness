@@ -130,7 +130,7 @@ test('an open Board follows the plan and its stopped owner without a new revisio
 
       expect(working).toMatchObject({
         revision: 3,
-        open: [{ title: 'Reproduce', author: id, ready: false, stopped: false }],
+        open: [{ title: 'Reproduce', author: id, ready: false }],
         attention: [],
       })
 
@@ -138,7 +138,7 @@ test('an open Board follows the plan and its stopped owner without a new revisio
 
       const halted = yield* pullUntil(
         pull,
-        (frame) => frame._tag === 'Opened' && frame.open[0]?.stopped === true,
+        (frame) => frame._tag === 'Opened' && frame.open[0]?.stopped === 'Unexpected',
       )
 
       expect(halted).toMatchObject({
@@ -147,6 +147,7 @@ test('an open Board follows the plan and its stopped owner without a new revisio
         attention: [{ reason: 'Stopped', thread: id }],
       })
 
+      expect(working).not.toHaveProperty('open.0.stopped')
       expect(JSON.stringify([empty, working, halted])).not.toContain(privateReference)
       expect(JSON.stringify(halted)).not.toContain('Private answer.')
     }),

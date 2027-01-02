@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { savedWatches } from '@harness/agent-loop/background-waits'
 import { AttemptId } from '@harness/contracts/board'
+import type { BoardStop } from '@harness/contracts/board-view'
 import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { QuestionReply } from '@harness/contracts/question'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
@@ -10,6 +11,7 @@ import { Effect } from 'effect'
 import { post } from './board-consent.fixture.ts'
 import { suspendedWork } from './board-signals.fixture.ts'
 import { pendingBoardSignals } from './board-signals.ts'
+import { stoppedTasks } from './board-stopped-tasks.ts'
 import { makeWorkerWithdrawals } from './board-worker-withdrawals.ts'
 import { run, startedInput } from './scenario.test-utils.ts'
 import { changesAccount, ended, fails, userStops } from './thread-requests.events.fixture.ts'
@@ -312,6 +314,43 @@ test('recovery refuses an owner with an open command, a saved wait or a live run
       expect(yield* recover()).toMatchObject({ receipt: { revision: 6 } })
     }),
   ))
+
+const causes: ReadonlyArray<readonly [string, BoardStop, (runId: RunId) => ThreadEventData]> = [
+  ['a stop of the user', 'ByUser', userStops],
+  [
+    'a stop by another agent',
+    'Unexpected',
+    (runId) => ({ _tag: 'RunCancelled', runId, source: ThreadId.make('peer') }),
+  ],
+  [
+    'a wait that lost access',
+    'Unexpected',
+    (runId) => ({ _tag: 'RunCancelled', runId, cause: 'BoardWait' }),
+  ],
+  ['a billing stop', 'Unexpected', (runId) => fails(runId, 'BillingRestricted')],
+  [
+    'a pause',
+    'Unexpected',
+    (runId) => ({ _tag: 'RunPaused', runId, reason: 'RateLimited', message: 'Paused' }),
+  ],
+  ['the end of its run', 'Unexpected', ended],
+]
+
+test.each(causes)('%s marks the task as stopped: %s', (_, stop, end) =>
+  run(
+    Effect.gen(function* () {
+      const { sql, task, reservation } = yield* suspendedWork((runId) => [end(runId)])
+
+      expect(yield* stoppedTasks(sql, [reservation.objective])).toEqual(new Map([[task, stop]]))
+
+      yield* sql`DELETE FROM threads WHERE id=(SELECT owner FROM board_tasks WHERE id=${task})`
+
+      expect(yield* stoppedTasks(sql, [reservation.objective])).toEqual(
+        new Map([[task, 'Unexpected']]),
+      )
+    }),
+  ),
+)
 
 test('an owner whose resumed run only read its notices is not stopped', () =>
   run(

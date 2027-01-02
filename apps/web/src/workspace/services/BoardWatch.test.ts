@@ -21,7 +21,6 @@ const row = (id: BoardTaskId) => ({
   author: member,
   title: 'Fix the parser',
   ready: true,
-  stopped: false,
   state: { _tag: 'Open' as const },
 })
 
