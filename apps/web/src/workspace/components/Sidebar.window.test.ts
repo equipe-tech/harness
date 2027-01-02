@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { serveBrowserFixture, waitFor } from '../../browser.test-utils.ts'
+import { complete } from './thread-rows.test-utils.ts'
 
 const openPage = serveBrowserFixture(import.meta.resolve('./Sidebar.window.fixture.ts'), {
   stylesheets: [
@@ -24,9 +25,6 @@ const mount = (width: number, height: number, projects = false) =>
 
 const sidebar = "document.getElementById('workspace-sidebar')"
 const row = (index: number) => `document.querySelector('#thread-row-entry-${index} .thread-row')`
-
-const complete = (index: number) =>
-  `document.querySelector('[aria-label="Complete Task ${index}"]')`
 
 const item = (label: string) =>
   `document.activeElement.role === 'menuitem' && document.activeElement.textContent === '${label}'`

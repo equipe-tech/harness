@@ -3,7 +3,7 @@ import { Glob } from 'bun'
 export type SourceFile = { readonly path: string; readonly text: string }
 
 export const isTestFile = (path: string) =>
-  /\.(?:test|fixture|test-utils)\.tsx?$|\/(?:test|fixtures)\//u.test(path)
+  /\.(?:test|bloodwright|fixture|test-utils)\.tsx?$|\/(?:test|fixtures)\//u.test(path)
 
 export const owner = (path: string) => path.split('/').slice(0, 2).join('/')
 

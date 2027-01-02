@@ -48,6 +48,8 @@ No suite retries a failed test.
 
 Run `bun run check:changed` during local iteration to run `scripts/verify.sh` plus only the `core` and `browser` test files reached by changes since `origin/next`, including uncommitted and untracked files. Pass `--base=<ref>` to compare with another commit. It reuses the recorded verification and the recorded test passes. Pass `--no-cache` to run every selected step again.
 
+Run `bun dev/scripts/bloodwright-tests.ts` for the experimental [bloodwright](https://github.com/raihankhan-rk/bloodwright) port of the browser tests. It runs every `*.bloodwright.ts` file in Chrome, or only the files that you name. Pass `--executable-path` with the path of `blood-browser` to use Blood Browser, and `--workers` or `--timeout` to change the defaults. It needs Node. CI and `bun run test` do not run these files, and the `*.test.ts` files remain the reference.
+
 Run `bun run test:native` to build the optional [native executable](GETTING_STARTED.md#build-the-native-cli-and-server) and exercise the [CLI suite](../../apps/cli/src/main.test.ts) against it. The suite copies the executable and its runtime directory into a temporary directory with spaces in its name. The normal test command uses the source bundle.
 
 On a machine with a graphical session, run `bun run --cwd apps/desktop smoke` to exercise Electron with a disposable profile. The smoke check pairs through one private socket, stops that server, and launches again against another port. It checks that only the primary instance requests pairing and that neither TCP listener receives desktop traffic.
