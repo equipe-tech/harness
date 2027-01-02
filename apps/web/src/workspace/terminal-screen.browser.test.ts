@@ -42,6 +42,78 @@ const openOutput = async (output: (cols: number) => string, shown: string) => {
 const opens = (page: Bun.WebView, file: string) =>
   waitFor(page, `document.body.dataset.file === '${file}'`)
 
+const dragRows = async (page: Bun.WebView, from: number, to: number, cells: number) => {
+  const { left, top, width, height } = await page.evaluate<DOMRect>(
+    "document.querySelector('.xterm-screen').getBoundingClientRect().toJSON()",
+  )
+
+  const cols = Number(await page.evaluate('document.body.dataset.cols'))
+
+  const count = Number(await page.evaluate(`${rows}.length`))
+
+  const y = (row: number) => top + (row - 0.5) * (height / count)
+
+  const mouse = (type: string, x: number, at: number) =>
+    page.cdp('Input.dispatchMouseEvent', {
+      type,
+      x,
+      y: at,
+      button: 'left',
+      buttons: 1,
+      clickCount: 1,
+    })
+
+  await mouse('mousePressed', left + 1, y(from))
+
+  await mouse('mouseMoved', left + (width / cols) * cells, y(to))
+
+  await mouse('mouseReleased', left + (width / cols) * cells, y(to))
+}
+
+const selects = async (page: Bun.WebView, selection: ReadonlyArray<unknown> | null) => {
+  const expected = JSON.stringify(selection)
+
+  const found = await waitFor(
+    page,
+    `document.body.dataset.selection === ${JSON.stringify(expected)}`,
+  )
+
+  expect([found, await page.evaluate('document.body.dataset.selection')]).toEqual([true, expected])
+}
+
+test('a selection joins wrapped rows, drops trailing spaces and keeps wide characters', async () => {
+  const page = await openOutput((cols) => `${'a'.repeat(cols)}bc   \r\n\r\n日本語 ok   \r\n`, 'aaa')
+
+  const cols = Number(await page.evaluate('document.body.dataset.cols'))
+
+  await dragRows(page, 1, 4, 20)
+
+  await selects(page, [`${'a'.repeat(cols)}bc\n\n日本語 ok`, 1, 4])
+})
+
+test('a selection stays while output repaints the same text and ends when the text changes', async () => {
+  const page = await openOutput(() => 'one\r\n* Working |', 'one')
+
+  const write = (output: string) =>
+    page.evaluate(
+      `document.dispatchEvent(new CustomEvent('append', { detail: ${JSON.stringify(output)} }))`,
+    )
+
+  await dragRows(page, 2, 2, 20)
+
+  await selects(page, ['* Working |', 2, 2])
+
+  await write('\r\u001B[2K* Working |')
+
+  expect(await waitFor(page, "document.body.dataset.appended === '1'")).toBe(true)
+
+  await selects(page, ['* Working |', 2, 2])
+
+  await write('\r\u001B[2K* Working /')
+
+  await selects(page, null)
+})
+
 test('answers a query of the running program but never one from the replay', async () => {
   const page = await openPage({ width: 700, height: 400, head })
 

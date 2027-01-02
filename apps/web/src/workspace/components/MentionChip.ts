@@ -36,6 +36,8 @@ export const referenceKinds = {
   Thread: 'conversation',
   Group: 'conversation',
   Citation: 'conversation',
+  FileCitation: 'file',
+  TerminalCitation: 'tool',
   Skill: 'tool',
 } satisfies Record<Mention['target']['_tag'], ReferenceKind>
 

@@ -64,7 +64,11 @@ Effect.gen(function* () {
   yield* Effect.andThen(
     BrowserHost.mountEffect(
       TerminalView,
-      { target: { id: ThreadId.make('alpha'), terminal: 'first' }, look: defaultTerminal },
+      {
+        target: { id: ThreadId.make('alpha'), terminal: 'first' },
+        name: 'Terminal 1',
+        look: defaultTerminal,
+      },
       body,
     ),
     Effect.never,

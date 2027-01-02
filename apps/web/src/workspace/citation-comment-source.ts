@@ -14,7 +14,7 @@ export type CommentSource = {
 
 type TrackedComment = {
   readonly document: Document
-  readonly citation: AssistantCitation
+  readonly citation: AssistantCitation | undefined
   readonly passage: CommentSource | undefined
   readonly moved: () => void
   readonly signal: AbortSignal
@@ -46,13 +46,15 @@ const passageBox = ({ source, range, clickedAt }: CommentSource): Box => {
 const touches = (box: Box, view: Box) =>
   box.bottom > view.top && box.top < view.bottom && box.right > view.left && box.left < view.right
 
-export const trackCommentSource = ({
+const nowhere = { quote: undefined, timeline: undefined, passage: undefined }
+
+const trackPassage = ({
   document,
   citation,
   passage,
   moved,
   signal,
-}: TrackedComment) => {
+}: TrackedComment & { readonly citation: AssistantCitation }) => {
   let attached = passage
   let current = passage ?? citedSource(document, citation)
   let clear: (() => void) | undefined
@@ -138,3 +140,6 @@ export const trackCommentSource = ({
     }
   }
 }
+
+export const trackCommentSource = ({ citation, ...tracked }: TrackedComment) =>
+  citation === undefined ? () => nowhere : trackPassage({ ...tracked, citation })

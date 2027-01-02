@@ -1,4 +1,6 @@
+import { citationCommentLimit } from '@harness/contracts/assistant-citation'
 import type { AssistantCitation } from '@harness/contracts/assistant-citation'
+import { fileCitationCommentLimit } from '@harness/contracts/source-citation'
 
 import type { ChipField } from './chip-field-options.ts'
 import type { Edited, TextRange } from './chip-text.ts'
@@ -7,18 +9,33 @@ import {
   citedMessage,
   hasCitationRoom,
   isCitation,
+  isCommented,
   recommented,
+  sourceChip,
   uncited,
 } from './citation-chips.ts'
-import type { AddedSpaces, CitationTarget } from './citation-chips.ts'
+import type {
+  AddedSpaces,
+  CitationTarget,
+  CommentedTarget,
+  SourceTarget,
+} from './citation-chips.ts'
 import type { CommentSource } from './citation-comment-source.ts'
 import { openCitationComment } from './citation-comment.ts'
+import { showCitationDetails } from './citation-details.ts'
 import type { ChipTarget, MessageDraft } from './message-draft.ts'
 import { isElement } from './reference-drag.ts'
 
 type Cite = (citation: AssistantCitation, passage: CommentSource | undefined) => boolean
 
 const citeFields = new WeakMap<HTMLElement, Cite>()
+
+type CiteSource = (target: SourceTarget, focused: boolean) => boolean
+
+const sourceFields = new WeakMap<HTMLElement, CiteSource>()
+
+export const citeSourceInField = (field: HTMLElement, target: SourceTarget, focused: boolean) =>
+  sourceFields.get(field)?.(target, focused) ?? false
 
 export const citeInField = (
   field: HTMLElement,
@@ -104,7 +121,7 @@ export const attachCitationField = ({
   const revise = (edit: (message: MessageDraft, at: TextRange) => Edited<ChipTarget>) =>
     field.insert(edit, false)
 
-  const comment = (target: CitationTarget, cited?: Cited) => {
+  const comment = (target: CommentedTarget, cited?: Cited) => {
     open?.left(false)
 
     if (open !== undefined) {
@@ -115,7 +132,9 @@ export const attachCitationField = ({
       target,
       ...openCitationComment({
         document: node.ownerDocument,
-        citation: target.citation,
+        citation: target._tag === 'Citation' ? target.citation : undefined,
+        comment: target.citation.comment,
+        limit: target._tag === 'Citation' ? citationCommentLimit : fileCitationCommentLimit,
         passage: cited?.passage,
         field: node,
         pencil: () => {
@@ -152,12 +171,11 @@ export const attachCitationField = ({
     }
   }
 
-  const cite: Cite = (citation, passage) => {
-    if (!editable() || !hasCitationRoom(field.value())) {
-      return false
+  const placed = (chip: Parameters<typeof citedMessage>[2], focused: boolean) => {
+    if (!editable() || !hasCitationRoom(field.value(), chip.target)) {
+      return undefined
     }
 
-    const chip = citationChip(citation)
     let added: AddedSpaces | undefined
 
     field.insert((message, at) => {
@@ -166,7 +184,14 @@ export const attachCitationField = ({
       added = cited.added
 
       return cited.edited
-    })
+    }, focused)
+
+    return added
+  }
+
+  const cite: Cite = (citation, passage) => {
+    const chip = citationChip(citation)
+    const added = placed(chip, true)
 
     if (added === undefined) {
       return false
@@ -175,6 +200,17 @@ export const attachCitationField = ({
     comment(chip.target, { added, passage })
 
     return true
+  }
+
+  const citeSource: CiteSource = (target, focused) =>
+    placed(sourceChip(target), focused) !== undefined
+
+  const opened = (chip: HTMLElement, target: CitationTarget) => {
+    if (target._tag === 'Citation') {
+      followed(target.citation)
+    } else {
+      showCitationDetails(chip, target)
+    }
   }
 
   const clicked = (event: MouseEvent) => {
@@ -189,13 +225,15 @@ export const attachCitationField = ({
     event.preventDefault()
 
     if (!button.classList.contains(commentTrigger)) {
-      followed(target.citation)
-    } else if (editable()) {
+      opened(button, target)
+    } else if (editable() && isCommented(target)) {
       comment(target)
     }
   }
 
   citeFields.set(node, cite)
+
+  sourceFields.set(node, citeSource)
 
   node.addEventListener('click', clicked, { signal })
 
@@ -215,6 +253,8 @@ export const attachCitationField = ({
       listening.abort()
 
       citeFields.delete(node)
+
+      sourceFields.delete(node)
     },
   }
 }

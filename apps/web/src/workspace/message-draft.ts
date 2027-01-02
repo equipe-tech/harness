@@ -3,6 +3,7 @@ import { ThreadGroup } from '@harness/contracts/coordination'
 import { ThreadId } from '@harness/contracts/ids'
 import { SkillSource } from '@harness/contracts/mention'
 import { ProviderName } from '@harness/contracts/provider-account'
+import { FileCitation, TerminalCitation } from '@harness/contracts/source-citation'
 import { threadInputLength } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
@@ -17,6 +18,8 @@ export const ChipTarget = UiSchema.TaggedEnum({
   Thread: { thread: ThreadId },
   Group: { group: ThreadGroup.fields.id },
   Citation: { citation: AssistantCitation },
+  FileCitation: { citation: FileCitation },
+  TerminalCitation: { citation: TerminalCitation },
   Skill: { name: Schema.NonEmptyString, source: SkillSource },
 })
 

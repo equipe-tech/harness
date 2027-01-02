@@ -6,6 +6,10 @@ import {
   writtenReferences,
 } from '@harness/contracts/mention'
 import type { Mention } from '@harness/contracts/mention'
+import {
+  fileCitationPlainText,
+  terminalCitationPlainText,
+} from '@harness/contracts/source-citation'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 
 import { applyEdit } from './chip-text.ts'
@@ -140,15 +144,30 @@ type Marker = {
   readonly target?: CopiedTarget | null
 }
 
+const quotedText = (target: CopiedTarget) => {
+  switch (target._tag) {
+    case 'Citation':
+      return citationPlainText(target.citation)
+    case 'FileCitation':
+      return fileCitationPlainText(target.citation)
+    case 'TerminalCitation':
+      return terminalCitationPlainText(target.citation)
+    default:
+      return undefined
+  }
+}
+
 const copiedMarker = (
   text: string,
   { start, end, target }: Chip<CopiedTarget>,
   citations: CitationCopy,
 ): ReadonlyArray<Marker> => {
-  if (target._tag === 'Citation') {
+  const quote = quotedText(target)
+
+  if (quote !== undefined) {
     return citations === 'Chips'
       ? [{ start, end, marker: text.slice(start, end), target }]
-      : [{ start, end, marker: citationPlainText(target.citation) }]
+      : [{ start, end, marker: quote }]
   }
 
   const marker = reference(target)

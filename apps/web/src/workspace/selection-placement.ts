@@ -87,3 +87,10 @@ export const isBoxVisible = (box: Box, clips: ReadonlyArray<Box>) => {
 
   return right > left && bottom > top
 }
+
+export const shiftedBox = ({ left, top, right, bottom }: Box, origin: Box): Box => ({
+  left: left - origin.left,
+  top: top - origin.top,
+  right: right - origin.left,
+  bottom: bottom - origin.top,
+})

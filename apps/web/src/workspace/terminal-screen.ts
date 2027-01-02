@@ -9,6 +9,8 @@ import { terminalLook } from './terminal-look.ts'
 import { adoptSheet, installRenderer } from './terminal-renderer.ts'
 import { searchTerminal } from './terminal-search.ts'
 import type { TerminalMatches } from './terminal-search.ts'
+import { keepUnchangedSelection, watchTerminalSelection } from './terminal-selection.ts'
+import type { TerminalSelection } from './terminal-selection.ts'
 import { isTerminalShortcut, terminalAction } from './terminal-shortcut.ts'
 import { openWebLink } from './web-links.ts'
 
@@ -20,6 +22,7 @@ type ScreenEvents = {
   readonly searched: () => void
   readonly matched: (matches: TerminalMatches) => void
   readonly openedFile: Parameters<typeof linkFiles>[1]
+  readonly selected: (selection: TerminalSelection | null) => void
 }
 
 const queries = [
@@ -120,6 +123,8 @@ export const loadTerminalScreen = async () => {
     terminal.open(container)
 
     const releaseRenderer = installRenderer(terminal, webgl.WebglAddon)
+    const watchOutput = keepUnchangedSelection(terminal)
+    const releaseSelection = events && watchTerminalSelection(terminal, container, events.selected)
 
     const paintFrame = () => {
       container.style.background = terminal.options.theme?.background ?? ''
@@ -182,6 +187,7 @@ export const loadTerminalScreen = async () => {
       restyle,
       find: searchTerminal(terminal, finder),
       focus: () => terminal.focus(),
+      clearSelection: () => terminal.clearSelection(),
       show: ({ _tag, output }: Pick<TerminalFrame, '_tag' | 'output'>) =>
         new Promise<void>((resolve) => {
           if (_tag === 'Snapshot') {
@@ -194,7 +200,11 @@ export const loadTerminalScreen = async () => {
             replaying = true
           }
 
+          const written = watchOutput()
+
           terminal.write(output, () => {
+            written()
+
             replaying = false
 
             resolve()
@@ -208,6 +218,8 @@ export const loadTerminalScreen = async () => {
         system.removeEventListener('change', refresh)
 
         releaseRenderer()
+
+        releaseSelection?.()
 
         terminal.dispose()
 

@@ -1,9 +1,8 @@
-import { citationCountLimit } from '@harness/contracts/assistant-citation'
 import { mentionsFit } from '@harness/contracts/mention'
 
 import { applyEdit } from './chip-text.ts'
 import type { Chip, ChipText, Edited, TextRange } from './chip-text.ts'
-import { citationCount } from './citation-chips.ts'
+import { citationsFit } from './citation-chips.ts'
 import type { CitationTarget } from './citation-chips.ts'
 import type { MentionScope } from './mention-catalog.ts'
 import type { ChipTarget, MessageDraft } from './message-draft.ts'
@@ -60,5 +59,5 @@ export const pastedCitationEdit = (
   const around = { before: message.text.slice(0, at.start), after: message.text.slice(at.end) }
   const edited = applyEdit(message, at, citedPaste(copied, scope, around))
 
-  return edited.cut || citationCount(edited.value) > citationCountLimit ? undefined : edited
+  return edited.cut || !citationsFit(edited.value) ? undefined : edited
 }

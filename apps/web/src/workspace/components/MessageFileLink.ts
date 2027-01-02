@@ -1,4 +1,5 @@
 import { ThreadId } from '@harness/contracts/ids'
+import { FileCitation, fileCitationRange } from '@harness/contracts/source-citation'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Layer, Option, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
@@ -10,15 +11,17 @@ import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
 import { GetMessageFile } from '../../queries/GetMessageFile.ts'
+import { FocusCitingComposer } from '../cite-source.ts'
 import type { MessageFilePreview } from '../message-file-preview.ts'
 import { draggedReference } from '../reference-drag.ts'
 import { WorkspaceClient } from '../services/WorkspaceClient.ts'
 import { CopyText } from '../thread-organization.ts'
 import { PinchOpen } from '../zoom-gesture.ts'
+import { FileExcerptAction } from './FileExcerptAction.ts'
 import { GrowFrom } from './GrowFrom.ts'
 import { imageMosaic } from './ImageMosaic.ts'
 import { MessageFileActions, RevealMessageFile } from './MessageFileActions.ts'
-import { MessageFileContent } from './MessageFileContent.ts'
+import { citedText, MessageFileContent } from './MessageFileContent.ts'
 
 const MessageFileLinkProps = Schema.Struct({
   thread: ThreadId,
@@ -29,6 +32,7 @@ const MessageFileLinkProps = Schema.Struct({
   deferred: Schema.optional(Schema.Boolean),
   alt: Schema.optional(Schema.String),
   title: Schema.optional(Schema.String),
+  quoted: Schema.optional(FileCitation),
 })
 
 type Props = typeof MessageFileLinkProps.Type
@@ -39,6 +43,8 @@ const MessageFileDialogMessage = UiSchema.TaggedEnum({
   ClickedRetry: {},
   RevealedImage: {},
   Settled: {},
+  CitedLines: {},
+  ChangedCommenting: { commenting: Schema.Boolean },
 })
 
 const MessageFileDialogEvents = UiSchema.TaggedEnum({ Closed: {} })
@@ -47,8 +53,13 @@ type H = Html.H<typeof MessageFileDialogMessage.Type>
 
 type FileResult = AsyncResult.AsyncResult<MessageFilePreview, WorkspaceError>
 
-const fileLocation = ({ path, line, column }: Props) =>
-  line === undefined ? path : `${path}:${line}${column === undefined ? '' : `:${column}`}`
+const fileLocation = ({ path, line, column, quoted }: Props) => {
+  if (quoted !== undefined) {
+    return `${path} ${fileCitationRange(quoted)}`
+  }
+
+  return line === undefined ? path : `${path}:${line}${column === undefined ? '' : `:${column}`}`
+}
 
 const failureText = (result: FileResult) => {
   switch (Option.getOrUndefined(AsyncResult.error(result))?.reason) {
@@ -115,10 +126,28 @@ const dialogContent = (h: H, props: Props, result: FileResult, attempt: number) 
   const preview = loaded(result)
 
   if (preview !== undefined) {
-    return MessageFileContent(h, {
-      key: `preview-${attempt}`,
-      props: { preview, line: props.line, column: props.column, alt: props.alt },
-    })
+    return [
+      MessageFileContent(h, {
+        key: `preview-${attempt}`,
+        props: {
+          preview,
+          line: props.line,
+          column: props.column,
+          alt: props.alt,
+          quoted: props.quoted,
+        },
+      }),
+      'text' in preview &&
+        FileExcerptAction(h, {
+          key: `excerpt-${attempt}`,
+          props: { thread: props.thread, path: props.path, text: preview.text },
+          onEmit: {
+            Cited: () => MessageFileDialogMessage.CitedLines(),
+            ChangedCommenting: ({ commenting }) =>
+              MessageFileDialogMessage.ChangedCommenting({ commenting }),
+          },
+        }),
+    ]
   }
 
   const status = h.span.class('message-file-status')
@@ -131,6 +160,7 @@ const dialogContent = (h: H, props: Props, result: FileResult, attempt: number) 
           .attr('type', 'button')
           .on('click', MessageFileDialogMessage.ClickedRetry())
           .children('Try again'),
+        props.quoted && citedText(h, props.quoted),
       )
     : status.attr('role', 'status').children('Loading file…')
 }
@@ -148,6 +178,8 @@ const MessageFileDialog = Html.component({
     open: Schema.Boolean,
     attempt: Schema.Natural,
     revealed: Schema.Boolean,
+    commenting: Schema.Boolean,
+    cited: Schema.Boolean,
   }),
   message: MessageFileDialogMessage,
   events: MessageFileDialogEvents,
@@ -173,17 +205,32 @@ const MessageFileDialog = Html.component({
     open: opened === true,
     attempt: opened ? 1 : 0,
     revealed: deferred !== true,
+    commenting: false,
+    cited: false,
   }),
   onPropsChange: ({ deferred }) =>
     deferred ? undefined : MessageFileDialogMessage.RevealedImage(),
   update: {
-    RequestedOpen: ($) => $.evolve({ open: true, attempt: $.model.attempt + 1 }),
+    RequestedOpen: ($) =>
+      $.evolve({ open: true, cited: false, commenting: false, attempt: $.model.attempt + 1 }),
     RequestedClose: ($) => $.evolve({ open: false }),
+    CitedLines: ($) => $.evolve({ open: false, cited: true }),
+    ChangedCommenting: ($, { commenting }) => $.evolve({ commenting }),
     ClickedRetry: ($) => $.evolve({ attempt: $.model.attempt + 1 }),
     RevealedImage: ($) => ($.model.revealed ? $.model : $.evolve({ revealed: true })),
-    Settled: ($) => ($.model.open ? $.model : $.emit(MessageFileDialogEvents.Closed())),
+    Settled: ($) => {
+      if ($.model.open) {
+        return $.model
+      }
+
+      const closed = $.emit(MessageFileDialogEvents.Closed())
+
+      return $.model.cited
+        ? closed.run(FocusCitingComposer.make({ thread: $.props.thread }))
+        : closed
+    },
   },
-  view: (h, { open, attempt }) => {
+  view: (h, { open, attempt, commenting, cited }) => {
     const {
       props,
       queries: { thumbnail, file },
@@ -192,9 +239,13 @@ const MessageFileDialog = Html.component({
     const location = fileLocation(props)
     const title = props.title ? `${props.title}\n${location}` : location
 
+    const leading = props.quoted
+      ? []
+      : [props.image && inlineImage(h, props, thumbnail), icon(h, 'file')]
+
     return Dialog(h, {
       key: 'dialog',
-      props: { open },
+      props: { open, disablePointerDismissal: commenting, finalFocus: !cited },
       onEmit: {
         RequestedOpen: () => MessageFileDialogMessage.RequestedOpen(),
         RequestedClose: () => MessageFileDialogMessage.RequestedClose(),
@@ -207,14 +258,10 @@ const MessageFileDialog = Html.component({
               .trigger(
                 h.button
                   .id(h.id('origin'))
-                  .class('message-link message-file-link')
+                  .class(props.quoted ? 'citation-card' : 'message-link message-file-link')
                   .attrs({ title, ...draggedReference({ _tag: 'File', path: props.path }) }),
               )
-              .children(
-                props.image && inlineImage(h, props, thumbnail),
-                icon(h, 'file'),
-                h.slots.label,
-              ),
+              .children(...leading, h.slots.label),
           dialog.portal(h.div)?.children(
             dialog.backdrop(h.div.class('dialog-backdrop')),
             dialog.viewport(h.div.class('dialog-viewport message-file-viewport')).children(
@@ -265,10 +312,10 @@ export const MessageFileLinkNoDeps = Html.component({
   init: () => ({}),
   update: {},
   view: (h) => {
-    const { thread, path, line, column, image } = h.props
+    const { thread, path, line, column, image, quoted } = h.props
 
     return MessageFileDialog(h, {
-      key: JSON.stringify([thread, path, line, column, image]),
+      key: JSON.stringify([thread, path, line, column, image, quoted?.endLine]),
       props: h.props,
       slots: { label: h.slots.label },
     })

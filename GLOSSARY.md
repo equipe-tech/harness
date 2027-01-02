@@ -276,7 +276,7 @@ A typed reference inside user input, stored as a range over the exact text. The 
 _Avoid_: Tag, marker, token
 
 **Citation**:
-A mention that quotes a passage of an assistant reply, with an optional comment from the user. It keeps the exact text, so the quote survives a change or the loss of its source.
+A mention that quotes a passage of an assistant reply, lines of a file, or terminal output. A reply or file citation can carry a comment from the user. It keeps the quoted text, so the quote survives a change or the loss of its source.
 _Avoid_: Quote block, snippet
 
 **Skill**:

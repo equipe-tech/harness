@@ -259,3 +259,31 @@ test('a saved draft restores its citation with the quote and the comment', async
 
   expect(drafts).toEqual([{ thread: ThreadId.make('plan'), message }])
 })
+
+test('a saved draft restores its file and terminal citations with the text they quote', async () => {
+  const lines = { startLine: 2, endLine: 3 }
+
+  const message = {
+    text: 'a.ts L2 to L3 Terminal 1 lines 2-3',
+    mentions: [
+      {
+        start: 0,
+        end: 13,
+        target: ChipTarget.FileCitation({
+          citation: { path: 'src/a.ts', ...lines, text: 'b\nc', comment: 'why?' },
+        }),
+      },
+      {
+        start: 14,
+        end: 34,
+        target: ChipTarget.TerminalCitation({
+          citation: { terminal: 'first', name: 'Terminal 1', ...lines, text: '$ ls\na.ts' },
+        }),
+      },
+    ],
+  }
+
+  const { drafts } = await loaded([entry('plan', { message: savedMessage(message), savedAt: 1 })])
+
+  expect(drafts).toEqual([{ thread: ThreadId.make('plan'), message }])
+})

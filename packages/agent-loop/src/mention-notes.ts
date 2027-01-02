@@ -21,6 +21,8 @@ const mentionNote = (label: string, target: MentionTarget) =>
     Thread: ({ thread }) => identity(label, threadReference(thread)),
     Group: ({ group }) => identity(label, groupReference(group)),
     Citation: () => [],
+    FileCitation: () => [],
+    TerminalCitation: () => [],
     Worker: ({ thread }) => [
       {
         key: `worker ${thread}`,

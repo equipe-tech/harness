@@ -5,6 +5,7 @@ import { Schema } from 'effect'
 
 import { caretAt, mappedSelection, withoutChips } from './chip-text.ts'
 import type { Chip } from './chip-text.ts'
+import { isCitation } from './citation-chips.ts'
 import { Caret } from './composer-trigger.ts'
 import { withInertReferences, withoutTargets } from './demoted-chips.ts'
 import { ChipTarget, emptyMessage, sameMessage } from './message-draft.ts'
@@ -25,6 +26,10 @@ const sentChip = (
   { start, end, target }: Mention,
   workers: ReadonlyArray<ThreadSummary>,
 ): ReadonlyArray<SentChip> => {
+  if (isCitation(target)) {
+    return [{ start, end, target }]
+  }
+
   switch (target._tag) {
     case 'Image':
       return [{ start, end, target: 'Image' }]
@@ -38,8 +43,6 @@ const sentChip = (
       return [{ start, end, target: ChipTarget.Thread({ thread: target.thread }) }]
     case 'Group':
       return [{ start, end, target: ChipTarget.Group({ group: target.group }) }]
-    case 'Citation':
-      return [{ start, end, target: ChipTarget.Citation({ citation: target.citation }) }]
     case 'Worker': {
       const worker = workers.find(({ id }) => id === target.thread)
 

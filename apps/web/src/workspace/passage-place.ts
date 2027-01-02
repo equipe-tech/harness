@@ -1,6 +1,6 @@
 import type { CapturedReply } from './citation-selection.ts'
 import { isElement } from './reference-drag.ts'
-import { clipBoxes, clippedBox, isBoxVisible } from './selection-placement.ts'
+import { clipBoxes, clippedBox, isBoxVisible, shiftedBox } from './selection-placement.ts'
 import type { Box } from './selection-placement.ts'
 
 const textNodes = (range: Range) => {
@@ -56,13 +56,6 @@ const isTextVisible = (range: Range, node: Node, visible: Box, timeline: Element
   return lines.some((line) => isBoxVisible(line, clips))
 }
 
-const shifted = ({ left, top, right, bottom }: Box, origin: Box): Box => ({
-  left: left - origin.left,
-  top: top - origin.top,
-  right: right - origin.left,
-  bottom: bottom - origin.top,
-})
-
 export const readableBox = (timeline: Element): Box => {
   const { left, top, right, bottom } = timeline.getBoundingClientRect()
 
@@ -100,8 +93,8 @@ export const passagePlace = (
   const origin = sheet.getBoundingClientRect()
 
   return {
-    bounds: shifted(visible, origin),
-    selection: shifted(clippedBox(selected, [visible, ...clipBoxes(holder, timeline)]), origin),
+    bounds: shiftedBox(visible, origin),
+    selection: shiftedBox(clippedBox(selected, [visible, ...clipBoxes(holder, timeline)]), origin),
     anchorLeft: source.getBoundingClientRect().left - origin.left,
     releaseX: releaseX === null ? null : releaseX - origin.left,
     touchClearance,

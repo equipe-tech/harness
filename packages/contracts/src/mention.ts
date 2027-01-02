@@ -10,6 +10,7 @@ import { ThreadGroup } from './coordination.ts'
 import { ThreadId } from './ids.ts'
 import { AttachmentId } from './input-attachment.ts'
 import type { InputAttachment } from './input-attachment.ts'
+import { FileCitation, isSourceLabel, TerminalCitation } from './source-citation.ts'
 
 export const SkillSource = Schema.Literals(['Project', 'Personal'])
 
@@ -29,6 +30,8 @@ const targets = {
   Thread: { thread: ThreadId },
   Group: { group: ThreadGroup.fields.id },
   Citation: { citation: AssistantCitation },
+  FileCitation: { citation: FileCitation },
+  TerminalCitation: { citation: TerminalCitation },
 }
 
 const SubmittedMentionTarget = Schema.TaggedUnion({ ...targets, Skill: skill })
@@ -125,15 +128,23 @@ const labelFits = (
     Thread: () => namesTarget(label),
     Group: () => namesTarget(label),
     Citation: () => isCitationLabel(label),
+    FileCitation: () => isSourceLabel(label),
+    TerminalCitation: () => isSourceLabel(label),
     Skill: ({ name }) => label === `/${name}`,
   })
+
+const citationTags = new Set<SubmittedMention['target']['_tag']>([
+  'Citation',
+  'FileCitation',
+  'TerminalCitation',
+])
 
 export const mentionsFit = (
   text: string,
   mentions: ReadonlyArray<SubmittedMention>,
   attachments: ReadonlyArray<Pick<InputAttachment, 'id' | 'name'>>,
 ) =>
-  mentions.filter(({ target }) => target._tag === 'Citation').length <= citationCountLimit &&
+  mentions.filter(({ target }) => citationTags.has(target._tag)).length <= citationCountLimit &&
   mentions.every(
     ({ start, end, target }, index) =>
       start < end &&

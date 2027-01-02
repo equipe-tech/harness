@@ -5,9 +5,17 @@ import type { AssistantCitation } from '@harness/contracts/assistant-citation'
 import { ThreadId } from '@harness/contracts/ids'
 
 import { caretAt } from './chip-text.ts'
-import { citationChip, citedMessage, recommented, uncited } from './citation-chips.ts'
+import {
+  citationChip,
+  citedMessage,
+  hasCitationRoom,
+  recommented,
+  sourceChip,
+  uncited,
+} from './citation-chips.ts'
 import { leftComment } from './citation-comment-draft.ts'
 import { pastedCitationEdit } from './citation-paste.ts'
+import { fileExcerpt } from './file-excerpt.ts'
 import { ChipTarget, emptyMessage } from './message-draft.ts'
 import type { MessageDraft } from './message-draft.ts'
 import { copiedText } from './reference-text.ts'
@@ -114,4 +122,58 @@ test('leaving the comment saves it, unless it is unchanged or too long', () => {
   expect(leftComment('needs a retry', undefined)).toBe('Save')
   expect(leftComment(' same ', 'same')).toBe('Close')
   expect(leftComment('x'.repeat(citationCommentLimit + 1), undefined)).toBe('KeepOpen')
+})
+
+const output = ChipTarget.TerminalCitation({
+  citation: { terminal: 'first', name: 'Terminal 1', startLine: 3, endLine: 4, text: 'a\nb' },
+})
+
+const lines = { startLine: 1, endLine: 1 }
+
+test('a comment on a file citation keeps the label that names its lines', () => {
+  const chip = sourceChip(ChipTarget.FileCitation({ citation: fileExcerpt('a/b.ts', 'x', lines) }))
+  const { value } = citedMessage(emptyMessage, caretAt(0), chip).edited
+
+  if (chip.target._tag !== 'FileCitation') {
+    throw new Error('Expected a file citation')
+  }
+
+  const { edited, saved } = recommented(value, chip.target, ' why? ', 0)
+
+  expect(saved).toBe(true)
+  expect(edited.value.text).toBe('b.ts L1 ')
+
+  expect(edited.value.mentions.map(({ target }) => target)).toEqual([
+    { _tag: 'FileCitation', citation: { path: 'a/b.ts', ...lines, text: 'x', comment: 'why?' } },
+  ])
+})
+
+test('copied file and terminal citations carry their text and their place', () => {
+  const chip = sourceChip(
+    ChipTarget.FileCitation({ citation: fileExcerpt('a/b.ts', 'x', lines, 'why?') }),
+  )
+
+  const one = citedMessage(emptyMessage, caretAt(0), chip).edited
+  const { value } = citedMessage(one.value, caretAt(one.caret), sourceChip(output)).edited
+
+  expect(copiedText(value.text, value.mentions)).toBe(
+    'a/b.ts L1\nx\nComment: why? Terminal 1 lines 3-4\na\nb ',
+  )
+})
+
+test('citations stop where the request would pass the 64 KiB that the server reads', () => {
+  const long = ChipTarget.FileCitation({
+    citation: fileExcerpt('long.txt', '日'.repeat(40_000), lines),
+  })
+
+  const { value } = citedMessage(emptyMessage, caretAt(0), sourceChip(long)).edited
+
+  expect(hasCitationRoom(emptyMessage, long)).toBe(true)
+  expect(new TextEncoder().encode(JSON.stringify(value)).length).toBeLessThan(64 * 1024)
+  expect(hasCitationRoom(value, output)).toBe(true)
+  expect(hasCitationRoom(value, long)).toBe(false)
+
+  const copied = { text: 'long.txt L1', mentions: [{ start: 0, end: 11, target: long }] }
+
+  expect(pastedCitationEdit(value, caretAt(0), copied, undefined)).toBeUndefined()
 })
