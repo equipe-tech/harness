@@ -13,6 +13,7 @@ import type { Triage } from './app-inbox-view.ts'
 import { newChat } from './app-new-chat.ts'
 import { questionArea } from './app-question.ts'
 import { retainedEditor } from './app-retained-thread.ts'
+import { scheduleButton, schedulePill } from './app-schedule-views.ts'
 import { sheetHeader } from './app-sheet-header.ts'
 import { threadStartup } from './app-startup.ts'
 import { AppMessage } from './app-state.ts'
@@ -98,7 +99,12 @@ const composerSlots = (
     props: { progress: visibleProgress(thread, state.preferences.workDisplay) },
   })
 
-  return { above: h.div.class('composer-pills').children(jump, pullRequest, badge, commands), tray }
+  return {
+    above: h.div
+      .class('composer-pills')
+      .children(jump, pullRequest, badge, commands, schedulePill(h, thread, state, live)),
+    tray,
+  }
 }
 
 const turnNavigator = (
@@ -202,7 +208,10 @@ const threadArea = (
 
   const controls = images && renderDraft(data, state, images, mentions, pending, summary, workspace)
 
-  return composer(h, data, controls, slots)
+  return composer(h, data, controls, {
+    ...slots,
+    schedule: controls ? scheduleButton(h, data, state) : undefined,
+  })
 }
 
 const selectedDraft = ({ selected, drafts }: AppModel) =>

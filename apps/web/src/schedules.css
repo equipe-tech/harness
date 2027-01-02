@@ -1,0 +1,92 @@
+.schedule-fields,
+.scheduled-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.schedule-fields > .segmented {
+  flex: none;
+}
+
+.schedule-fields .segmented-item[data-checked] {
+  background: var(--surface-raised);
+  color: var(--ink-text);
+  box-shadow: 0 0 0 var(--edge-hairline-width) var(--edge-default);
+}
+
+.schedule-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+
+.schedule-field > .input {
+  width: auto;
+  min-width: 0;
+}
+
+.schedule-field > .input[type='number'] {
+  width: 6rem;
+}
+
+.schedule-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.scheduled-text {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.scheduled-row > .settings-row-control {
+  flex: none;
+}
+
+.settings-row.scheduled-editor {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-3);
+  padding-block: var(--space-3);
+}
+
+.scheduled-editor > .settings-row-control {
+  justify-content: flex-end;
+}
+
+.scheduled-editor > .input {
+  height: auto;
+  padding-block: var(--space-2);
+  resize: vertical;
+}
+
+.dialog.schedule-dialog {
+  width: min(560px, 100%);
+  max-height: 100%;
+  overflow: auto;
+}
+
+.dialog .scheduled-list > .settings-rows {
+  background: var(--control-field);
+}
+
+.composer-pills > .schedule-pill {
+  pointer-events: auto;
+}
+
+.composer-pills > .worker-badge + .schedule-pill {
+  margin-inline-start: var(--space-2);
+}
+
+.composer-pills:has(> .schedule-pill) {
+  padding-block-end: var(--space-3);
+}

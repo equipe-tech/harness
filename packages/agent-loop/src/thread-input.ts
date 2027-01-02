@@ -76,7 +76,7 @@ export class InvalidMentions extends Data.TaggedError('InvalidMentions') {}
 class ContinuationRejected extends Data.TaggedError('ContinuationRejected') {}
 
 class DeferredInputRefused extends Data.TaggedError('DeferredInputRefused')<{
-  readonly reason: 'QuestionOpen' | 'Stopped' | 'DeliveryChanged'
+  readonly reason: 'QuestionOpen' | 'Stopped' | 'DeliveryChanged' | 'RunOpen'
 }> {}
 
 export type InputRejection =
@@ -98,7 +98,10 @@ export type Submission = {
   readonly model?: string | undefined
   readonly origin?: ThreadOrigin | undefined
   readonly mayCoordinate?: boolean | undefined
-  readonly deferred?: { readonly requestedAt: number; readonly room: RoomId } | undefined
+  readonly deferred?:
+    | { readonly requestedAt: number; readonly room: RoomId }
+    | { readonly whenIdle: true; readonly requestedAt?: never }
+    | undefined
 }
 
 type ThreadSubmission = Submission & {
@@ -368,8 +371,17 @@ const deferredAppend = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   threadId: ThreadId,
   question: PendingQuestion | undefined,
-  { room, requestedAt }: NonNullable<Submission['deferred']>,
+  deferred: NonNullable<Submission['deferred']>,
+  { runId, failure }: ReturnType<typeof projectThreadRun>,
 ) {
+  if ('whenIdle' in deferred) {
+    return question !== undefined || (runId !== undefined && failure === undefined)
+      ? yield* new DeferredInputRefused({ reason: 'RunOpen' })
+      : store.append
+  }
+
+  const { room, requestedAt } = deferred
+
   if (question !== undefined) {
     return yield* new DeferredInputRefused({ reason: 'QuestionOpen' })
   }
@@ -414,7 +426,13 @@ export const commitThreadInput = Effect.fnUntraced(function* (
   const question = projectPendingQuestion(events)
 
   const append = submission.deferred
-    ? yield* deferredAppend(store, threadId, question, submission.deferred)
+    ? yield* deferredAppend(
+        store,
+        threadId,
+        question,
+        submission.deferred,
+        projectThreadRun(events),
+      )
     : store.append
 
   if (submission.continuation === true) {

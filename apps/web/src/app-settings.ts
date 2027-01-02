@@ -3,6 +3,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Subscription } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
+import { scheduledPage } from './app-schedule-views.ts'
 import { sidebarToggle } from './app-sheet-header.ts'
 import type { H, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
@@ -256,7 +257,7 @@ const memoryPage = (h: H, workspace: WorkspaceResult) => {
 
 const workspacePage = (
   h: H,
-  area: 'Projects' | 'Threads' | 'Worktrees' | 'Usage' | 'Server' | 'Updates',
+  area: 'Projects' | 'Threads' | 'Scheduled' | 'Worktrees' | 'Usage' | 'Server' | 'Updates',
   workspace: WorkspaceResult,
   state: AppModel,
   live: boolean,
@@ -285,6 +286,8 @@ const workspacePage = (
             }),
         },
       })
+    case 'Scheduled':
+      return scheduledPage(h, workspace, state)
     case 'Usage':
       return appUsage(h, state, 'Settings')
     case 'Server':

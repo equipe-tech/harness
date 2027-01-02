@@ -309,6 +309,14 @@ _Avoid_: Replay, resend
 A question from the agent loop that only a user can answer, such as permission to run a tool call.
 _Avoid_: Prompt, permission
 
+**Scheduled message**:
+A message that the user writes now and a thread receives later, once or on a recurring schedule. Each time it is due it becomes ordinary user input.
+_Avoid_: Scheduled task, automation, reminder
+
+**Waiting message**:
+The single due occurrence of a scheduled message that its thread cannot take yet. Later occurrences join it.
+_Avoid_: Backlog, queue
+
 ## Provider sessions
 
 **Provider session**:

@@ -2,11 +2,12 @@ import { ThreadId } from '@harness/contracts/ids'
 import { LifecycleRequest, ThreadLifecycle } from '@harness/contracts/thread-lifecycle'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
-import { DateTime, Equal, Option, Schema } from 'effect'
+import { DateTime, Equal, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 
 import type { AppModel } from '../app-state.ts'
 import { bulkTargets } from './bulk-threads.ts'
+import { localTime } from './local-time.ts'
 import type { WatchedWorkspace } from './services/WorkspaceClient.ts'
 import { selectableThread, SidebarSelection } from './sidebar-selection.ts'
 import { isRunning, keepsRunOpen } from './thread-summary.ts'
@@ -263,18 +264,6 @@ export const currentLifecycleReview = (workspace: Live, model: AppModel, batch: 
   return (
     fresh !== undefined && batch.items.every((item, index) => matchesReview(item, fresh[index]))
   )
-}
-
-const localTime = (value: string) => {
-  const time = DateTime.makeZoned(value + 'Z', {
-    timeZone: DateTime.zoneMakeLocal(),
-    adjustForTimeZone: true,
-    disambiguation: 'reject',
-  })
-
-  return Option.isSome(time) && DateTime.formatIsoOffset(time.value).slice(0, 16) === value
-    ? DateTime.toEpochMillis(time.value)
-    : undefined
 }
 
 const calendarWake = (preset: 'LaterToday' | 'TomorrowMorning' | 'NextWeek', now: number) => {
