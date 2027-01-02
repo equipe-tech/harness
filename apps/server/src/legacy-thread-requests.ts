@@ -2,6 +2,7 @@ import { agentInputLabel, roomPostLine } from '@harness/agent-loop/event-text'
 import { quotedText } from '@harness/contracts/quoted-text'
 import { requestFailureText } from '@harness/contracts/request-failure'
 import { sideChatsHeader } from '@harness/contracts/side-chat'
+import { compactionsHeader } from '@harness/contracts/thread-compaction'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import {
   roomPostsHeader,
@@ -25,6 +26,25 @@ const requestEvents = new Set<ThreadEvent['_tag']>([
 const noticeEvents = new Set<ThreadEvent['_tag']>(['ThreadNoticeQueued', 'ThreadNoticeRead'])
 
 const sideChatEvents = new Set<ThreadEvent['_tag']>(['ParentObserved', 'InheritedHistoryCompacted'])
+
+const compactionNotes: Record<Extract<TimelineEntry, { _tag: 'Compaction' }>['status'], string> = {
+  Queued: 'Context compaction starts when this run ends.',
+  Compacted: 'Context compacted.',
+  NothingToCompact: 'Nothing to compact yet.',
+  Stopped: 'Context compaction stopped.',
+  Failed: 'Context compaction failed.',
+}
+
+const withoutCompaction = (entry: TimelineEntry): TimelineEntry =>
+  entry._tag === 'Compaction'
+    ? {
+        _tag: 'Message',
+        sequence: entry.sequence,
+        role: 'Assistant',
+        text: compactionNotes[entry.status],
+        sentAt: null,
+      }
+    : entry
 
 const withoutNotice = (entry: TimelineEntry): TimelineEntry => {
   if (entry._tag !== 'ThreadNotice') {
@@ -157,6 +177,14 @@ const beforeSideChats: Translation = {
   shows: (output) => output._tag !== 'EventAppended' || !sideChatEvents.has(output.event._tag),
 }
 
+const beforeCompactions = translation(
+  withoutCompaction,
+  (event) =>
+    event._tag === 'CompactionRequested' ||
+    event._tag === 'CompactionEnded' ||
+    (event._tag === 'HistoryCompacted' && event.reason === 'Requested'),
+)
+
 const both = (first: Translation, second: Translation): Translation => ({
   detail: (thread) => second.detail(first.detail(thread)),
   frame: (frame) => second.frame(first.frame(frame)),
@@ -168,6 +196,7 @@ const translations = [
   [threadRequestsHeader, beforeRequests],
   [sideChatsHeader, beforeSideChats],
   [roomPostsHeader, beforeRoomPosts],
+  [compactionsHeader, beforeCompactions],
 ] as const
 
 export const olderClient = (

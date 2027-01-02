@@ -9,6 +9,8 @@ import { Function, Match, Option } from 'effect'
 import type { Schema } from 'effect'
 
 import { acceptedInputEntry, noticeEntry, queuedEntries } from './accepted-input-entry.ts'
+import { backgroundEntries } from './background-entry.ts'
+import { compactionEntry, queuedCompaction } from './compaction-entry.ts'
 import { trackQueuedInputs } from './queued-inputs.ts'
 import type { RunBoundary } from './run-boundary.ts'
 import { pauseSettled } from './run-pause.ts'
@@ -78,6 +80,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
   const inputRuns = new Set<RunId>()
   let work: WorkDraft | undefined
   let boundaryAt = sealed.boundaryAt
+  let { compaction } = sealed
   let limitPause: Tagged<'RunPaused'> | undefined
 
   const closeWork = (at: At) => {
@@ -282,28 +285,8 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
         tool.finishedAt = event.recordedAt
       },
       CommandSessionOpened: () => {},
-      CommandSessionClosed: ({ sequence, background, lost }) => {
-        if (lost && lost.completion !== 'silent') {
-          entries.push({
-            _tag: 'BackgroundFinished',
-            sequence,
-            name: lost.name,
-            status: 'error',
-            lost: true,
-          })
-        }
-
-        if (background && background.completion !== 'silent') {
-          const { name, status, exitCode } = background
-
-          entries.push({
-            _tag: 'BackgroundFinished',
-            sequence,
-            name,
-            status,
-            ...(exitCode !== undefined && { exitCode }),
-          })
-        }
+      CommandSessionClosed: (event) => {
+        entries.push(...backgroundEntries(event))
       },
       QuestionAsked: (event) => {
         const tool = toolOf(event, event.recordedAt)
@@ -377,7 +360,17 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
       ProviderAccountBound: () => {},
       ProviderAccountChanged: () => {},
       HistoryCompacted: (event) => {
-        openWork(event).steps.push({ _tag: 'Compaction', sequence: event.sequence })
+        if (event.reason !== 'Requested') {
+          openWork(event).steps.push({ _tag: 'Compaction', sequence: event.sequence })
+        }
+      },
+      CompactionRequested: (event) => {
+        compaction = event
+      },
+      CompactionEnded: (event) => {
+        compaction = undefined
+
+        entries.push(compactionEntry(event))
       },
       InheritedHistoryCompacted: () => {},
       InstructionsLoaded: (event) => {
@@ -461,10 +454,15 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
             runningTools: runningTools(),
             queued: queued.current(),
             notices: new Map(notices),
+            compaction,
             boundaryAt,
           },
     result: (): ProjectedWork => ({
-      timeline: [...timeline(), ...queuedEntries(history, queued.current(), notices)],
+      timeline: [
+        ...timeline(),
+        ...queuedCompaction(compaction),
+        ...queuedEntries(history, queued.current(), notices),
+      ],
       runningTools: runningTools(),
       ...(runUsage && { runUsage }),
     }),

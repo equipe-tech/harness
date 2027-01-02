@@ -11,10 +11,16 @@ export const pauseNeutralTags: ReadonlyArray<ThreadEvent['_tag']> = [
   'ThreadNotificationSkipped',
   'ThreadNoticeQueued',
   'InheritedHistoryCompacted',
+  'CompactionRequested',
+  'CompactionEnded',
 ]
 
+const keepsPause = (event: ThreadEvent) =>
+  pauseNeutralTags.includes(event._tag) ||
+  (event._tag === 'HistoryCompacted' && event.reason === 'Requested')
+
 export const heldPause = (events: ReadonlyArray<ThreadEvent>) => {
-  const pause = events.findLast(({ _tag }) => !pauseNeutralTags.includes(_tag))
+  const pause = events.findLast((event) => !keepsPause(event))
 
   if (
     pause?._tag !== 'RunPaused' ||

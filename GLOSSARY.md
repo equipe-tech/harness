@@ -324,7 +324,7 @@ A disposable index of event sequences and identifiers that lets a run reconstruc
 _Avoid_: Cell checkpoint, session snapshot
 
 **Compaction**:
-An event that replaces older entries in the model context with a compiled summary to fit its size. The thread keeps the older events. The normal trigger is 80% of the compaction window.
+An event that replaces older entries in the model context with a compiled summary to fit its size. The thread keeps the older events. The normal trigger is 80% of the compaction window. A user can also request one, and it then starts at once or when the live run ends.
 _Avoid_: Summarization, truncation
 
 **Search cursor**:

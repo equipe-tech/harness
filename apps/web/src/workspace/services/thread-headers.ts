@@ -1,4 +1,5 @@
 import { sideChatsHeader } from '@harness/contracts/side-chat'
+import { compactionsHeader } from '@harness/contracts/thread-compaction'
 import {
   roomPostsHeader,
   threadFailureReadHeader,
@@ -14,6 +15,7 @@ export const threadReadHeaders = {
   [threadNoticesHeader]: '1',
   [roomPostsHeader]: '1',
   [sideChatsHeader]: '1',
+  [compactionsHeader]: '1',
 }
 
 export const threadWatchHeaders = {

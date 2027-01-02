@@ -5,7 +5,7 @@ import type { IconName } from '#components/Icon'
 
 import { threadCommandContext, threadCommands } from './app-commands.ts'
 import { focusedChat } from './app-escape.ts'
-import { liveSidebar, selectedId } from './app-queries.ts'
+import { listedThread, liveSidebar, selectedId } from './app-queries.ts'
 import { openThread } from './app-sheet.ts'
 import type { AppScope, WorkspaceResult } from './app-sheet.ts'
 import { sideHost } from './app-side-chats.ts'
@@ -24,6 +24,7 @@ import { selectableThread } from './workspace/sidebar-selection.ts'
 import type { ThreadAction } from './workspace/thread-organization.ts'
 import { archiveState, hasParent } from './workspace/thread-summary.ts'
 import { coversCoordinator, showsTerminals } from './workspace/worker-panel.ts'
+import { connectedWorkspace } from './workspace/workspace-connection.ts'
 
 type Message = typeof AppMessage.Type
 
@@ -154,6 +155,27 @@ const commands: ReadonlyArray<PaletteCommand> = [
     run: ({ live }) => (live ? AppMessage.StartedChat({}) : undefined),
   },
   { label: 'Stop run', icon: 'stop', run: stopRun },
+  {
+    label: 'Compact context',
+    icon: 'compact',
+    run: onThread(({ scope, model: { archives } }) => {
+      const { state, thread } = focusedChat(scope)
+
+      return (
+        thread &&
+        commandMessage(
+          threadCommands,
+          threadCommandContext(
+            thread,
+            { ...state, archives },
+            listedThread(scope.queries.workspace, thread.id),
+            connectedWorkspace(scope.queries.workspace) !== undefined,
+          ),
+          'compact',
+        )
+      )
+    }),
+  },
   {
     label: 'New side chat',
     icon: 'thought',

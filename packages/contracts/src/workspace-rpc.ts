@@ -54,6 +54,7 @@ import { WorkspaceRecovery } from './server-trace.ts'
 import { sideChatRpcs } from './side-chat.ts'
 import { GetThreadAlertPreviews } from './thread-alert-preview.ts'
 import { ArchiveCompletedThread, ArchiveThread, UnarchiveThread } from './thread-archive.ts'
+import { compactionRpcs } from './thread-compaction.ts'
 import { ThreadDeletion, WorktreeOutcome } from './thread-deletion.ts'
 import { RecordedAt, ThreadEvent, ThreadSequence } from './thread-event.ts'
 import { CreateThread, CreateThreadInGroup, SubmitThreadInput } from './thread-input.ts'
@@ -303,6 +304,7 @@ export const WorkspaceRpc = RpcGroup.make(
   ...memoryRpcs,
   ...workerLimitRpcs,
   ...sideChatRpcs,
+  ...compactionRpcs,
   ...roomRpcs,
   placementRpc,
   Rpc.make('EditThreadGroup', {

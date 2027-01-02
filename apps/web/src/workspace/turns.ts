@@ -26,6 +26,7 @@ export const isFinalAnswer = (entry: TimelineEntry): entry is Message =>
 
 const besideReplies = new Set<TimelineEntry['_tag']>([
   'BackgroundFinished',
+  'Compaction',
   'ThreadRequest',
   'ThreadNotice',
   'RoomPosts',

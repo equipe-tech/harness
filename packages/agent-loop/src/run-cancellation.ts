@@ -4,6 +4,7 @@ import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-eve
 import { Context, Deferred, Effect, Option, Ref } from 'effect'
 
 import type { CodeModeCells } from './code-mode-cells.ts'
+import { stoppedCompaction } from './pending-compaction.ts'
 import { recoverRun } from './run-recovery.ts'
 import type { Run } from './run-response.ts'
 import { closeOpenTasks } from './task-delegation.ts'
@@ -54,7 +55,11 @@ const commitCancellation = (
   Effect.gen(function* () {
     const saved = yield* store.appendBatch(
       threadId,
-      [...before, { _tag: 'RunCancelled', runId, ...(source && { source }) }],
+      [
+        ...before,
+        { _tag: 'RunCancelled', runId, ...(source && { source }) },
+        ...stoppedCompaction(events),
+      ],
       undefined,
       cancellationGuard(source, threadId),
     )

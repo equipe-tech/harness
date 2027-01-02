@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { RunId, ThreadId } from '@harness/contracts/ids'
+import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 
@@ -36,11 +36,14 @@ const draft = {
   trigger: Trigger.Open({ character: '/', start: 0, query: '', active: null }),
 }
 
+const noState = { stops: {}, archives: {}, drafts: {}, compactions: {} }
+
 const shown = (
   detail: ThreadDetail,
-  model: Parameters<typeof threadCommandContext>[1] = { stops: {}, archives: {}, drafts: {} },
+  model: Parameters<typeof threadCommandContext>[1] = noState,
+  connected = false,
 ) =>
-  threadDrawer(draft, threadCommandContext(detail, model), nothing, true)
+  threadDrawer(draft, threadCommandContext(detail, model, detail, connected), nothing, true)
     ?.groups.filter(({ rows }) => rows.length > 0)
     .map(({ label, rows }) => [label, rows.map((row) => row.label)])
 
@@ -50,7 +53,7 @@ test('lists the commands that apply to the thread under Commands', () => {
     shown({ ...thread, status: 'Running', runId }),
     shown(
       { ...thread, status: 'Failed', runId },
-      { stops: { [id]: { ...idleStop, runId, sending: true } }, archives: {}, drafts: {} },
+      { ...noState, stops: { [id]: { ...idleStop, runId, sending: true } } },
     ),
     shown({ ...thread, archivedAt: 1 }),
     shown({ ...thread, coordinator: ThreadId.make('coordinator') }),
@@ -61,4 +64,29 @@ test('lists the commands that apply to the thread under Commands', () => {
     [['Commands', ['/model', '/new']]],
     [['Commands', ['/model', '/new']]],
   ])
+})
+
+test('offers /compact only when the server can compact the thread', () => {
+  const message = { _tag: 'Message', role: 'User', sequence: 1, text: 'Hi', sentAt: null } as const
+  const talked = { ...thread, timeline: [message] }
+  const queued = { _tag: 'Compaction', sequence: 2, status: 'Queued' } as const
+  const question = { runId, toolCallId: ToolCallId.make('ask'), questions: [] }
+
+  const offered = (detail: ThreadDetail, model = noState, connected = true) =>
+    JSON.stringify(shown(detail, model, connected)).includes('/compact')
+
+  const sending = { ...noState, compactions: { [id]: { sending: true, problem: null } } }
+
+  expect([
+    offered(talked),
+    offered({ ...talked, status: 'Running', runId }),
+    offered(thread),
+    offered(talked, noState, false),
+    offered(talked, sending),
+    offered({ ...talked, status: 'Failed', runId, timeline: [message, queued] }),
+    offered({ ...talked, status: 'Running', runId, timeline: [message, queued] }),
+    offered({ ...talked, pendingQuestion: question }),
+    offered({ ...talked, archivedAt: 1 }),
+    offered({ ...talked, coordinator: ThreadId.make('coordinator') }),
+  ]).toEqual([true, true, false, false, false, true, false, false, false, false])
 })

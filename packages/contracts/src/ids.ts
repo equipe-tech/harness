@@ -24,6 +24,10 @@ export const NoticeId = Schema.NonEmptyString.pipe(Schema.brand('NoticeId'))
 
 export type NoticeId = typeof NoticeId.Type
 
+export const CompactionId = Schema.NonEmptyString.pipe(Schema.brand('CompactionId'))
+
+export type CompactionId = typeof CompactionId.Type
+
 export const ToolCallId = Schema.NonEmptyString.pipe(Schema.brand('ToolCallId'))
 
 export type ToolCallId = typeof ToolCallId.Type

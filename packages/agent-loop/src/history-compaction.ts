@@ -230,6 +230,10 @@ export const retainedTokens = (
   tokens: number,
   trigger: number,
 ) => {
+  if (reason === 'Requested') {
+    return 0
+  }
+
   const target = retainedFraction * (reason === 'Overflow' ? Math.min(window, tokens) : window)
 
   return adaptiveCompaction ? Math.min(trigger * 0.65, target) : target

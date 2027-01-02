@@ -24,6 +24,7 @@ import { stopBlocksRun } from './workspace/run-stop-state.ts'
 import type { PickedSettings } from './workspace/side-chat-messages.ts'
 import { asksBeside } from './workspace/side-command.ts'
 import { unsentSide } from './workspace/side-start.ts'
+import { compactionProblem } from './workspace/thread-compaction.ts'
 import { blankDraft, draftBlocked, queuedRetry } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { isRunning } from './workspace/thread-summary.ts'
@@ -85,6 +86,13 @@ const sideSettings = (id: ThreadId, { side }: ThreadDraft, summary: ThreadSummar
     ? (settings: typeof PickedSettings.Type) => AppMessage.PickedSideSettings({ id, settings })
     : undefined
 
+const shownNotice = (
+  id: ThreadId,
+  draft: ThreadDraft,
+  { manualNavigation, compactions }: AppModel,
+  notice: string | undefined,
+) => outboxNotice(draft, manualNavigation) ?? notice ?? compactionProblem(compactions[id])
+
 export const renderDraft = (
   thread: ThreadDetail,
   state: AppModel,
@@ -120,7 +128,7 @@ export const renderDraft = (
     recovery,
     stopping,
     picker: state.preferences.models.picker,
-    notice: outboxNotice(draft, state.manualNavigation) ?? notice,
+    notice: shownNotice(id, draft, state, notice),
     edit: (message: MessageDraft, caret: Caret, rejected: ReadonlyArray<FileRejection>) =>
       AppMessage.EditedDraft({ id, message, caret, rejected }),
     moved: (caret: Caret) => AppMessage.MovedCaret({ id, caret }),

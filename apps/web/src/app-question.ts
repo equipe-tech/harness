@@ -15,6 +15,7 @@ import { threadModelLabel } from './workspace/model-menu.ts'
 import { questionOwner } from './workspace/room-panel.ts'
 import { runNotice } from './workspace/run-notice.ts'
 import { idleStop } from './workspace/run-stop-state.ts'
+import { compactionProblem } from './workspace/thread-compaction.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 import { isSideChat } from './workspace/thread-summary.ts'
 import { shownPreview } from './workspace/worker-panel.ts'
@@ -28,7 +29,8 @@ const questionNotice = (thread: ThreadDetail, state: AppModel) => {
   const archive = state.archives[thread.id] ?? idleArchiveChange
 
   return archive.error === null
-    ? runNotice(thread, blankDraft, state.stops[thread.id] ?? idleStop)
+    ? (runNotice(thread, blankDraft, state.stops[thread.id] ?? idleStop) ??
+        compactionProblem(state.compactions[thread.id]))
     : threadChangeFailureText(archive.error, 'archive')
 }
 

@@ -1,5 +1,6 @@
 import { BunSocket } from '@effect/platform-bun'
 import { sideChatsHeader } from '@harness/contracts/side-chat'
+import { compactionsHeader } from '@harness/contracts/thread-compaction'
 import {
   roomPostsHeader,
   threadNoticesHeader,
@@ -61,6 +62,7 @@ const connect = Effect.gen(function* () {
     [threadNoticesHeader]: '1',
     [sideChatsHeader]: '1',
     [roomPostsHeader]: '1',
+    [compactionsHeader]: '1',
   }
 
   const readThread = (request: Parameters<typeof client.GetThread>[0]) =>

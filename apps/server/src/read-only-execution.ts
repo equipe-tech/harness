@@ -21,6 +21,7 @@ export const readOnlyExecution = {
   submitReply: readOnly,
   cancel: readOnly,
   stop: readOnly,
+  compact: readOnly,
   setQuotaResume: readOnly,
   continueWithModel: readOnly,
   cancelInput: readOnly,

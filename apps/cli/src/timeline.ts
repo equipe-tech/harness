@@ -105,6 +105,8 @@ const eventLine = (now: () => number) =>
       ProviderAccountBound: () => undefined,
       ProviderAccountChanged: () => 'Provider account changed.',
       HistoryCompacted: () => 'History compacted.',
+      CompactionRequested: () => undefined,
+      CompactionEnded: () => undefined,
       InheritedHistoryCompacted: () => undefined,
       AttachmentsWithheld: () => undefined,
       InstructionsLoaded: ({ files }) =>

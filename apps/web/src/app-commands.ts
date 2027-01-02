@@ -24,6 +24,7 @@ import type { Stop } from './workspace/run-stop-state.ts'
 import { hostsSideChats, sideChatsOf } from './workspace/side-chats.ts'
 import { skillDrawer, slashDrawer } from './workspace/skill-mentions.ts'
 import type { SkillList } from './workspace/skill-mentions.ts'
+import { compactable } from './workspace/thread-compaction.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { isArchived } from './workspace/thread-summary.ts'
 import { mentionDrawer } from './workspace/worker-mentions.ts'
@@ -35,6 +36,7 @@ type ThreadCommandContext = {
   readonly stop: typeof Stop.Type
   readonly archive: ArchiveChange
   readonly archived: boolean
+  readonly compacts: boolean
   readonly asks: boolean
 }
 
@@ -44,6 +46,7 @@ export type ThreadCommandMessage = Extract<
     readonly _tag:
       | 'ChangedModelMenu'
       | 'RequestedStop'
+      | 'RequestedCompaction'
       | 'RequestedArchive'
       | 'StartedChat'
       | 'RequestedSideChat'
@@ -73,6 +76,12 @@ export const threadCommands: ReadonlyArray<
         : AppMessage.RequestedStop({ id, runId }),
   },
   {
+    name: 'compact',
+    description: 'Compact the context of this thread',
+    run: ({ thread: { id }, compacts }) =>
+      compacts ? AppMessage.RequestedCompaction({ id }) : undefined,
+  },
+  {
     name: 'archive',
     description: 'Archive this thread',
     run: ({ thread, archive, archived }) =>
@@ -97,7 +106,7 @@ const leadsMessage = (draft: ThreadDraft | undefined) =>
 
 export const threadCommandContext = (
   thread: ThreadDetail,
-  model: Pick<AppModel, 'stops' | 'archives' | 'drafts'>,
+  model: Pick<AppModel, 'stops' | 'archives' | 'drafts' | 'compactions'>,
   summary: ThreadSummary = thread,
   connected = false,
 ): ThreadCommandContext => ({
@@ -105,6 +114,10 @@ export const threadCommandContext = (
   stop: model.stops[thread.id] ?? idleStop,
   archive: model.archives[thread.id] ?? idleArchiveChange,
   archived: isArchived(summary, model.archives[thread.id]),
+  compacts:
+    connected &&
+    !isArchived(summary, model.archives[thread.id]) &&
+    compactable(thread, model.compactions[thread.id]),
   asks:
     connected &&
     hostsSideChats(summary, model.archives[thread.id]) &&

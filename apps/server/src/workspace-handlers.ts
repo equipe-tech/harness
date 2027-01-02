@@ -250,6 +250,13 @@ export const workspaceHandlers = (live: boolean, port: number) =>
             }),
           CancelThreadRun: ({ id, runId }) =>
             execution.cancel(id, runId).pipe(Effect.tap(changed(id))),
+          CompactThread: (request) =>
+            creation
+              .ensureReady(request.id)
+              .pipe(
+                Effect.andThen(sideChats.send(request.id, execution.compact(request))),
+                Effect.tap(changed(request.id)),
+              ),
           SetQuotaResume: execution.setQuotaResume,
           ContinueWithModel: (request) =>
             sideChats
