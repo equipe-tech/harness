@@ -17,6 +17,7 @@ import {
 import { workspaceResumeHeader } from '@harness/contracts/workspace-sync'
 import type { WorkspaceState } from '@harness/contracts/workspace-sync'
 import { Clock, Context, Duration, Effect, Layer, Redacted, Schedule, Schema, Stream } from 'effect'
+import type { Scope } from 'effect'
 import { Headers } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 
@@ -25,6 +26,7 @@ import { BackgroundWatch } from './BackgroundWatch.ts'
 import { GitHubStreams } from './GitHubStreams.ts'
 import { pullRequestWatch } from './PullRequestWatch.ts'
 import { roomWatch } from './RoomWatch.ts'
+import { standbySocket } from './standby-socket.ts'
 import { TerminalWatch } from './TerminalWatch.ts'
 import {
   ThreadAttemptFailed,
@@ -71,9 +73,13 @@ export type OpenWatch = <A, E extends { readonly _tag: string }>(
   ) => Stream.Stream<A, E, RpcClient.Protocol>,
 ) => Stream.Stream<A, WorkspaceError>
 
-export class WorkspaceLive extends Context.Service<WorkspaceLive, OpenWatch>()(
-  'web/WorkspaceLive',
-) {}
+export class WorkspaceLive extends Context.Service<
+  WorkspaceLive,
+  {
+    readonly open: OpenWatch
+    readonly standby: Effect.Effect<OpenWatch, never, Scope.Scope>
+  }
+>()('web/WorkspaceLive') {}
 
 const WorkspacePingTimeout = Context.Reference<Effect.Effect<void>>('web/WorkspacePingTimeout', {
   defaultValue: () => Effect.void,
@@ -399,39 +405,50 @@ export const workspaceWatches = (
     readonly guard?: <A, E>(stream: Stream.Stream<A, E>) => Stream.Stream<A, E | WorkspaceError>
   },
 ) => {
-  const open: OpenWatch = (request) =>
-    Stream.unwrap(
-      Effect.gen(function* () {
-        const client = yield* watchClient
+  const provenSocket = Effect.gen(function* () {
+    const protocol = yield* Layer.build(socketProtocol)
+    const client = yield* Effect.provideContext(watchClient, protocol)
 
-        if (access.verify) {
-          yield* access.verify((challenge) =>
-            requireServerSupport(client.ProveEnvironment({ challenge })),
-          )
-        }
+    if (access.verify) {
+      yield* access.verify((challenge) =>
+        requireServerSupport(client.ProveEnvironment({ challenge })),
+      )
+    }
 
-        const token = access.token()
+    return { client, protocol }
+  })
 
-        const headers =
-          token === undefined ? undefined : { authorization: `Bearer ${Redacted.value(token)}` }
+  const openOn =
+    (socket: typeof provenSocket): OpenWatch =>
+    (request) =>
+      Stream.unwrap(
+        Effect.map(socket, ({ client, protocol }) => {
+          const token = access.token()
 
-        return request(client, headers)
-      }),
-    ).pipe(
-      Stream.provide(socketProtocol),
-      (stream) => (access.guard ? access.guard(stream) : stream),
-      Stream.mapError(workspaceFailure),
-      Stream.tapError(({ reason }) => {
-        if (reason === 'EnvironmentMismatch' && access.redirect) {
-          return Effect.sync(access.redirect)
-        }
+          const headers =
+            token === undefined ? undefined : { authorization: `Bearer ${Redacted.value(token)}` }
 
-        return reason === 'Unauthorized' ? Effect.sync(access.lock) : Effect.void
-      }),
-    )
+          return request(client, headers).pipe(Stream.provide(protocol))
+        }),
+      ).pipe(
+        (stream) => (access.guard ? access.guard(stream) : stream),
+        Stream.mapError(workspaceFailure),
+        Stream.tapError(({ reason }) => {
+          if (reason === 'EnvironmentMismatch' && access.redirect) {
+            return Effect.sync(access.redirect)
+          }
+
+          return reason === 'Unauthorized' ? Effect.sync(access.lock) : Effect.void
+        }),
+      )
+
+  const open = openOn(provenSocket)
 
   return Layer.mergeAll(
-    Layer.succeed(WorkspaceLive, open),
+    Layer.succeed(WorkspaceLive, {
+      open,
+      standby: Effect.map(standbySocket(provenSocket), openOn),
+    }),
     Layer.succeed(BackgroundWatch, {
       commands: (id) =>
         open((client, headers) => client.WatchBackgroundCommands({ id }, { headers })).pipe(

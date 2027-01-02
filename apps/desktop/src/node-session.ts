@@ -8,6 +8,7 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Exit, Fiber, FiberMap, FiberSet, RcMap, Semaphore, Stream } from 'effect'
 
 import { WorkspaceTransport } from '../../web/src/workspace/services/EnvironmentConnection.ts'
+import { WorkspaceLive } from '../../web/src/workspace/services/WorkspaceClient.ts'
 import { wakeSignal } from './connection-supervisor.ts'
 import { manageNodes } from './node-management.ts'
 import { nodeEvent, readNodeRequest } from './node-pipe.ts'
@@ -50,6 +51,8 @@ const terminal = (reason: string) =>
 const openRoute = Effect.fnUntraced(function* (id: EnvironmentId, generation: string, send: Emit) {
   const context = yield* Effect.context<SshWorkspace>()
   const transport = yield* WorkspaceTransport
+  const { standby } = yield* WorkspaceLive
+  const openThread = yield* standby
   const calls = yield* FiberMap.make<string>()
   const cancellations = yield* FiberSet.make()
   const credits = new Map<string, Deferred.Deferred<void>>()
@@ -79,7 +82,7 @@ const openRoute = Effect.fnUntraced(function* (id: EnvironmentId, generation: st
           Effect.flatMap((body) => send({ _tag: 'Reply', ...target, body })),
         )
       case 'Watch':
-        return nodeWatch(request.rpc).pipe(
+        return nodeWatch(request.rpc, openThread).pipe(
           Stream.runForEach((value) =>
             Effect.gen(function* () {
               const credit = yield* Deferred.make<void>()

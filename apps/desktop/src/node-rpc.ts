@@ -24,6 +24,7 @@ import {
   WorkspaceLive,
   workspaceFailure,
 } from '../../web/src/workspace/services/WorkspaceClient.ts'
+import type { OpenWatch } from '../../web/src/workspace/services/WorkspaceClient.ts'
 
 const start = new Set(['CreateThread', 'CreateThreadInGroup', 'GetRemoteThreadStart'])
 const strict = { onExcessProperty: 'error' } as const
@@ -105,7 +106,7 @@ const watchHeaders = ({ tag, resume }: typeof DesktopWatch.Type) => {
   }
 }
 
-export const nodeWatch = (request: typeof DesktopWatch.Type) =>
+export const nodeWatch = (request: typeof DesktopWatch.Type, openThread: OpenWatch) =>
   Stream.unwrap(
     Effect.gen(function* () {
       const rpc = watchOperations.find(({ _tag }) => _tag === request.tag)
@@ -119,7 +120,8 @@ export const nodeWatch = (request: typeof DesktopWatch.Type) =>
         strict,
       ).pipe(Effect.mapError(invalid))
 
-      const open = yield* WorkspaceLive
+      const live = yield* WorkspaceLive
+      const open = request.tag === 'WatchThread' ? openThread : live.open
 
       return open((_, authorization) =>
         Stream.unwrap(

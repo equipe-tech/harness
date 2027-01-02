@@ -1,12 +1,15 @@
 import { expect, test } from 'bun:test'
 
 import { InputId, ThreadId } from '@harness/contracts/ids'
-import { Effect } from 'effect'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Effect, Stream } from 'effect'
 import { HttpClient, HttpClientResponse, HttpServerRequest } from 'effect/http'
 import type { HttpClientError } from 'effect/http'
 
 import { remoteStart } from '../../server/src/remote-project.fixture.ts'
-import { nodeCommand } from './node-rpc.ts'
+import { WorkspaceLive } from '../../web/src/workspace/services/WorkspaceClient.ts'
+import type { OpenWatch } from '../../web/src/workspace/services/WorkspaceClient.ts'
+import { nodeCommand, nodeWatch } from './node-rpc.ts'
 
 const inspect = HttpClient.makeWith<
   HttpClientError.HttpClientError,
@@ -63,4 +66,26 @@ test.each([
   const error = await Effect.runPromise(Effect.flip(send(tag, payload)))
 
   expect(error.reason).toBe('InvalidInput')
+})
+
+const opens =
+  (reason: 'NotFound' | 'Unavailable'): OpenWatch =>
+  () =>
+    Stream.fail(new WorkspaceError({ reason }))
+
+test.each([
+  ['WatchThread', { id }, 'NotFound'],
+  ['WatchWorkspace', null, 'Unavailable'],
+] as const)('%s opens on the socket kept for its kind', async (tag, payload, reason) => {
+  const error = await nodeWatch({ _tag: 'Request', id: 42, tag, payload }, opens('NotFound')).pipe(
+    Stream.runDrain,
+    Effect.flip,
+    Effect.provideService(WorkspaceLive, {
+      open: opens('Unavailable'),
+      standby: Effect.die('Unexpected standby'),
+    }),
+    Effect.runPromise,
+  )
+
+  expect(error.reason).toBe(reason)
 })
