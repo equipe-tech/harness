@@ -31,6 +31,7 @@ import { ProjectCreation } from './project-creation.ts'
 import { ProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { PullRequests } from './pull-requests.ts'
+import { sendsQueuedMessage } from './queue-changes.ts'
 import { roomHandlers, roomWatches } from './room-handlers.ts'
 import { Rooms } from './rooms.ts'
 import { ServerStatusReader } from './server-status.ts'
@@ -250,6 +251,16 @@ export const workspaceHandlers = (live: boolean, port: number) =>
             }),
           CancelThreadRun: ({ id, runId }) =>
             execution.cancel(id, runId).pipe(Effect.tap(changed(id))),
+          ChangeQueuedMessage: (request) =>
+            sideChats
+              .send(
+                request.id,
+                Effect.andThen(
+                  sendsQueuedMessage(request) ? sideChats.resume(request.id) : Effect.void,
+                  execution.changeQueue(request),
+                ),
+              )
+              .pipe(Effect.tap(changed(request.id))),
           SetQuotaResume: execution.setQuotaResume,
           ContinueWithModel: (request) =>
             sideChats

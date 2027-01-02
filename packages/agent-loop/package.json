@@ -34,6 +34,8 @@
     "./room-wakes": "./src/room-wakes.ts",
     "./run-authority": "./src/run-authority.ts",
     "./run-cancellation": "./src/run-cancellation.ts",
+    "./queue-changes": "./src/queue-changes.ts",
+    "./queued-messages": "./src/queued-messages.ts",
     "./schema-update": "./src/schema-update.ts",
     "./task-checkouts": "./src/task-checkouts.ts",
     "./task-delegation": "./src/task-delegation.ts",

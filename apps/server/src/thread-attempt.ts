@@ -1,4 +1,5 @@
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
+import { isQueuedMessage } from '@harness/agent-loop/queued-messages'
 import { inputRun, withdrawSavedInput } from '@harness/agent-loop/run-cancellation'
 import { ThreadReadPolicy } from '@harness/agent-loop/thread-database'
 import { matchInput, sameAnswer, sameAttachmentIds } from '@harness/agent-loop/thread-input'
@@ -24,7 +25,8 @@ import {
   wakesOnSavedOutcome,
 } from './agent-delivery.ts'
 import type { AgentAttempt, AgentWake } from './agent-delivery.ts'
-import { inputMentions, invalidInput, submitInput } from './thread-input-delivery.ts'
+import { invalidInput } from './input-rejection.ts'
+import { inputMentions, submitInput } from './thread-input-delivery.ts'
 import type { ThreadLookup } from './thread-lookup.ts'
 import { workerAccount } from './worker-account.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -293,7 +295,11 @@ const receiptResume = (
   last: ThreadEvent | undefined,
 ): Receipt['resume'] => {
   if (prior._tag === 'InputQueued') {
-    return last?._tag === 'InputAccepted' ? undefined : 'Queued'
+    return last?._tag === 'InputAccepted' ||
+      last?._tag === 'InputWithdrawn' ||
+      isQueuedMessage(prior)
+      ? undefined
+      : 'Queued'
   }
 
   return last?._tag === 'ToolCallFinished' && last.sequence === prior.sequence + 1
@@ -325,7 +331,9 @@ export const savedReceipt = (database: string, request: SubmitThreadInput) =>
 
     if (
       !matchInput(prior, submission) ||
-      (prior._tag === 'InputQueued' && last?._tag === 'InputWithdrawn')
+      (prior._tag === 'InputQueued' &&
+        last?._tag === 'InputWithdrawn' &&
+        last.replacedBy === undefined)
     ) {
       return yield* new WorkspaceError({ reason: 'InvalidInput' })
     }
@@ -408,7 +416,11 @@ const refuseUnseenQuestion = Effect.fnUntraced(function* (
   database: string,
   { request, steered }: Extract<Attempt, { readonly _tag: 'Input' }>,
 ) {
-  if (steered && projectPendingQuestion(yield* savedEvents(database, request.id)) !== undefined) {
+  if (
+    steered &&
+    request.delivery === undefined &&
+    projectPendingQuestion(yield* savedEvents(database, request.id)) !== undefined
+  ) {
     return yield* new WorkspaceError({ reason: 'Busy' })
   }
 })

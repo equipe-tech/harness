@@ -294,8 +294,16 @@ The default delivery of user input to a running thread. It stops the response at
 _Avoid_: Steer, preempt
 
 **Follow-up**:
-A delivery of input that waits until the run would end.
-_Avoid_: Queue
+A delivery of input that waits until the run would end. The server uses it for background completions and the messages of other threads, and a client uses it for a queued message.
+_Avoid_: Queue, which names the queued messages of a thread
+
+**Queued message**:
+A message of the user with the follow-up delivery that no run accepted yet. The user can edit, move, remove or send it. Each one gets its own run.
+_Avoid_: Queued run, pending message, which names a message that the server has not confirmed
+
+**Queue hold**:
+The state after a cancelled or failed run in which queued messages wait for the next message of the user.
+_Avoid_: Paused queue
 
 **Cancel**:
 A request that ends a run and cancels its running tool calls.
@@ -437,5 +445,5 @@ A `stop_worker` call of a coordinator. It closes the open task of one worker and
 _Avoid_: Kill, cancel, which names Stop by a user
 
 **Withdrawn input**:
-A queued input of a worker thread that the server removed before a run accepted it, because no open task holds it. No model request carries its text.
+An input that left the pending inputs before a run accepted it. The server withdraws the input of a worker that no open task holds. A removed queued message is withdrawn, and an edit, a move or a send withdraws the input that it replaces. No model request carries its text.
 _Avoid_: Cancelled input, which is an input whose run a client cancelled

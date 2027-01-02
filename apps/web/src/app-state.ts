@@ -48,6 +48,8 @@ import {
 import { pullRequestMessages } from './workspace/pull-request-messages.ts'
 import { pullRequestPageMessages } from './workspace/pull-request-page-messages.ts'
 import { emptyPullRequestPanel, PullRequestPanel } from './workspace/pull-request-state.ts'
+import { queueMessages } from './workspace/queue-commands.ts'
+import { initialQueues, MessageQueues } from './workspace/queue-edit.ts'
 import { roomMessages } from './workspace/room-messages.ts'
 import { initialRooms, RoomPanel } from './workspace/room-panel.ts'
 import { Stop } from './workspace/run-stop-state.ts'
@@ -184,6 +186,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClosedSidebar: {},
   PressedEscape: {},
   ...composerMessages,
+  ...queueMessages,
   RequestedStop: { id: ThreadId, runId: RunId },
   StoppedRun: { id: ThreadId, runId: RunId },
   FailedStop: { id: ThreadId, runId: RunId, reason: WorkspaceError.fields.reason },
@@ -322,6 +325,7 @@ export const AppModel = Schema.Struct({
   heldUnread: Schema.NullOr(HeldUnread),
   draggingFiles: Schema.NullOr(ThreadId),
   drafts: Schema.Record(Schema.String, ThreadDraft),
+  queues: MessageQueues,
   unsavedDrafts: Schema.Array(ThreadId),
   savingEditors: Schema.Natural,
   failedEditorSaves: Schema.Array(ThreadId),
@@ -443,6 +447,7 @@ export const initialModel = (
   heldUnread: null,
   draggingFiles: null,
   drafts,
+  queues: initialQueues,
   unsavedDrafts: [],
   savingEditors: 0,
   failedEditorSaves: [],

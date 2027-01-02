@@ -54,6 +54,7 @@ const entries: Partial<Record<SettingsArea, ReadonlyArray<Entry>>> = {
     ['Work display', 'settings-work-display', 'summary recent full zen steps verbose detail'],
     ['Composer style', 'composer-style', 'rounded squared soft input'],
     ['Show skills in slash menu', 'skills-in-slash-menu', 'command'],
+    ['While the agent works', 'follow-up', 'queue steer interrupt follow-up enter send'],
     ['Esc stops the running agent', 'escape-stops-run', 'escape cancel interrupt keyboard'],
   ],
   Notifications: [

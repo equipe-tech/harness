@@ -7,9 +7,11 @@ import { AttachmentStore } from './attachment-store.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
 import type { LoopCatalog } from './code-mode-tools.ts'
 import { instructionLoader } from './directory-instructions.ts'
+import { makeGatedInput } from './gated-input.ts'
 import { appendHistory } from './history-lineage.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
 import { ParentThreads } from './parent-threads.ts'
+import type { QueueChanged, QueueRequest } from './queue-changes.ts'
 import { QuotaLedger } from './quota-ledger.ts'
 import { makeRequestInheritance } from './request-inheritance.ts'
 import { replayableMemory } from './request-memory.ts'
@@ -25,36 +27,21 @@ import { recoveredRun, recoverRun, runStartReader } from './run-recovery.ts'
 import { makeModelRequest } from './run-request.ts'
 import { hasSiblings, makeResponseRunner, responseFailure } from './run-response.ts'
 import type { Run, Streaming } from './run-response.ts'
-import {
-  closeInterruptedRun,
-  idle,
-  interruptResponse,
-  makeControl,
-  makeRun,
-  signalNotice,
-  takesInput,
-} from './thread-control.ts'
+import { closeInterruptedRun, idle, makeControl, makeRun, signalNotice } from './thread-control.ts'
 import type { ThreadControl } from './thread-control.ts'
-import { commitThreadInput, continuationInput, makeSubmit } from './thread-input.ts'
-import type { CoordinationGuard, InputRejection } from './thread-input.ts'
+import { continuationInput, makeSubmit } from './thread-input.ts'
+import type { CoordinationGuard, InputRejection, ThreadSubmission } from './thread-input.ts'
 import { commitNotice } from './thread-notices.ts'
 import type { NoticeReceipt, ThreadNotice } from './thread-notices.ts'
 import { initialRunInput, pendingInput } from './thread-projections.ts'
 import type { PendingInput, RunAdmission } from './thread-projections.ts'
-import {
-  projectPendingQuestion,
-  projectPendingCalls,
-  projectThreadRun,
-  waitsForRun,
-} from './thread-status.ts'
+import { projectPendingCalls, projectThreadRun, waitsForRun } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { ThreadStoreError } from './thread-store.ts'
 import { ToolOutputSpill } from './tool-output.ts'
 import { workerDelegation } from './worker-delegation.ts'
 
 type AgentLoopError = ProviderError | ThreadStoreError
-
-type LoopInput = Parameters<typeof commitThreadInput>[2]
 
 export { CellWorkerPool } from './cell-worker-pool.ts'
 
@@ -67,7 +54,7 @@ export class AgentLoop extends Context.Service<
     readonly signalRead: (threadId: ThreadId) => Effect.Effect<void>
     readonly steer: (
       threadId: ThreadId,
-      submission: LoopInput,
+      submission: ThreadSubmission,
     ) => Effect.Effect<Option.Option<InputId>, ThreadStoreError | InputRejection>
     readonly requestContinuation: (
       threadId: ThreadId,
@@ -95,6 +82,10 @@ export class AgentLoop extends Context.Service<
       notice: ThreadNotice,
       guard: CoordinationGuard,
     ) => Effect.Effect<NoticeReceipt | 'busy', ThreadStoreError>
+    readonly changeQueue: (
+      threadId: ThreadId,
+      request: QueueRequest,
+    ) => Effect.Effect<QueueChanged, ThreadStoreError | InputRejection>
     readonly run: (
       threadId: ThreadId,
       admission?: RunAdmission,
@@ -430,31 +421,16 @@ export class AgentLoop extends Context.Service<
       const cancel = (threadId: ThreadId, target?: RunTarget) =>
         Effect.asVoid(stop(threadId, target))
 
-      const commitAt = (control: ThreadControl, threadId: ThreadId, submission: LoopInput) =>
-        commitThreadInput(store, threadId, submission, imageInput, attachments).pipe(
-          Effect.tap(({ interrupt }) => (interrupt ? interruptResponse(control) : Effect.void)),
-          Effect.map(({ inputId }) => inputId),
-        )
+      const input = makeGatedInput(store, imageInput, attachments)
 
-      const commit = (threadId: ThreadId, submission: LoopInput) =>
-        guarded(threadId, (control) => commitAt(control, threadId, submission))
+      const commit = (threadId: ThreadId, submission: ThreadSubmission) =>
+        guarded(threadId, (control) => input.commit(control, threadId, submission))
 
       return AgentLoop.of({
         submit: makeSubmit(commit),
         signalRead: (threadId) => Effect.asVoid(guarded(threadId, signalNotice)),
         steer: (threadId, submission) =>
-          guarded(threadId, (control) =>
-            Effect.gen(function* () {
-              if (
-                !takesInput(control) ||
-                projectPendingQuestion(yield* store.read(threadId)) !== undefined
-              ) {
-                return Option.none<InputId>()
-              }
-
-              return Option.some(yield* commitAt(control, threadId, submission))
-            }),
-          ),
+          guarded(threadId, (control) => input.steer(control, threadId, submission)),
         requestContinuation: (threadId, inputId, model) =>
           commit(threadId, continuationInput(inputId, model)),
         cancel,
@@ -470,6 +446,8 @@ export class AgentLoop extends Context.Service<
           ),
         withdrawInput: (threadId, inputId) =>
           guarded(threadId, () => withdrawInput(store, threadId, inputId)),
+        changeQueue: (threadId, request) =>
+          guarded(threadId, (control) => input.changeQueue(control, threadId, request)),
         queueNotice: (threadId, notice, guard) =>
           Effect.scoped(
             Effect.flatMap(RcMap.get(threads, threadId), (control) =>

@@ -265,7 +265,7 @@ type Field<M> = {
     | ((message: MessageDraft, caret: Caret, rejected: ReadonlyArray<FileRejection>) => M)
     | undefined
   readonly moved: ((caret: Caret) => M) | undefined
-  readonly entered: (() => M) | undefined
+  readonly entered: ((alternate: boolean) => M) | undefined
   readonly images: ReadonlyArray<DraftImage> | undefined
   readonly drawer: FieldDrawer<M> | undefined
   readonly keys?: FieldKeys<M>
@@ -301,7 +301,7 @@ const pressedKey = <M>(field: Field<M>, press: Html.KeyPayload) => {
   }
 
   if (press.key === 'Enter' && !press.shift) {
-    return field.entered?.()
+    return field.entered?.(press.meta || press.ctrl)
   }
 
   return field.drawer === undefined ? plainKey(field.keys, press) : field.drawer.pressed(press)

@@ -6,6 +6,7 @@ import { CellId, InputId, NoticeId, ResponseId, RunId, ThreadId, ToolCallId } fr
 import { attachmentCountLimit, InputAttachment, InputAttachments } from './input-attachment.ts'
 import { Mentions } from './mention.ts'
 import { legacyQuestion, QuestionReply, Questions } from './question.ts'
+import { QueuePlace } from './queue-place.ts'
 import { RoomId, roomLimits } from './room.ts'
 import { CreateThread } from './thread-input.ts'
 import { ThreadSettings } from './thread-settings.ts'
@@ -148,6 +149,7 @@ export const ThreadEventData = Schema.Union([
     mayCoordinate: Schema.optionalKey(Schema.Literal(true)),
     mayNotify: Schema.optionalKey(Schema.Literal(true)),
     model: Schema.optionalKey(Schema.NonEmptyString),
+    queue: Schema.optionalKey(QueuePlace),
     background: Schema.optionalKey(
       Schema.Array(
         Schema.Struct({
@@ -162,7 +164,10 @@ export const ThreadEventData = Schema.Union([
     ),
   }),
   Schema.TaggedStruct('InputAccepted', { inputId: InputId, runId: RunId }),
-  Schema.TaggedStruct('InputWithdrawn', { inputId: InputId }),
+  Schema.TaggedStruct('InputWithdrawn', {
+    inputId: InputId,
+    replacedBy: Schema.optionalKey(InputId),
+  }),
   Schema.TaggedStruct('ThreadRequested', {
     runId: RunId,
     toolCallId: ToolCallId,

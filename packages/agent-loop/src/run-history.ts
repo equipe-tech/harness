@@ -6,6 +6,7 @@ import { archiveToolSources } from './archived-tool-sources.ts'
 import { waitedCell } from './cell-collection.ts'
 import { followHistory, operationalState } from './history-lineage.ts'
 import type { OperationalState } from './operational-state.ts'
+import { stopsQueue } from './queued-messages.ts'
 import { recallToolName } from './thread-recall.ts'
 import { projectThreadRun } from './thread-status.ts'
 
@@ -112,6 +113,15 @@ const exchanges = new Set<ThreadEvent['_tag']>([
 const referencesRun = (event: ThreadEvent) =>
   'runId' in event && event._tag !== 'CommandSessionClosed'
 
+const settlesRun = (
+  event: ThreadEvent,
+  firstKept: number,
+  { queueHeld }: OperationalState,
+): event is Extract<ThreadEvent, { _tag: 'RunEnded' | 'RunCancelled' }> =>
+  event.sequence < firstKept &&
+  (event._tag === 'RunEnded' || event._tag === 'RunCancelled') &&
+  !(queueHeld && stopsQueue(event))
+
 const settledRuns = (
   events: ReadonlyArray<ThreadEvent>,
   firstKept: number,
@@ -120,10 +130,7 @@ const settledRuns = (
   const runs = new Set<RunId>()
 
   for (const event of events) {
-    if (
-      event.sequence < firstKept &&
-      (event._tag === 'RunEnded' || event._tag === 'RunCancelled')
-    ) {
+    if (settlesRun(event, firstKept, state)) {
       runs.add(event.runId)
     } else if (referencesRun(event)) {
       runs.delete(event.runId)

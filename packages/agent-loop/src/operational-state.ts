@@ -7,6 +7,7 @@ import type { CallRecovery } from './call-recovery.ts'
 import { cellDraft, emptyCellBook } from './cell-collection.ts'
 import type { CellBook } from './cell-collection.ts'
 import { copyOnWrite } from './copy-on-write-map.ts'
+import { nextQueueHold } from './queued-messages.ts'
 import { advanceRunTasks, emptyRunTasks, isTaskEvent } from './run-tasks.ts'
 import type { RunTasks } from './run-tasks.ts'
 
@@ -53,6 +54,7 @@ export type OperationalState = {
   readonly waitRuns: HashSet.HashSet<RunId>
   readonly submissions: HashMap.HashMap<InputId, QueuedInput | Answer>
   readonly queued: ReadonlyMap<InputId, QueuedInput>
+  readonly queueHeld: boolean
   readonly notices: ReadonlyMap<NoticeId, QueuedNotice>
   readonly accountChange: number
   readonly bindings: HashMap.HashMap<RunId, ReadonlyArray<string>>
@@ -80,6 +82,7 @@ export const emptyOperationalState: OperationalState = {
   waitRuns: HashSet.empty(),
   submissions: HashMap.empty(),
   queued: new Map(),
+  queueHeld: false,
   notices: new Map(),
   accountChange: 0,
   bindings: HashMap.empty(),
@@ -395,6 +398,13 @@ export const extendOperationalState = (
     draft.lastSequence = event.sequence
 
     advanceEvent(draft, drafts, event, index)
+
+    draft.queueHeld = nextQueueHold(
+      draft.queueHeld,
+      event,
+      getQueued(drafts).read(),
+      draft.threadRun.runId !== undefined,
+    )
   }
 
   return {

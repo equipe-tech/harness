@@ -1,4 +1,6 @@
 import type { AgentLoop } from '@harness/agent-loop/agent-loop'
+import { commitQueueChange } from '@harness/agent-loop/queue-changes'
+import type { QueueChanged, QueueRequest } from '@harness/agent-loop/queue-changes'
 import {
   cancelledRun,
   cancelSavedAgent,
@@ -24,14 +26,17 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadAuthority, ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Option, Queue, Semaphore } from 'effect'
-import type { Cause, Scope } from 'effect'
+import type { Cause, FileSystem, Scope } from 'effect'
 
 import type { AgentDelivery } from './agent-delivery.ts'
+import { rejectInput } from './input-rejection.ts'
 import type { makeRequestWaitCancellation } from './request-wait-cancellation.ts'
+import { withAttachments } from './thread-attachments.ts'
 
 type OwnerOperation<R = void> = Effect.Effect<R, ThreadStoreError | WorkspaceError>
 
 export type RunOwner = {
+  readonly changeQueue?: (request: QueueRequest) => OwnerOperation<QueueChanged>
   readonly signalRead?: Effect.Effect<void>
   readonly cancelAgent?: (target: AgentCancellation) => OwnerOperation<AgentCancellationResult>
   readonly cancel: (target: RunTarget) => OwnerOperation
@@ -79,6 +84,7 @@ export const registerRunOwner = Effect.fnUntraced(function* (
     cancelInput: (inputId) => whileOwned(loop.cancelInput(id, inputId)),
     withdrawInput: (inputId) => whileOwned(loop.withdrawInput(id, inputId)),
     cancelAgent: (target) => whileOwned(loop.cancelAgent(id, target)),
+    changeQueue: (request) => whileOwned(rejectInput(loop.changeQueue(id, request))),
     steer: (submission) =>
       cancellations.withPermit(
         Effect.suspend(() =>
@@ -131,7 +137,10 @@ export const makeThreadCancellation = <A>(options: {
 }) => {
   const { database, authority } = options
 
-  const cancelSaved = <R>(id: ThreadId, cancel: Effect.Effect<R, ThreadStoreError, ThreadStore>) =>
+  const cancelSaved = <R>(
+    id: ThreadId,
+    cancel: Effect.Effect<R, ThreadStoreError | WorkspaceError, ThreadStore>,
+  ) =>
     authority
       .withOwnership(id, () =>
         cancel.pipe(Effect.provide(ThreadStore.sqlite(database)), Effect.mapError(ownerError)),
@@ -143,10 +152,10 @@ export const makeThreadCancellation = <A>(options: {
       )
 
   const withOwner = <
-    R extends Option.Option<CancelledRun> | AgentCancellationResult | NoticeReceipt,
+    R extends Option.Option<CancelledRun> | AgentCancellationResult | NoticeReceipt | QueueChanged,
   >(
     id: ThreadId,
-    saved: Effect.Effect<R, ThreadStoreError, ThreadStore>,
+    saved: Effect.Effect<R, ThreadStoreError | WorkspaceError, ThreadStore>,
     owned: (owner: RunOwner) => OwnerOperation<R>,
     save = cancelSaved<R>,
   ) =>
@@ -207,6 +216,23 @@ export const makeThreadCancellation = <A>(options: {
     )
 
   return {
+    changeQueue: (id: ThreadId, request: QueueRequest, fs: FileSystem.FileSystem) =>
+      withOwner(
+        id,
+        Effect.gen(function* () {
+          const store = yield* ThreadStore
+
+          const { outcome, interrupt } = yield* rejectInput(
+            withAttachments(database, fs, (attachments) =>
+              commitQueueChange(store, id, request, attachments),
+            ),
+          )
+
+          return { outcome, starts: interrupt }
+        }),
+        (owner) =>
+          owner.changeQueue?.(request) ?? Effect.fail(new WorkspaceError({ reason: 'Busy' })),
+      ),
     queueNotice: (
       id: ThreadId,
       notice: ThreadNotice,

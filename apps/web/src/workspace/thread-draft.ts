@@ -103,7 +103,9 @@ export const echoedInput = (thread: ThreadDetail, draft: ThreadDraft) => {
 
   return inputId !== undefined &&
     thread.timeline.some(
-      (entry) => (isUserMessage(entry) || entry._tag === 'Answer') && entry.inputId === inputId,
+      (entry) =>
+        (isUserMessage(entry) && (entry.inputId === inputId || entry.queue?.item === inputId)) ||
+        (entry._tag === 'Answer' && entry.inputId === inputId),
     )
     ? inputId
     : undefined

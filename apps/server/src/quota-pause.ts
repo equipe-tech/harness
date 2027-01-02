@@ -1,3 +1,4 @@
+import { isQueuedMessage } from '@harness/agent-loop/queued-messages'
 import { pendingInput, runAccount } from '@harness/agent-loop/thread-projections'
 import { projectPendingQuestion } from '@harness/agent-loop/thread-status'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
@@ -24,7 +25,7 @@ export const heldPause = (events: ReadonlyArray<ThreadEvent>) => {
     return
   }
 
-  const held = pendingInput(events)
+  const held = pendingInput(events).filter((input) => !isQueuedMessage(input))
 
   return held.every(({ sequence, continuation }) => sequence > pause.sequence && !continuation)
     ? { pause, held }

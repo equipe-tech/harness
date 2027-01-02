@@ -63,6 +63,7 @@ const unacceptedInput = (threadId: string) => `
       AND json_extract(payload, '$._tag') = 'InputQueued'
       AND (reason = 'AccountChanged' OR (
         json_type(payload, '$.origin') IS NULL AND json_type(payload, '$.background') IS NULL
+          AND json_type(payload, '$.queue') IS NULL
       ))
     UNION ALL
     SELECT json_extract(payload, '$.inputId'), NULL, NULL

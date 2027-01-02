@@ -25,6 +25,7 @@ import { withoutArchiveError, withoutNoticed } from './workspace/components/Thre
 import { deletedThread } from './workspace/components/ThreadDeletion.ts'
 import { draftSubmission, unchangedDraft } from './workspace/draft-submission.ts'
 import { confirmedAgentDelivery } from './workspace/pull-request-state.ts'
+import { ownDraft } from './workspace/queue-edit.ts'
 import { blankRoomDraft } from './workspace/room-draft.ts'
 import type { RoomDraft, RoomPanel } from './workspace/room-panel.ts'
 import { idleStop, stopBlocksRun } from './workspace/run-stop-state.ts'
@@ -36,7 +37,7 @@ import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { leftParent } from './workspace/worker-panel.ts'
 
 const storedDraft = (model: AppModel, thread: ThreadId) =>
-  savedDraft(thread, model.drafts[thread] ?? blankDraft)
+  savedDraft(thread, ownDraft(model.queues, model.drafts, thread))
 
 const withUnsaved = (unsaved: ReadonlyArray<ThreadId>, id: ThreadId) =>
   unsaved.includes(id) ? unsaved : [...unsaved, id]
@@ -91,64 +92,68 @@ export const roomSaveSubscription = ({ drafts, unsaved }: RoomPanel) =>
     () => saveDelay(AppMessage.ElapsedRoomSaveDelay()),
   )
 
-export const submittedDraft = AppDef.update('SubmittedDraft', ($, { id, newInputId }) => {
-  const draft = $.model.drafts[id] ?? blankDraft
-  const detail = openThread(chatThread($, id), id)
+export const submittedDraft = AppDef.update(
+  'SubmittedDraft',
+  ($, { id, newInputId, alternate }) => {
+    const draft = $.model.drafts[id] ?? blankDraft
+    const detail = openThread(chatThread($, id), id)
 
-  if (pendingMessage(draft, detail) !== undefined) {
-    return $.model
-  }
+    if (pendingMessage(draft, detail) !== undefined) {
+      return $.model
+    }
 
-  const submission = draftSubmission(draft, {
-    id,
-    inputId: newInputId,
-    busy: !deliveryTarget($, draft, id),
-    stopping: stopBlocksRun($.model.stops[id] ?? idleStop, detail?.runId),
-    thread: detail,
-  })
+    const submission = draftSubmission(draft, {
+      id,
+      inputId: newInputId,
+      busy: !deliveryTarget($, draft, id),
+      stopping: stopBlocksRun($.model.stops[id] ?? idleStop, detail?.runId),
+      thread: detail,
+      queues: ($.model.preferences.followUp === 'Queue') !== (alternate === true),
+    })
 
-  if (submission === undefined) {
-    return $.model
-  }
+    if (submission === undefined) {
+      return $.model
+    }
 
-  const { inputId } = submission.input
+    const { inputId } = submission.input
 
-  const sending = {
-    ...draft,
-    submission,
-    outbox: submissionOutbox($, detail, submission.input),
-    awaitingEcho: null,
-    sending: true,
-    error: null,
-    uploadErrors: [],
-    continuedStop: submission.stopSequence,
-  }
+    const sending = {
+      ...draft,
+      submission,
+      outbox: submissionOutbox($, detail, submission.input),
+      awaitingEcho: null,
+      sending: true,
+      error: null,
+      uploadErrors: [],
+      continuedStop: submission.stopSequence,
+    }
 
-  const record = savedDraft(id, sending)
-  const autosavePending = $.model.unsavedDrafts.includes(id)
+    const record = savedDraft(id, sending)
+    const autosavePending = $.model.unsavedDrafts.includes(id)
 
-  return $.evolve({
-    savingEditors: (count) => count + 1,
-    drafts: (drafts) => ({ ...drafts, [id]: sending }),
-    unsavedDrafts: (unsaved) => withoutUnsaved(unsaved, id),
-    stops: (stops) => (stops[id]?.error ? { ...stops, [id]: idleStop } : stops),
-    archives: (archives) => withoutArchiveError(archives, id),
-  }).run(
-    SaveDraft.make(record).pipe(
-      Command.match({
-        onSuccess: () =>
-          AppMessage.SavedSubmission({ id, inputId, pending: record.pending === true }),
-        onFailure: (reason) =>
-          AppMessage.RejectedDraft({
-            id,
-            inputId,
-            reason,
-            restoreAutosave: autosavePending && record.message.text.trim() !== '',
-          }),
-      }),
-    ),
-  )
-})
+    return $.evolve({
+      savingEditors: (count) => count + 1,
+      drafts: (drafts) => ({ ...drafts, [id]: sending }),
+      unsavedDrafts: (unsaved) => withoutUnsaved(unsaved, id),
+      stops: (stops) => (stops[id]?.error ? { ...stops, [id]: idleStop } : stops),
+      archives: (archives) => withoutArchiveError(archives, id),
+    }).run(
+      SaveDraft.make(record).pipe(
+        Command.match({
+          onSuccess: () =>
+            AppMessage.SavedSubmission({ id, inputId, pending: record.pending === true }),
+          onFailure: (reason) =>
+            AppMessage.RejectedDraft({
+              id,
+              inputId,
+              reason,
+              restoreAutosave: autosavePending && record.message.text.trim() !== '',
+            }),
+        }),
+      ),
+    )
+  },
+)
 
 export const draftEchoSubscription = ({ drafts }: AppModel, thread: ThreadResult) => {
   if (!AsyncResult.isSuccess(thread)) {
@@ -276,7 +281,7 @@ const saveDirtyDrafts = AppDef.update(($) =>
           unsavedDrafts: [],
         }).run(
           ...$.model.unsavedDrafts.map((thread) =>
-            saveEditor(thread, $.model.drafts[thread] ?? blankDraft),
+            saveEditor(thread, ownDraft($.model.queues, $.model.drafts, thread)),
           ),
         ),
       )

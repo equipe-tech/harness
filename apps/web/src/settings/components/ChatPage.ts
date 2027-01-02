@@ -3,7 +3,8 @@ import { UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { makeSelect } from 'effect/ui/kit'
 
-import { ChatWidth, ComposerStyle, Preferences, WorkDisplay } from '../preferences.ts'
+import { ChatWidth, ComposerStyle, FollowUp, Preferences, WorkDisplay } from '../preferences.ts'
+import { rowText } from './RowText.ts'
 import { segments } from './Segments.ts'
 import { settingsSection } from './SettingsSection.ts'
 import { settingsSelectRow } from './SettingsSelect.ts'
@@ -20,6 +21,7 @@ const ChatPageMessage = UiSchema.TaggedEnum({
   PickedWorkDisplay: { workDisplay: WorkDisplay },
   PickedComposerStyle: { composerStyle: ComposerStyle },
   ToggledSkills: { skillsInSlashMenu: Schema.Boolean },
+  PickedFollowUp: { followUp: FollowUp },
   ToggledEscape: { escapeStopsRun: Schema.Boolean },
 })
 
@@ -36,6 +38,12 @@ const composerStyles = segments(
 
 const changed = (preferences: Preferences, change: Partial<Preferences>) =>
   ChatPageEvents.RequestedPreferences({ preferences: { ...preferences, ...change } })
+
+const followUps = segments(
+  FollowUp,
+  'While the agent works',
+  (followUp): typeof ChatPageMessage.Type => ChatPageMessage.PickedFollowUp({ followUp }),
+)
 
 export const ChatPage = Html.component({
   name: 'ChatPage',
@@ -55,6 +63,7 @@ export const ChatPage = Html.component({
       $.emit(changed($.props.preferences, { composerStyle })),
     ToggledSkills: ($, { skillsInSlashMenu }) =>
       $.emit(changed($.props.preferences, { skillsInSlashMenu })),
+    PickedFollowUp: ($, { followUp }) => $.emit(changed($.props.preferences, { followUp })),
     ToggledEscape: ($, { escapeStopsRun }) =>
       $.emit(changed($.props.preferences, { escapeStopsRun })),
   },
@@ -93,6 +102,15 @@ export const ChatPage = Html.component({
                 .children('Composer style'),
               composerStyles(h, preferences.composerStyle),
             ),
+          h.div.class('settings-row').children(
+            rowText(h, {
+              id: 'follow-up',
+              title: 'While the agent works',
+              detail:
+                'Enter interrupts the agent with your message or queues it for the next turn. Press ⌘ Enter or Ctrl Enter to do the opposite once.',
+            }),
+            followUps(h, preferences.followUp),
+          ),
           switchRow(h, {
             id: 'skills-in-slash-menu',
             title: 'Show skills in slash menu',

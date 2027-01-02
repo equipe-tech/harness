@@ -8,6 +8,7 @@ import { attachmentIds, isUploading } from './attachment-draft.ts'
 import { withoutChips } from './chip-text.ts'
 import { submittedMentions } from './image-chips.ts'
 import { inputRetry } from './input-retry.ts'
+import { queuesInput } from './queued-messages.ts'
 import { runContinuation } from './run-continuation.ts'
 import { draftBlocked } from './thread-draft.ts'
 import type { DraftSubmission, ThreadDraft } from './thread-draft.ts'
@@ -19,6 +20,7 @@ type Request = {
   readonly busy: boolean
   readonly stopping: boolean
   readonly thread: ThreadDetail | undefined
+  readonly queues?: boolean
 }
 
 const draftContinuation = (draft: ThreadDraft, { thread, busy, stopping }: Request) =>
@@ -43,14 +45,20 @@ const messageInput = (
 
 const retriedThreadInput = inputRetry(SubmitThreadInput)
 
-const withoutSteering = (input: SubmitThreadInput): SubmitThreadInput =>
-  Struct.omit(input, ['steers'])
+const withoutDelivery = (input: SubmitThreadInput): SubmitThreadInput =>
+  Struct.omit(input, ['steers', 'delivery'])
 
 const steersRun = (thread: ThreadDetail | undefined) =>
   thread !== undefined && isRunning(thread) && thread.pendingQuestion === undefined
 
-const markedInput = (input: SubmitThreadInput, thread: ThreadDetail | undefined) =>
-  !input.continuation && steersRun(thread) ? { ...input, steers: true as const } : input
+const markedInput = (input: SubmitThreadInput, { thread, queues }: Request): SubmitThreadInput =>
+  !input.continuation && steersRun(thread)
+    ? {
+        ...input,
+        steers: true,
+        ...(queues && queuesInput(thread) && { delivery: 'FollowUp' as const }),
+      }
+    : input
 
 export const draftSubmission = (
   draft: ThreadDraft,
@@ -65,14 +73,14 @@ export const draftSubmission = (
   const stopSequence = continuation?.stop ?? null
 
   const previous =
-    draft.submission?.stopSequence === stopSequence ? withoutSteering(draft.submission.input) : null
+    draft.submission?.stopSequence === stopSequence ? withoutDelivery(draft.submission.input) : null
 
   const input: SubmitThreadInput =
     continuation === undefined
       ? messageInput(draft, request)
       : { id: request.id, inputId: request.inputId, text: '', continuation: true }
 
-  return { input: markedInput(retriedThreadInput(previous, input), request.thread), stopSequence }
+  return { input: markedInput(retriedThreadInput(previous, input), request), stopSequence }
 }
 
 const sameInput = Schema.toEquivalence(SubmitThreadInput)
@@ -93,5 +101,5 @@ export const unchangedDraft = (draft: ThreadDraft, input: SubmitThreadInput) => 
     )
   }
 
-  return !isUploading(draft) && sameInput(messageInput(draft, input), withoutSteering(input))
+  return !isUploading(draft) && sameInput(messageInput(draft, input), withoutDelivery(input))
 }

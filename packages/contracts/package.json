@@ -16,6 +16,8 @@
     "./mention": "./src/mention.ts",
     "./mention-sources": "./src/mention-sources.ts",
     "./message-file": "./src/message-file.ts",
+    "./message-queue": "./src/message-queue.ts",
+    "./queue-place": "./src/queue-place.ts",
     "./project-creation": "./src/project-creation.ts",
     "./project-folders": "./src/project-folders.ts",
     "./pull-request": "./src/pull-request.ts",

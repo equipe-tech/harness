@@ -303,7 +303,7 @@ test('stops the next Codex request after the bound ChatGPT account signs out dur
 
   expect(observed.failure).toMatchObject({ _tag: 'ProviderError', reason: 'AccountChanged' })
   expect(observed.requestsBeforeNewInput).toBe(1)
-  expect(accounts).toEqual(['acct-fixture', 'acct-other'])
+  expect(accounts).toEqual(['acct-fixture', 'acct-other', 'acct-other'])
 
   expect(runEvents(observed.stopped)).toEqual([
     'ProviderAccountBound',
@@ -312,15 +312,19 @@ test('stops the next Codex request after the bound ChatGPT account signs out dur
   ])
 
   expect(
-    [
-      'Interrupt before the switch.',
-      'Follow-up before the switch.',
-      'Continue with this account.',
-    ].map((text) => bodies[1]?.includes(text)),
-  ).toEqual([true, true, true])
+    ['Interrupt before the switch.', 'Continue with this account.'].map((text) =>
+      bodies[1]?.includes(text),
+    ),
+  ).toEqual([true, true])
+
+  expect(bodies.slice(1).map((body) => body.includes('Follow-up before the switch.'))).toEqual([
+    false,
+    true,
+  ])
 
   expect(observed.resumed.filter((event) => event._tag === 'ProviderAccountBound')).toMatchObject([
     { account: 'acct-fixture' },
+    { account: 'acct-other' },
     { account: 'acct-other' },
   ])
 })

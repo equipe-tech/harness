@@ -33,6 +33,7 @@ import {
 import { memoryRpcs } from './memory-rpc.ts'
 import { ListSkills, SearchFiles, SkillSummary } from './mention-sources.ts'
 import { MessageFile } from './message-file.ts'
+import { messageQueueRpcs } from './message-queue.ts'
 import { CreateProject, GitHubOrganizations, ProjectCreation } from './project-creation.ts'
 import { ProjectChoice } from './project-folders.ts'
 import { projectRpcs } from './project-rpc.ts'
@@ -119,6 +120,7 @@ export const ThreadDetail = Schema.Struct({
   runStartedAt: RecordedAt,
   runUsage: Schema.optionalKey(RunUsage),
   stopSequence: Schema.optionalKey(ThreadSequence),
+  queueHeld: Schema.optionalKey(Schema.Boolean),
   quotaResume: Schema.optionalKey(QuotaPause),
   failure: Schema.optionalKey(ThreadFailure),
   pendingQuestion: Schema.optionalKey(PendingQuestion),
@@ -304,6 +306,7 @@ export const WorkspaceRpc = RpcGroup.make(
   ...workerLimitRpcs,
   ...sideChatRpcs,
   ...roomRpcs,
+  ...messageQueueRpcs,
   placementRpc,
   Rpc.make('EditThreadGroup', {
     payload: GroupThreads,
@@ -364,10 +367,6 @@ export const WorkspaceRpc = RpcGroup.make(
   }),
   Rpc.make('SetQuotaResume', { payload: SetQuotaResume, error: WorkspaceError }),
   Rpc.make('ContinueWithModel', { payload: ContinueWithModel, error: WorkspaceError }),
-  Rpc.make('CancelThreadInput', {
-    payload: { id: ThreadId, inputId: SubmitThreadInput.fields.inputId },
-    error: WorkspaceError,
-  }),
   Rpc.make('GetNewChat', { success: NewChat, error: WorkspaceError }),
   Rpc.make('GetThreadOptions', {
     payload: { includeAccounts: Schema.Boolean, cwd: Schema.optionalKey(Schema.NonEmptyString) },

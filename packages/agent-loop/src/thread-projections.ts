@@ -15,6 +15,7 @@ import { appendHistory, operationalState } from './history-lineage.ts'
 import { detachMessageBatches, joinedMessages } from './message-batches.ts'
 import { commandDraft } from './operational-state.ts'
 import type { OperationalState } from './operational-state.ts'
+import { inQueueOrder, isQueuedMessage, nextQueueHold } from './queued-messages.ts'
 import {
   projectPendingCalls,
   projectPendingQuestion,
@@ -130,11 +131,13 @@ const queuedInput = (events: ReadonlyArray<ThreadEvent>) => {
   const state = operationalState(events)
 
   if (state !== undefined) {
-    return { queued: state.queued, accountChange: state.accountChange }
+    return state
   }
 
   const queued = new Map<PendingInput['inputId'], PendingInput>()
   let accountChange = 0
+  let queueHeld = false
+  let runOpen = false
 
   for (const event of events) {
     if (event._tag === 'ProviderAccountChanged') {
@@ -148,13 +151,31 @@ const queuedInput = (events: ReadonlyArray<ThreadEvent>) => {
     if (event._tag === 'InputAccepted' || event._tag === 'InputWithdrawn') {
       queued.delete(event.inputId)
     }
+
+    queueHeld = nextQueueHold(queueHeld, event, queued, runOpen)
+
+    if (event._tag === 'RunEnded' || event._tag === 'RunCancelled') {
+      runOpen = false
+    } else if (event._tag === 'InputAccepted') {
+      runOpen = true
+    }
   }
 
-  return { queued, accountChange }
+  return { queued, accountChange, queueHeld }
 }
 
+export const queuedMessages = (events: ReadonlyArray<ThreadEvent>) =>
+  inQueueOrder(queuedInput(events).queued.values())
+
+export const isQueueHeld = (events: ReadonlyArray<ThreadEvent>) => queuedInput(events).queueHeld
+
+const deliverable = ({ queued, queueHeld }: ReturnType<typeof queuedInput>) =>
+  queueHeld
+    ? Array.from(queued.values()).filter((input) => !isQueuedMessage(input))
+    : Array.from(queued.values())
+
 export const queuedInputs = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<PendingInput> =>
-  Array.from(queuedInput(events).queued.values())
+  deliverable(queuedInput(events))
 
 export const waitsForNewInput = (events: ReadonlyArray<ThreadEvent>) =>
   events.findLast(
@@ -165,13 +186,32 @@ export const hasQueuedUserInput = (events: ReadonlyArray<ThreadEvent>) =>
   queuedInputs(events).some((entry) => !entry.origin)
 
 export const pendingInput = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<PendingInput> => {
-  const { queued, accountChange } = queuedInput(events)
-  const pending = [...queued.values()]
+  const state = queuedInput(events)
+  const pending = deliverable(state)
 
-  return pending.some(({ sequence }) => sequence > accountChange) ? pending : []
+  return pending.some((input) => isQueuedMessage(input) || input.sequence > state.accountChange)
+    ? pending
+    : []
 }
 
 export type RunAdmission = 'NonAgent' | { readonly agent: ReadonlyArray<InputId> }
+
+const firstUserInput = (
+  events: ReadonlyArray<ThreadEvent>,
+  pending: ReadonlyArray<PendingInput>,
+) => {
+  const own = pending.filter((entry) => !entry.origin)
+  const next = own.find((entry) => !isQueuedMessage(entry))
+  const message = inQueueOrder(own)[0]
+
+  if (!next || !message || own.some(({ delivery }) => delivery === 'Interrupt')) {
+    return next ?? message
+  }
+
+  const requested = submittedInput(events, message.queue.item) ?? message
+
+  return next.sequence < requested.sequence ? next : message
+}
 
 export const initialRunInput = (events: ReadonlyArray<ThreadEvent>, admission?: RunAdmission) => {
   if (typeof admission === 'object') {
@@ -183,7 +223,8 @@ export const initialRunInput = (events: ReadonlyArray<ThreadEvent>, admission?: 
   }
 
   const pending = pendingInput(events)
-  const first = pending.find((entry) => !entry.origin)
+
+  const first = firstUserInput(events, pending)
 
   if (!first) {
     return admission ? [] : pending.slice(0, 1)

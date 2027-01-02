@@ -5,6 +5,7 @@ import type { AttachmentId } from '@harness/contracts/input-attachment'
 import { mentionsFit, sameMentions } from '@harness/contracts/mention'
 import type { Mention, SubmittedMention } from '@harness/contracts/mention'
 import { fitsQuestions, QuestionReply, replyText } from '@harness/contracts/question'
+import type { QueuePlace } from '@harness/contracts/queue-place'
 import type { RoomId } from '@harness/contracts/room'
 import { ThreadOrigin } from '@harness/contracts/thread-event'
 import type { Delivery, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
@@ -14,8 +15,9 @@ import { Context, Data, Effect, Schema } from 'effect'
 import { AttachmentError } from './attachment-store.ts'
 import type { AttachmentStore } from './attachment-store.ts'
 import type { CoordinationGuard } from './coordination-append.ts'
+import { lastQueuePosition } from './queued-messages.ts'
 import { savedAuthority } from './run-authority.ts'
-import { submittedInput } from './thread-projections.ts'
+import { isQueueHeld, queuedMessages, submittedInput } from './thread-projections.ts'
 import { delegatedWorkers, projectPendingQuestion, projectThreadRun } from './thread-status.ts'
 import type { PendingQuestion } from './thread-status.ts'
 import { ThreadStoreError } from './thread-store-error.ts'
@@ -101,7 +103,7 @@ export type Submission = {
   readonly deferred?: { readonly requestedAt: number; readonly room: RoomId } | undefined
 }
 
-type ThreadSubmission = Submission & {
+export type ThreadSubmission = Submission & {
   readonly mentions: ReadonlyArray<Mention>
   readonly inputId: InputId | undefined
   readonly delivery: Delivery
@@ -266,7 +268,7 @@ const commitAnswer = Effect.fnUntraced(function* (
   ])
 })
 
-const availableWorkers = (
+export const availableWorkers = (
   mentions: ReadonlyArray<SubmittedMention>,
   events: ReadonlyArray<ThreadEvent>,
 ) => (mentions.some(({ target }) => target._tag === 'Worker') ? delegatedWorkers(events) : [])
@@ -391,6 +393,45 @@ const deferredAppend = Effect.fnUntraced(function* (
       )
 })
 
+const queuePlace = (
+  events: ReadonlyArray<ThreadEvent>,
+  delivery: Delivery,
+  inputId: InputId,
+): QueuePlace | undefined => {
+  const { runId, failure } = projectThreadRun(events)
+  const queue = queuedMessages(events)
+  const draining = queue.length > 0 && !isQueueHeld(events)
+
+  return delivery === 'FollowUp' && ((runId !== undefined && failure === undefined) || draining)
+    ? { item: inputId, version: inputId, position: lastQueuePosition(queue) }
+    : undefined
+}
+
+const commitMessage = Effect.fnUntraced(function* (
+  append: (
+    threadId: ThreadId,
+    event: Extract<ThreadEventData, { _tag: 'InputQueued' }>,
+  ) => Effect.Effect<unknown, ThreadStoreError | DeferredInputRefused>,
+  threadId: ThreadId,
+  inputId: InputId,
+  attachments: Extract<ThreadEventData, { _tag: 'InputQueued' }>['attachments'],
+  { text, delivery, mentions, account }: ThreadSubmission,
+  queue: QueuePlace | undefined,
+) {
+  yield* append(threadId, {
+    _tag: 'InputQueued',
+    inputId,
+    text,
+    delivery,
+    attachments,
+    mentions,
+    ...(account !== undefined && { account }),
+    ...(queue && { queue }),
+  })
+
+  return { inputId, interrupt: delivery === 'Interrupt' }
+})
+
 export const commitThreadInput = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   threadId: ThreadId,
@@ -398,7 +439,6 @@ export const commitThreadInput = Effect.fnUntraced(function* (
   imageInput: boolean,
   attachmentStore: AttachmentStore['Service'] | undefined,
 ) {
-  const { text, delivery, mentions, account } = submission
   const inputId = submission.inputId ?? InputId.make(crypto.randomUUID())
   const events = yield* store.readForRun(threadId, inputId)
   const prior = submittedInput(events, inputId)
@@ -423,7 +463,9 @@ export const commitThreadInput = Effect.fnUntraced(function* (
       : yield* new ContinuationRejected()
   }
 
-  if (question !== undefined || submission.answer !== undefined) {
+  const queue = queuePlace(events, submission.delivery, inputId)
+
+  if ((question !== undefined && queue === undefined) || submission.answer !== undefined) {
     yield* commitAnswer(store, threadId, question, inputId, submission)
 
     return { inputId, interrupt: false }
@@ -433,18 +475,8 @@ export const commitThreadInput = Effect.fnUntraced(function* (
     submission,
     imageInput,
     attachmentStore,
-    availableWorkers(mentions, events),
+    availableWorkers(submission.mentions, events),
   )
 
-  yield* append(threadId, {
-    _tag: 'InputQueued',
-    inputId,
-    text,
-    delivery,
-    attachments,
-    mentions,
-    ...(account !== undefined && { account }),
-  })
-
-  return { inputId, interrupt: delivery === 'Interrupt' }
+  return yield* commitMessage(append, threadId, inputId, attachments, submission, queue)
 })

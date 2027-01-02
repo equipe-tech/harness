@@ -21,10 +21,17 @@ const submissionRejection = (error: AttachmentError | InvalidMentions) =>
     ? new WorkspaceError({ reason: 'InvalidInput' })
     : attachmentRejection(error)
 
+const savedAttachments = (database: string, fs: FileSystem.FileSystem) =>
+  AttachmentStore.sqlite(database).pipe(Layer.provide(Layer.succeed(FileSystem.FileSystem, fs)))
+
+export const withAttachments = <A, E, R>(
+  database: string,
+  fs: FileSystem.FileSystem,
+  use: (store: AttachmentStore['Service']) => Effect.Effect<A, E, R>,
+) => Effect.flatMap(AttachmentStore, use).pipe(Effect.provide(savedAttachments(database, fs)))
+
 export const threadAttachments = (database: string, fs: FileSystem.FileSystem) => {
-  const attachmentStore = AttachmentStore.sqlite(database).pipe(
-    Layer.provide(Layer.succeed(FileSystem.FileSystem, fs)),
-  )
+  const attachmentStore = savedAttachments(database, fs)
 
   const uploadAttachment = (input: AttachmentUpload) =>
     Effect.flatMap(AttachmentStore, (store) => store.upload(input)).pipe(
