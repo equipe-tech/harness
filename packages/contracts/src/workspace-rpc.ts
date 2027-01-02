@@ -63,7 +63,7 @@ import { organizationRpcs } from './thread-organization.ts'
 import { placementRpc } from './thread-placement.ts'
 import { ThreadSettingsError, UpdateThreadSettings } from './thread-settings.ts'
 import { StartupProgress } from './thread-startup.ts'
-import { TimelineEntry, ToolKind } from './thread-timeline.ts'
+import { TaskList, TimelineEntry, ToolKind } from './thread-timeline.ts'
 import { TimelinePatch } from './timeline-patch.ts'
 import { UsageReport, UsageRequest } from './usage-report.ts'
 import { terminalLiveRpcs, terminalRpcs } from './user-terminal.ts'
@@ -105,6 +105,7 @@ export const ThreadDetail = Schema.Struct({
   workers: Schema.optionalKey(Schema.Array(ThreadId)),
   workerProfiles: Schema.optionalKey(Schema.Array(WorkerProfile)),
   runningTools: Schema.optionalKey(Schema.Array(ToolKind)),
+  taskList: Schema.optionalKey(TaskList),
   streaming: Schema.optionalKey(Schema.String),
   cwd: Schema.optionalKey(Schema.NonEmptyString),
   model: Schema.String,
@@ -166,9 +167,9 @@ export const ThreadFrame = Schema.TaggedUnion({
   Detail: { thread: ThreadDetail },
   Patch: {
     from: Schema.Natural,
-    thread: ThreadDetail.mapFields(Struct.omit(['timeline', 'workerProfiles'])),
+    thread: ThreadDetail.mapFields(Struct.omit(['timeline', 'workerProfiles', 'taskList'])),
     timeline: TimelinePatch,
-    workerProfiles: ThreadDetail.fields.workerProfiles,
+    ...Struct.pick(ThreadDetail.fields, ['workerProfiles', 'taskList']),
   },
   Metadata: { id: ThreadId, sequence: ThreadSequence, status: Schema.Literals(['Done', 'Idle']) },
   FailureRead: { id: ThreadId, sequence: ThreadSequence, unseenFailure: Schema.Boolean },

@@ -16,6 +16,7 @@
     "./mention": "./src/mention.ts",
     "./mention-sources": "./src/mention-sources.ts",
     "./message-file": "./src/message-file.ts",
+    "./plan-update": "./src/plan-update.ts",
     "./project-creation": "./src/project-creation.ts",
     "./project-folders": "./src/project-folders.ts",
     "./pull-request": "./src/pull-request.ts",

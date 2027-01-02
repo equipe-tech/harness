@@ -37,6 +37,7 @@ import { resumeDetail } from './quota-resume-store.ts'
 import { savedTables } from './saved-columns.ts'
 import { savedContextMeter } from './saved-context-meter.ts'
 import { readSentAttachment } from './sent-attachment.ts'
+import { makeTaskListProjection } from './task-list.ts'
 import { projectWorkers } from './thread-workers.ts'
 import { makeTimelineProjection } from './timeline-projection.ts'
 import { workspaceDatabase } from './workspace-database.ts'
@@ -146,6 +147,7 @@ const makeReader = Effect.fnUntraced(function* (
   const meter = savedContextMeter(sql, sources, yield* parentThreads(filename))
   const timeline = Function.memoize(makeTimelineProjection())
   const workers = Function.memoize(projectWorkers)
+  const taskList = Function.memoize(makeTaskListProjection())
 
   const settings = (row: ThreadSettings) => ({
     host: machineName(),
@@ -272,6 +274,7 @@ const makeReader = Effect.fnUntraced(function* (
           cwd: row.cwd,
           ...timeline(history),
           ...workers(history),
+          ...taskList(history),
           ...metersFor(context, quota),
         }
 

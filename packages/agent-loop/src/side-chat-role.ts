@@ -1,9 +1,20 @@
 import { threadReferenceId } from '@harness/contracts/mention'
+import { updatePlanToolName } from '@harness/contracts/plan-update'
 import type { SideChatAccess } from '@harness/contracts/side-chat'
 
 import type { Inheritance } from './parent-threads.ts'
 
-const readOnlyTools = ['read', 'search', 'files', 'recall', 'ask', 'exec', 'wait']
+const readOnlyTools = [
+  'read',
+  'search',
+  'files',
+  'recall',
+  'ask',
+  'exec',
+  'wait',
+  updatePlanToolName,
+]
+
 const editTools = ['exec_command', 'write_stdin', 'apply_patch']
 
 const allowed: Record<SideChatAccess, ReadonlySet<string>> = {

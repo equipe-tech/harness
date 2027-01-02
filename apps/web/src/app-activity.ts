@@ -6,10 +6,13 @@ import type { AppModel } from './app-state.ts'
 import { activeCommand } from './workspace/background-commands.ts'
 import { commandTray } from './workspace/components/BackgroundCommands.ts'
 import { composerPullRequest } from './workspace/components/PullRequestMark.ts'
+import { taskPill } from './workspace/components/TaskList.ts'
 import { commandBadge, workerBadge } from './workspace/components/WorkerBadges.ts'
 import { workerTray } from './workspace/components/Workers.ts'
 import type { WorkerActions } from './workspace/components/Workers.ts'
-import { isActiveWorker, showsPullRequest } from './workspace/worker-panel.ts'
+import { tasksLive } from './workspace/task-list.ts'
+import { isSideChat } from './workspace/thread-summary.ts'
+import { isActiveWorker, showsOverview, showsPullRequest } from './workspace/worker-panel.ts'
 
 export const workerActions: WorkerActions<typeof AppMessage.Type> = {
   toggledTray: AppMessage.ToggledTray({ tray: 'Workers' }),
@@ -60,6 +63,14 @@ const pullRequestPill = (h: H, { id, coordinator }: ThreadDetail, state: AppMode
     badge &&
     composerPullRequest(h, badge, AppMessage.OpenedPullRequestView({ view: 'PullRequest' }))
   )
+}
+
+export const composerTasks = (h: H, thread: ThreadDetail, { workerPanel }: AppModel) => {
+  const shown =
+    thread.archivedAt === undefined &&
+    (isSideChat(thread) || (tasksLive(thread) && !showsOverview(workerPanel)))
+
+  return shown && taskPill(h, thread)
 }
 
 export const activitySlots = (

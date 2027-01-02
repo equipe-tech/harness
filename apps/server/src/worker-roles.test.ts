@@ -171,7 +171,7 @@ test('gives a read-only worker no way to run a command or patch a file', async (
       outcome: {
         _tag: 'Completed',
         content:
-          'Script completed.\nrefused\nrefused\nRemember the notes.\n["read","search","files","recall"]',
+          'Script completed.\nrefused\nrefused\nRemember the notes.\n["read","search","files","recall","update_plan"]',
       },
     },
   ])

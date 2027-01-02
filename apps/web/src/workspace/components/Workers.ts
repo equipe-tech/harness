@@ -25,6 +25,7 @@ import { previewPanel } from './PreviewPanel.ts'
 import type { ShownPreview } from './PreviewPanel.ts'
 import { backToChat, panelTab, pullRequestTabList } from './PullRequestTabs.ts'
 import type { PullRequestTabs } from './PullRequestTabs.ts'
+import { taskPill } from './TaskList.ts'
 import type { TerminalTab } from './Terminals.ts'
 import { activeGroups } from './WorkerBadges.ts'
 import { identityText, workerIdentity } from './WorkerIdentity.ts'
@@ -176,7 +177,7 @@ const workerOverview = <M, R>(
 }
 
 const overview = <M, R>(h: Html.H<M>, view: PanelView<M, R>, actions: WorkerActions<M>) => {
-  const { workers, list, panel, now, markRead, environment } = view
+  const { workers, list, panel, now, markRead, environment, tasks } = view
 
   return h.div
     .class('worker-overview')
@@ -185,6 +186,7 @@ const overview = <M, R>(h: Html.H<M>, view: PanelView<M, R>, actions: WorkerActi
       environment,
       workers.length > 0 && workerOverview(h, view, actions),
       list && commandOverview(h, { list, panel, now, live: markRead }, actions),
+      tasks,
     )
 }
 
@@ -200,6 +202,7 @@ export type PanelView<M, R> = {
   readonly markRead: boolean
   readonly workDisplay: WorkDisplay
   readonly environment?: View.Input<M, R>
+  readonly tasks?: View.Input<M, R>
   readonly pullRequest?: PullRequestTabs<M, R> | undefined
   readonly preview?: ShownPreview | undefined
   readonly terminal?: TerminalTab<M, R> | undefined
@@ -219,7 +222,7 @@ const workerView = <M, R>(h: Html.H<M>, view: PanelView<M, R>, id: ThreadId) => 
 
 const workerHeader = <M, R>(
   h: Html.H<M>,
-  { profiles, now }: PanelView<M, R>,
+  { profiles, now, detail }: PanelView<M, R>,
   worker: ThreadSummary | undefined,
 ) => {
   if (!worker) {
@@ -234,6 +237,7 @@ const workerHeader = <M, R>(
     .attrs({ role: 'group', 'aria-label': 'Worker details' })
     .children(
       h.h2.class('truncate').attr('title', worker.title).children(worker.title),
+      AsyncResult.isSuccess(detail) && detail.value.id === worker.id && taskPill(h, detail.value),
       time !== undefined && h.span.class('worker-age').children(time),
       profile && workerIdentity(h, worker.provider, profile),
     )

@@ -1,3 +1,4 @@
+import { updatePlanToolName } from '@harness/contracts/plan-update'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import type { WorkStep } from '@harness/contracts/workspace-rpc'
@@ -88,6 +89,7 @@ export const toolTargets = new Map<string, ToolTarget>([
   ['delegate', described('Task', 'task')],
   ['message_worker', described('WorkerMessage', 'text')],
   ['stop_worker', described('Other')],
+  [updatePlanToolName, described('Other')],
 ])
 
 export const describeToolCall = (name: string, args: Schema.Json): ToolDescription =>
