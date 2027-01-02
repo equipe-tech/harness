@@ -9,7 +9,6 @@ import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
 import { blocksRoom, changeableRoom } from '../room-changes.ts'
 import { roomChangeFailureText } from '../room-failure.ts'
-import { roomReconnecting } from './RoomMembers.ts'
 
 const description = (name: string, total: number) => {
   if (total === 0) {
@@ -26,18 +25,16 @@ const turningOff = ({ state, key, queries }: RoomView) => {
   const current = change?.action._tag === 'TurnOff' ? change : undefined
   const page = AsyncResult.isSuccess(queries.room) ? queries.room.value : undefined
   const sending = blocksRoom(current, page)
-  const offline = roomReconnecting(queries)
 
   return {
     error: current?.error,
     sending,
-    offline,
     disabled: !changeableRoom(state, queries, key),
   }
 }
 
 export const roomDialog = (h: H, view: RoomView) => {
-  const { queries, workspace, members, key } = view
+  const { queries, workspace, members, key, reconnecting } = view
   const { room } = queries
   const name = members[0]?.group?.name
 
@@ -46,7 +43,7 @@ export const roomDialog = (h: H, view: RoomView) => {
   }
 
   const opened = room.value._tag === 'Opened' ? room.value : undefined
-  const { error, sending, offline, disabled } = turningOff(view)
+  const { error, sending, disabled } = turningOff(view)
 
   return dialogFrame(h, {
     key: 'turn-off-room',
@@ -79,7 +76,7 @@ export const roomDialog = (h: H, view: RoomView) => {
                 type: 'button',
                 'aria-busy': `${sending}`,
                 'aria-disabled': `${disabled}`,
-                ...describedHint(offline ? 'Waiting for the connection' : undefined),
+                ...describedHint(reconnecting ? 'Waiting for the connection' : undefined),
               })
               .on('click', () =>
                 disabled || !opened

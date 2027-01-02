@@ -1,10 +1,8 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import { AsyncResult } from 'effect/reactivity'
 
 import { icon } from '#components/Icon'
 import { threadStatusLabel } from '#components/ThreadStatus'
 
-import type { RoomQueries } from '../../app-room-queries.ts'
 import type { RoomPart, RoomView } from '../../app-room-view.ts'
 import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
@@ -12,11 +10,7 @@ import { channelBoard } from '../channel-attention.ts'
 import { foldRows } from '../finished-fold.ts'
 import { membersExpanded, roomMemberRows, roomWaitText } from '../room-members.ts'
 import { activityAge } from '../thread-summary.ts'
-import { isReconnecting } from '../workspace-connection.ts'
 import { activityRow, finishedToggle } from './ActivityRow.ts'
-
-export const roomReconnecting = ({ workspace, room }: RoomQueries) =>
-  isReconnecting(workspace) || (AsyncResult.isSuccess(room) && room.value.reconnecting === true)
 
 export const roomGlance = (
   h: H,

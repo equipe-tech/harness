@@ -28,7 +28,7 @@ import { panelFrame } from './PanelFrame.ts'
 import { roomAnnouncements } from './RoomAnnouncements.ts'
 import { roomComposer } from './RoomComposer.ts'
 import { roomLog } from './RoomLog.ts'
-import { roomGlance, roomMemberList, roomReconnecting } from './RoomMembers.ts'
+import { roomGlance, roomMemberList } from './RoomMembers.ts'
 import { roomPauseControls } from './RoomPause.ts'
 import { roomQuestions } from './RoomQuestions.ts'
 
@@ -60,11 +60,10 @@ const LeftTurnOn = Mount.makeStream(
 )
 
 const offRoom = (h: H, view: RoomView, name: string) => {
-  const { state, key, workspace, queries } = view
+  const { state, key, workspace, reconnecting } = view
   const change = state.rooms.changes[key]
   const current = change?.action._tag === 'TurnOn' ? change : undefined
   const pending = current?.error === null
-  const offline = roomReconnecting(queries)
 
   return h.section.class('room-message').children(
     h.h3.children(`Room for ${name}`),
@@ -79,9 +78,9 @@ const offRoom = (h: H, view: RoomView, name: string) => {
           type: 'button',
           'aria-busy': `${pending}`,
           'aria-disabled': `${pending}`,
-          ...describedHint(offline ? 'Waiting for the connection' : undefined),
+          ...describedHint(reconnecting ? 'Waiting for the connection' : undefined),
         })
-        .disabled(offline)
+        .disabled(reconnecting)
         .on('focus', AppMessage.FocusedOverviewRow({ row: turnOnRow(key) }))
         .onMount(LeftTurnOn())
         .on('click', AppMessage.RequestedRoomOn({ key }))

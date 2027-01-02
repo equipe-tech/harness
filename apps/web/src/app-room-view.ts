@@ -16,11 +16,11 @@ import type { AppModel } from './app-state.ts'
 import { boardPanel } from './workspace/components/BoardPanel.ts'
 import { channelTabs } from './workspace/components/PanelTabs.ts'
 import { roomDialog } from './workspace/components/RoomDialog.ts'
-import { roomReconnecting } from './workspace/components/RoomMembers.ts'
 import { roomEntry } from './workspace/components/RoomOpener.ts'
 import { roomPanel } from './workspace/components/RoomPanel.ts'
 import { roomMembers } from './workspace/room-members.ts'
 import { onScreenChannel, onScreenRoom, roomKey } from './workspace/room-panel.ts'
+import { roomReconnecting } from './workspace/workspace-connection.ts'
 
 export type RoomPart = View.Input<typeof AppMessage.Type, HttpClient.HttpClient | Scope.Scope>
 

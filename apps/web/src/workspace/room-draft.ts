@@ -13,7 +13,7 @@ import { emptyMessage, sameMessage } from './message-draft.ts'
 import type { MessageDraft } from './message-draft.ts'
 import { listensToRoom } from './room-members.ts'
 import type { RoomDraft } from './room-panel.ts'
-import { isReconnecting } from './workspace-connection.ts'
+import { roomReconnecting } from './workspace-connection.ts'
 
 export const blankRoomDraft: RoomDraft = {
   message: emptyMessage,
@@ -32,10 +32,12 @@ const visible = ({ workspace, room }: RoomQueries) =>
   !(AsyncResult.isSuccess(room) && room.value._tag === 'Off')
 
 export const roomAccess = (queries: RoomQueries) => {
-  const { workspace, room } = queries
-  const held = AsyncResult.isSuccess(room) ? room.value : undefined
-  const opened = held?._tag === 'Opened' ? held : undefined
-  const reconnecting = isReconnecting(workspace) || held?.reconnecting === true
+  const { room } = queries
+
+  const opened =
+    AsyncResult.isSuccess(room) && room.value._tag === 'Opened' ? room.value : undefined
+
+  const reconnecting = roomReconnecting(queries)
   const readOnly = opened?.settings.collaboration === false
 
   return {
