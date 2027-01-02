@@ -1,5 +1,5 @@
 import { eventWriter } from '@harness/agent-loop/event-writer'
-import { acceptedEvent } from '@harness/agent-loop/thread-event-filters'
+import { acceptedEvent, cancelledByUser } from '@harness/agent-loop/thread-event-filters'
 import type { ThreadRequest } from '@harness/agent-loop/thread-requests'
 import {
   deliverySettlement,
@@ -40,8 +40,7 @@ const userStop = (sql: SqlClient.SqlClient, member: ThreadId) =>
     FROM thread_events stop
     JOIN room_members m ON m.thread_id = stop.thread_id JOIN team_boards b ON b.room = m.room
     WHERE stop.thread_id = ${member} AND ${lifecycleEvent(sql, sql`stop.payload`)}
-      AND json_extract(stop.payload, '$._tag') = 'RunCancelled'
-      AND json_type(stop.payload, '$.source') IS NULL AND json_type(stop.payload, '$.cause') IS NULL
+      AND ${sql.literal(cancelledByUser('stop.payload'))}
       AND NOT EXISTS (
         SELECT 1 FROM thread_events q WHERE q.thread_id = stop.thread_id AND q.sequence > stop.sequence
           AND ${receiptEvent(sql, sql`q.payload`)} AND json_extract(q.payload, '$._tag') = 'InputQueued'

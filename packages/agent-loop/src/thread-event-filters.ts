@@ -32,6 +32,11 @@ const lifecycleTagList = runLifecycleTags.map((tag) => `'${tag}'`).join(', ')
 
 export const savedLifecycle = `CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') IN (${lifecycleTagList}) ELSE 1 END`
 
+export const cancelledByUser = (
+  payload: string,
+) => `(json_extract(${payload}, '$._tag') = 'RunCancelled'
+  AND json_type(${payload}, '$.source') IS NULL AND json_type(${payload}, '$.cause') IS NULL)`
+
 export const savedAccepted =
   "CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'InputAccepted' END"
 
