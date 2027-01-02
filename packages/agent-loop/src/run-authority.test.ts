@@ -12,6 +12,7 @@ import {
   unattendedRequests,
 } from './run-authority.ts'
 import { sequenced } from './thread-events.test-utils.ts'
+import { messageInputId, taskInputId } from './worker-input-id.ts'
 
 type Queued = Extract<ThreadEventData, { _tag: 'InputQueued' }>
 
@@ -217,6 +218,14 @@ test('a pause and a message that waits in it leave the run of the user on the Bo
 
   expect(plan(pause)).toMatchObject(origin)
   expect(plan(pause, ...input('private').slice(0, 1))).toMatchObject(origin)
+})
+
+test('an input that a coordinator sends to its worker never counts as a message of the user', () => {
+  const call = ToolCallId.make('call')
+
+  for (const inputId of [taskInputId(call), messageInputId(call)]) {
+    expect(planningOrigin(sequenced(input(inputId)), coordinator, runId)).toBeUndefined()
+  }
 })
 
 const peerQuestion = {

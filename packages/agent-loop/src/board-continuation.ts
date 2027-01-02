@@ -8,13 +8,12 @@ import { pendingInput, submittedInput } from './thread-projections.ts'
 import type { PendingInput } from './thread-projections.ts'
 import { runLifecycleTags } from './thread-status.ts'
 import type { ThreadStore } from './thread-store.ts'
+import { isWorkerInputId } from './worker-input-id.ts'
 
 type Accepted = Extract<ThreadEvent, { _tag: 'InputAccepted' }>
 
-const indirectPrefixes = ['room:', 'task:', 'message:']
-
-export const indirectInput = (input: Pick<PendingInput, 'inputId'>) =>
-  indirectPrefixes.some((prefix) => input.inputId.startsWith(prefix))
+export const indirectInput = ({ inputId }: Pick<PendingInput, 'inputId'>) =>
+  inputId.startsWith('room:') || isWorkerInputId(inputId)
 
 export const plainContinue = (input: ReturnType<typeof submittedInput>) =>
   input?._tag === 'InputQueued' && input.continuation === true && !input.background
