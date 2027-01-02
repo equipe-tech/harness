@@ -71,6 +71,7 @@ export const NewChatMessage = UiSchema.TaggedEnum({
   RemovedImage: { key: ImageKey },
   DraggedFilesIn: {},
   DraggedFilesOut: {},
+  PressedStash: { repeated: Schema.Boolean },
   EnteredDraft: { newInputId: InputId, shown: Schema.NullOr(ShownRow) },
   SubmittedDraft: { newInputId: InputId },
   SucceededCreate: { id: ThreadId, inputId: InputId },
@@ -176,10 +177,14 @@ const chatFailure = (model: NewChatModel, checkout: NewChatLoaded['checkout']) =
 
 export const composerNotice = (
   model: NewChatModel,
-  saveFailed: boolean | undefined,
+  { saveFailed, stashNotice }: { readonly saveFailed?: boolean; readonly stashNotice?: string },
   checkout: NewChatLoaded['checkout'],
   targetIssue?: string,
 ) => {
+  if (stashNotice !== undefined) {
+    return stashNotice
+  }
+
   const notice = withLengthNotice(
     targetIssue ??
       uploadFailureText(model.uploadErrors) ??

@@ -24,6 +24,7 @@ import { stopBlocksRun } from './workspace/run-stop-state.ts'
 import type { PickedSettings } from './workspace/side-chat-messages.ts'
 import { asksBeside } from './workspace/side-command.ts'
 import { unsentSide } from './workspace/side-start.ts'
+import { isStashBusy, stashNotice, StashOwner } from './workspace/stash-panel.ts'
 import { blankDraft, draftBlocked, queuedRetry } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { isRunning } from './workspace/thread-summary.ts'
@@ -85,6 +86,13 @@ const sideSettings = (id: ThreadId, { side }: ThreadDraft, summary: ThreadSummar
     ? (settings: typeof PickedSettings.Type) => AppMessage.PickedSideSettings({ id, settings })
     : undefined
 
+const draftNotice = (
+  { stash, manualNavigation }: AppModel,
+  owner: StashOwner,
+  draft: ThreadDraft,
+  notice: ReturnType<typeof composerNotice>['notice'],
+) => stashNotice(stash, owner) ?? outboxNotice(draft, manualNavigation) ?? notice
+
 export const renderDraft = (
   thread: ThreadDetail,
   state: AppModel,
@@ -101,16 +109,20 @@ export const renderDraft = (
   const context = threadCommandContext(thread, state, summary, mentionable.connected)
   const { stop, archive } = context
   const stopping = stopBlocksRun(stop, runId)
+  const held = busy || stopping
+  const owner = StashOwner.Thread({ id })
+  const stashing = isStashBusy(state.stash, owner)
   const { recovery, notice } = composerNotice(thread, draft, stop, save.failure, archive.error)
   const drawer = threadDrawer(draft, context, mentionable, state.preferences.skillsInSlashMenu)
 
   return {
     message: draft.message,
-    blocked: draftBlocked(draft, busy || stopping),
+    blocked: draftBlocked(draft, held || stashing),
+    stashing,
     continuation: runContinuation(thread, draft, { saving: busy, stopping }),
     now: state.sidebarNow,
     quota: {
-      blocked: busy || stopping || draft.sending,
+      blocked: held || draft.sending,
       preferences: state.preferences.models,
       addAccount: AppMessage.PickedSettingsArea({ area: 'Providers' }),
     },
@@ -120,7 +132,7 @@ export const renderDraft = (
     recovery,
     stopping,
     picker: state.preferences.models.picker,
-    notice: outboxNotice(draft, state.manualNavigation) ?? notice,
+    notice: draftNotice(state, owner, draft, notice),
     edit: (message: MessageDraft, caret: Caret, rejected: ReadonlyArray<FileRejection>) =>
       AppMessage.EditedDraft({ id, message, caret, rejected }),
     moved: (caret: Caret) => AppMessage.MovedCaret({ id, caret }),
@@ -134,6 +146,7 @@ export const renderDraft = (
       escape: escapeMessage(state, thread, workspace),
       previous: historyKey(thread, draft, mentionable.workers, 'Previous'),
       next: historyKey(thread, draft, mentionable.workers, 'Next'),
+      stash: (repeated: boolean) => AppMessage.RequestedStash({ owner, repeated }),
     },
     mentionScope: mentionable.scope,
     changedSettingsSave: (change: typeof SettingsSave.Type) =>

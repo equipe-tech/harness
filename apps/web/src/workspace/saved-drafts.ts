@@ -34,7 +34,7 @@ const SavedMention = Schema.Struct({
   ]),
 })
 
-const SavedMessage = Schema.Struct({
+export const SavedMessage = Schema.Struct({
   text: Schema.String,
   mentions: Schema.Array(SavedMention),
 }).check(Schema.makeFilter(({ text, mentions }) => mentionsFit(text, mentions, [])))
@@ -61,6 +61,8 @@ const savedDraftPrefix = 'harness/drafts/'
 
 export const roomDraftPrefix = 'harness/room-drafts/'
 
+export const stashedDraftPrefix = 'harness/stashed-drafts/'
+
 export const newChatDraftKey = 'harness/new-chat-draft'
 
 const groupDraftPrefix = `${newChatDraftKey}/`
@@ -74,7 +76,8 @@ export const isSavedDraftKey = (key: string) =>
   isNewChatDraftKey(key) ||
   key === legacyDraftsKey ||
   key.startsWith(savedDraftPrefix) ||
-  key.startsWith(roomDraftPrefix)
+  key.startsWith(roomDraftPrefix) ||
+  key.startsWith(stashedDraftPrefix)
 
 export const savedDraftLimit = 50
 

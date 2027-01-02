@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { serveBrowserFixture, waitFor } from './browser.test-utils.ts'
+import { button, serveBrowserFixture, waitFor } from './browser.test-utils.ts'
 
 const openPage = serveBrowserFixture(import.meta.resolve('./App.side-chats.browser.fixture.ts'), {
   stylesheets: [
@@ -19,9 +19,6 @@ const field = (label: string) => `document.querySelector('message-field[aria-lab
 
 const parentField = field('Message draft')
 const sideField = field('Side chat message')
-
-const button = (label: string) =>
-  `[...document.querySelectorAll('button')].find((node) => (node.getAttribute('aria-label') ?? node.textContent).startsWith('${label}'))`
 
 const frame =
   'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))'

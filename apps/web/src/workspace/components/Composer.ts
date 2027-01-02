@@ -290,6 +290,7 @@ type Controls<M> = {
   readonly quota: Omit<QuotaControls<M>, 'retry'>
   readonly message: MessageDraft
   readonly blocked: boolean
+  readonly stashing: boolean
   readonly recovery: WorkspaceError['reason'] | undefined
   readonly retry: M | undefined
   readonly cancelRetry: M | undefined
@@ -436,7 +437,7 @@ const liveComposer = <M, R>(
         chipEditor(h, {
           message: controls.message,
           placeholder: replyPlaceholder,
-          readOnly: controls.sending,
+          readOnly: controls.sending || controls.stashing,
           edit: controls.edit,
           moved: controls.moved,
           entered: controls.entered,

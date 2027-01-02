@@ -54,6 +54,9 @@ export const browserFixture = async (
   })()`
 }
 
+export const button = (label: string) =>
+  `[...document.querySelectorAll('button')].find((node) => (node.getAttribute('aria-label') ?? node.textContent).startsWith('${label}'))`
+
 export const waitFor = (page: Bun.WebView, condition: string, timeoutMs = 3000) =>
   page.evaluate<boolean>(`new Promise((resolve) => {
     const deadline = performance.now() + ${timeoutMs}

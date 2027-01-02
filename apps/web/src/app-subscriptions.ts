@@ -26,6 +26,7 @@ import type { AppScope } from './app-sheet.ts'
 import { dockedCoordinator } from './app-shell.ts'
 import { sideChatSubscriptions } from './app-side-chat-subscriptions.ts'
 import { staleSelectionMenu } from './app-sidebar-groups.ts'
+import { stashShortcuts, stashSubscriptions } from './app-stash.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { terminalSubscriptions } from './app-terminals.ts'
@@ -197,6 +198,7 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
   staleSelectionMenu({ model, props, queries }),
   draftSaveSubscription(model),
   roomSaveSubscription(model.rooms),
+  ...stashSubscriptions(model),
   repeatedClicks,
   draftConnectionSubscription(model, queries),
   draftEchoSubscription(model, queries.thread),
@@ -232,6 +234,7 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
       message: AppMessage.StartedChat({}),
     },
     sidebarShortcut(model),
+    ...stashShortcuts({ model, props, queries }),
     ...escapeShortcut({ model, props, queries }),
     ...(canSwitchChat({ model, queries })
       ? [{ key: 'F6', whileTyping: true, message: AppMessage.SwitchedChat() }]

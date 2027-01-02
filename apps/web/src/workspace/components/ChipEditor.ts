@@ -250,9 +250,10 @@ export const ChipEditor = Mount.makeStream(
 )
 
 export type FieldKeys<M> = {
-  readonly escape: M | undefined
-  readonly previous: M | undefined
-  readonly next: M | undefined
+  readonly stash?: (repeated: boolean) => M
+  readonly escape?: M | undefined
+  readonly previous?: M | undefined
+  readonly next?: M | undefined
 }
 
 export type ComposerFocus = { readonly owns: boolean; readonly claims: boolean }
@@ -295,6 +296,9 @@ const plainKey = <M>(keys: FieldKeys<M> | undefined, press: Html.KeyPayload) =>
     ? keys[plainKeys[press.key]]
     : undefined
 
+const isStashKey = ({ key, shift, alt, ctrl, meta }: Html.KeyPayload) =>
+  key.toLowerCase() === 's' && ctrl !== meta && !shift && !alt
+
 const pressedKey = <M>(field: Field<M>, press: Html.KeyPayload) => {
   if (press.repeat && !press.shift && (press.key === 'Enter' || press.key === 'Tab')) {
     return undefined
@@ -306,6 +310,9 @@ const pressedKey = <M>(field: Field<M>, press: Html.KeyPayload) => {
 
   return field.drawer === undefined ? plainKey(field.keys, press) : field.drawer.pressed(press)
 }
+
+const fieldKey = <M>(field: Field<M>, press: Html.KeyPayload) =>
+  isStashKey(press) ? field.keys?.stash?.(press.repeat) : pressedKey(field, press)
 
 const identified = <M>(h: Html.H<M>, { autofocusKey, ref }: Field<M>) => {
   const host = messageField(h)
@@ -340,7 +347,7 @@ export const chipEditor = <M>(h: Html.H<M>, field: Field<M>) => {
     })
     .prop('mentionScope', field.mentionScope)
     .on('field-change', (change) => changeMessage(field, change), { preventDefault: true })
-    .on('keydown', (press) => (press.composing ? undefined : pressedKey(field, press)), {
+    .on('keydown', (press) => (press.composing ? undefined : fieldKey(field, press)), {
       preventDefault: true,
     })
     .onMount(

@@ -70,6 +70,7 @@ import { sideChatDeletionDialog } from './app-side-chat-view.ts'
 import { sideChatUpdates } from './app-side-chats.ts'
 import { sidebarGroupUpdates } from './app-sidebar-groups.ts'
 import { sidebarViewUpdates } from './app-sidebar-views.ts'
+import { stashUpdates } from './app-stash.ts'
 import { AppMessage, initialModel } from './app-state.ts'
 import { appSubscriptions } from './app-subscriptions.ts'
 import { CloseTerminal, OpenTerminal, RestartTerminal, terminalUpdates } from './app-terminals.ts'
@@ -95,6 +96,7 @@ import { WatchRoom } from './queries/WatchRoom.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import { addedImages, failedImage, removedImage } from './workspace/attachment-draft.ts'
+import { ChangeStash } from './workspace/change-stash.ts'
 import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
 import { CancelThreadRun, SendThreadInput } from './workspace/components/Composer.ts'
 import { FollowedPullRequests } from './workspace/components/FollowedPullRequests.ts'
@@ -222,6 +224,7 @@ export const AppNoDeps = AppDef.make({
     ...sideChatUpdates,
     ...sideChatChangeUpdates,
     ...roomUpdates,
+    ...stashUpdates,
     MovedCaret: movedCaret,
     HighlightedDrawerRow: highlightedDrawerRow,
     ClosedDrawer: closedDrawer,
@@ -455,6 +458,7 @@ export const App = AppNoDeps.pipe(
       DeleteThread.layer,
       RenameProject.layer,
       SaveDraft.layer,
+      ChangeStash.layer,
       SaveRoomDraft.layer,
       roomCommandLayer,
       SaveShellLayout.layer,

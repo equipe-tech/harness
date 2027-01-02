@@ -24,6 +24,7 @@ import {
   composerOwner,
   coversCoordinator,
   focusedSideChat,
+  shownSideChat,
   showsPullRequest,
   showsTerminals,
 } from './workspace/worker-panel.ts'
@@ -48,7 +49,7 @@ const editsPullRequest = (model: AppModel) => {
   )
 }
 
-const openLayers = (model: AppModel) => [
+export const openLayers = (model: AppModel) => [
   model.palette !== null,
   model.threadOptions,
   model.threadMenu !== null,
@@ -68,6 +69,14 @@ const openLayers = (model: AppModel) => [
   model.rail.resize !== null,
   model.workerPanel.resize !== null,
 ]
+
+const showsStash = ({ stash: { open }, composing, selected, workerPanel }: AppModel) => {
+  if (open?._tag !== 'Thread') {
+    return open !== null && (composing || selected === null)
+  }
+
+  return !composing && (open.id === selected || open.id === shownSideChat(workerPanel)?.id)
+}
 
 const runsOnScreen = (model: AppModel, thread: ThreadDetail) =>
   isRunning(thread) &&
@@ -128,6 +137,10 @@ export const escapeMessage = (
 ) => {
   if (openLayers(model).includes(true)) {
     return undefined
+  }
+
+  if (showsStash(model)) {
+    return AppMessage.ClosedStash()
   }
 
   if (model.rooms.loss !== null) {

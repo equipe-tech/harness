@@ -389,6 +389,10 @@ A post that mentions nobody. Every other member receives it.
 An agent that works on the tasks of one coordinator in its own thread. Its final message is the result of a task.
 _Avoid_: Subagent, child
 
+**Stash**:
+The drafts that the user put aside to restore later in any composer. It belongs to the browser and holds messages that were never sent.
+_Avoid_: Queue, which holds sent messages. Git stash, outbox
+
 **Side chat**:
 A thread that the user opens beside another thread to ask about it while it works. It reads the history of its parent up to a fork point and has its own history, runs and composer. It is not a worker: no agent gives it a task, and its answers do not return to the parent on their own.
 _Avoid_: Fork, subthread, aside
