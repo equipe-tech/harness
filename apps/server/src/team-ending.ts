@@ -106,8 +106,6 @@ const deleteBoard = Effect.fnUntraced(function* (sql: Sql, room: RoomId) {
 
     yield* sql`DELETE FROM board_peer_starts WHERE input_id IN (${invited})`
 
-    yield* sql`DELETE FROM board_dispatches WHERE input_id IN (${invited})`
-
     for (const table of [
       'board_invitations',
       'board_signals',

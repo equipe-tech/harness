@@ -18,7 +18,6 @@ const boardTables = [
   'board_runs',
   'board_reviewers',
   'board_invitations',
-  'board_dispatches',
   'board_peer_starts',
   'board_tasks',
   'board_operations',

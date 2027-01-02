@@ -143,8 +143,9 @@ test('a move suspends the departing owner, retires its invitations and leaves no
       `
 
       yield* sql`
-        INSERT INTO board_invitations (objective, thread_id, input_id, source, retired)
-        VALUES ('build', ${target}, 'out', ${source}, 0), ('build', ${source}, 'in', ${target}, 0)
+        INSERT INTO board_invitations
+          (objective, thread_id, input_id, source, source_sequence, target_sequence, retired)
+        VALUES ('build', ${target}, 'out', ${source}, 1, 0, 0), ('build', ${source}, 'in', ${target}, 1, 0, 0)
       `
 
       const body = JSON.stringify({

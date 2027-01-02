@@ -78,7 +78,7 @@ BEGIN
 END`
 
 const peerStarts = `CREATE TABLE IF NOT EXISTS board_peer_starts (
-  input_id TEXT PRIMARY KEY NOT NULL REFERENCES board_dispatches(input_id),
+  input_id TEXT PRIMARY KEY NOT NULL REFERENCES board_invitations(input_id),
   operation TEXT NOT NULL REFERENCES board_operations(id),
   state TEXT NOT NULL CHECK(state IN ('Reserved','Placing','Joined'))
 ) STRICT, WITHOUT ROWID`

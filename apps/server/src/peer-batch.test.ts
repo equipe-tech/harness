@@ -38,7 +38,6 @@ test('a conflict on the second placement rolls back the entire approved batch', 
 
       expect(yield* sql`SELECT id FROM board_operations`).toEqual([])
       expect(yield* sql`SELECT count(*) FROM board_invitations`.values).toEqual([[0]])
-      expect(yield* sql`SELECT count(*) FROM board_dispatches`.values).toEqual([[0]])
       expect(yield* sql`SELECT count(*) FROM board_peer_starts`.values).toEqual([[0]])
       expect(tagged(yield* store.read(source), 'ThreadRequested')).toEqual([])
     }),
@@ -216,7 +215,7 @@ test('a retired peer keeps its saved batch receipt without reopening either clos
       })
 
       expect(tagged(yield* store.read(source), 'ThreadRequested')).toMatchObject([first, other])
-      expect(yield* sql`SELECT count(*) FROM board_dispatches`.values).toEqual([[2]])
+      expect(yield* sql`SELECT count(*) FROM board_invitations`.values).toEqual([[2]])
       expect(yield* sql`SELECT count(*) FROM board_operations`.values).toEqual([[1]])
       expect(yield* sql`SELECT slots FROM team_boards`.values).toEqual([[6]])
       expect(yield* sql`SELECT revision FROM team_boards`.values).toEqual([[2]])

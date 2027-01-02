@@ -42,6 +42,8 @@ const tables = [
     objective TEXT NOT NULL REFERENCES team_boards(objective),
     thread_id TEXT NOT NULL,
     source TEXT NOT NULL,
+    source_sequence INTEGER NOT NULL,
+    target_sequence INTEGER NOT NULL,
     retired INTEGER NOT NULL CHECK (retired IN (0, 1))
   ) STRICT, WITHOUT ROWID`,
   'CREATE INDEX IF NOT EXISTS board_invitation_objective ON board_invitations(objective)',

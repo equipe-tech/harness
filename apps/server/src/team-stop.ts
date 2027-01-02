@@ -1,4 +1,4 @@
-import { deliverySettlement } from '@harness/agent-loop/thread-store'
+import { invitationClosed } from '@harness/agent-loop/coordination-append'
 import type { StoppedMember, StoppedTeam, StopTeam } from '@harness/contracts/board-view'
 import type { GroupThreads, ProjectGroups } from '@harness/contracts/coordination'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
@@ -46,17 +46,11 @@ const members = (sql: Sql, { room, member }: StopTeam) => sql<Member>`
 export const unstartedAgents = (sql: Sql, { room, member }: StopTeam) => sql<Unstarted>`
   SELECT i.input_id AS request, i.thread_id AS thread, i.source
   FROM board_invitations i JOIN team_boards b ON b.objective = i.objective
-  JOIN board_dispatches d ON d.input_id = i.input_id
   WHERE b.room = ${room} AND i.retired = 0 ${member ? sql`AND i.thread_id = ${member}` : sql``}
     AND NOT EXISTS (
       SELECT 1 FROM board_runs WHERE thread_id = i.thread_id AND input_id = i.input_id
     )
-    AND NOT EXISTS (
-      SELECT 1 FROM thread_events
-      WHERE thread_id = i.source AND sequence > d.source_sequence AND ${deliverySettlement(sql)}
-        AND json_extract(payload, '$._tag') = 'ThreadRequestClosed'
-        AND json_extract(payload, '$.request') = i.input_id
-    )
+    AND NOT ${sql.literal(invitationClosed)}
 `
 
 const retireUnstarted = Effect.fnUntraced(function* (sql: Sql, request: StopTeam) {

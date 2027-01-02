@@ -141,7 +141,7 @@ test('a retry reuses one invitation at capacity but a conflicting operation does
       ).toMatchObject({ reason: 'InvalidInput' })
 
       expect(tagged(yield* store.read(source), 'ThreadRequested')).toHaveLength(1)
-      expect(yield* sql`SELECT count(*) FROM board_dispatches`.values).toEqual([[1]])
+      expect(yield* sql`SELECT count(*) FROM board_invitations`.values).toEqual([[1]])
       expect(yield* sql`SELECT revision FROM team_boards`.values).toEqual([[2]])
 
       yield* store.append(source, {

@@ -1,12 +1,8 @@
+import { invitationClosed } from '@harness/agent-loop/coordination-append'
 import { eventWriter } from '@harness/agent-loop/event-writer'
 import { acceptedEvent, cancelledByUser } from '@harness/agent-loop/thread-event-filters'
 import type { ThreadRequest } from '@harness/agent-loop/thread-requests'
-import {
-  deliverySettlement,
-  readHistoryRows,
-  receiptEvent,
-  lifecycleEvent,
-} from '@harness/agent-loop/thread-store'
+import { readHistoryRows, receiptEvent, lifecycleEvent } from '@harness/agent-loop/thread-store'
 import type { SavedRow } from '@harness/agent-loop/thread-store'
 import { BoardError } from '@harness/contracts/board'
 import type {
@@ -82,14 +78,9 @@ export const savedDispatch = Effect.fnUntraced(function* (
   { objective, member, inputId }: Invitation,
 ) {
   const rows = yield* sql<SavedRow & { readonly closed: number }>`
-    SELECT e.sequence, e.recorded_at AS recordedAt, e.payload, e.output_zstd, i.retired OR EXISTS (
-      SELECT 1 FROM thread_events
-      WHERE thread_id = i.source AND sequence > d.source_sequence AND ${deliverySettlement(sql)}
-        AND json_extract(payload, '$._tag') = 'ThreadRequestClosed'
-        AND json_extract(payload, '$.request') = i.input_id
-    ) AS closed
-    FROM board_dispatches d JOIN board_invitations i USING (input_id)
-    JOIN thread_events e ON e.thread_id = i.source AND e.sequence = d.source_sequence
+    SELECT e.sequence, e.recorded_at AS recordedAt, e.payload, e.output_zstd, i.retired OR ${sql.literal(invitationClosed)} AS closed
+    FROM board_invitations i
+    JOIN thread_events e ON e.thread_id = i.source AND e.sequence = i.source_sequence
     WHERE i.input_id = ${inputId} AND i.source = ${actor.threadId}
       AND i.thread_id = ${member} AND i.objective = ${objective}
       AND (i.retired = 0 OR EXISTS (
@@ -114,15 +105,6 @@ export const savedDispatch = Effect.fnUntraced(function* (
     closed: rows[0]?.closed === 1,
   } satisfies PeerDispatch
 })
-
-export const reserveInvitation = (
-  sql: SqlClient.SqlClient,
-  { threadId }: BoardExecution,
-  invitation: Invitation,
-) => sql`
-  INSERT INTO board_invitations(input_id, objective, thread_id, source, retired)
-  VALUES (${invitation.inputId}, ${invitation.objective}, ${invitation.member}, ${threadId}, 0)
-`
 
 export const memberInvitations = (
   { operation }: BoardExecution,
@@ -206,12 +188,8 @@ export const invitePeers = Effect.fnUntraced(function* (
   const receipt = yield* advanceBoard(sql, objective)
   const resumed = new Set(stopped.map(({ member }) => member))
 
-  for (const invitation of memberInvitations(actor, receipt, members)) {
-    const { member, inputId } = invitation
-
-    yield* reserveInvitation(sql, actor, invitation)
-
-    yield* saveDispatch(sql, actor, {
+  for (const { member, inputId } of memberInvitations(actor, receipt, members)) {
+    yield* saveInvitation(sql, actor, {
       _tag: 'ThreadRequested',
       runId: actor.runId,
       request: inputId,
@@ -226,18 +204,19 @@ export const invitePeers = Effect.fnUntraced(function* (
   return receipt
 })
 
-export const saveDispatch = Effect.fnUntraced(function* (
+export const saveInvitation = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   actor: BoardExecution,
-  intent: Omit<ThreadRequest, 'sequence' | 'recordedAt'>,
+  intent: Omit<ThreadRequest, 'sequence' | 'recordedAt'> & { readonly invitation: ObjectiveId },
 ) {
-  const { target, request } = intent
+  const { target, request, invitation } = intent
   const event = yield* eventWriter(sql)(actor.threadId, intent)
 
   const [saved] = yield* sql`
-    INSERT INTO board_dispatches(input_id, source_sequence, target_sequence)
-    SELECT ${request}, ${event.sequence},
-      (SELECT COALESCE(MAX(sequence), 0) FROM thread_events WHERE thread_id = ${target})
+    INSERT INTO board_invitations
+      (input_id, objective, thread_id, source, source_sequence, target_sequence, retired)
+    SELECT ${request}, ${invitation}, ${target}, ${actor.threadId}, ${event.sequence},
+      (SELECT COALESCE(MAX(sequence), 0) FROM thread_events WHERE thread_id = ${target}), 0
     WHERE NOT EXISTS (
       SELECT 1 FROM thread_events WHERE thread_id = ${target} AND ${receiptEvent(sql)}
         AND json_extract(payload, '$.inputId') = ${request}
@@ -255,18 +234,13 @@ export const dispatchSchema = [
     thread_id TEXT NOT NULL, objective TEXT NOT NULL REFERENCES team_boards(objective),
     stopped_at INTEGER NOT NULL, PRIMARY KEY (thread_id, objective)
   ) STRICT, WITHOUT ROWID`,
-  `CREATE TABLE IF NOT EXISTS board_dispatches (
-    input_id TEXT PRIMARY KEY NOT NULL REFERENCES board_invitations(input_id),
-    source_sequence INTEGER NOT NULL, target_sequence INTEGER NOT NULL
-  ) STRICT, WITHOUT ROWID`,
   `CREATE TRIGGER IF NOT EXISTS board_reserve_input BEFORE INSERT ON thread_events
     WHEN CASE WHEN json_valid(NEW.payload) THEN
       json_extract(NEW.payload, '$._tag') IN ('InputQueued', 'QuestionAnswered')
       AND json_extract(NEW.payload, '$.inputId') GLOB 'invitation:*' END
     BEGIN
       SELECT RAISE(ABORT, 'Reserved Board input')
-        FROM board_dispatches d JOIN board_invitations i USING (input_id)
-        WHERE i.input_id = json_extract(NEW.payload, '$.inputId') AND i.thread_id = NEW.thread_id AND (
+        FROM board_invitations i WHERE i.input_id = json_extract(NEW.payload, '$.inputId') AND i.thread_id = NEW.thread_id AND (
           json_extract(NEW.payload, '$.origin.invitation') IS NOT i.objective
           OR json_extract(NEW.payload, '$.origin.kind') IS NOT 'Request'
           OR json_extract(NEW.payload, '$.origin.thread') IS NOT i.source
@@ -280,9 +254,9 @@ export const dispatchSchema = [
     BEGIN
       INSERT INTO board_runs(thread_id, run_id, objective, input_id, revoked)
       SELECT NEW.thread_id, json_extract(NEW.payload, '$.runId'), i.objective, json_extract(NEW.payload, '$.inputId'), 0
-      FROM thread_events q JOIN board_dispatches d ON d.input_id = json_extract(q.payload,'$.origin.request')
-      JOIN board_invitations i ON i.input_id = d.input_id AND i.thread_id = NEW.thread_id AND i.retired = 0
-      WHERE q.thread_id = NEW.thread_id AND q.sequence BETWEEN d.target_sequence + 1 AND NEW.sequence - 1
+      FROM thread_events q JOIN board_invitations i
+        ON i.input_id = json_extract(q.payload,'$.origin.request') AND i.thread_id = NEW.thread_id AND i.retired = 0
+      WHERE q.thread_id = NEW.thread_id AND q.sequence BETWEEN i.target_sequence + 1 AND NEW.sequence - 1
         AND CASE WHEN json_valid(q.payload) THEN json_extract(q.payload,'$._tag') IN ('InputQueued','QuestionAnswered') END
         AND json_extract(q.payload, '$.inputId') = json_extract(NEW.payload, '$.inputId')
         AND json_extract(q.payload, '$.origin.invitation') = i.objective
