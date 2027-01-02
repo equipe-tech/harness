@@ -1,5 +1,6 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import { MentionTarget } from '@harness/contracts/mention'
+import { pullRequestUrl } from '@harness/contracts/pull-request-mention'
 import type { ThreadSummary, TimelineEntry } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
@@ -83,6 +84,13 @@ const mentionView = <M>(
       threadMention(h, mentionKey(thread, entry, part), id, pick, part.label.slice(1)),
     Group: ({ group }) =>
       groupMention(h, mentionKey(thread, entry, part), group, part.label.slice(1)),
+    PullRequest: (pullRequest) =>
+      gitHubLink(h, mentionKey(thread, entry, part), {
+        thread,
+        text: part.label,
+        title: pullRequest.title,
+        source: { _tag: 'Url', url: pullRequestUrl(pullRequest) },
+      }),
     Skill: ({ name }) => mentionChip(h, 'tool', icon(h, 'package'), name),
   })
 

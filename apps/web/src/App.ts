@@ -91,6 +91,7 @@ import { GetThread } from './queries/GetThread.ts'
 import { ListProjects } from './queries/ListProjects.ts'
 import { ListSkills } from './queries/ListSkills.ts'
 import { SearchFiles } from './queries/SearchFiles.ts'
+import { SearchPullRequests } from './queries/SearchPullRequests.ts'
 import { WatchRoom } from './queries/WatchRoom.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { defaultPreferences } from './settings/preferences.ts'
@@ -112,6 +113,7 @@ import {
   GetThreadDeletion,
 } from './workspace/components/ThreadDeletion.ts'
 import { UploadImage } from './workspace/components/UploadImage.ts'
+import { composerSources } from './workspace/composer-sources.ts'
 import { shownThreadPrompt } from './workspace/deletion-prompts.ts'
 import { uploadedChipImage, withChipsOfImages } from './workspace/image-chips.ts'
 import { pullRequestLayers } from './workspace/pull-request-commands.ts'
@@ -344,7 +346,7 @@ export const AppNoDeps = AppDef.make({
     const deletion = shownThreadPrompt(model.deletions)
     const titled = titledWorkspace(workspace, state)
 
-    const sources = { files: h.queries.files, skills: h.queries.skills }
+    const sources = composerSources(h.queries)
 
     const dock =
       roomDock(h, state, h.queries) ??
@@ -444,6 +446,7 @@ export const App = AppNoDeps.pipe(
       TimelinePositions.layer,
       SearchFiles.layer,
       ListSkills.layer,
+      SearchPullRequests.layer,
       CreateThread.layer,
       SendThreadInput.layer,
       CancelThreadRun.layer,

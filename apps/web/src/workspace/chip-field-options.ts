@@ -20,9 +20,12 @@ export type FieldOptions<T, R> = {
     at: TextRange,
     files: ReadonlyArray<File>,
   ) => { edited: Edited<T>; rejected: ReadonlyArray<R> }
-  readonly pasted: (value: ChipText<T>, at: TextRange, text: string) => Edited<T>
+  readonly pasted: (value: ChipText<T>, at: TextRange, text: string, chips: string) => Edited<T>
   readonly tooLong: R
-  readonly copied: (value: ChipText<T>) => string
+  readonly copied: (value: ChipText<T>) => {
+    readonly text: string
+    readonly chips: string | undefined
+  }
   readonly renewed: (target: T, acceptsFiles: boolean) => T | undefined
   readonly changed: (value: ChipText<T>, caret: FieldCaret, rejected: ReadonlyArray<R>) => void
   readonly moved: (caret: FieldCaret) => void

@@ -86,6 +86,26 @@ const worker = (label: string): Mention => ({
   target: { _tag: 'Worker', thread: ThreadId.make('worker') },
 })
 
+const pullRequest = (number: number): Mention => ({
+  start: 4,
+  end: 7,
+  target: {
+    _tag: 'PullRequest',
+    owner: 'acme',
+    name: 'widgets',
+    number,
+    title: 'Limit the quota',
+    branch: 'feat/quota',
+    base: 'next',
+    state: 'Open',
+  },
+})
+
+test('accepts a pull request range only with the number of its target', () => {
+  expect(mentionsFit('See #42', [pullRequest(42)], [])).toBe(true)
+  expect(mentionsFit('See #42', [pullRequest(43)], [])).toBe(false)
+})
+
 test('accepts a worker range whose text is @ and a name on one line', () => {
   expect(mentionsFit('@Quote reopen test', [worker('@Quote reopen test')], [])).toBe(true)
 })

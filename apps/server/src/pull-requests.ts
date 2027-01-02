@@ -15,9 +15,11 @@ import type {
   PullRequestChange,
   PullRequestDetail,
 } from '@harness/contracts/pull-request-detail'
+import type { PullRequestMatches } from '@harness/contracts/pull-request-search'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Context, Effect, Layer, Stream } from 'effect'
 
+import type { PullRequestSearch } from './pull-request-search.ts'
 import { readOnly } from './workspace-unavailable.ts'
 
 export type LinkChange = { readonly id: ThreadId; readonly target: PullRequestTarget }
@@ -53,6 +55,9 @@ export class PullRequests extends Context.Service<
       subject: LinkChange,
     ) => Effect.Effect<DiffFiles, WorkspaceError | PullRequestError>
     readonly checkoutFiles: (id: ThreadId) => Effect.Effect<DiffFiles, WorkspaceError>
+    readonly search: (
+      search: PullRequestSearch,
+    ) => Effect.Effect<PullRequestMatches, WorkspaceError>
     readonly change: (
       request: LinkChange & { readonly change: PullRequestChange },
     ) => Effect.Effect<void, WorkspaceError | PullRequestError>
@@ -89,6 +94,7 @@ export class PullRequests extends Context.Service<
       detail: readOnly,
       files: readOnly,
       checkoutFiles: readOnly,
+      search: readOnly,
       change: readOnly,
       link: readOnly,
       unlink: readOnly,

@@ -3,8 +3,9 @@ import { UiSchema } from 'effect/ui'
 
 import { applyEdit, editBetween, insertedChips } from './chip-text.ts'
 import type { ChipLabel, ChipText } from './chip-text.ts'
+import { opensPullRequest, pullRequestTrigger, pullRequestWordEnd } from './pull-request-trigger.ts'
 
-export const TriggerCharacter = Schema.Literals(['/', '@', '$'])
+export const TriggerCharacter = Schema.Literals(['/', '@', '$', '#'])
 
 export type TriggerCharacter = typeof TriggerCharacter.Type
 
@@ -33,7 +34,7 @@ export const closedTrigger: Trigger = Trigger.Closed()
 
 const isTriggerCharacter = Schema.is(TriggerCharacter)
 
-const lastWord = new RegExp(`(?:^|\\s)([${TriggerCharacter.literals.join('')}])(\\S*)$`, 'u')
+const lastWord = /(?:^|\s)([/@$])(\S*)$/u
 
 const mentionBoundary = new RegExp(`[^\\S ]| [${TriggerCharacter.literals.join('')}]`, 'u')
 
@@ -50,19 +51,32 @@ const tokenEnd = <T>(value: ChipText<T>, from: number) => {
   return from + (wordRest.exec(value.text.slice(from, limit))?.[0].length ?? 0)
 }
 
+const typedTrigger = (before: string) => {
+  const match = lastWord.exec(before)
+  const character = match?.[1]
+  const query = match?.[2] ?? ''
+
+  return isTriggerCharacter(character)
+    ? { character, start: before.length - query.length - 1, query }
+    : pullRequestTrigger(before)
+}
+
 export const foundTrigger = <T>(value: ChipText<T>, caret: Caret) => {
   if (caret === null || caret.start !== caret.end) {
     return undefined
   }
 
-  const match = lastWord.exec(value.text.slice(0, caret.end))
-  const character = match?.[1]
-  const query = match?.[2] ?? ''
-  const start = caret.end - query.length - 1
+  const typed = typedTrigger(value.text.slice(0, caret.end))
 
-  return isTriggerCharacter(character) &&
-    !(character === '$' && amount.test(value.text.slice(start + 1, tokenEnd(value, caret.end)))) &&
-    !value.mentions.some((chip) => chip.end >= start && chip.start < caret.end)
+  if (typed === undefined) {
+    return undefined
+  }
+
+  const { character, start, query } = typed
+
+  return !(
+    character === '$' && amount.test(value.text.slice(start + 1, tokenEnd(value, caret.end)))
+  ) && !value.mentions.some((chip) => chip.end >= start && chip.start < caret.end)
     ? { character, start, query }
     : undefined
 }
@@ -72,19 +86,28 @@ type FoundTrigger = Pick<OpenTrigger, 'start' | 'character' | 'query' | 'suffix'
 const typedText = (trigger: FoundTrigger) =>
   trigger.character + trigger.query + (trigger.suffix ?? '')
 
+const startsAt = (text: string, { character, start }: FoundTrigger) =>
+  character === '#'
+    ? opensPullRequest(text, start)
+    : start === 0 || /\s/u.test(text.charAt(start - 1))
+
 const typedAt = <T>(value: ChipText<T>, trigger: FoundTrigger) => {
   const typed = typedText(trigger)
   const end = trigger.start + typed.length
 
   return (
     value.text.startsWith(typed, trigger.start) &&
-    (trigger.start === 0 || /\s/u.test(value.text.charAt(trigger.start - 1))) &&
+    startsAt(value.text, trigger) &&
     !value.mentions.some((chip) => chip.end >= trigger.start && chip.start < end)
   )
 }
 
 const triggerEnd = <T>(value: ChipText<T>, trigger: OpenTrigger) => {
   const end = trigger.start + typedText(trigger).length
+
+  if (trigger.character === '#') {
+    return Math.min(pullRequestWordEnd(value.text, end), tokenEnd(value, end))
+  }
 
   return trigger.character === '@' ? end : tokenEnd(value, end)
 }
@@ -267,7 +290,7 @@ export const withTriggerChip = <T>(
     end: triggerEnd(value, trigger),
   }
 
-  const placed = insertedChips(value, range, [chip]).value
+  const placed = insertedChips(value, range, [chip], false).value
 
   return placed.mentions.some(({ target }) => target === chip.target) ? placed : value
 }

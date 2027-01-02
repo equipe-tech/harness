@@ -158,20 +158,23 @@ const panel = Html.component({
     }
 
     return h.div.children(
-      h.main
-        .class('sheet')
-        .children(
-          chatView(
-            h,
-            queries.workspace,
-            queries.thread,
-            state,
-            undefined,
-            { files: AsyncResult.initial(), skills: AsyncResult.initial() },
-            listedThread(queries.workspace, state.selected),
-            undefined,
-          ),
+      h.main.class('sheet').children(
+        chatView(
+          h,
+          queries.workspace,
+          queries.thread,
+          state,
+          undefined,
+          {
+            files: AsyncResult.initial(),
+            skills: AsyncResult.initial(),
+            recentPullRequests: AsyncResult.initial(),
+            foundPullRequests: AsyncResult.initial(),
+          },
+          listedThread(queries.workspace, state.selected),
+          undefined,
         ),
+      ),
       onScreenRoom(state) && roomPanel(h, view, undefined),
     )
   },

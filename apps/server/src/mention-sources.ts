@@ -1,4 +1,9 @@
-import type { ListSkills, SearchFiles, SkillSummary } from '@harness/contracts/mention-sources'
+import type {
+  ListSkills,
+  MentionScope,
+  SearchFiles,
+  SkillSummary,
+} from '@harness/contracts/mention-sources'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { Checkout } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
@@ -29,11 +34,15 @@ export class MentionSources extends Context.Service<
     readonly listSkills: (
       request: ListSkills,
     ) => Effect.Effect<ReadonlyArray<SkillSummary>, WorkspaceError>
+    readonly projectFolder: (
+      scope: typeof MentionScope.Type,
+    ) => Effect.Effect<string, WorkspaceError>
   }
 >()('@harness/server/MentionSources') {
   static readonly unavailable = Layer.succeed(MentionSources, {
     searchFiles: () => Effect.fail(new WorkspaceError({ reason: 'Unavailable' })),
     listSkills: () => Effect.fail(new WorkspaceError({ reason: 'Unavailable' })),
+    projectFolder: () => Effect.fail(new WorkspaceError({ reason: 'Unavailable' })),
   })
 }
 
@@ -191,6 +200,10 @@ export const mentionSourcesLayer = (home: string) =>
 
       return MentionSources.of({
         searchFiles: (request) => searches.withPermits(1)(selected(request)),
+        projectFolder: (scope) =>
+          scope._tag === 'Thread'
+            ? Effect.map(catalogThread(catalog, scope.id), ({ cwd, project }) => project ?? cwd)
+            : Effect.as(listedProject(catalog, scope.project), scope.project),
         listSkills: ({ scope }) =>
           scopedSkills(scope).pipe(
             Effect.map((skills) =>

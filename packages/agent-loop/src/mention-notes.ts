@@ -6,8 +6,11 @@ import {
 } from '@harness/contracts/mention'
 import type { Mention } from '@harness/contracts/mention'
 
+import { pullRequestNote } from './pull-request-note.ts'
+import { withoutBrackets } from './unbracketed-text.ts'
+
 const identity = (label: string, marker: string) => {
-  const name = label.replaceAll('[', String.raw`\u005b`).replaceAll(']', String.raw`\u005d`)
+  const name = withoutBrackets(label)
 
   return [{ key: `${marker} ${name}`, note: `[${name} is ${marker}.]` }]
 }
@@ -18,6 +21,7 @@ const mentionNote = (label: string, target: MentionTarget) =>
     File: () => [],
     Thread: ({ thread }) => identity(label, threadReference(thread)),
     Group: ({ group }) => identity(label, groupReference(group)),
+    PullRequest: (pullRequest) => pullRequestNote(label, pullRequest),
     Worker: ({ thread }) => [
       {
         key: `worker ${thread}`,

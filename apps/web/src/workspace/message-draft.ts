@@ -2,6 +2,7 @@ import { ThreadGroup } from '@harness/contracts/coordination'
 import { ThreadId } from '@harness/contracts/ids'
 import { SkillSource } from '@harness/contracts/mention'
 import { ProviderName } from '@harness/contracts/provider-account'
+import { PullRequestMention } from '@harness/contracts/pull-request-mention'
 import { threadInputLength } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
@@ -15,6 +16,7 @@ export const ChipTarget = UiSchema.TaggedEnum({
   Worker: { thread: ThreadId, provider: ProviderName },
   Thread: { thread: ThreadId },
   Group: { group: ThreadGroup.fields.id },
+  PullRequest: PullRequestMention.fields,
   Skill: { name: Schema.NonEmptyString, source: SkillSource },
 })
 

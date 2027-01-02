@@ -5,7 +5,9 @@ import type { SubmittedMention } from '@harness/contracts/mention'
 import { CreateThread, SubmitThreadInput, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
+import { Query } from 'effect/ui'
 
+import { SearchPullRequests } from '../queries/SearchPullRequests.ts'
 import { workspaceHttp, workspaceRequests } from '../workspace-rpc.test-utils.ts'
 import { SendThreadInput } from './components/Composer.ts'
 import { CreateThread as StartThread } from './components/NewChat.ts'
@@ -53,6 +55,22 @@ const thread: SubmittedMention = {
 }
 
 const group: SubmittedMention = { start: 6, end: 11, target: { _tag: 'Group', group: 'ship' } }
+
+const pullRequest: SubmittedMention = {
+  start: 6,
+  end: 11,
+  target: {
+    _tag: 'PullRequest',
+    owner: 'acme',
+    name: 'widgets',
+    number: 1234,
+    title: 'Limit the quota',
+    branch: 'feat/quota',
+    base: 'next',
+    state: 'Open',
+  },
+}
+
 const input = { inputId: InputId.make('input'), text: '@Plan @Ship' }
 
 const reasonOf = <A, R>(request: Effect.Effect<A, WorkspaceError, R>) =>
@@ -83,12 +101,35 @@ const start = (sent: ReadonlyArray<SubmittedMention>) =>
     }).effect,
   )
 
-test('asks for an update when an older server cannot read a thread or group mention', async () => {
-  const reasons = await answered(
-    Effect.all([reply([file, thread]), reply([file, group]), start([file, thread])]),
+test('asks for an update when an older server cannot list pull requests', async () => {
+  const request = SearchPullRequests.get({
+    scope: { _tag: 'Thread', id: ThreadId.make('writing') },
+    query: '',
+  })
+
+  const reason = await reasonOf(request).pipe(
+    Effect.provide(
+      Layer.merge(Query.layer(), SearchPullRequests.layer.pipe(Layer.provide(client))),
+    ),
+    Effect.scoped,
+    Effect.runPromise,
   )
 
-  expect(reasons).toEqual(['ServerOutdated', 'ServerOutdated', 'ServerOutdated'])
+  expect(reason).toBe('ServerOutdated')
+})
+
+test('asks for an update when an older server cannot read a reference mention', async () => {
+  const reasons = await answered(
+    Effect.all([
+      reply([file, thread]),
+      reply([file, group]),
+      reply([file, pullRequest]),
+      start([file, thread]),
+      start([file, pullRequest]),
+    ]),
+  )
+
+  expect(new Set(reasons)).toEqual(new Set(['ServerOutdated']))
 })
 
 test('reports a defect of a server that read the reference as a send that could not be confirmed', async () => {

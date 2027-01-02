@@ -375,4 +375,5 @@ export const previewMentionSources = Layer.succeed(MentionSources, {
   searchFiles: ({ query }) =>
     Effect.succeed(previewFiles.filter((path) => path.includes(query.toLowerCase()))),
   listSkills: () => Effect.succeed(previewSkills),
+  projectFolder: (scope) => Effect.succeed(scope._tag === 'Thread' ? scope.id : scope.project),
 })

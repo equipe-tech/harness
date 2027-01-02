@@ -6,15 +6,19 @@ import { GetProjectCheckout } from '../queries/GetProjectCheckout.ts'
 import { GetProviderUsage } from '../queries/GetProviderUsage.ts'
 import { ListSkills } from '../queries/ListSkills.ts'
 import { fileSearchDebounce, SearchFiles } from '../queries/SearchFiles.ts'
+import { pullRequestSearchDebounce, SearchPullRequests } from '../queries/SearchPullRequests.ts'
 import { WatchWorkspace } from '../queries/WatchWorkspace.ts'
 import {
   chosenProject,
   isPath,
   listsMentions,
   newChatFileSearch,
+  newChatPullRequestLookup,
+  newChatRecentPullRequests,
   newChatSkillList,
 } from './new-chat-state.ts'
 import type { NewChatLoaded, NewChatModel } from './new-chat-state.ts'
+import type { PullRequestSources } from './pull-request-mentions.ts'
 
 type Scope = {
   readonly model: NewChatModel
@@ -76,5 +80,22 @@ export const newChatQueries = {
     query: ListSkills,
     dropPrevious: true as const,
     args: ({ model, props, queries: loaded }: Scope) => newChatSkillList(model, loaded, props),
+  },
+  recentPullRequests: {
+    query: SearchPullRequests,
+    dropPrevious: true as const,
+    args: ({ model, props, queries: loaded }: Scope) =>
+      newChatRecentPullRequests(model, loaded, props.project),
+  },
+  foundPullRequests: {
+    query: SearchPullRequests,
+    dropPrevious: true as const,
+    debounce: pullRequestSearchDebounce,
+    args: ({
+      model,
+      props,
+      queries: loaded,
+    }: Scope & { readonly queries: Pick<PullRequestSources, 'recentPullRequests'> }) =>
+      newChatPullRequestLookup(model, loaded, props.project),
   },
 }

@@ -275,6 +275,10 @@ An image supplied with a user message. Its name and digest remain in thread hist
 A typed reference inside user input, stored as a range over the exact text. The text in the range is the label that the model reads, and the browser shows the range as a chip. Text that only looks like a reference is not a mention, although a written `[[thread:ID]]` or `[[group:ID]]` grants the same access as a mention of that thread or group.
 _Avoid_: Tag, marker, token
 
+**Pull request mention**:
+A mention that holds the repository and number of a pull request, and its title, branches and state when the user picked it. It does not link the pull request to the thread.
+_Avoid_: Linked pull request, issue reference
+
 **Skill**:
 A directory with a `SKILL.md` file whose front matter has a `name` and a `description`. A project skill lives in `.agents/skills` under the working directory, and a personal skill lives in `~/.agents/skills` on the server machine. A skill mention tells the model to read that file and follow it. The system prompt of a new thread lists each skill whose front matter omits `disable-model-invocation` or sets it to `false`, so the model can read one without a mention. `disable-model-invocation: true` opts a skill out of that list.
 _Avoid_: Command, prompt, recipe

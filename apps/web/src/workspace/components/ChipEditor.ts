@@ -7,6 +7,7 @@ import { iconElement, providerIconElement } from '#components/Icon'
 
 import type { DraftImage, FileRejection } from '../attachment-draft.ts'
 import { FileRejections } from '../attachment-draft.ts'
+import { decodedChips, encodedChips } from '../chip-clipboard.ts'
 import type { ChipNodes } from '../chip-field-surface.ts'
 import { attachChipField } from '../chip-field.ts'
 import { listenForFocus } from '../composer-field.ts'
@@ -19,8 +20,9 @@ import { insertedImages, renewedChip, unchippedCount } from '../image-chips.ts'
 import { savedGroup } from '../mention-catalog.ts'
 import type { MentionScope } from '../mention-catalog.ts'
 import { ChipTarget, MessageDraft, sameMessage } from '../message-draft.ts'
+import { pullRequestMark } from '../pull-request-mentions.ts'
 import { attachReferenceDrag, droppedReference } from '../reference-drag.ts'
-import { copiedText, pastedEdit } from '../reference-text.ts'
+import { copiedMessage, pastedEdit } from '../reference-text.ts'
 import type { FieldDrawer } from './ComposerDrawer.ts'
 import { groupMarkElement } from './GroupMark.ts'
 import { mentionChipClass, mentionThumbnailClass, referenceKinds } from './MentionChip.ts'
@@ -66,6 +68,11 @@ const chipFace = (
       mark: groupMarkElement(document, groupLook(savedGroup(scope, group) ?? {})),
       name: label.slice(1),
     }),
+    PullRequest: ({ state, title }) => {
+      const { icon, tone } = pullRequestMark(state)
+
+      return { mark: iconElement(document, icon), name: label, tone, title }
+    },
     Skill: ({ name }) => ({ mark: iconElement(document, 'package'), name }),
   })
 
@@ -79,6 +86,12 @@ const chipNodes = (field: MessageField): ChipNodes<ChipTarget> => ({
     chip.className = mentionChipClass
 
     chip.dataset['reference'] = referenceKinds[target._tag]
+
+    if ('tone' in face) {
+      chip.dataset['tone'] = face.tone
+
+      chip.title = face.title
+    }
 
     name.textContent = face.name
 
@@ -170,9 +183,14 @@ export const ChipEditor = Mount.makeStream(
                     same: sameMessage,
                     chips: chipNodes(node),
                     fileEdit: (message, at, files) => insertedImages(message, at, files, extra),
-                    pasted: (message, at, text) => pastedEdit(message, at, text, node.mentionScope),
+                    pasted: (message, at, text, chips) =>
+                      pastedEdit(message, at, text, node.mentionScope, decodedChips(chips, text)),
                     tooLong: 'TextTooLong',
-                    copied: ({ text, mentions }) => copiedText(text, mentions),
+                    copied: ({ text, mentions }) => {
+                      const copied = copiedMessage(text, mentions)
+
+                      return { text: copied.text, chips: encodedChips(copied) }
+                    },
                     renewed: renewedChip,
                     changed: (message, caret, rejected) =>
                       publish({ _tag: 'Edited', message, caret, rejected }),

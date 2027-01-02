@@ -96,6 +96,26 @@ test('restores valid drafts and ignores corrupt or unknown entries', async () =>
   expect(drafts).toEqual([kept])
 })
 
+test('restores a saved draft with its pull request', async () => {
+  const target = ChipTarget.PullRequest({
+    owner: 'acme',
+    name: 'widgets',
+    number: 42,
+    title: 'Limit the quota',
+    branch: 'feat/quota',
+    base: 'next',
+    state: 'Open',
+  })
+
+  const message = { text: 'See #42', mentions: [{ start: 4, end: 7, target }] }
+
+  const { drafts } = await loaded([
+    entry('thread-pull-request', { message: savedMessage(message), savedAt: 1 }),
+  ])
+
+  expect(drafts).toEqual([{ thread: ThreadId.make('thread-pull-request'), message }])
+})
+
 test('restores the 50 most recently saved drafts and removes the older entries', async () => {
   const savedAt = Array.from({ length: 52 }, (_, index) => (index * 19) % 52)
 

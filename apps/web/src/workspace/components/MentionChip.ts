@@ -27,7 +27,7 @@ export const mentionParts = (
 
 export const mentionChipClass = 'mention-chip'
 
-type ReferenceKind = 'file' | 'conversation' | 'tool'
+type ReferenceKind = 'file' | 'conversation' | 'pull-request' | 'tool'
 
 export const referenceKinds = {
   Image: 'file',
@@ -35,6 +35,7 @@ export const referenceKinds = {
   Worker: 'conversation',
   Thread: 'conversation',
   Group: 'conversation',
+  PullRequest: 'pull-request',
   Skill: 'tool',
 } satisfies Record<Mention['target']['_tag'], ReferenceKind>
 

@@ -38,6 +38,8 @@ const sentChip = (
       return [{ start, end, target: ChipTarget.Thread({ thread: target.thread }) }]
     case 'Group':
       return [{ start, end, target: ChipTarget.Group({ group: target.group }) }]
+    case 'PullRequest':
+      return [{ start, end, target }]
     case 'Worker': {
       const worker = workers.find(({ id }) => id === target.thread)
 

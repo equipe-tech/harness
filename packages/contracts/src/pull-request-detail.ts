@@ -2,6 +2,7 @@ import { Schema } from 'effect'
 import { Rpc } from 'effect/rpc'
 
 import { ThreadId } from './ids.ts'
+import { SearchPullRequestsRpc } from './pull-request-search.ts'
 import {
   CommitId,
   MergeMethod,
@@ -133,4 +134,5 @@ export const pullRequestDetailRpcs = [
     error: WorkspaceError,
   }),
   Rpc.make('ChangePullRequest', { payload: { ...subject, change: PullRequestChange }, error }),
+  SearchPullRequestsRpc,
 ] as const

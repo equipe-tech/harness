@@ -4,6 +4,7 @@ import { ThreadGroup } from './coordination.ts'
 import { ThreadId } from './ids.ts'
 import { AttachmentId } from './input-attachment.ts'
 import type { InputAttachment } from './input-attachment.ts'
+import { pullRequestLabel, PullRequestMention } from './pull-request-mention.ts'
 
 export const SkillSource = Schema.Literals(['Project', 'Personal'])
 
@@ -22,6 +23,7 @@ const targets = {
   Worker: { thread: ThreadId },
   Thread: { thread: ThreadId },
   Group: { group: ThreadGroup.fields.id },
+  PullRequest: PullRequestMention.fields,
 }
 
 const SubmittedMentionTarget = Schema.TaggedUnion({ ...targets, Skill: skill })
@@ -120,6 +122,7 @@ const labelFits = (
     Worker: () => namesTarget(label),
     Thread: () => namesTarget(label),
     Group: () => namesTarget(label),
+    PullRequest: (pullRequest) => label === pullRequestLabel(pullRequest),
     Skill: ({ name }) => label === `/${name}`,
   })
 

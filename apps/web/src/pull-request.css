@@ -22,6 +22,10 @@
 [data-tone='Merged'] {
   --tone: var(--status-merged);
 }
+.mention-chip[data-tone] > .icon,
+.composer-drawer-row[data-tone] > .icon {
+  color: var(--tone);
+}
 .page-dot {
   flex: none;
   width: var(--space-1-5);

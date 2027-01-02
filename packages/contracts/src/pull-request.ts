@@ -18,7 +18,7 @@ export const PullRequestTarget = Schema.Struct({
 
 export type PullRequestTarget = typeof PullRequestTarget.Type
 
-const PullRequestState = Schema.Literals(['Draft', 'Open', 'Merged', 'Closed'])
+export const PullRequestState = Schema.Literals(['Draft', 'Open', 'Merged', 'Closed'])
 
 const ChecksState = Schema.Literals(['None', 'Pending', 'Passing', 'Failing'])
 

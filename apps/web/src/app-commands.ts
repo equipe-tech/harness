@@ -15,15 +15,15 @@ import { idleArchiveChange } from './workspace/components/ThreadArchive.ts'
 import type { ArchiveChange } from './workspace/components/ThreadArchive.ts'
 import { commandRows } from './workspace/composer-commands.ts'
 import type { ComposerCommand } from './workspace/composer-commands.ts'
+import type { ComposerSources } from './workspace/composer-sources.ts'
 import { closedTrigger } from './workspace/composer-trigger.ts'
-import type { FileSearch } from './workspace/file-mentions.ts'
 import { leavingThreads } from './workspace/leaving-threads.ts'
 import type { ChipTarget } from './workspace/message-draft.ts'
+import { pullRequestDrawer } from './workspace/pull-request-mentions.ts'
 import { idleStop, stopBlocksRun } from './workspace/run-stop-state.ts'
 import type { Stop } from './workspace/run-stop-state.ts'
 import { hostsSideChats, sideChatsOf } from './workspace/side-chats.ts'
 import { skillDrawer, slashDrawer } from './workspace/skill-mentions.ts'
-import type { SkillList } from './workspace/skill-mentions.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { isArchived } from './workspace/thread-summary.ts'
 import { mentionDrawer } from './workspace/worker-mentions.ts'
@@ -111,7 +111,7 @@ export const threadCommandContext = (
     leadsMessage(model.drafts[thread.id]),
 })
 
-export type MentionSources = { readonly files: FileSearch; readonly skills: SkillList }
+export type MentionSources = ComposerSources
 
 export type Mentionable = MentionSources & NamedSources
 
@@ -142,7 +142,7 @@ export const namedSources = (
 export const threadDrawer = (
   draft: ThreadDraft,
   context: ThreadCommandContext,
-  { files, skills, ...named }: Mentionable,
+  { files, skills, recentPullRequests, foundPullRequests, ...named }: Mentionable,
   skillsInSlashMenu: boolean,
 ) => {
   const { id } = context.thread
@@ -163,6 +163,7 @@ export const threadDrawer = (
         ),
       '@': (query) => mentionDrawer(files, named, query, picked),
       $: (query) => skillDrawer(skills, query, picked),
+      '#': (query) => pullRequestDrawer({ recentPullRequests, foundPullRequests }, query, picked),
     },
     (trigger) => ({
       clicked: (choice) => ({ ...choice, clicked: true }),

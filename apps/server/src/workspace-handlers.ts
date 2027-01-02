@@ -338,6 +338,14 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           GetProjectCheckout: ({ project }) => folders.checkout(project),
           SearchFiles: sources.searchFiles,
           ListSkills: sources.listSkills,
+          SearchPullRequests: ({ scope, query }) =>
+            Effect.flatMap(sources.projectFolder(scope), (folder) =>
+              pullRequests.search({
+                thread: scope._tag === 'Thread' ? scope.id : null,
+                folder,
+                query,
+              }),
+            ),
           CreateThread: createThread,
           CreateThreadInGroup: createThread,
           ArchiveThread: ({ id }) =>

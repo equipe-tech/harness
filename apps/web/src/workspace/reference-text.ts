@@ -5,15 +5,18 @@ import {
   writtenReferences,
 } from '@harness/contracts/mention'
 import type { Mention } from '@harness/contracts/mention'
+import { pullRequestUrl } from '@harness/contracts/pull-request-mention'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 
+import type { CopiedChip } from './chip-clipboard.ts'
 import { applyEdit } from './chip-text.ts'
-import type { Chip, ChipLabel, Edited, TextRange } from './chip-text.ts'
+import type { Chip, ChipLabel, ChipText, Edited, TextRange } from './chip-text.ts'
 import { withInertReferences } from './demoted-chips.ts'
 import { mentionedGroup, mentionedThread } from './mention-catalog.ts'
 import type { MentionScope } from './mention-catalog.ts'
 import { ChipTarget } from './message-draft.ts'
 import type { MessageDraft } from './message-draft.ts'
+import { pullRequestMention } from './pull-request-mentions.ts'
 import { userCodeRanges } from './user-message-parts.ts'
 
 export const threadMention = ({ id, title }: ThreadSummary): ChipLabel<ChipTarget> => ({
@@ -58,14 +61,36 @@ const codeIn = (text: string) => {
 
 const alone = { before: '', after: '' }
 
+const pastedReferences = (
+  text: string,
+  scope: MentionScope | undefined,
+  chips: ReadonlyArray<CopiedChip>,
+) => {
+  const written = scope === undefined ? [] : writtenReferences(text)
+
+  return [
+    ...written.map(({ start, end, target }) => ({
+      start,
+      end,
+      chip: () => scope && namedReference(scope, target),
+    })),
+    ...chips.flatMap(({ start, end, target }) =>
+      text.slice(start, end) === pullRequestUrl(target)
+        ? [{ start, end, chip: () => pullRequestMention(target) }]
+        : [],
+    ),
+  ].toSorted((first, second) => first.start - second.start)
+}
+
 export const pastedMessage = (
   text: string,
   scope: MentionScope | undefined,
   { before, after }: { readonly before: string; readonly after: string } = alone,
+  chips: ReadonlyArray<CopiedChip> = [],
 ): MessageDraft => {
-  const written = scope === undefined ? [] : writtenReferences(text)
+  const written = pastedReferences(text, scope, chips)
 
-  if (scope === undefined || written.length === 0) {
+  if (written.length === 0) {
     return { text, mentions: [] }
   }
 
@@ -74,8 +99,8 @@ export const pastedMessage = (
   let pasted = ''
   let offset = 0
 
-  for (const { start, end, target } of written) {
-    const named = inCode(before.length + start) ? undefined : namedReference(scope, target)
+  for (const { start, end, chip } of written) {
+    const named = start < offset || inCode(before.length + start) ? undefined : chip()
 
     if (named !== undefined) {
       pasted += text.slice(offset, start)
@@ -100,9 +125,10 @@ export const pastedEdit = (
   at: TextRange,
   text: string,
   scope: MentionScope | undefined,
+  chips: ReadonlyArray<CopiedChip> = [],
 ): Edited<ChipTarget> => {
   const around = { before: value.text.slice(0, at.start), after: value.text.slice(at.end) }
-  const edited = applyEdit(value, at, pastedMessage(text, scope, around))
+  const edited = applyEdit(value, at, pastedMessage(text, scope, around, chips))
 
   if (!edited.cut) {
     return edited
@@ -123,41 +149,47 @@ const reference = (target: ChipTarget | Mention['target']) => {
       return threadReference(target.thread)
     case 'Group':
       return groupReference(target.group)
+    case 'PullRequest':
+      return pullRequestUrl(target)
     default:
       return undefined
   }
 }
 
-export const copiedText = (
+export const copiedMessage = <T extends ChipTarget | Mention['target']>(
   text: string,
-  mentions: ReadonlyArray<Chip<ChipTarget | Mention['target']>>,
-) => {
+  mentions: ReadonlyArray<Chip<T>>,
+): ChipText<T | null> => {
   const markers = [
     ...writtenReferences(text, mentions).map(({ start, end }) => ({
       start,
       end,
       marker: text.slice(start, end),
+      target: null,
     })),
     ...mentions.flatMap(({ start, end, target }) => {
       const marker = reference(target)
 
-      return marker === undefined ? [] : [{ start, end, marker }]
+      return marker === undefined ? [] : [{ start, end, marker, target }]
     }),
   ].toSorted((first, second) => first.start - second.start)
 
-  const kept: Array<Chip<null>> = []
+  const kept: Array<Chip<T | null>> = []
   let copied = ''
   let offset = 0
 
-  for (const { start, end, marker } of markers) {
+  for (const { start, end, marker, target } of markers) {
     copied += text.slice(offset, start)
 
-    kept.push({ start: copied.length, end: copied.length + marker.length, target: null })
+    kept.push({ start: copied.length, end: copied.length + marker.length, target })
 
     copied += marker
 
     offset = end
   }
 
-  return withInertReferences({ text: copied + text.slice(offset), mentions: kept }).text
+  return withInertReferences({ text: copied + text.slice(offset), mentions: kept })
 }
+
+export const copiedText = (text: string, mentions: ReadonlyArray<Chip<Mention['target']>>) =>
+  copiedMessage(text, mentions).text

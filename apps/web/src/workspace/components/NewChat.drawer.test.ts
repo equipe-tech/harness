@@ -7,6 +7,7 @@ import { Locator, Story } from 'effect/ui/testing'
 import { edited } from '../../app-scene.test-utils.ts'
 import { ChipTarget, emptyMessage } from '../message-draft.ts'
 import { NewChatMessage } from '../new-chat-state.ts'
+import { match, matches } from '../pull-request-match.test-utils.ts'
 import { ChipEditor } from './ChipEditor.ts'
 import { FitComposerContext } from './ComposerContext.ts'
 import {
@@ -95,6 +96,26 @@ test('searches the files of the chosen project on @ and creates the chat with th
   expect(view.pending.at(-1)?.command.args).toMatchObject({
     text: `Check ${label} `,
     mentions: [{ start: 6, end: 6 + label.length, target: { _tag: 'File', path } }],
+  })
+})
+
+test('creates the chat with a pull request of the chosen project', () => {
+  const view = opened().mounted(ChipEditor, edited('Review #42'))
+
+  expect(view.queryInfo.find(({ name }) => name === 'recentPullRequests')?.args).toEqual({
+    scope: { _tag: 'NewChat', project: '/fixture', checkout: { _tag: 'Current' } },
+    query: '',
+  })
+
+  view
+    .loaded('recentPullRequests', matches([match(42)]))
+    .keydown(draft, 'Enter')
+    .keydown(draft, 'Enter')
+    .expectExact(CreateThread)
+
+  expect(view.pending.at(-1)?.command.args).toMatchObject({
+    text: 'Review #42 ',
+    mentions: [{ start: 7, end: 10, target: { _tag: 'PullRequest', number: 42 } }],
   })
 })
 
