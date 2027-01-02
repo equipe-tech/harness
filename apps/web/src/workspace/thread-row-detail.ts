@@ -30,7 +30,7 @@ const waitingDetail = ({ alert }: ThreadSummary) =>
 
 const failedDetail = ({ alert }: ThreadSummary) =>
   alert?.kind === 'Failed' && alert.teamLimit
-    ? `Paused · team limit of ${alert.teamLimit.percent}% reached`
+    ? `Paused · team limit ${alert.teamLimit.percent}%`
     : alert?.kind === 'Failed'
       ? `${alert.paused ? 'Paused' : 'Failed'} · ${Str.noCase(alert.reason)}`
       : 'Failed'

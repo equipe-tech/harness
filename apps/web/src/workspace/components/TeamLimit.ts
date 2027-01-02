@@ -168,7 +168,12 @@ export const TeamLimitNoDeps = Html.component({
             .class('team-limit-pause')
             .attrs({ role: 'group', 'aria-label': group.text })
             .onMount(ReturnFocus({ container: '.room-header', target: 'h2' }))
-            .children(h.p(group.text), action(group, 'Continue', 'Continue'), resumes(group)),
+            .children(
+              h.p(group.text),
+              h.div
+                .class('team-limit-actions')
+                .children(action(group, 'Continue', 'Continue'), resumes(group)),
+            ),
         ),
         failed > 0 &&
           h.p

@@ -182,7 +182,7 @@ test('a pause of the team limit names it, resumes at its own reset and can conti
   HtmlScene.start(QuotaResumeNoDeps, { ...props, teamLimit })
     .keepPending('choices')
     .loaded('usage', { accounts: [{ ...account, windows: [{ ...full, usedPercent: 85 }] }] })
-    .expect(Locator.text('Team limit of 80% reached'))
+    .expect(Locator.text('Team limit of 80%'))
     .toExist()
     .expect(HtmlLocator.role('button', { name: 'Continue' }))
     .toBeDisabled(false)

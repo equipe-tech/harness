@@ -66,12 +66,14 @@ const channelAttention = (h: H, { workspace, target, members, state }: RoomView)
 }
 
 const heldStop = ({ workspace, target, state, key, members }: RoomView) => {
-  const room = channelBoard(workspace.rooms, target)?.room
+  const { room, limit } = channelBoard(workspace.rooms, target) ?? {}
   const held = state.rooms.teamStops[key]
   const stop = held?.room === room ? held : undefined
   const sending = stop?.sending === true
 
-  return { room, stop, sending, notice: stop && !sending && teamStopNotice(stop, members) }
+  const active = teamWorks(members) || (limit !== undefined && limit.paused.length > 0)
+
+  return { room, stop, sending, active, notice: stop && !sending && teamStopNotice(stop, members) }
 }
 
 const stopTeam = (h: H, { key, reconnecting }: RoomView, label: string, busy: boolean) =>
@@ -87,12 +89,12 @@ const stopTeam = (h: H, { key, reconnecting }: RoomView, label: string, busy: bo
     .on('click', () => (reconnecting ? undefined : AppMessage.RequestedTeamStop({ key })))
 
 const teamStopButton = (h: H, view: RoomView): RoomPart => {
-  const { room, sending, notice } = heldStop(view)
+  const { room, sending, active, notice } = heldStop(view)
 
   return (
     room !== undefined &&
     !notice &&
-    (sending || teamWorks(view.members)) &&
+    (sending || active) &&
     stopTeam(h, view, 'Stop team', sending).children(sending ? 'Stopping…' : 'Stop team')
   )
 }

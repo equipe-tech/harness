@@ -15,7 +15,7 @@ import type { H, ThreadResult } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
 import type { AppModel } from '../../app-state.ts'
 import { counted } from '../count-label.ts'
-import { roomMemberRows } from '../room-members.ts'
+import { memberLabel, roomMemberRows } from '../room-members.ts'
 import { openRoomQuestion, questionOwner } from '../room-panel.ts'
 import type { RoomQuestion } from '../room-panel.ts'
 
@@ -194,19 +194,17 @@ const needsRow = (h: H, view: RoomView, member: ThreadSummary, first: ThreadId |
     )
   }
 
-  return h.li
-    .key(id)
-    .children(
-      h.button
-        .class('worker-row')
-        .attrs({ type: 'button', 'data-status': status })
-        .on('click', AppMessage.PickedThread({ id }))
-        .children(
-          threadStatus(h, status),
-          h.span.class('room-ask-title truncate').attr('title', title).children(title),
-          h.span.class('room-preview truncate').children(threadStatusLabel[status]),
-        ),
-    )
+  return h.li.key(id).children(
+    h.button
+      .class('worker-row')
+      .attrs({ type: 'button', 'data-status': status })
+      .on('click', AppMessage.PickedThread({ id }))
+      .children(
+        threadStatus(h, status),
+        h.span.class('room-ask-title truncate').attr('title', title).children(title),
+        h.span.class('room-preview truncate').children(memberLabel(member, status)),
+      ),
+  )
 }
 
 export const roomQuestions = (h: H, view: RoomView): RoomPart => {

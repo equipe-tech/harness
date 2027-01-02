@@ -141,7 +141,7 @@ const scheduledState = (resetsAt: number, now: number | null) =>
 
 const limitTitle = ({ provider, teamLimit }: typeof QuotaResumeProps.Type) =>
   teamLimit
-    ? `Team limit of ${teamLimit.percent}% reached`
+    ? `Team limit of ${teamLimit.percent}%`
     : `${usageLimitOwner[provider]} usage limit reached`
 
 const continueAction = <M>(

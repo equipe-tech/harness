@@ -3,6 +3,8 @@ import type { RoomSummary } from '@harness/contracts/room'
 import type { ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
 import { Array as Arr, Function } from 'effect'
 
+import { threadStatusLabel } from '#components/ThreadStatus'
+
 import type { AppModel } from '../app-state.ts'
 import type { ArchiveChange } from './components/ThreadArchive.ts'
 import { counted } from './count-label.ts'
@@ -54,6 +56,12 @@ export const roomWaitText = (thread: ThreadSummary) => {
     : 'Listening'
 }
 
+const pausedAtLimit = ({ status, alert }: ThreadSummary) =>
+  status === 'Failed' && alert?.kind === 'Failed' && alert.teamLimit !== undefined
+
+export const memberLabel = (thread: ThreadSummary, status: ThreadSummary['status']) =>
+  pausedAtLimit(thread) ? 'Paused' : threadStatusLabel[status]
+
 const memberStatus = (thread: ThreadSummary) => {
   const { status, starting, unseenFailure } = thread
 
@@ -69,17 +77,18 @@ const memberStatus = (thread: ThreadSummary) => {
 }
 
 type Tally = Record<
-  'needs' | 'working' | 'listening' | 'waiting' | 'done' | 'failed' | 'idle',
+  'needs' | 'working' | 'listening' | 'waiting' | 'done' | 'paused' | 'failed' | 'idle',
   number
 >
 
-const tallyText = ({ needs, working, listening, waiting, done, failed, idle }: Tally) =>
+const tallyText = ({ needs, working, listening, waiting, done, paused, failed, idle }: Tally) =>
   [
     needs > 0 && counted(needs, 'needs you', 'need you'),
     working > 0 && `${working} working`,
     listening > 0 && `${listening} listening`,
     waiting > 0 && `${waiting} waiting`,
     done > 0 && `${done} done`,
+    paused > 0 && `${paused} paused`,
     failed > 0 && `${failed} failed`,
     idle > 0 && `${idle} idle`,
   ]
@@ -120,6 +129,7 @@ export const roomMemberRows = Function.memoize((threads: Workspace['threads']) =
 
   const done = rows('Done')
   const failed = rows('Failed')
+  const paused = failed.filter(({ thread }) => pausedAtLimit(thread)).length
   const idle = rows('Idle')
 
   return {
@@ -133,7 +143,8 @@ export const roomMemberRows = Function.memoize((threads: Workspace['threads']) =
         listening,
         waiting: held,
         done: done.length,
-        failed: failed.length,
+        paused,
+        failed: failed.length - paused,
         idle: idle.length,
       },
       threads.length,

@@ -4,7 +4,7 @@ import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 
 import { idleArchiveChange } from './components/ThreadArchive.ts'
-import { roomMemberRows, roomMembers, roomWaitText } from './room-members.ts'
+import { memberLabel, roomMemberRows, roomMembers, roomWaitText } from './room-members.ts'
 import { waitText } from './thread-summary.ts'
 
 const room = { project: '/project', group: 'group' }
@@ -130,4 +130,19 @@ test('keeps finished results done after reading and separates unseen failures an
 
   expect(rows.glance).toBe('2 need you · 2 working · 3 done · 1 failed · 1 idle')
   expect(roomMemberRows([finished, read]).glance).toBe('All 2 done')
+})
+
+test('a member paused at the team limit never reads as failed, before or after the user saw it', () => {
+  const alert = {
+    kind: 'Failed',
+    sequence: 1,
+    reason: 'UsageLimitReached',
+    paused: true,
+    teamLimit: { percent: 80, account: 'work', window: 300, resetsAt: 9000 },
+  } as const
+
+  const paused = member('paused', { status: 'Failed', alert })
+
+  expect(memberLabel(paused, 'Failed')).toBe('Paused')
+  expect(roomMemberRows([{ ...paused, unseenFailure: false }]).glance).toBe('1 paused')
 })

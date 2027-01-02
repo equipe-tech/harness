@@ -1,7 +1,9 @@
 import { test } from 'bun:test'
 
+import { RunId } from '@harness/contracts/ids'
 import { RoomError } from '@harness/contracts/room'
 import type { TeamLimit } from '@harness/contracts/team-limit'
+import type { Workspace } from '@harness/contracts/workspace-rpc'
 import { Component } from 'effect/ui'
 import { HtmlLocator } from 'effect/ui/html/testing'
 import { Menu, MenuEvents } from 'effect/ui/kit'
@@ -10,6 +12,7 @@ import { ReturnFocus } from '#components/ReturnFocus'
 
 import { issued } from './app-scene.test-utils.ts'
 import {
+  apiMember,
   emptyRoom,
   releaseRoom,
   roomId,
@@ -22,11 +25,12 @@ import { ChangeRoom } from './workspace/room-commands.ts'
 const open = MenuEvents.RequestedOpen({ triggerId: null, reason: 'trigger-press' })
 const item = (name: string) => HtmlLocator.role('menuitem', { name })
 
-const team = (limit?: TeamLimit) =>
+const team = (limit?: TeamLimit, threads: Workspace['threads'] = roomWorkspace.threads) =>
   threadSceneWithRoom()
     .loaded('room', emptyRoom)
     .loaded('workspace', {
       ...roomWorkspace,
+      threads,
       rooms: [
         { ...releaseRoom, board: { ...releaseBoard, room: roomId, ...(limit && { limit }) } },
       ],
@@ -68,4 +72,24 @@ test('a group without a team has no plan limit to set', () => {
     .childEmit(Menu, 'room-options', open)
     .expect(item('Pause at plan limit'))
     .toBeAbsent()
+})
+
+test('the user can stop a team whose agents are all paused at the limit', () => {
+  const stop = HtmlLocator.role('button', { name: 'Stop team' })
+
+  const pause = {
+    thread: releaseBoard.member,
+    runId: RunId.make('paused'),
+    stopSequence: 4,
+    percent: 80,
+    account: 'work',
+    window: 300,
+    resetsAt: 9000,
+  }
+
+  const idle = [{ ...apiMember, status: 'Idle' as const }]
+
+  team({ percent: 80, members: [], paused: [pause] }, idle)
+    .expect(stop)
+    .toExist()
 })

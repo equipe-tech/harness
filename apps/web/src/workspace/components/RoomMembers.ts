@@ -1,14 +1,13 @@
 import type { ThreadId } from '@harness/contracts/ids'
 
 import { icon } from '#components/Icon'
-import { threadStatusLabel } from '#components/ThreadStatus'
 
 import type { RoomPart, RoomView } from '../../app-room-view.ts'
 import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
 import { channelBoard } from '../channel-attention.ts'
 import { foldRows } from '../finished-fold.ts'
-import { membersExpanded, roomMemberRows, roomWaitText } from '../room-members.ts'
+import { memberLabel, membersExpanded, roomMemberRows, roomWaitText } from '../room-members.ts'
 import { activityAge } from '../thread-summary.ts'
 import { activityRow, finishedToggle } from './ActivityRow.ts'
 
@@ -39,7 +38,7 @@ const memberRow = (
 ) => {
   const { id, title, lastActivityAt } = thread
   const wait = status === 'Running' ? roomWaitText(thread) : undefined
-  const label = wait ?? threadStatusLabel[status]
+  const label = wait ?? memberLabel(thread, status)
 
   const time =
     lastActivityAt === null || now === null
