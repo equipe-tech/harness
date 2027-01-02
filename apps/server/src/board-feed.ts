@@ -93,7 +93,7 @@ const openedRooms = (
   return unknown.size
     ? Effect.map(
         sql<{ readonly room: RoomId }>`
-          SELECT room FROM board_objectives WHERE id IN ${sql.in([...unknown])}
+          SELECT room FROM team_boards WHERE objective IN ${sql.in([...unknown])}
         `,
         (rows) => rows.map(({ room }) => room),
       )

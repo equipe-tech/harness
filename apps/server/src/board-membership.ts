@@ -27,7 +27,7 @@ const replacesHolder = `
 
 const heldBoard = `OLD.coordinator IS NULL AND EXISTS (${boardOf('OLD')})`
 const lostBoard = `${boardOf('OLD')} AND OLD.archived_at IS NULL`
-const lostObjectives = `SELECT id FROM board_objectives WHERE room IN (${lostBoard})`
+const lostObjectives = `SELECT objective FROM team_boards WHERE room IN (${lostBoard})`
 
 const settleDeparture = `
   SELECT RAISE(ABORT, 'Board requires a group') WHERE NOT EXISTS (
@@ -45,7 +45,6 @@ const settleDeparture = `
   UPDATE board_tasks SET body = json_set(body, '$.state._tag', 'Suspended')
     WHERE owner = OLD.id AND objective IN (${lostObjectives})
       AND json_extract(body, '$.state._tag') = 'Claimed';
-  UPDATE board_objectives SET revision = revision + 1 WHERE room IN (${lostBoard});
   UPDATE board_reviewers SET reviewer=NULL, generation=generation+1
     WHERE reviewer=OLD.id AND sealed_revision IS NULL AND objective IN (${lostObjectives});
   UPDATE team_boards SET revision = revision + 1 WHERE room IN (${lostBoard});`
@@ -66,7 +65,7 @@ const guardDeparture = `
 const admission = `CREATE TRIGGER IF NOT EXISTS board_membership_insert BEFORE INSERT ON threads
 WHEN EXISTS (${replacesHolder}) OR ((${newReader}) AND NOT EXISTS (
   SELECT 1 FROM board_peer_starts p JOIN board_invitations i USING(input_id)
-  JOIN board_objectives o ON o.id=i.objective JOIN team_boards b ON b.room=o.room
+  JOIN team_boards b ON b.objective=i.objective
   JOIN agent_thread_starts s ON s.id=i.thread_id AND s.origin_input=i.input_id
   WHERE p.state='Placing' AND i.retired=0 AND i.thread_id=NEW.id AND i.input_id=NEW.origin_input
     AND s.request_digest IS NOT NULL AND s.allocation IS NOT NULL AND NEW.read_only=0
@@ -103,10 +102,6 @@ END`,
 WHEN EXISTS (SELECT 1 FROM board_peer_starts WHERE input_id=NEW.origin_input AND state='Placing')
 BEGIN
   UPDATE board_peer_starts SET state='Joined' WHERE input_id=NEW.origin_input;
-  UPDATE team_boards SET revision=revision+1 WHERE room IN (
-    SELECT o.room FROM board_objectives o JOIN board_invitations i ON i.objective=o.id
-    WHERE i.input_id=NEW.origin_input AND i.thread_id=NEW.id
-  );
 END`,
   `CREATE TRIGGER IF NOT EXISTS board_restore_move BEFORE UPDATE OF ${membershipColumns} ON threads
 WHEN (${changedIdentity}) AND EXISTS (${boardOf('NEW')})
@@ -147,7 +142,6 @@ END`,
   `CREATE TRIGGER IF NOT EXISTS board_membership_admitted AFTER UPDATE OF ${membershipColumns} ON threads
 WHEN ${newReader} AND ${admitted}
 BEGIN
-  UPDATE team_boards SET revision = revision + 1 WHERE room IN (${boardOf('NEW')});
   DELETE FROM board_admissions WHERE thread_id = NEW.id;
 END`,
   `CREATE TRIGGER IF NOT EXISTS board_membership_leave AFTER UPDATE OF ${membershipColumns} ON threads

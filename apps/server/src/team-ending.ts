@@ -93,7 +93,7 @@ const unsentRequests = (sql: Sql, room: RoomId) => sql<{
 
 const deleteBoard = Effect.fnUntraced(function* (sql: Sql, room: RoomId) {
   const [board] = yield* sql<{ readonly objective: ObjectiveId }>`
-    SELECT id AS objective FROM board_objectives WHERE room = ${room}
+    SELECT objective FROM team_boards WHERE room = ${room}
   `
 
   if (board) {
@@ -122,8 +122,6 @@ const deleteBoard = Effect.fnUntraced(function* (sql: Sql, room: RoomId) {
       yield* sql`DELETE FROM ${sql(table)} WHERE objective = ${objective}`
     }
   }
-
-  yield* sql`DELETE FROM board_objectives WHERE room = ${room}`
 
   yield* sql`DELETE FROM board_refunded_rooms WHERE room = ${room}`
 

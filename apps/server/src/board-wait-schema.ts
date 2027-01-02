@@ -29,7 +29,7 @@ const boardWaitSchema = [
     thread_id TEXT NOT NULL,
     run_id TEXT NOT NULL,
     tool_call_id TEXT NOT NULL,
-    objective TEXT NOT NULL REFERENCES board_objectives(id),
+    objective TEXT NOT NULL REFERENCES team_boards(objective),
     until TEXT NOT NULL CHECK (until IN ('Ready','Help','Review')),
     task TEXT,
     sequence INTEGER NOT NULL CHECK (sequence>0),

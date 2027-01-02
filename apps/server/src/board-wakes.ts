@@ -102,7 +102,7 @@ const affectedWaits = (sql: SqlClient.SqlClient, affected: Batch | undefined) =>
 
   if (rooms.size) {
     waits.push(sql`SELECT operation FROM board_waits WHERE settled=0 AND objective IN (
-      SELECT id FROM board_objectives WHERE room IN ${sql.in([...rooms])}
+      SELECT objective FROM team_boards WHERE room IN ${sql.in([...rooms])}
     )`)
   }
 
@@ -176,8 +176,8 @@ const boardWakeQuery = (
   const settlement = typeof wake === 'string' ? sql`w.settled=0` : wakeSettlement(sql, wake)
 
   return sql`
-   SELECT 1 FROM board_waits w JOIN board_objectives o ON o.id=w.objective
-   JOIN room_members m ON m.room=o.room AND m.thread_id=w.thread_id
+   SELECT 1 FROM board_waits w JOIN team_boards b ON b.objective=w.objective
+   JOIN room_members m ON m.room=b.room AND m.thread_id=w.thread_id
    JOIN threads t ON t.id=w.thread_id
    WHERE w.thread_id=${threadId} AND w.run_id=${runId}
      AND ${identity} AND ${settlement}

@@ -221,6 +221,6 @@ test('an ordinary request leaves room for only seven invitations from the same s
         outcome: { _tag: 'Failed' },
       })
 
-      expect(yield* sql`SELECT revision FROM board_objectives`.values).toEqual([[8]])
+      expect(yield* sql`SELECT revision FROM team_boards`.values).toEqual([[8]])
     }),
   ))

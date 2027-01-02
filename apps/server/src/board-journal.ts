@@ -57,13 +57,7 @@ export const recordBoardChange = Effect.fnUntraced(function* (
       ${command}, ${JSON.stringify(receipt)}) RETURNING id
   `
 
-  const [advanced] = yield* sql`
-    UPDATE team_boards SET revision = revision + 1
-    WHERE room = (SELECT room FROM board_objectives WHERE id = ${receipt.objective})
-    RETURNING revision
-  `
-
-  if (!recorded || !advanced) {
+  if (!recorded) {
     return yield* new BoardError({ reason: 'Unavailable' })
   }
 
@@ -106,7 +100,7 @@ export const saveChange = Effect.fnUntraced(function* <E>(
 
 export const advanceBoard = Effect.fnUntraced(function* (sql: Sql, objective: ObjectiveId) {
   const [advanced] = yield* sql<{ readonly revision: number }>`
-    UPDATE board_objectives SET revision = revision + 1 WHERE id = ${objective} RETURNING revision
+    UPDATE team_boards SET revision = revision + 1 WHERE objective = ${objective} RETURNING revision
   `
 
   return advanced

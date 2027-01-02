@@ -252,7 +252,7 @@ export const saveDispatch = Effect.fnUntraced(function* (
 
 export const dispatchSchema = [
   `CREATE TABLE IF NOT EXISTS board_stops (
-    thread_id TEXT NOT NULL, objective TEXT NOT NULL REFERENCES board_objectives(id),
+    thread_id TEXT NOT NULL, objective TEXT NOT NULL REFERENCES team_boards(objective),
     stopped_at INTEGER NOT NULL, PRIMARY KEY (thread_id, objective)
   ) STRICT, WITHOUT ROWID`,
   `CREATE TABLE IF NOT EXISTS board_dispatches (

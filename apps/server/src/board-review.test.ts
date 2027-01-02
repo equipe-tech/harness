@@ -271,16 +271,15 @@ const retryReview = (trigger: string) =>
       const operations = sql`SELECT count(*) FROM board_operations`.values
 
       const revisions = sql`
-        SELECT b.revision, o.revision, r.sealed_revision
-        FROM team_boards b JOIN board_objectives o USING(room)
-        JOIN board_reviewers r ON r.objective=o.id
+        SELECT b.revision, r.sealed_revision
+        FROM team_boards b JOIN board_reviewers r USING(objective)
       `.values
 
       yield* sql.unsafe(`CREATE TRIGGER refuse_review BEFORE ${trigger}`)
 
       expect(yield* Effect.flip(decide())).toMatchObject({ reason: 'Unavailable' })
       expect(yield* store.read(source)).toEqual(history)
-      expect(yield* revisions).toEqual([[4, 5, null]])
+      expect(yield* revisions).toEqual([[5, null]])
       expect(yield* operations).toEqual([[4]])
       expect(yield* reports).toEqual([])
       expect(yield* reviews).toEqual([])
@@ -305,7 +304,7 @@ const retryReview = (trigger: string) =>
         { _tag: 'ResponseEnded', runId: identity.runId, responseId: 'assessment', decision: 'End' },
       ])
 
-      expect(yield* revisions).toEqual([[5, 5, 5]])
+      expect(yield* revisions).toEqual([[5, 5]])
       expect(yield* operations).toEqual([[5]])
       expect(yield* reports).toEqual([[deliveryId, 5, 'Import verified.']])
       expect(yield* reviews).toEqual([[receipt]])
@@ -329,7 +328,6 @@ test.each([
   ['outbox abort', 'INSERT ON board_reports', "RAISE(ABORT, 'Outbox unavailable')"],
   ['missing outbox', 'INSERT ON board_reports', 'RAISE(IGNORE)'],
   ['missing receipt', 'INSERT ON board_operations', 'RAISE(IGNORE)'],
-  ['missing revision', 'UPDATE OF revision ON team_boards', 'RAISE(IGNORE)'],
 ])(
   'a failed write (%s) rolls back seal, tool settlement and journal before a clean retry',
   (_, write, statement) =>

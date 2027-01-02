@@ -8,8 +8,8 @@ import type { SqlClient } from 'effect/sql'
 type Sql = SqlClient.SqlClient
 
 const undelivered = (sql: Sql, room: RoomId) => sql<{ readonly count: number }>`
-  SELECT count(*) AS count FROM board_reports p JOIN board_objectives o ON o.id = p.objective
-  WHERE o.room = ${room} AND NOT EXISTS (
+  SELECT count(*) AS count FROM board_reports p JOIN team_boards b USING (objective)
+  WHERE b.room = ${room} AND NOT EXISTS (
     SELECT 1 FROM board_report_receipts d
     WHERE d.objective = p.objective AND d.revision = p.revision
   )
@@ -22,8 +22,7 @@ export const teamAudience = Effect.fnUntraced(function* (
   const [board] = yield* sql<Omit<TeamAudience, 'readers' | 'reports'>>`
     SELECT room,
       (SELECT COALESCE(MAX(sequence), 0) FROM room_posts p WHERE p.room = b.room) AS posts,
-      (SELECT count(*) FROM board_tasks t JOIN board_objectives o ON o.id = t.objective
-        WHERE o.room = b.room AND t.finished IS NULL) AS openTasks
+      (SELECT count(*) FROM board_tasks t WHERE t.objective = b.objective AND t.finished IS NULL) AS openTasks
     FROM team_boards b WHERE project = ${project} AND group_id = ${group}
   `
 

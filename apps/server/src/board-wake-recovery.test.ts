@@ -94,7 +94,7 @@ const ready = Effect.fnUntraced(function* (fixture: Room, source: ThreadId, sign
 
   const [pending] = yield* sql<{ room: RoomId; groupId: string }>`
     SELECT b.room,b.group_id AS groupId FROM board_waits w
-    JOIN board_objectives o ON o.id=w.objective JOIN team_boards b USING(room)
+    JOIN team_boards b USING(objective)
     WHERE w.thread_id=${source}
   `
 

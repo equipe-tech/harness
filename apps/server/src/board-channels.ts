@@ -11,7 +11,6 @@ type Sql = SqlClient.SqlClient
 
 export const boardReaders = (sql: Sql) => sql`
   FROM team_boards b JOIN rooms r ON r.id=b.room AND r.project=b.project AND r.group_id=b.group_id
-  JOIN board_objectives o ON o.room=b.room
   JOIN room_members m ON m.room=b.room JOIN threads t ON t.id=m.thread_id
   WHERE t.side_access IS NULL AND t.read_only=0
     AND NOT EXISTS (SELECT 1 FROM projects WHERE path=b.project AND removed_at IS NOT NULL)
@@ -71,8 +70,8 @@ export const boardChannels = Effect.fnUntraced(function* (
     readonly objective: ObjectiveId
     readonly unreviewed: number
   }>`
-    SELECT b.room, b.group_id AS "group", o.id AS objective, MIN(t.id) AS member, EXISTS (
-      SELECT 1 FROM board_reviewers a WHERE a.objective=o.id
+    SELECT b.room, b.group_id AS "group", b.objective, MIN(t.id) AS member, EXISTS (
+      SELECT 1 FROM board_reviewers a WHERE a.objective=b.objective
         AND a.criteria IS NOT NULL AND a.reviewer IS NULL AND a.sealed_revision IS NULL
     ) AS unreviewed
     ${boardReaders(sql)} ${affected ? sql`AND b.room IN ${sql.in([...affected])}` : sql``}

@@ -36,12 +36,8 @@ const changes = [
     change: ({ sql, target }: Team) => sql`UPDATE threads SET archived_at=123 WHERE id=${target}`,
   },
   {
-    name: 'another Board revision',
-    change: ({ sql }: Team) => sql`UPDATE team_boards SET revision = revision + 1`,
-  },
-  {
-    name: 'the objective revision',
-    change: ({ sql }: Team) => sql`UPDATE board_objectives SET revision=revision+1`,
+    name: 'the Board revision',
+    change: ({ sql }: Team) => sql`UPDATE team_boards SET revision=revision+1`,
   },
 ]
 
@@ -50,7 +46,7 @@ test('a batch planned before another change of the Board still starts', () =>
     Effect.gen(function* () {
       const { sql, source, store, confirm } = yield* approvedStart()
 
-      yield* sql`UPDATE board_objectives SET revision=revision+1`
+      yield* sql`UPDATE team_boards SET revision=revision+1`
 
       expect(yield* confirm()).toMatchObject({ _tag: 'Saved', receipt: { revision: 3 } })
       expect(tagged(yield* store.read(source), 'ThreadRequested')).toHaveLength(1)
@@ -256,7 +252,7 @@ test('a fresh approval cannot bypass capacity and a saved retry does not spend i
 
       expect(yield* Effect.flip(confirm(false))).toMatchObject({ reason: 'Limit' })
       expect(tagged(yield* store.read(source), 'ThreadRequested')).toHaveLength(0)
-      expect(yield* sql`SELECT revision FROM board_objectives`.values).toEqual([[1]])
+      expect(yield* sql`SELECT revision FROM team_boards`.values).toEqual([[1]])
 
       const saved = yield* confirm()
 

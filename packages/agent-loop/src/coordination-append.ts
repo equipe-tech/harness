@@ -180,9 +180,9 @@ const invitationAccessSql = `${coordinationAccessSql}
   AND EXISTS (
     SELECT 1 FROM board_dispatches d
     JOIN board_invitations i USING(input_id)
-    JOIN board_objectives o ON o.id = i.objective
-    JOIN room_members s ON s.thread_id = i.source AND s.room = o.room
-    JOIN room_members t ON t.thread_id = i.thread_id AND t.room = o.room
+    JOIN team_boards b ON b.objective = i.objective
+    JOIN room_members s ON s.thread_id = i.source AND s.room = b.room
+    JOIN room_members t ON t.thread_id = i.thread_id AND t.room = b.room
     JOIN threads peer ON peer.id = t.thread_id AND peer.read_only = 0
     JOIN thread_events intent ON intent.thread_id = i.source AND intent.sequence = d.source_sequence
     CROSS JOIN (SELECT ? AS input, ? AS stage, ? AS text, ? AS accepting, ? AS run) operation

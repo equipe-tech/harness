@@ -40,16 +40,16 @@ const startRow = Effect.fnUntraced(function* (sql: Sql, { source, intent }: Star
     SELECT p.state,c.command,b.project,b.group_id AS "group",
       EXISTS (SELECT 1 FROM threads t JOIN coordination_starts cs ON cs.target=t.id
         JOIN agent_thread_starts a ON a.id=t.id AND a.origin_input=t.origin_input
-        JOIN room_members m ON m.thread_id=t.id AND m.room=o.room
+        JOIN room_members m ON m.thread_id=t.id AND m.room=b.room
         WHERE t.id=i.thread_id AND t.origin_input=i.input_id AND cs.started_by=i.source
           AND a.request_digest IS NULL AND t.read_only=0) AS joined
     FROM board_peer_starts p
     JOIN board_invitations i USING(input_id)
     JOIN board_dispatches d USING(input_id)
     JOIN board_operations c ON c.id=p.operation AND c.actor=i.source AND c.objective=i.objective
-    JOIN board_objectives o ON o.id=i.objective JOIN team_boards b ON b.room=o.room
+    JOIN team_boards b ON b.objective=i.objective
     JOIN threads t ON t.id=i.source
-    JOIN room_members m ON m.thread_id=t.id AND m.room=o.room
+    JOIN room_members m ON m.thread_id=t.id AND m.room=b.room
     WHERE p.input_id=${request} AND i.thread_id=${target} AND i.source=${source}
       AND c.run_id=${runId} AND i.objective=${invitation ?? null} AND d.source_sequence=${sequence}
       AND t.read_only=0 AND i.retired=0

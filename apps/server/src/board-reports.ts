@@ -42,8 +42,7 @@ export const boardReportSchema: ReadonlyArray<string> = [
 
 const pending = (sql: SqlClient.SqlClient) => sql`
   FROM board_reports p
-  JOIN board_objectives o ON o.id=p.objective
-  JOIN team_boards b ON b.room=o.room
+  JOIN team_boards b ON b.objective=p.objective
   JOIN rooms r ON r.id=b.room AND r.project=b.project AND r.group_id=b.group_id
   JOIN room_members m ON m.room=r.id AND m.thread_id=p.reviewer
   JOIN threads t ON t.id=m.thread_id
@@ -76,7 +75,7 @@ const reportScope = (sql: SqlClient.SqlClient, batch?: Affected) => {
   }
 
   if (batch.rooms.size) {
-    where.push(sql`o.room IN ${sql.in([...batch.rooms])}`)
+    where.push(sql`b.room IN ${sql.in([...batch.rooms])}`)
   }
 
   if (batch.objectives.size) {

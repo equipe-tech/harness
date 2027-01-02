@@ -33,9 +33,8 @@ test('a conflict on the second placement rolls back the entire approved batch', 
       ).pipe(Effect.provide(threadCatalogLayer(database)))
 
       expect(yield* Effect.flip(confirm())).toMatchObject({ reason: 'Conflict' })
-      expect(yield* sql`SELECT revision FROM team_boards`.values).toEqual([[0]])
       expect(yield* sql`SELECT slots FROM team_boards`.values).toEqual([[8]])
-      expect(yield* sql`SELECT revision FROM board_objectives`.values).toEqual([[1]])
+      expect(yield* sql`SELECT revision FROM team_boards`.values).toEqual([[1]])
 
       expect(yield* sql`SELECT id FROM board_operations`).toEqual([])
       expect(yield* sql`SELECT count(*) FROM board_invitations`.values).toEqual([[0]])
@@ -220,7 +219,7 @@ test('a retired peer keeps its saved batch receipt without reopening either clos
       expect(yield* sql`SELECT count(*) FROM board_dispatches`.values).toEqual([[2]])
       expect(yield* sql`SELECT count(*) FROM board_operations`.values).toEqual([[1]])
       expect(yield* sql`SELECT slots FROM team_boards`.values).toEqual([[6]])
-      expect(yield* sql`SELECT revision FROM board_objectives`.values).toEqual([[2]])
+      expect(yield* sql`SELECT revision FROM team_boards`.values).toEqual([[2]])
 
       yield* team.allow(false)
 

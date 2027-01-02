@@ -3,10 +3,11 @@ import { expect, test } from 'bun:test'
 import { roomInfo, turnOffRoom } from '@harness/agent-loop/room-posts'
 import { roomsReady } from '@harness/agent-loop/room-schema'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { ThreadId } from '@harness/contracts/ids'
+import { RunId, ThreadId } from '@harness/contracts/ids'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer } from 'effect'
 
+import { boardAudience, openBoard } from './board-access.ts'
 import { installBoardSchema } from './board-schema.ts'
 import { deliveryRoom, timed } from './room-delivery.fixture.ts'
 import { createThread } from './scenario.test-utils.ts'
@@ -23,11 +24,11 @@ const groupRoom = Effect.gen(function* () {
 
 const boardRoom = Effect.gen(function* () {
   const fixture = yield* groupRoom
-  const { sql, room, project, group } = fixture
+  const { sql, room, project, group, source } = fixture
 
   yield* sql`
-    INSERT INTO team_boards (room, project, group_id, revision, slots)
-    VALUES (${room}, ${project}, ${group}, 7, 8)
+    INSERT INTO team_boards (room, objective, project, group_id, origin, revision, slots)
+    VALUES (${room}, 'build', ${project}, ${group}, ${source}, 7, 8)
   `
 
   return fixture
@@ -129,12 +130,7 @@ test('checks effective project, promotion and restore without treating a rename 
 test('a move suspends the departing owner, retires its invitations and leaves no reviewer', () =>
   timed(
     Effect.gen(function* () {
-      const { sql, source, target, room, project, policy } = yield* boardRoom
-
-      yield* sql`
-        INSERT INTO board_objectives (id, room, origin, revision)
-        VALUES ('build', ${room}, ${source}, 2)
-      `
+      const { sql, source, target, project, policy } = yield* boardRoom
 
       yield* sql`
         INSERT INTO board_reviewers (objective, criteria, reviewer, generation)
@@ -168,8 +164,6 @@ test('a move suspends the departing owner, retires its invitations and leaves no
       yield* policy.group({ action: 'create', project, threads: [source], name: 'New' })
 
       expect(yield* sql`SELECT revision FROM team_boards`.values).toEqual([[8]])
-
-      expect(yield* sql`SELECT revision FROM board_objectives`.values).toEqual([[3]])
 
       expect(yield* sql`SELECT criteria, reviewer, generation FROM board_reviewers`.values).toEqual(
         [['The build passes', null, 2]],
@@ -272,6 +266,37 @@ test('keeps the room and the last group link even when the last coordinator is a
       expect(yield* roomInfo(sql, { project, group })).toMatchObject({ room, total: 1 })
       expect(yield* sql`SELECT id, archived_at FROM threads`.values).toEqual([[source, 11]])
       expect(yield* sql`SELECT revision FROM team_boards`.values).toEqual([[9]])
+    }),
+  ))
+
+test('a Board of an earlier format is dropped, and its Room keeps the posts and opens a new one', () =>
+  timed(
+    Effect.gen(function* () {
+      const { sql, project, group, room, source, store, save } = yield* boardRoom
+
+      yield* save('Existing')
+
+      yield* sql`CREATE TABLE board_objectives (id TEXT PRIMARY KEY, room TEXT, revision INTEGER)`
+
+      yield* sql`CREATE TRIGGER board_earlier AFTER INSERT ON thread_events
+        BEGIN UPDATE board_objectives SET revision = revision + 1; END`
+
+      yield* installBoardSchema(sql)
+
+      expect(
+        yield* sql`SELECT name FROM sqlite_schema WHERE name IN ('board_objectives', 'board_earlier')`,
+      ).toEqual([])
+
+      expect(yield* sql`SELECT room FROM team_boards`).toEqual([])
+      expect(yield* roomInfo(sql, { project, group })).toMatchObject({ room, total: 1 })
+
+      yield* store.append(source, { _tag: 'RunEnded', runId: RunId.make('later') })
+
+      yield* openBoard(sql, source, yield* boardAudience(sql, source), 8)
+
+      yield* installBoardSchema(sql)
+
+      expect(yield* sql`SELECT room, revision FROM team_boards`.values).toEqual([[room, 1]])
     }),
   ))
 

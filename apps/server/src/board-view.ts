@@ -142,7 +142,7 @@ const readableBoard = (
     sql<Board>`
       SELECT opened.objective, a.criteria, a.reviewer, a.generation + a.changes AS version,
         a.sealed_revision AS sealed
-      FROM (SELECT o.id AS objective ${boardReaders(sql)}
+      FROM (SELECT b.objective ${boardReaders(sql)}
         AND b.room=${room} AND b.project=${project} AND b.group_id=${group} AND t.id=${member}) opened
       LEFT JOIN board_reviewers a ON a.objective=opened.objective
     `,

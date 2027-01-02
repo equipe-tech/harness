@@ -137,7 +137,7 @@ test('a reopened resident writer commits one DM event and receipt across racing 
         { objective, revision: 1, recipient: source, deliveryId, sequence: 6 },
       ])
 
-      expect(yield* sql`SELECT revision FROM board_objectives`.values).toEqual([[1]])
+      expect(yield* sql`SELECT revision FROM team_boards`.values).toEqual([[1]])
       expect(yield* sql`SELECT * FROM room_posts`).toEqual([])
       expect(yield* sql`SELECT * FROM room_unread`).toEqual([])
       expect(provider.requests).toEqual([])

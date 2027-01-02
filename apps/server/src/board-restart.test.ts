@@ -33,7 +33,7 @@ test('thread requests publish a workspace cursor before the first Board opens', 
           sequence: expect.any(Number),
         })
 
-        expect(yield* storage.reader`SELECT count(*) FROM board_objectives`.values).toEqual([[0]])
+        expect(yield* storage.reader`SELECT count(*) FROM team_boards`.values).toEqual([[0]])
       }).pipe(Effect.provide(residentDatabaseWorkers(database)))
     }),
   ))
@@ -65,7 +65,7 @@ test('formation and replay return committed receipts when journal inspection is 
           const formed = yield* open
           const replay = yield* open
 
-          expect(yield* storage.reader`SELECT count(*) FROM board_objectives`.values).toEqual([[1]])
+          expect(yield* storage.reader`SELECT count(*) FROM team_boards`.values).toEqual([[1]])
 
           expect(formed).toMatchObject({
             _tag: 'Success',

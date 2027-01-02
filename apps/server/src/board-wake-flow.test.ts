@@ -111,7 +111,7 @@ const beforeWork = Effect.fnUntraced(function* (room: Room, full = false) {
 
   expect(yield* sql`SELECT state FROM board_waits`.values).toEqual([['Waiting']])
   expect(tagged(yield* store.read(source), 'ThreadRequestClosed')).toEqual([])
-  expect(yield* sql`SELECT revision FROM board_objectives`.values).toEqual([[2]])
+  expect(yield* sql`SELECT revision FROM team_boards`.values).toEqual([[2]])
 
   if (full) {
     const now = yield* Clock.currentTimeMillis

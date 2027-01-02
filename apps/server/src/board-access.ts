@@ -125,12 +125,8 @@ export const openBoard = Effect.fnUntraced(function* (
   const objective = ObjectiveId.make('board:' + jsonDigest(room))
 
   yield* sql`
-    INSERT INTO team_boards(room, project, group_id, revision, slots)
-    VALUES (${room}, ${project}, ${group}, 0, ${slots})
-  `
-
-  yield* sql`
-    INSERT INTO board_objectives(id, room, origin, revision) VALUES (${objective}, ${room}, ${thread}, 1)
+    INSERT INTO team_boards(room, objective, project, group_id, origin, revision, slots)
+    VALUES (${room}, ${objective}, ${project}, ${group}, ${thread}, 1, ${slots})
   `
 
   return { objective, revision: 1 }
@@ -141,14 +137,13 @@ export const currentBoard = Effect.fnUntraced(function* (
   { kind, threadId, runId }: Pick<BoardExecution, 'kind' | 'threadId' | 'runId'>,
 ) {
   const [board] = yield* sql<TeamBoard>`
-    SELECT o.id AS objective, o.room, o.origin, o.revision, b.slots, a.criteria, a.reviewer,
+    SELECT b.objective, b.room, b.origin, b.revision, b.slots, a.criteria, a.reviewer,
       a.generation, a.generation + a.changes AS version, a.sealed_revision AS sealed
     FROM room_members m JOIN team_boards b ON b.room = m.room
-    JOIN board_objectives o ON o.room = b.room
-    LEFT JOIN board_reviewers a ON a.objective = o.id
+    LEFT JOIN board_reviewers a ON a.objective = b.objective
     WHERE m.thread_id = ${threadId} AND (${kind} = 'User' OR EXISTS (
       SELECT 1 FROM board_runs
-      WHERE thread_id = m.thread_id AND run_id = ${runId} AND objective = o.id AND revoked = 0
+      WHERE thread_id = m.thread_id AND run_id = ${runId} AND objective = b.objective AND revoked = 0
     ))
   `
 

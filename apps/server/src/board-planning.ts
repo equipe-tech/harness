@@ -128,9 +128,9 @@ export const coordinationAccess =
         WHEN ? THEN COALESCE((
           SELECT CASE WHEN a.reviewer = m.thread_id AND a.criteria IS NOT NULL AND a.sealed_revision IS NULL
             THEN 'Review' ELSE 'Board' END
-          FROM room_members m JOIN board_objectives o USING(room)
-          LEFT JOIN board_reviewers a ON a.objective = o.id WHERE m.thread_id = ? AND NOT EXISTS (
-            SELECT 1 FROM board_runs b WHERE b.thread_id = m.thread_id AND b.run_id = ? AND b.revoked = 1
+          FROM room_members m JOIN team_boards b USING(room)
+          LEFT JOIN board_reviewers a ON a.objective = b.objective WHERE m.thread_id = ? AND NOT EXISTS (
+            SELECT 1 FROM board_runs r WHERE r.thread_id = m.thread_id AND r.run_id = ? AND r.revoked = 1
           )
         ), 'Room')
         ELSE 'Room' END AS access

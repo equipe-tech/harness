@@ -170,7 +170,7 @@ test('reopening the catalog drops abandoned reservations but holds admission thr
 
       yield* installBoardSchema(sql)
 
-      const open = sql`INSERT INTO team_boards(room, project, group_id, revision, slots) VALUES (${room}, ${project}, ${group}, 0, 8)`
+      const open = sql`INSERT INTO team_boards(room, objective, project, group_id, origin, revision, slots) VALUES (${room}, 'build', ${project}, ${group}, 'origin', 0, 8)`
 
       yield* Effect.scoped(
         Effect.gen(function* () {

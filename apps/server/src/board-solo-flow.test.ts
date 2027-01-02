@@ -165,8 +165,7 @@ const persisted = (database: string) => {
     tasks,
     wakes: db.query('SELECT thread_id,author,counted FROM room_wakes ORDER BY id').values(),
     receipts,
-    objectives: db.query('SELECT id, revision FROM board_objectives').all(),
-    rooms: db.query('SELECT room, revision FROM team_boards').all(),
+    boards: db.query('SELECT room, objective, revision FROM team_boards').all(),
     members: db.query('SELECT thread_id FROM room_members ORDER BY thread_id').values().flat(),
   }
 }
@@ -466,8 +465,7 @@ describe.skipIf(process.platform !== 'darwin')('a solo DM on the sandboxed QA se
     const { board, sent, posts } = observed.after
     const { objective } = receipt(calls(sent)[0]?.output)
 
-    expect(board.objectives).toEqual([{ id: objective, revision: 6 }])
-    expect(board.rooms).toEqual([{ room: posts.room, revision: 6 }])
+    expect(board.boards).toEqual([{ room: posts.room, objective, revision: 6 }])
     expect(board.members).toEqual([sender, observed.placement.target].sort())
     expect(board.receipts.map(({ revision }) => revision)).toEqual([2, 3, 4, 5, 6])
     expect(observed.after).toEqual(observed.before)
