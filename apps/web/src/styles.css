@@ -3211,18 +3211,21 @@ textarea:focus-visible {
 .run-stop,
 .run-continue,
 .background-finished,
+.context-compaction,
 .working-line {
   color: var(--ink-text-muted);
   font-size: var(--type-small-size);
   line-height: var(--type-small-leading);
 }
-.background-finished {
+.background-finished,
+.context-compaction {
   display: flex;
   align-items: first baseline;
   gap: var(--space-2);
   overflow-wrap: anywhere;
 }
 .background-finished[data-failed],
+.context-compaction[data-status='Failed'],
 .run-stop[data-cause='Paused'],
 .run-stop[data-cause='Failed'] {
   --run-stop-rule: var(--status-failed);

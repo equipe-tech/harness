@@ -6,10 +6,7 @@ import { Effect, Schedule, Schema, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { icon } from '#components/Icon'
-
 import type { WorkDisplay } from '../../settings/preferences.ts'
-import { commandOutcome } from '../background-commands.ts'
 import { conversationPages, pageEntries, visibleStep } from '../conversation-pages.ts'
 import type { ConversationEntry } from '../conversation-pages.ts'
 import { limitPause, quotaPaused } from '../quota-pause.ts'
@@ -25,7 +22,9 @@ import { zenTailNotice } from '../zen-timeline.ts'
 import { agentMessage } from './AgentMessage.ts'
 import { answerCard } from './AnswerCard.ts'
 import { assistantMessage, replyOrigin } from './AssistantMessage.ts'
+import { backgroundMessage } from './BackgroundMessage.ts'
 import { CodeWraps } from './CodeBlock.ts'
+import { compactingRow, compactionRow } from './CompactionRow.ts'
 import { HistoryWindow } from './HistoryWindow.ts'
 import { messageTime } from './MessageTime.ts'
 import { ModelContinued } from './ModelContinued.ts'
@@ -149,7 +148,10 @@ const runContinueView = <M>(
   timeline: ThreadDetail['timeline'],
 ) => {
   const { at, model, sequence } = entry
-  const previous = timeline[timeline.findIndex((candidate) => candidate.sequence === sequence) - 1]
+
+  const index = timeline.findIndex((candidate) => candidate.sequence === sequence)
+  const previous = timeline.slice(0, index).findLast(({ _tag }) => _tag !== 'Compaction')
+
   const line = h.p.key(String(sequence)).class('run-continue')
 
   if (at === undefined || !limitPause(previous)) {
@@ -162,20 +164,6 @@ const runContinueView = <M>(
       : ModelContinued(h, { key: `continued-${sequence}`, props: { model, at } }),
   )
 }
-
-const backgroundMessage = <M>(
-  h: Html.H<M>,
-  entry: Extract<TimelineEntry, { _tag: 'BackgroundFinished' }>,
-) =>
-  h.p
-    .key(String(entry.sequence))
-    .class('background-finished')
-    .attrs({
-      role: 'note',
-      'aria-label': 'Background command',
-      'data-failed': entry.status === 'error' ? '' : undefined,
-    })
-    .children(icon(h, 'terminal'), `${entry.name} · ${commandOutcome(entry)}`)
 
 const entryView = <M>(
   h: Html.H<M>,
@@ -202,6 +190,8 @@ const entryView = <M>(
       return runStopView(h, entry, retry)
     case 'BackgroundFinished':
       return backgroundMessage(h, entry)
+    case 'Compaction':
+      return compactionRow(h, entry)
     case 'RunContinued':
       return runContinueView(h, entry, thread.timeline)
     case 'RoomPosts':
@@ -366,6 +356,7 @@ const contentView = <M>(
   reply: ReturnType<typeof streamingReply<M>> | undefined,
   { first, history, latest, start }: Pages,
   empty: string,
+  compacting: boolean,
 ) => {
   const content = h.div.class('timeline-content')
   const notice = display === 'Zen' ? zenTailNotice(thread) : undefined
@@ -375,7 +366,11 @@ const contentView = <M>(
     return content.children(h.p.class('workspace-notice').children(empty))
   }
 
-  const activity = tailView(h, thread, display, notice, stopped, retry, reply)
+  const activity = [
+    ...tailView(h, thread, display, notice, stopped, retry, reply),
+    compacting && compactingRow(h),
+  ]
+
   const sending = pending !== undefined && pendingBubble(h, pending.text)
   const tail = isRunning(thread) ? [sending, ...activity] : [...activity, sending]
 
@@ -431,6 +426,7 @@ export const conversation = <M>(
     retry,
     retained = false,
     empty = 'No messages in this thread.',
+    compacting = false,
   }: {
     readonly label?: string
     readonly summary?: ThreadSummary | undefined
@@ -439,6 +435,7 @@ export const conversation = <M>(
     readonly retry?: StopRetry<M> | undefined
     readonly retained?: boolean
     readonly empty?: string | undefined
+    readonly compacting?: boolean
   } = {},
 ) => {
   const reply = workDisplay === 'Zen' ? undefined : streamingReply(h, thread, links)
@@ -459,6 +456,7 @@ export const conversation = <M>(
         reply,
         pages,
         empty,
+        compacting,
       )
 
       const request = markRead ? viewedThreadRead(thread, summary) : undefined

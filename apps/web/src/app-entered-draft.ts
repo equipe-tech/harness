@@ -2,6 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { hasInputContent } from '@harness/contracts/workspace-rpc'
 
 import { chatThread } from './app-chat-thread.ts'
+import { clearedCompaction, requestedCompaction, typedCompaction } from './app-compaction.ts'
 import { enteredDrawerRow, pickedMention, placedMention, ranCommand } from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
 import type { AppUpdate } from './app-definition.ts'
@@ -70,9 +71,17 @@ const submitted = AppDef.update('SubmittedDraft', ($, message) => {
     return $.model
   }
 
-  const draft = sideDraft($, message.id)
+  const { id } = message
 
-  return draft ? askedBeside($, message.id, draft) : submittedDraft($, message)
+  if (typedCompaction($, id)) {
+    return $.combine(clearedCompaction(id), changedDraft($.model, id), ($) =>
+      requestedCompaction($, AppMessage.RequestedCompaction({ id })),
+    )
+  }
+
+  const draft = sideDraft($, id)
+
+  return draft ? askedBeside($, id, draft) : submittedDraft($, message)
 })
 
 const enteredDraft = AppDef.update('EnteredDraft', ($, { id, newInputId, shown }) => {

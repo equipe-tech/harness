@@ -99,6 +99,7 @@ test('an account change and the failed end of its run are saved in one append', 
       thread,
       runId,
       new ProviderError({ reason: 'AccountChanged', message: 'Changed.' }),
+      { atRunEnd: () => Effect.succeed([]) },
     )
 
     expect(batches).toEqual([['ProviderAccountChanged', 'RunEnded']])

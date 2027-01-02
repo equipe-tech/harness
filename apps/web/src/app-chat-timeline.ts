@@ -21,6 +21,7 @@ type Timeline = {
   readonly retained: boolean
   readonly pending: { readonly text: string; readonly inputId?: InputId } | undefined
   readonly retry: StopRetry<Message> | undefined
+  readonly compacting: boolean
 }
 
 const timeline = (
@@ -37,11 +38,13 @@ const timeline = (
   stop: number | undefined,
   blocked: boolean,
   sending: boolean,
+  compacting: boolean,
 ) =>
   conversation(h, data, markRead, workers, display, {
     links,
     summary,
     retained,
+    compacting,
     ...(isSideChat(data) && {
       label: 'Side chat conversation',
       empty: 'Ask about this thread.',
@@ -56,7 +59,7 @@ const timeline = (
 export const chatTimeline = (
   h: H,
   data: ThreadDetail,
-  { markRead, workers, display, links, summary, retained, pending, retry }: Timeline,
+  { markRead, workers, display, links, summary, retained, pending, retry, compacting }: Timeline,
 ) =>
   h.lazy(
     timeline,
@@ -72,4 +75,5 @@ export const chatTimeline = (
     retry?.stop,
     retry?.blocked === true,
     retry?.sending === true,
+    compacting,
   )

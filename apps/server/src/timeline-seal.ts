@@ -13,6 +13,7 @@ export type TimelineSeal = RunBoundary &
   Pick<ProjectedWork, 'timeline' | 'runningTools'> & {
     readonly queued: QueuedInputs
     readonly notices: ReadonlyMap<NoticeId, Extract<ThreadEvent, { _tag: 'ThreadNoticeQueued' }>>
+    readonly compaction: Extract<ThreadEvent, { _tag: 'CompactionRequested' }> | undefined
     readonly boundaryAt: typeof RecordedAt.Type
   }
 
@@ -24,5 +25,6 @@ export const emptySeal: TimelineSeal = {
   runningTools: [],
   queued: noQueuedInputs,
   notices: new Map(),
+  compaction: undefined,
   boundaryAt: null,
 }

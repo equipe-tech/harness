@@ -5,6 +5,7 @@ import { InputId, NoticeId, ThreadId } from './ids.ts'
 import { AttachmentName, DeliveredAttachment, InputAttachment } from './input-attachment.ts'
 import { Mention } from './mention.ts'
 import { QuestionReply } from './question.ts'
+import { CompactionStatus, CompactionTokens } from './thread-compaction.ts'
 import {
   RecordedAt,
   RetriedFailure,
@@ -130,6 +131,11 @@ export const TimelineEntry = Schema.TaggedUnion({
     cause: Schema.Literals(['Cancelled', 'Paused', 'Failed']),
     reason: Schema.optionalKey(RunFailure.fields.reason),
     at: Schema.optionalKey(Schema.Natural),
+  },
+  Compaction: {
+    sequence: ThreadSequence,
+    status: Schema.Union([CompactionStatus, Schema.Literal('Queued')]),
+    tokens: Schema.optionalKey(CompactionTokens),
   },
   BackgroundFinished: {
     sequence: ThreadSequence,

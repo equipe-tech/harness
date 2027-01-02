@@ -12,6 +12,7 @@ const notices = new Set<ThreadEvent['_tag']>([
   'ThreadNoticeQueued',
   'ThreadNoticeRead',
   'RoomPostsRead',
+  'CompactionRequested',
 ])
 
 export const besideNotices = (sql: SqlClient.SqlClient) =>

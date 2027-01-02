@@ -2,11 +2,21 @@ import { Schema, SchemaGetter, Tuple } from 'effect'
 
 import { BackgroundCommand } from './background-command.ts'
 import { cellImageByteLimit, CheckpointDigest, ScriptCall } from './cell-script.ts'
-import { CellId, InputId, NoticeId, ResponseId, RunId, ThreadId, ToolCallId } from './ids.ts'
+import {
+  CellId,
+  CompactionId,
+  InputId,
+  NoticeId,
+  ResponseId,
+  RunId,
+  ThreadId,
+  ToolCallId,
+} from './ids.ts'
 import { attachmentCountLimit, InputAttachment, InputAttachments } from './input-attachment.ts'
 import { Mentions } from './mention.ts'
 import { legacyQuestion, QuestionReply, Questions } from './question.ts'
 import { RoomId, roomLimits } from './room.ts'
+import { CompactionStatus, CompactionTokens } from './thread-compaction.ts'
 import { CreateThread } from './thread-input.ts'
 import { ThreadSettings } from './thread-settings.ts'
 import { WatchReport } from './thread-watch.ts'
@@ -339,12 +349,18 @@ export const ThreadEventData = Schema.Union([
   Schema.TaggedStruct('ProviderAccountChanged', { runId: RunId }),
   Schema.TaggedStruct('HistoryCompacted', {
     runId: RunId,
-    reason: Schema.Literals(['Trigger', 'Overflow']),
+    reason: Schema.Literals(['Trigger', 'Overflow', 'Requested']),
     omitRecallGuidance: Schema.optionalKey(Schema.Literal(true)),
     firstKept: ThreadSequence,
     summary: Schema.String,
     excerpts: Schema.Array(SummaryExcerpt),
     dropped: Schema.Natural,
+  }),
+  Schema.TaggedStruct('CompactionRequested', { compaction: CompactionId }),
+  Schema.TaggedStruct('CompactionEnded', {
+    compaction: CompactionId,
+    status: CompactionStatus,
+    tokens: Schema.optionalKey(CompactionTokens),
   }),
   Schema.TaggedStruct('AttachmentsWithheld', { runId: RunId, through: ThreadSequence }),
   Schema.TaggedStruct('InstructionsLoaded', {

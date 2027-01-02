@@ -12,11 +12,16 @@ export const recordRunEnd = Effect.fnUntraced(function* (
   history: ReadonlyArray<ThreadEvent>,
   failure?: RunFailure,
   before: ReadonlyArray<ThreadEventData> = [],
+  after: ReadonlyArray<ThreadEventData> = [],
 ) {
   const closing = [...before, ...closeOpenTasks(history, runId)]
 
   if (failure) {
-    return yield* store.appendBatch(threadId, [...closing, { _tag: 'RunEnded', runId, failure }])
+    return yield* store.appendBatch(threadId, [
+      ...closing,
+      { _tag: 'RunEnded', runId, failure },
+      ...after,
+    ])
   }
 
   while (true) {
@@ -24,12 +29,12 @@ export const recordRunEnd = Effect.fnUntraced(function* (
     const waits = rows.map((wait) => ({ id: wait.id, runId: wait.runId }))
 
     if (!Arr.isReadonlyArrayNonEmpty(waits)) {
-      return yield* store.appendBatch(threadId, [...closing, { _tag: 'RunEnded', runId }])
+      return yield* store.appendBatch(threadId, [...closing, { _tag: 'RunEnded', runId }, ...after])
     }
 
     const saved = yield* store.appendBatch(
       threadId,
-      [...closing, { _tag: 'RunEnded', runId, waits }],
+      [...closing, { _tag: 'RunEnded', runId, waits }, ...after],
       undefined,
       { threadId, waits: waits.map(({ id }) => id) },
     )

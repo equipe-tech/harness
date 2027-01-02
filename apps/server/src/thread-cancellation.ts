@@ -19,7 +19,8 @@ import { commitNotice } from '@harness/agent-loop/thread-notices'
 import type { NoticeReceipt, ThreadNotice } from '@harness/agent-loop/thread-notices'
 import { isReaderAdmissionFailure, ThreadStore } from '@harness/agent-loop/thread-store'
 import type { ThreadStoreError } from '@harness/agent-loop/thread-store'
-import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import type { CompactionId, InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import type { CompactionReceipt } from '@harness/contracts/thread-compaction'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadAuthority, ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
@@ -40,6 +41,7 @@ export type RunOwner = {
   readonly steer?: (
     submission: Parameters<AgentLoop['Service']['steer']>[1],
   ) => ReturnType<AgentLoop['Service']['steer']>
+  readonly compact?: (compaction: CompactionId) => OwnerOperation<CompactionReceipt>
   readonly queueNotice?: (
     notice: ThreadNotice,
     guard: CoordinationGuard,
@@ -85,6 +87,7 @@ export const registerRunOwner = Effect.fnUntraced(function* (
           owners.get(id) === owner ? loop.steer(id, submission) : Effect.succeedNone,
         ),
       ),
+    compact: (compaction) => whileOwned(loop.compact(id, compaction)),
     queueNotice: (notice, guard) =>
       ifAvailable(
         cancellations,

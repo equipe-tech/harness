@@ -6,6 +6,7 @@ import { Command, Component } from 'effect/ui'
 import { chatThread, sideParent } from './app-chat-thread.ts'
 import { namedSources, threadCommandContext, threadCommands, threadDrawer } from './app-commands.ts'
 import type { ThreadCommandMessage } from './app-commands.ts'
+import { requestedCompaction } from './app-compaction.ts'
 import { AppDef } from './app-definition.ts'
 import type { AppUpdate } from './app-definition.ts'
 import {
@@ -51,6 +52,7 @@ import { holdsOnlyBranch } from './workspace/new-chat-draft.ts'
 import { steppedPrompt } from './workspace/prompt-history.ts'
 import { idleStop, stopBlocksRun } from './workspace/run-stop-state.ts'
 import { completedSideCommand } from './workspace/side-command.ts'
+import { withoutProblem } from './workspace/thread-compaction.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { isSideChat } from './workspace/thread-summary.ts'
@@ -75,6 +77,7 @@ export const editedDraft = AppDef.update('EditedDraft', ($, { id, message, caret
   return $.evolve({
     drafts: (drafts) => ({ ...drafts, [id]: { ...draft, trigger, recall: null } }),
     archives: (archives) => (attempted ? withoutArchiveError(archives, id) : archives),
+    compactions: (compactions) => withoutProblem(compactions, id),
   }).run(...uploadImages(id, uploads))
 })
 
@@ -390,6 +393,8 @@ const commandStep = ($: AppUpdate, message: ThreadCommandMessage) => {
       return changedModelMenu($, message)
     case 'RequestedStop':
       return requestedStop($, message)
+    case 'RequestedCompaction':
+      return requestedCompaction($, message)
     case 'RequestedArchive':
       return requestedArchive($, message)
     case 'StartedChat':

@@ -3,6 +3,7 @@ import type { RunFailure } from '@harness/contracts/thread-event'
 import { Effect, Option } from 'effect'
 
 import type { ProviderError } from './model-provider.ts'
+import type { RequestedCompactions } from './requested-compaction.ts'
 import { recordRunEnd } from './run-end.ts'
 import { CommandSessionClosureError } from './run-recovery.ts'
 import { activeRun, replayDecision } from './thread-projections.ts'
@@ -21,6 +22,7 @@ export const endOnFailure = Effect.fnUntraced(function* (
   threadId: ThreadId,
   runId: RunId,
   error: ProviderError,
+  compactions: Pick<RequestedCompactions, 'atRunEnd'>,
 ) {
   const accountChanged = error.reason === 'AccountChanged'
 
@@ -41,6 +43,7 @@ export const endOnFailure = Effect.fnUntraced(function* (
     history,
     recordedRunFailure(error),
     accountChanged ? [{ _tag: 'ProviderAccountChanged', runId }] : [],
+    yield* compactions.atRunEnd(threadId, runId, history),
   )
 
   return true

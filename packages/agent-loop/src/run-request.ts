@@ -47,7 +47,7 @@ const initialAccount = Effect.fnUntraced(function* (
     : (requiredAccount(planned, runId) ?? (yield* accounts.initial))
 })
 
-const planCompactions = (
+export const planCompactions = (
   model: Option.Option<ModelCapability>,
   input: Omit<CompactionInput, 'model'>,
   context: ModelContext,
@@ -109,12 +109,12 @@ const requestConfiguration = ({
   ...(sideChat && inherited && { cacheThread: inherited.from }),
 })
 
-const loadParent = (
+export const loadParent = (
   inheritance: RequestInheritance | undefined,
   history: ReadonlyArray<ThreadEvent>,
 ) => (inheritance ? inheritance.load(history) : Effect.succeed(undefined))
 
-const parentToolOwner = (
+export const parentToolOwner = (
   inheritance: RequestInheritance | undefined,
   parent: InheritedHistory | undefined,
 ) => (inheritance ? inheritance.toolOwner(parent) : Effect.succeed(undefined))

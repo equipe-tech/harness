@@ -3,6 +3,7 @@ import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ResponseDecision, ThreadEvent } from '@harness/contracts/thread-event'
 import { Context, Deferred, Effect, Layer, Option, RcMap } from 'effect'
 
+import type { AgentLoopOperations, LoopInput } from './agent-loop-operations.ts'
 import { AttachmentStore } from './attachment-store.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
 import type { LoopCatalog } from './code-mode-tools.ts'
@@ -13,12 +14,13 @@ import { ParentThreads } from './parent-threads.ts'
 import { QuotaLedger } from './quota-ledger.ts'
 import { makeRequestInheritance } from './request-inheritance.ts'
 import { replayableMemory } from './request-memory.ts'
+import { makeRequestedCompactions } from './requested-compaction.ts'
 import { firstRequest, recoverResponse, requestAfter } from './response-recovery.ts'
 import type { RequestStart } from './response-recovery.ts'
 import { responseTools } from './response-tools.ts'
 import { makeAccountChoice } from './run-account.ts'
 import { cancelAtGate, claimInput, withdrawInput } from './run-cancellation.ts'
-import type { AgentCancellation, AgentCancellationResult, RunTarget } from './run-cancellation.ts'
+import type { AgentCancellation, RunTarget } from './run-cancellation.ts'
 import { recordRunEnd } from './run-end.ts'
 import { endOnFailure, recordOpenRunPause } from './run-failure.ts'
 import { recoveredRun, recoverRun, runStartReader } from './run-recovery.ts'
@@ -36,9 +38,7 @@ import {
 } from './thread-control.ts'
 import type { ThreadControl } from './thread-control.ts'
 import { commitThreadInput, continuationInput, makeSubmit } from './thread-input.ts'
-import type { CoordinationGuard, InputRejection } from './thread-input.ts'
 import { commitNotice } from './thread-notices.ts'
-import type { NoticeReceipt, ThreadNotice } from './thread-notices.ts'
 import { initialRunInput, pendingInput } from './thread-projections.ts'
 import type { PendingInput, RunAdmission } from './thread-projections.ts'
 import {
@@ -48,59 +48,16 @@ import {
   waitsForRun,
 } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
-import type { ThreadStoreError } from './thread-store.ts'
 import { ToolOutputSpill } from './tool-output.ts'
 import { workerDelegation } from './worker-delegation.ts'
-
-type AgentLoopError = ProviderError | ThreadStoreError
-
-type LoopInput = Parameters<typeof commitThreadInput>[2]
 
 export { CellWorkerPool } from './cell-worker-pool.ts'
 
 export { CommandSessionRecovery } from './run-recovery.ts'
 
-export class AgentLoop extends Context.Service<
-  AgentLoop,
-  {
-    readonly submit: ReturnType<typeof makeSubmit>
-    readonly signalRead: (threadId: ThreadId) => Effect.Effect<void>
-    readonly steer: (
-      threadId: ThreadId,
-      submission: LoopInput,
-    ) => Effect.Effect<Option.Option<InputId>, ThreadStoreError | InputRejection>
-    readonly requestContinuation: (
-      threadId: ThreadId,
-      inputId: InputId,
-      model?: string,
-    ) => Effect.Effect<InputId, ThreadStoreError | InputRejection>
-    readonly cancel: (
-      threadId: ThreadId,
-      target?: RunTarget,
-    ) => Effect.Effect<void, ThreadStoreError>
-    readonly cancelAgent: (
-      threadId: ThreadId,
-      target: AgentCancellation,
-    ) => Effect.Effect<AgentCancellationResult, ThreadStoreError>
-    readonly cancelInput: (
-      threadId: ThreadId,
-      inputId: InputId,
-    ) => Effect.Effect<void, ThreadStoreError>
-    readonly withdrawInput: (
-      threadId: ThreadId,
-      inputId: InputId,
-    ) => Effect.Effect<void, ThreadStoreError>
-    readonly queueNotice: (
-      threadId: ThreadId,
-      notice: ThreadNotice,
-      guard: CoordinationGuard,
-    ) => Effect.Effect<NoticeReceipt | 'busy', ThreadStoreError>
-    readonly run: (
-      threadId: ThreadId,
-      admission?: RunAdmission,
-    ) => Effect.Effect<void, AgentLoopError>
-  }
->()('@harness/agent-loop/AgentLoop') {
+export class AgentLoop extends Context.Service<AgentLoop, AgentLoopOperations>()(
+  '@harness/agent-loop/AgentLoop',
+) {
   static readonly make = (provided?: LoopCatalog) =>
     Effect.gen(function* () {
       const store = yield* ThreadStore
@@ -139,6 +96,8 @@ export class AgentLoop extends Context.Service<
 
       const accounts = makeAccountChoice(provider, quota, model, settings.preferredAccount)
 
+      const inheritance = makeRequestInheritance(settings, model, parents)
+
       const prepareRequest = makeModelRequest(
         store,
         settings,
@@ -148,7 +107,16 @@ export class AgentLoop extends Context.Service<
         accounts,
         loadInstructions,
         memory,
-        makeRequestInheritance(settings, model, parents),
+        inheritance,
+      )
+
+      const compactions = makeRequestedCompactions(
+        store,
+        settings,
+        model,
+        tools,
+        memory,
+        inheritance,
       )
 
       const imageInput = Option.exists(model, (capability) => capability.imageInput)
@@ -170,7 +138,7 @@ export class AgentLoop extends Context.Service<
 
         const failRun = (run: Run, error: ProviderError) =>
           Effect.gen(function* () {
-            if (yield* endOnFailure(store, threadId, run.id, error)) {
+            if (yield* endOnFailure(store, threadId, run.id, error, compactions)) {
               control.phase = { _tag: 'Ended', run }
             } else if (yield* cells.hasRun({ threadId, runId: run.id })) {
               pausedRuns.set(threadId, run)
@@ -253,7 +221,9 @@ export class AgentLoop extends Context.Service<
 
           yield* cells.closeRun({ threadId, runId: run.id }, 'RunEnded')
 
-          yield* recordRunEnd(store, threadId, run.id, history, failure)
+          const after = yield* compactions.atRunEnd(threadId, run.id, history)
+
+          yield* recordRunEnd(store, threadId, run.id, history, failure, [], after)
 
           control.phase = idle
 
@@ -470,6 +440,10 @@ export class AgentLoop extends Context.Service<
           ),
         withdrawInput: (threadId, inputId) =>
           guarded(threadId, () => withdrawInput(store, threadId, inputId)),
+        compact: (threadId, compaction) =>
+          guarded(threadId, ({ phase }) =>
+            compactions.request(threadId, compaction, 'stop' in phase),
+          ),
         queueNotice: (threadId, notice, guard) =>
           Effect.scoped(
             Effect.flatMap(RcMap.get(threads, threadId), (control) =>

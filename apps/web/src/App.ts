@@ -12,6 +12,7 @@ import { appHead, changedAttention } from './app-attention.ts'
 import { commandUpdates, DeleteBackgroundCommand } from './app-background.ts'
 import { openedBranchChat } from './app-branch-chat.ts'
 import { bulkThreadUpdates } from './app-bulk-threads.ts'
+import { compactionUpdates } from './app-compaction.ts'
 import {
   changedModelMenu,
   closedDrawer,
@@ -126,6 +127,7 @@ import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
 import { restoredShell, SaveShellLayout } from './workspace/shell-layout.ts'
 import { sideChatLayers } from './workspace/side-chat-commands.ts'
 import { showsSidebarOverlay } from './workspace/sidebar-rail.ts'
+import { CompactThreadContext } from './workspace/thread-compaction.ts'
 import { blankDraft, updateDraft } from './workspace/thread-draft.ts'
 import { threadOrganizationLayers } from './workspace/thread-organization.ts'
 import { PlaceThreads } from './workspace/thread-placement.ts'
@@ -220,6 +222,7 @@ export const AppNoDeps = AppDef.make({
     ...savedDraftUpdates,
     ...enteredDraftUpdates,
     ...sideChatUpdates,
+    ...compactionUpdates,
     ...sideChatChangeUpdates,
     ...roomUpdates,
     MovedCaret: movedCaret,
@@ -462,6 +465,7 @@ export const App = AppNoDeps.pipe(
       ...threadOrganizationLayers,
       ...pullRequestLayers,
       ...sideChatLayers,
+      CompactThreadContext.layer,
       settingsLayer,
     ).pipe(
       Layer.provideMerge(TerminalInput.layer),

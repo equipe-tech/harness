@@ -7,6 +7,7 @@ import { ReaderPriority, serverDatabase } from '@harness/agent-loop/thread-datab
 import type { Submission } from '@harness/agent-loop/thread-input'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { Mention } from '@harness/contracts/mention'
+import type { CompactionReceipt, CompactThread } from '@harness/contracts/thread-compaction'
 import type { ThreadSettingsError, UpdateThreadSettings } from '@harness/contracts/thread-settings'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type {
@@ -70,6 +71,7 @@ import { cancelAgentWork, makeThreadCancellation, registerRunOwner } from './thr
 import type { RunOwner } from './thread-cancellation.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import type { ThreadChanges } from './thread-changes.ts'
+import { makeThreadCompaction } from './thread-compaction.ts'
 import { makeThreadEnvironment } from './thread-environment.ts'
 import type { EnvironmentAccess } from './thread-environment.ts'
 import { makeThreadFollow } from './thread-follow.ts'
@@ -107,6 +109,7 @@ export class ThreadExecution extends Context.Service<
       ) => ReturnType<typeof submitReply>
       readonly cancel: (id: ThreadId, runId: RunId) => Effect.Effect<void, WorkspaceError>
       readonly stop: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
+      readonly compact: (request: CompactThread) => Effect.Effect<CompactionReceipt, WorkspaceError>
       readonly setQuotaResume: (request: SetQuotaResume) => Effect.Effect<void, WorkspaceError>
       readonly continueWithModel: (
         request: ContinueWithModel,
@@ -418,6 +421,15 @@ export const threadExecutionLayer = <E>(
       const cancel = Effect.provideService(ReaderPriority, 'Cancel')
       const cancelWork = cancelAgentWork(cancelAgent, cancelRequestWaits, tasks)
 
+      const compact = makeThreadCompaction({
+        stored,
+        authority,
+        owner: (id) => owners.get(id),
+        isRunning: (id) => attempts.has(id),
+        ownerTurn: (id) => RcMap.get(ownerTurns, id),
+        runtime: environment.runtime,
+      })
+
       return ThreadExecution.of({
         ...threadAttachments(database, fs),
         checkout: environment.checkout,
@@ -463,6 +475,7 @@ export const threadExecutionLayer = <E>(
           isRunning: (id) => attempts.has(id),
           cancel: (id, runId) => cancel(tasks.cancel(id, runId)),
         }),
+        compact: (request) => command(compact(request)),
         setQuotaResume: quotaResumes.set,
         continueWithModel: quotaResumes.continueWith,
         cancelInput: (id, inputId) => cancel(tasks.cancelInput(id, inputId)),

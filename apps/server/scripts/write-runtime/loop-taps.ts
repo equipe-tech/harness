@@ -94,7 +94,7 @@ export const loopTaps = {
     ],
   },
   'packages/agent-loop/src/run-request.ts': {
-    hash: '3694cfda95f1499cbd2ce9dc8389654eb4264e10bab36d650efb3391fa6ffa98',
+    hash: '28356c899733373410cfc9f481a6d5ba36250fc25df19b856164126000001633',
     edits: [
       [
         'const opening = withAcceptedInput(history, input, runId)',
@@ -127,7 +127,7 @@ export const loopTaps = {
     ],
   },
   'packages/agent-loop/src/history-compaction.ts': {
-    hash: '72c3e6253c75a686694c00d60a6481ae19de51f0f3d3f024981c8a638e90a581',
+    hash: '3f82af8336f08ffc3a15de4e5987104321e74205533f9658182cb68933a3c3cb',
     edits: [
       [
         'measuredContext(measuredEvents)',

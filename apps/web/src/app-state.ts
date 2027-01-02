@@ -69,6 +69,7 @@ import {
 import { StartingChat } from './workspace/starting-chat.ts'
 import { emptyTerminalPanel, terminalMessages, TerminalPanel } from './workspace/terminal-panel.ts'
 import { HeldUnread, ThreadChange } from './workspace/thread-changes.ts'
+import { Compaction, compactionMessages } from './workspace/thread-compaction.ts'
 import { PendingMessage, ThreadDraft } from './workspace/thread-draft.ts'
 import {
   ThreadAction,
@@ -88,6 +89,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ...terminalMessages,
   ...sideChatMessages,
   ...roomMessages,
+  ...compactionMessages,
   PickedThread: { id: ThreadId, from: Schema.optionalKey(ThreadId) },
   HoveredThread: { id: Schema.NullOr(ThreadId) },
   LeftThreadRow: { id: ThreadId },
@@ -327,6 +329,7 @@ export const AppModel = Schema.Struct({
   failedEditorSaves: Schema.Array(ThreadId),
   flushingDrafts: Schema.Boolean,
   stops: Schema.Record(Schema.String, Stop),
+  compactions: Schema.Record(Schema.String, Compaction),
   settingsSaves: Schema.Record(Schema.String, SettingsSave),
   modelMenu: Schema.NullOr(ThreadId),
   archives: Schema.Record(Schema.String, ArchiveChange),
@@ -448,6 +451,7 @@ export const initialModel = (
   failedEditorSaves: [],
   flushingDrafts: false,
   stops: {},
+  compactions: {},
   settingsSaves: {},
   modelMenu: null,
   archives: {},

@@ -89,6 +89,8 @@ export const makeQuotaResumeStore = Effect.fnUntraced(function* (database: strin
         AND json_extract(payload, '$._tag') = 'RunPaused'
     ) AND NOT EXISTS (
       SELECT 1 FROM thread_events WHERE thread_id = ${id} AND sequence > ${stopSequence}
+        AND NOT (json_extract(payload, '$._tag') = 'HistoryCompacted'
+          AND json_extract(payload, '$.reason') = 'Requested')
         AND (json_extract(payload, '$._tag') NOT IN ${sql.in(pauseNeutralTags)}
           OR json_extract(payload, '$.continuation') IS NOT NULL)
     )

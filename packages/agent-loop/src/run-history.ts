@@ -112,6 +112,9 @@ const exchanges = new Set<ThreadEvent['_tag']>([
 const referencesRun = (event: ThreadEvent) =>
   'runId' in event && event._tag !== 'CommandSessionClosed'
 
+const extendsRun = (event: ThreadEvent): event is Extract<ThreadEvent, { readonly runId: RunId }> =>
+  referencesRun(event) && (event._tag !== 'HistoryCompacted' || event.reason !== 'Requested')
+
 const settledRuns = (
   events: ReadonlyArray<ThreadEvent>,
   firstKept: number,
@@ -125,7 +128,7 @@ const settledRuns = (
       (event._tag === 'RunEnded' || event._tag === 'RunCancelled')
     ) {
       runs.add(event.runId)
-    } else if (referencesRun(event)) {
+    } else if (extendsRun(event)) {
       runs.delete(event.runId)
     }
   }

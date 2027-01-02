@@ -199,7 +199,8 @@ test('leaves a usage limit pause to the composer band and keeps its times once t
     timeline: [pause, queued],
   }
 
-  const continued = { _tag: 'RunContinued', sequence: 4, at: 6000 } as const
+  const compacted = { _tag: 'Compaction', sequence: 4, status: 'Compacted' } as const
+  const continued = { _tag: 'RunContinued', sequence: 5, at: 6000 } as const
 
   HtmlScene.start(Timeline, { thread: paused, display: 'Summary' })
     .expect(Locator.className('run-stop'))
@@ -208,7 +209,10 @@ test('leaves a usage limit pause to the composer band and keeps its times once t
     .toHaveText(/^Sends at /u)
     .props((props) => ({
       ...props,
-      thread: { ...owner, timeline: [pause, continued, Struct.omit(queued, ['queued'])] },
+      thread: {
+        ...owner,
+        timeline: [pause, compacted, continued, Struct.omit(queued, ['queued'])],
+      },
     }))
     .expect(Locator.text('Usage limit reached', { exact: false }))
     .toHaveText(/^Paused at .+ · Usage limit reached$/u)
