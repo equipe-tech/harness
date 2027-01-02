@@ -11,6 +11,7 @@ import { toolOutputLimit } from '@harness/agent-loop/tool-output'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import { BoardRead } from '@harness/contracts/board'
 import type { BoardError, BoardPage, BoardSnapshot } from '@harness/contracts/board'
+import { quotedJson } from '@harness/contracts/quoted-text'
 import { Array, Effect, Result, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
@@ -54,7 +55,7 @@ export const planningFailure = ({ reason, work = [], task }: BoardError) =>
     message: [
       messages[reason],
       ...(work.length ? [`Outstanding: ${work.join('; ')}.`] : []),
-      ...(task ? [`Current task: ${JSON.stringify(task)}`] : []),
+      ...(task ? [`Current task: ${quotedJson(task)}`] : []),
     ].join(' '),
   })
 
@@ -62,13 +63,13 @@ const decodeRead = Schema.decodeUnknownEffect(BoardRead, { onExcessProperty: 'er
 
 const serializePage = (board: BoardSnapshot, start: number, end: number) => {
   if (start === 0 && end === board.tasks.length) {
-    return JSON.stringify(board)
+    return quotedJson(board)
   }
 
   const tasks = board.tasks.slice(start, end)
   const ids = new Set(tasks.map(({ id }) => id))
 
-  return JSON.stringify({
+  return quotedJson({
     ...board,
     tasks,
     ready: board.ready.filter((id) => ids.has(id)),
@@ -181,7 +182,7 @@ export const boardPlanning = (
       .planning(identity, name === boardName ? undefined : args, name === workBoardName)
       .pipe(Effect.mapError(planningFailure))
 
-    return 'tasks' in result ? yield* boardPage(result, input?.cursor) : JSON.stringify(result)
+    return 'tasks' in result ? yield* boardPage(result, input?.cursor) : quotedJson(result)
   })
 
   return { openTeam, recoverAttempt, changeCriteria, execute }
