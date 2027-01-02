@@ -7,10 +7,34 @@ import { listedThread, liveSidebar, selectedId } from './app-queries.ts'
 import { opensNewChat, openThread } from './app-sheet.ts'
 import type { AppScope } from './app-sheet.ts'
 import { AppMessage, foreground } from './app-state.ts'
+import type { AppModel } from './app-state.ts'
 import { heldUnread } from './app-thread-read.ts'
+import type { OpenAlert } from './settings/announce-thread.ts'
+import type { Preferences } from './settings/preferences.ts'
+import {
+  environmentPreview,
+  isTrusted,
+  otherAttention,
+  ownEnvironment,
+} from './workspace/environments.ts'
+import { showsNormalDraft } from './workspace/new-chat-start.ts'
+import type { SendIssue } from './workspace/send-issue.ts'
 import { inboxCount, sidebarLists } from './workspace/sidebar-order.ts'
 import { newerActivity } from './workspace/thread-read.ts'
 import { coversCoordinator, shownSideChat } from './workspace/worker-panel.ts'
+
+type Channel = (typeof OpenAlert.Type)['channel']
+
+export const channelFor = ({ preferences, focused, visible }: AppModel): Channel => {
+  if (focused && visible) {
+    return preferences.inAppNotifications ? 'Toast' : 'Sound'
+  }
+
+  return preferences.systemNotifications ? 'System' : 'Sound'
+}
+
+export const canShow = (channel: Channel, preferences: Preferences) =>
+  channel === 'Toast' ? preferences.inAppNotifications : preferences.systemNotifications
 
 const pageSelection = ({ model, props, queries: { workspace } }: AppScope) => {
   const selected = selectedId(workspace, model, props.selected) ?? null
@@ -64,6 +88,25 @@ export const viewedSideChat = (scope: AppScope) => {
     : null
 }
 
+export const viewedPlace = (scope: AppScope, target: SendIssue['target']) => {
+  const { chatGroup, chatProject } = scope.model
+  const { thread, sideChat, newChat, project, group } = target
+
+  if (newChat) {
+    return (
+      foreground(scope.model) &&
+      pageSelection(scope).page === 'New chat' &&
+      (group === undefined
+        ? chatGroup === null && showsNormalDraft(scope.model)
+        : chatGroup === group && chatProject === project)
+    )
+  }
+
+  return sideChat === undefined
+    ? viewedCoordinator(scope) === thread
+    : viewedSideChat(scope) === sideChat
+}
+
 const attention = (shown: AppScope) => {
   const { workspace, thread } = shown.queries
 
@@ -94,8 +137,22 @@ const appTitle = (shown: AppScope) => {
 
 export const appHead = (shown: AppScope) => [Head.title(appTitle(shown))]
 
+const windowAttention = (shown: AppScope) => {
+  const { model } = shown
+  const own = attention(shown)?.count
+  const current = ownEnvironment(model)
+
+  if (current === undefined) {
+    return own
+  }
+
+  const known = isTrusted(current) ? (own ?? environmentPreview(current).attention.length) : 0
+
+  return known + otherAttention(model).count
+}
+
 export const attentionSubscription = (shown: AppScope) => {
-  const count = attention(shown)?.count
+  const count = windowAttention(shown)
 
   return (
     count !== undefined &&

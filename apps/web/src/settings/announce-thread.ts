@@ -1,13 +1,13 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { Effect, Schema, Struct } from 'effect'
 import { Command } from 'effect/ui'
-import { Toaster } from 'effect/ui/kit'
 
 import { AlertContent, alertText } from './alert-content.ts'
 import { previewReader } from './alert-previews.ts'
 import { playCompletionSound } from './completion-sound.ts'
 import { CompletionSound } from './preferences.ts'
 import { systemNotifier } from './system-notifications.ts'
+import { alertToaster } from './window-toasts.ts'
 
 export const OpenAlert = Schema.Struct({
   id: ThreadId,
@@ -37,7 +37,7 @@ const readDetail = (
     : Effect.succeed(null)
 
 const announce = Effect.gen(function* () {
-  const toaster = yield* Toaster
+  const toaster = yield* alertToaster
   const system = yield* systemNotifier
   const read = yield* previewReader
 

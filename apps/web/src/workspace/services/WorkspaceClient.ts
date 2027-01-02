@@ -31,10 +31,10 @@ import {
   followThreadFrame,
   joinThreadParts,
   reconnectGeneration,
-  watchedSnapshot,
 } from './thread-frames.ts'
 import type { WatchedThread } from './thread-frames.ts'
 import { threadWatchHeaders } from './thread-headers.ts'
+import { watchOrder } from './watch-order.ts'
 import { workspaceFailure } from './workspace-failure.ts'
 import { disconnectCause, workspaceRecovered, WorkspaceVerifier } from './workspace-recovery.ts'
 import type { WorkspaceOutage } from './workspace-recovery.ts'
@@ -96,6 +96,7 @@ export const WatchedWorkspace = Schema.Struct({
   ...Workspace.fields,
   reconnectGeneration,
   reconnecting: Schema.optionalKey(Schema.Literal(true)),
+  listMark: Schema.optionalKey(Schema.Natural),
 })
 
 const observeWorkspace = (open: OpenWatch) => {
@@ -315,10 +316,11 @@ export class CreateProjectStream extends Context.Service<
 const threadSnapshots = (
   open: OpenWatch,
   id: ThreadId,
-  detailGeneration: (previous: number | undefined, firstDetail: boolean) => number,
+  { detailGeneration, markDetail }: ReturnType<typeof watchOrder>,
 ) =>
   Stream.suspend(() => {
     let generation: number | undefined
+    let detailMark = 0
     let latest: typeof WatchedThread.Type | undefined
 
     return open((client, headers) =>
@@ -347,6 +349,8 @@ const threadSnapshots = (
 
         generation = next.generation
 
+        detailMark = markDetail()
+
         return Effect.succeed(latest)
       }),
       Stream.filter((thread) => thread !== undefined),
@@ -364,7 +368,7 @@ const threadSnapshots = (
 
         const { reconnectGeneration: _, ...retained } = previous
 
-        return Stream.succeed({ ...retained, retrying: true as const }).pipe(
+        return Stream.succeed({ ...retained, retrying: true as const, detailMark }).pipe(
           Stream.concat(Stream.fail(error)),
         )
       }),
@@ -374,43 +378,12 @@ const threadSnapshots = (
 
 const conversationWatches = (open: OpenWatch) =>
   Layer.suspend(() => {
-    let workspaceGeneration = 0
-    let pendingGeneration: number | undefined
-    let nextGeneration = 1
-
-    const reserveGeneration = () => {
-      pendingGeneration ??= nextGeneration++
-
-      return pendingGeneration
-    }
-
-    const workspace = workspaceSnapshots(open).pipe(
-      Stream.map((snapshot) => {
-        if (snapshot.reconnecting) {
-          workspaceGeneration = reserveGeneration()
-        } else {
-          pendingGeneration = undefined
-        }
-
-        return watchedSnapshot(snapshot, workspaceGeneration)
-      }),
-    )
-
-    const detailGeneration = (previous: number | undefined, firstDetail: boolean) => {
-      if (previous === undefined || previous < workspaceGeneration) {
-        return workspaceGeneration
-      }
-
-      if (firstDetail) {
-        return reserveGeneration()
-      }
-
-      return previous === pendingGeneration ? previous : workspaceGeneration
-    }
+    const order = watchOrder()
+    const workspace = workspaceSnapshots(open).pipe(Stream.map(order.listed))
 
     return Layer.merge(
       Layer.succeed(WorkspaceWatch, workspace),
-      Layer.succeed(ThreadWatch, (id) => threadSnapshots(open, id, detailGeneration)),
+      Layer.succeed(ThreadWatch, (id) => threadSnapshots(open, id, order)),
     )
   })
 

@@ -71,6 +71,62 @@ test('same thread and path, independent editors, delayed reply and a partial out
   ])
 })
 
+const studioMarker = '.environment[aria-label$="bcf179fe"] .environment-notice'
+
+test.each([
+  ['the sidebar marker', '', studioMarker],
+  ['the toast', 'data-toasts', '.notification-toast'],
+] as const)(
+  'a reply that loses its node in the background reopens its draft from %s without a second send',
+  async (_, flags, notice) => {
+    const { page, until, click, shown, edit, signal } = await desktop(flags)
+
+    await page.cdp('Emulation.setFocusEmulationEnabled', { enabled: true })
+
+    await until('document.hasFocus()')
+
+    await shown('Import them')
+
+    await edit('Local note')
+
+    await click('Review checkout')
+
+    await shown('Check the new checkout.')
+
+    await edit('Only on Studio')
+
+    await until(`${send} !== null`)
+
+    await page.evaluate(`${send}.click()`)
+
+    await until(`${sent}.length === 1`)
+
+    await click('Import customers')
+
+    await until(`${draft}?.textContent === 'Local note'`)
+
+    await signal('offline')
+
+    const button = `[...document.querySelectorAll('${notice}')]
+      .find((entry) => entry.innerText.includes('Message not confirmed: Review checkout'))
+      ?.querySelector('button:not([aria-label])')`
+
+    await until(`${button}?.textContent === 'Open draft'`)
+
+    await page.evaluate(`${button}.click()`)
+
+    await until(`${draft}?.textContent === 'Only on Studio'`)
+
+    await shown('Check the new checkout.')
+
+    await click('Import customers')
+
+    await until(`${draft}?.textContent === 'Local note'`)
+
+    expect(await page.evaluate(sent)).toHaveLength(1)
+  },
+)
+
 test('a remote start stays on its selected node while another authority is in front', async () => {
   const { page, until, click, shown, edit, signal } = await desktop()
 

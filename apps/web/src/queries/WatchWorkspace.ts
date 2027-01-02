@@ -18,11 +18,13 @@ export class WatchWorkspace extends Query.StreamService<WatchWorkspace>()(
 
       return () =>
         stream.pipe(
-          Stream.tap((value) => {
-            projection?.workspace(value)
-
-            return recent.observeWorkspace(value.preview, value.reconnecting)
-          }),
+          Stream.tap((value) => recent.observeWorkspace(value.preview, value.reconnecting)),
+          Stream.flatMap((value) =>
+            Stream.concat(
+              Stream.succeed(value),
+              Stream.drain(Stream.fromEffect(Effect.sync(() => projection?.workspace(value)))),
+            ),
+          ),
           Stream.tapError(({ reason }) =>
             reason === 'Unauthorized' ? recent.close : recent.clear,
           ),

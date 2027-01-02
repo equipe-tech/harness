@@ -15,13 +15,16 @@ import { isRemote, remoteEnvironment } from './workspace/environments.ts'
 import { leavingThreads } from './workspace/leaving-threads.ts'
 import { mentionRows } from './workspace/mention-rows.ts'
 import { groupDraftKey, startedDraft } from './workspace/new-chat-draft.ts'
+import { chatFailure, showsNormalDraft } from './workspace/new-chat-start.ts'
 
-const normalDraft = ({ chatProject, newChatDraft, newChatSave }: AppModel) => {
-  const restore = newChatDraft && (chatProject === null || chatProject === newChatDraft.project)
+const normalDraft = (model: AppModel) => {
+  const { newChatDraft, newChatSave, newChatFailure } = model
+  const restore = showsNormalDraft(model)
 
   return {
     draft: restore ? newChatDraft : null,
-    saveFailed: newChatSave === 'Failed' && (newChatDraft === null || !!restore),
+    error: restore ? chatFailure(newChatDraft, newChatFailure) : null,
+    saveFailed: newChatSave === 'Failed' && (newChatDraft === null || restore),
   }
 }
 

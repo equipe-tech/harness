@@ -36,6 +36,8 @@ import { inboxQueue } from './Inbox.ts'
 import { roomEntry } from './RoomOpener.ts'
 import { sidebarDrag } from './SidebarDrag.ts'
 import type { SidebarDrop } from './SidebarDrag.ts'
+import { environmentPlaces } from './SidebarEnvironments.ts'
+import type { SidebarEnvironments } from './SidebarEnvironments.ts'
 import { sidebarHeading } from './SidebarHeading.ts'
 import { sidebarList } from './SidebarList.ts'
 import { noProjectThreads } from './SidebarProjectsEmpty.ts'
@@ -107,13 +109,7 @@ type SidebarControls<M> = {
   readonly selection?: View.Content<M, never> | undefined
   readonly panel?: View.Content<M, never> | undefined
   readonly notice?: View.Content<M, never> | undefined
-  readonly environments?:
-    | {
-        readonly before: View.Input<M, never>
-        readonly active: View.Input<M, never>
-        readonly after: View.Input<M, never>
-      }
-    | undefined
+  readonly environments?: SidebarEnvironments<M> | undefined
 }
 
 const glyphBadge = badgeClass({ size: 'sm', glyph: true })
@@ -148,8 +144,9 @@ const inboxShortcut = <M>(
   live: ReadonlyArray<ThreadSummary>,
   { view, inboxOpen }: SidebarState,
   { openedInbox, closedInbox }: Actions<M>,
+  elsewhere: number,
 ) => {
-  const count = inboxCount(live, null)
+  const count = inboxCount(live, null) + elsewhere
   const shown = inboxOpen || view === 'Inbox'
 
   return h.button
@@ -363,24 +360,6 @@ const reconnection = <M>(h: Html.H<M>, reconnecting: boolean, opened: M | false)
       .children(icon(h, 'server')),
 ]
 
-const environmentPlaces = <M>(
-  environments: SidebarControls<M>['environments'],
-  listed: boolean,
-) => {
-  if (environments === undefined) {
-    return { before: undefined, active: undefined, after: undefined, marker: undefined }
-  }
-
-  const { before, active, after } = environments
-
-  return {
-    before: listed && before,
-    active,
-    after: listed && after,
-    marker: '',
-  }
-}
-
 export const sidebar = <M, R, U>(
   h: Html.H<M>,
   shown: Workspace,
@@ -394,7 +373,8 @@ export const sidebar = <M, R, U>(
   const { live, archived, completed } = lists
 
   const groups = projectSections(live, shown.preview, state)
-  const places = environmentPlaces(controls?.environments, isListView(state.view))
+  const places = environmentPlaces(controls?.environments, state.view)
+  const attending = places.trusted ? live : []
 
   const draggable = actions.droppedThreads ? dragProjects(groups, state.threadRename) : noKeys
 
@@ -422,7 +402,14 @@ export const sidebar = <M, R, U>(
         shelfGroups(h, sidebarShelves(lists, state), actions),
       ),
     Inbox: () =>
-      inboxQueue(h, attentionQueue(live, state.keptResult), state.previews, state, actions),
+      inboxQueue(
+        h,
+        attentionQueue(attending, state.keptResult),
+        state.previews,
+        state,
+        actions,
+        places.needsUser,
+      ),
     Archived: () => archivedList(h, archived, state, actions),
   }
 
@@ -447,7 +434,7 @@ export const sidebar = <M, R, U>(
         .children(
           shortcut(h, 'New chat', actions.startedChat),
           shortcut(h, 'Search', actions.toggledPalette),
-          inboxShortcut(h, live, state, actions),
+          inboxShortcut(h, attending, state, actions, places.attention),
         ),
       h.button
         .class('close-sidebar')

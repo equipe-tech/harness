@@ -4,19 +4,19 @@ import { Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Subscription } from 'effect/ui'
 
-import { viewedCoordinator, viewedSideChat } from './app-attention.ts'
-import { AppDef } from './app-definition.ts'
+import { canShow, channelFor, viewedCoordinator, viewedSideChat } from './app-attention.ts'
+import { AppDef, AppEvents } from './app-definition.ts'
 import { dismissedUpdateToast, openedUpdateToast } from './app-desktop-update.ts'
 import { listedThread } from './app-queries.ts'
+import { dismissedSend, openedSend } from './app-send-issues.ts'
 import { openedSettings } from './app-settings.ts'
 import { openThread } from './app-sheet.ts'
 import type { WorkspaceResult } from './app-sheet.ts'
-import { AppMessage, foreground } from './app-state.ts'
+import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { pickedThread } from './app-thread-navigation.ts'
 import { isUpdateToast } from './desktop-update-status.ts'
 import { AnnounceThread } from './settings/announce-thread.ts'
-import type { Preferences } from './settings/preferences.ts'
 import type { QuotaNotice } from './settings/quota-alerts.ts'
 import { AnnounceQuota, CloseQuota } from './settings/quota-alerts.ts'
 import {
@@ -26,23 +26,15 @@ import {
   threadAlerts,
   threadStatuses,
 } from './settings/thread-alerts.ts'
-import { remoteEnvironment } from './workspace/environments.ts'
+import { isWindowAlert } from './settings/window-toasts.ts'
+import { ownEnvironment, remoteEnvironment, trustsEnvironment } from './workspace/environments.ts'
+import { isSendAlert } from './workspace/send-issue.ts'
 import { activeCoordinator, isArchived, isSideChat } from './workspace/thread-summary.ts'
 import { connectedWorkspace } from './workspace/workspace-connection.ts'
 
 type Open = AppModel['openAlerts'][number]
 
 type Scope = Parameters<typeof viewedCoordinator>[0]
-
-const channelFor = (model: AppModel) => {
-  const { preferences } = model
-
-  if (foreground(model)) {
-    return preferences.inAppNotifications ? 'Toast' : 'Sound'
-  }
-
-  return preferences.systemNotifications ? 'System' : 'Sound'
-}
 
 const viewedChats = (scope: Scope) =>
   new Set<ThreadId | null>([viewedCoordinator(scope), viewedSideChat(scope)])
@@ -56,14 +48,13 @@ const alertable = ({ workspace }: Scope['queries'], model: AppModel, row: Thread
 const alertKey = (id: ThreadId, row: ThreadSummary) =>
   row.alert ? `thread:${row.alert.kind}:${row.alert.sequence}:${id}` : `legacy:${row.status}:${id}`
 
-const canShow = ({ channel }: Open, preferences: Preferences) =>
-  channel === 'Toast' ? preferences.inAppNotifications : preferences.systemNotifications
-
 const stillCurrent = ({ model, queries }: Scope, open: Open) => {
   const { workspace } = queries
 
   if (
-    connectedWorkspace(workspace) === undefined ||
+    !AsyncResult.isSuccess(workspace) ||
+    workspace.value.preview ||
+    !trustsEnvironment(model) ||
     !allowsThreadAlert(open.status, model.preferences)
   ) {
     return false
@@ -95,15 +86,19 @@ export const retiredAlerts = (scope: Scope) => {
       (open) =>
         open.channel !== 'Sound' &&
         (viewed.has(open.id) ||
-          !canShow(open, model.preferences) ||
+          !canShow(open.channel, model.preferences) ||
           !stillCurrent(scope, open) ||
           (open.channel === 'System' && open.level !== model.preferences.notificationContent)),
     )
     .map(({ key }) => Subscription.make(`retire-${key}`, Stream.make(finished(key))))
 }
 
-export const threadStatusSubscription = (workspace: WorkspaceResult) => {
-  if (!AsyncResult.isSuccess(workspace) || workspace.value.reconnecting) {
+export const threadStatusSubscription = (workspace: WorkspaceResult, model: AppModel) => {
+  if (
+    !AsyncResult.isSuccess(workspace) ||
+    workspace.value.reconnecting ||
+    !trustsEnvironment(model)
+  ) {
     return false
   }
 
@@ -122,7 +117,11 @@ const observed = AppDef.update('ObservedThreads', ($) => {
     queries: { workspace },
   } = $
 
-  if (!AsyncResult.isSuccess(workspace) || workspace.value.reconnecting) {
+  if (
+    !AsyncResult.isSuccess(workspace) ||
+    workspace.value.reconnecting ||
+    !trustsEnvironment(model)
+  ) {
     return model
   }
 
@@ -133,6 +132,7 @@ const observed = AppDef.update('ObservedThreads', ($) => {
   const viewed = viewedChats($)
   const channel = channelFor(model)
   const level = channel === 'Toast' ? 'Preview' : preferences.notificationContent
+  const origin = model.parked ? ownEnvironment(model)?.name : undefined
 
   const alerts =
     channel === 'Sound' && preferences.completionSound === 'None'
@@ -155,6 +155,7 @@ const observed = AppDef.update('ObservedThreads', ($) => {
       projectName: row.projectName,
       provider: row.provider,
       level,
+      ...(origin && { environment: origin }),
     }
 
     const open: Open = { key, id, channel, level, status }
@@ -187,8 +188,16 @@ const observed = AppDef.update('ObservedThreads', ($) => {
 const dismissed = AppDef.update('DismissedAlert', ($, message) => {
   const { key } = message
 
+  if (isWindowAlert(key)) {
+    return $.emit(AppEvents.RelayedAlert({ key, action: 'Dismiss' }))
+  }
+
   if (isUpdateToast(key)) {
     return dismissedUpdateToast($, message)
+  }
+
+  if (isSendAlert(key)) {
+    return dismissedSend($, message)
   }
 
   if (!$.model.openAlerts.some((open) => open.key === key)) {
@@ -200,11 +209,39 @@ const dismissed = AppDef.update('DismissedAlert', ($, message) => {
   )
 })
 
+const openedThread = AppDef.update('OpenedAlert', ($, { key }) => {
+  const { model } = $
+  const open = model.openAlerts.find((alert) => alert.key === key)
+  const closing = finished(key)
+
+  if (!open || !stillCurrent($, open)) {
+    return dismissed($, closing)
+  }
+
+  const { environments, parked } = model
+
+  return $.combine(
+    ($) => dismissed($, closing),
+    ($) =>
+      parked && environments
+        ? $.emit(AppMessage.ChoseEnvironment({ id: environments.active, thread: open.id }))
+        : pickedThread($, AppMessage.PickedThread({ id: open.id })),
+  )
+})
+
 const opened = AppDef.update('OpenedAlert', ($, message) => {
   const { key } = message
 
+  if (isWindowAlert(key)) {
+    return $.emit(AppEvents.RelayedAlert({ key, action: 'Open' }))
+  }
+
   if (isUpdateToast(key)) {
     return openedUpdateToast($, message)
+  }
+
+  if (isSendAlert(key)) {
+    return openedSend($, message)
   }
 
   if (key.startsWith('quota:')) {
@@ -213,18 +250,7 @@ const opened = AppDef.update('OpenedAlert', ($, message) => {
     )
   }
 
-  const open = $.model.openAlerts.find((alert) => alert.key === key)
-
-  if (open && $.model.parked && $.model.environments && stillCurrent($, open)) {
-    return $.emit(AppMessage.ChoseEnvironment({ id: $.model.environments.active, thread: open.id }))
-  }
-
-  return open && stillCurrent($, open)
-    ? $.combine(
-        ($) => dismissed($, finished(key)),
-        ($) => pickedThread($, AppMessage.PickedThread({ id: open.id })),
-      )
-    : dismissed($, finished(key))
+  return openedThread($, message)
 })
 
 const pausedAtLimit = (alert: ThreadSummary['alert'], sequence: number) =>

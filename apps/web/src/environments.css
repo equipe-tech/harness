@@ -11,7 +11,7 @@
 
 .environment + .environment,
 .environment + .environment-heading,
-:is(.projects, .activity, .sidebar-empty) + .environment {
+:is(.projects, .activity, .sidebar-empty, .search-empty) + .environment {
   margin-block-start: var(--space-3);
 }
 

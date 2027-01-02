@@ -7,7 +7,11 @@ import { workspaceQueries } from './app-queries.ts'
 import { AppMessage, AppModel } from './app-state.ts'
 import { Preferences } from './settings/preferences.ts'
 import { windowActions } from './settings/window-settings.ts'
-import { EnvironmentDirectory, environmentActions } from './workspace/environment-directory.ts'
+import {
+  attentionEvents,
+  EnvironmentDirectory,
+  environmentActions,
+} from './workspace/environment-directory.ts'
 import { NewChatDraft } from './workspace/new-chat-draft.ts'
 import { SavedDraft } from './workspace/saved-drafts.ts'
 import { SavedRoomDraft } from './workspace/saved-room-drafts.ts'
@@ -16,6 +20,7 @@ import { ShellLayout } from './workspace/shell-layout.ts'
 export const AppEvents = UiSchema.TaggedEnum({
   ...environmentActions,
   ...windowActions,
+  ...attentionEvents,
   FlushedDrafts: { saved: Schema.Boolean },
 })
 

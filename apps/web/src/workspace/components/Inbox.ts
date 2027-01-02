@@ -26,9 +26,10 @@ export const inboxQueue = <M>(
   previews: ReadonlyArray<ThreadAlertPreview>,
   state: Parameters<typeof sidebarList<M>>[2],
   actions: ThreadRowActions<M>,
+  elsewhere: boolean,
 ): View.Input<M> => {
   if (queue.length === 0) {
-    return h.p.class('search-empty').children('All caught up.')
+    return !elsewhere && h.p.class('search-empty').children('All caught up.')
   }
 
   const inboxTexts = Object.fromEntries(

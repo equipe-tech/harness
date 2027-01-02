@@ -48,6 +48,7 @@ import {
 import type { Trigger } from './workspace/composer-trigger.ts'
 import { editedChips } from './workspace/image-chips.ts'
 import { holdsOnlyBranch } from './workspace/new-chat-draft.ts'
+import { showsNormalDraft } from './workspace/new-chat-start.ts'
 import { steppedPrompt } from './workspace/prompt-history.ts'
 import { idleStop, stopBlocksRun } from './workspace/run-stop-state.ts'
 import { completedSideCommand } from './workspace/side-command.ts'
@@ -285,10 +286,8 @@ export const startupUpdates = {
 }
 
 export const startedChat = AppDef.update('StartedChat', ($, { project, group }) => {
-  const { chatProject, newChatDraft, creating } = $.model
-
-  const hiddenDraft =
-    chatProject !== null && newChatDraft !== null && newChatDraft.project !== chatProject
+  const { newChatDraft, creating } = $.model
+  const hiddenDraft = newChatDraft !== null && !showsNormalDraft($.model)
 
   const opened = {
     ...openedChat($.queries, project, creating !== null || hiddenDraft),

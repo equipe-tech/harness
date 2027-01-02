@@ -17,13 +17,13 @@ import { panelButton } from './SidebarPanel.ts'
 
 type Scope = Pick<AppModel, 'environments'>
 
-const renewCommand = (h: H, command: string | undefined) =>
+const renewCommand = (h: H, command: string | undefined, key = 'renew') =>
   command !== undefined &&
   h.div
     .class('environment-command')
     .children(
       h.code.attr('title', command).children(command),
-      CopyButton(h, { key: 'renew', props: { text: command, label: 'Copy renew command' } }),
+      CopyButton(h, { key, props: { text: command, label: 'Copy renew command' } }),
     )
 
 const retryButton = (h: H, id: string, retry: string | undefined) =>
@@ -43,13 +43,13 @@ export const environmentNotice = (h: H, entry: EnvironmentEntry) => {
       .class('environment-notice')
       .children(
         h.p.attr('role', 'status').children(text),
-        renewCommand(h, command),
+        renewCommand(h, command, `renew-${entry.id}`),
         retryButton(h, entry.id, retry),
       )
   )
 }
 
-const noticeBody = (h: H, entry: EnvironmentEntry, summary: string) => {
+const noticeBody = (h: H, entry: EnvironmentEntry, summary: string, key?: string) => {
   const { cause, command } = environmentIssue(entry)
 
   return h.div
@@ -67,7 +67,7 @@ const noticeBody = (h: H, entry: EnvironmentEntry, summary: string) => {
         ),
       summary !== '' && h.p.class('environment-summary').children(summary),
       cause !== undefined && h.p.children(cause),
-      renewCommand(h, command),
+      renewCommand(h, command, key),
     )
 }
 
@@ -83,7 +83,7 @@ const noticeActions = (h: H, scope: Scope, entry: EnvironmentEntry, starts = fal
     )
 }
 
-export const environmentBanner = (h: H, scope: Scope, composing = false) => {
+export const environmentBanner = (h: H, scope: Scope, composing = false, key?: string) => {
   const entry = disconnectedEnvironment(scope)
 
   return (
@@ -97,6 +97,7 @@ export const environmentBanner = (h: H, scope: Scope, composing = false) => {
           h,
           entry,
           sentences(entry.stale && lastUpdate, composing && 'You can write, but not send.'),
+          key,
         ),
         noticeActions(h, scope, entry),
       )

@@ -10,14 +10,19 @@ import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
 import type { AppModel } from '../../app-state.ts'
+import { windowAlertKey } from '../../settings/window-toasts.ts'
 import {
   environmentGlyph,
   environmentPreview,
   environmentState,
+  needsUser,
+  otherAttention,
+  trustsEnvironment,
+  previewThreads,
   preparationText,
 } from '../environments.ts'
 import type { EnvironmentEntry } from '../environments.ts'
-import { inboxCount } from '../sidebar-order.ts'
+import { sendIssueLabel } from '../send-issue.ts'
 import { rowAge } from '../thread-row-time.ts'
 import { environmentNotice } from './EnvironmentNotice.ts'
 import { WorkspaceSidebar } from './Sidebar.ts'
@@ -32,7 +37,7 @@ const newChatButton = (h: H, label: string, message: typeof AppMessage.Type) =>
     .on('click', message)
     .children(icon(h, 'plus'))
 
-const headingContent = (h: H, entry: EnvironmentEntry) => {
+export const headingContent = (h: H, entry: EnvironmentEntry) => {
   const state = environmentState(entry)
 
   return [
@@ -60,7 +65,7 @@ const activeHeading = (h: H, entry: EnvironmentEntry) =>
         .children(headingContent(h, entry)),
     )
 
-const otherHeading = (h: H, entry: EnvironmentEntry, { live }: Preview) =>
+const otherHeading = (h: H, entry: EnvironmentEntry, { attention }: Preview) =>
   h.div.class('environment-heading').children(
     h.h2.children(
       h.button
@@ -69,7 +74,7 @@ const otherHeading = (h: H, entry: EnvironmentEntry, { live }: Preview) =>
         .on('click', AppMessage.ChoseEnvironment({ id: entry.id }))
         .children(headingContent(h, entry)),
     ),
-    attentionBadge(h, inboxCount(live, null)),
+    attentionBadge(h, attention.length),
     newChatButton(
       h,
       `New chat on ${entry.name}`,
@@ -133,6 +138,36 @@ const threadButton = (h: H, entry: EnvironmentEntry, thread: ThreadSummary, now:
   )
 }
 
+export const unsentMessages = (h: H, entry: EnvironmentEntry) =>
+  environmentPreview(entry).sends.map(({ key, title, target, ...issue }) =>
+    h.div
+      .key(key)
+      .class('environment-notice')
+      .children(
+        h.p.children(
+          sendIssueLabel({ ...issue, target }),
+          title !== null && `: ${title || 'Untitled thread'}`,
+        ),
+        panelButton(
+          h,
+          'Open draft',
+          AppMessage.OpenedAlert({ key: windowAlertKey(entry.id, key) }),
+          {
+            variant: 'secondary',
+          },
+        ),
+      ),
+  )
+
+const environmentSection = (h: H, entry: EnvironmentEntry) =>
+  h.section
+    .key(`environment:${entry.id}`)
+    .class('environment')
+    .attrs({ 'aria-label': entry.name, 'data-stale': entry.stale ? '' : undefined })
+
+const moreButton = (h: H, label: string, message: typeof AppMessage.Type) =>
+  h.button.class('environment-more').attr('type', 'button').on('click', message).children(label)
+
 const projectSection = (
   h: H,
   entry: EnvironmentEntry,
@@ -171,24 +206,34 @@ const otherEnvironment = (h: H, entry: EnvironmentEntry, now: number | null) => 
   const preview = environmentPreview(entry)
   const more = remaining(preview)
 
-  return h.section
-    .key(`environment:${entry.id}`)
-    .class('environment')
-    .attrs({ 'aria-label': entry.name, 'data-stale': entry.stale ? '' : undefined })
-    .children(
-      otherHeading(h, entry, preview),
-      environmentNotice(h, entry),
-      preview.projects.map((project) => projectSection(h, entry, project, now)),
-      preview.projects.length === 0 &&
-        entry.state === 'Online' &&
-        h.p.class('search-empty').children('No projects yet.'),
-      more !== undefined &&
-        h.button
-          .class('environment-more')
-          .attr('type', 'button')
-          .on('click', AppMessage.ChoseEnvironment({ id: entry.id }))
-          .children(more),
-    )
+  return environmentSection(h, entry).children(
+    otherHeading(h, entry, preview),
+    environmentNotice(h, entry),
+    unsentMessages(h, entry),
+    preview.projects.map((project) => projectSection(h, entry, project, now)),
+    preview.projects.length === 0 &&
+      entry.state === 'Online' &&
+      h.p.class('search-empty').children('No projects yet.'),
+    more !== undefined && moreButton(h, more, AppMessage.ChoseEnvironment({ id: entry.id })),
+  )
+}
+
+const environmentInbox = (h: H, entry: EnvironmentEntry, now: number | null) => {
+  const preview = environmentPreview(entry)
+  const { attention } = preview
+
+  return environmentSection(h, entry).children(
+    otherHeading(h, entry, preview),
+    unsentMessages(h, entry),
+    attention.length > 0 &&
+      h.ul
+        .attr('role', 'list')
+        .children(
+          attention.slice(0, previewThreads).map((thread) => threadButton(h, entry, thread, now)),
+        ),
+    attention.length > previewThreads &&
+      moreButton(h, `Show all ${attention.length}`, AppMessage.OpenedInbox()),
+  )
 }
 
 export const environmentSections = (
@@ -212,6 +257,11 @@ export const environmentSections = (
       !composing && preparationNotice(h, { environments }),
     ],
     after: entries.slice(at + 1).map(other),
+    inbox: entries
+      .filter((entry) => entry.id !== active && needsUser(entry))
+      .map((entry) => h.lazy(environmentInbox, entry, sidebarNow)),
+    attention: otherAttention({ environments }).count,
+    trusted: trustsEnvironment({ environments }),
   }
 }
 

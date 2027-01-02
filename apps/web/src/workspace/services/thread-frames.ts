@@ -12,6 +12,7 @@ export const WatchedThread = Schema.Struct({
   ...ThreadDetail.fields,
   reconnectGeneration,
   retrying: Schema.optionalKey(Schema.Literal(true)),
+  detailMark: Schema.optionalKey(Schema.Natural),
 })
 
 type Watched = typeof WatchedThread.Type

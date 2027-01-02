@@ -18,6 +18,7 @@ import type { AppScope, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { linkedThread } from './app-thread-links.ts'
+import { ownAttention, trustsEnvironment } from './workspace/environments.ts'
 import { coversThread } from './workspace/inbox.ts'
 import { leftThread } from './workspace/pull-request-state.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
@@ -25,7 +26,6 @@ import { isRoomMember } from './workspace/room-members.ts'
 import { onScreenRoom } from './workspace/room-panel.ts'
 import {
   adjacentThread,
-  attentionQueue,
   attentionTarget,
   keepResult,
   sidebarLists,
@@ -131,10 +131,12 @@ export const shownSidebarOrder = (
   model: AppModel,
   selected: ThreadId | null,
 ) =>
-  sidebarOrder(workspace, {
-    ...model,
-    selected: sidebarSelected({ ...model, selected }, workspace.preview),
-  })
+  model.view === 'Inbox' && !trustsEnvironment(model)
+    ? []
+    : sidebarOrder(workspace, {
+        ...model,
+        selected: sidebarSelected({ ...model, selected }, workspace.preview),
+      })
 
 const successor = (
   workspace: Workspace,
@@ -375,7 +377,7 @@ const steppedAttention = AppDef.update('SteppedAttention', ($, { step }) => {
   const { live } = sidebarLists(sidebar, $.model.archives)
 
   const id = attentionTarget(
-    attentionQueue(live, step === 'Unread' ? null : $.model.keptResult),
+    ownAttention($.model, live, step === 'Unread' ? null : $.model.keptResult),
     coversThread($.model) ? null : selected,
     step,
   )

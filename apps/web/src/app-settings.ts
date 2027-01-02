@@ -15,6 +15,7 @@ import {
 } from './desktop-updates.ts'
 import { GetGitHubCli } from './queries/GetGitHubCli.ts'
 import { GetProviderUsage } from './queries/GetProviderUsage.ts'
+import { AnnounceSend } from './settings/announce-send.ts'
 import { AnnounceThread } from './settings/announce-thread.ts'
 import { PlayCompletionSound } from './settings/completion-sound.ts'
 import { AppearancePage } from './settings/components/AppearancePage.ts'
@@ -68,6 +69,7 @@ export const settingsLayer = Layer.mergeAll(
   ApplyTheme.layer,
   PlayCompletionSound.layer,
   AnnounceThread.layer,
+  AnnounceSend.layer,
   AnnounceQuota.layer,
   CloseQuota.layer,
   QuotaPolling.layer,

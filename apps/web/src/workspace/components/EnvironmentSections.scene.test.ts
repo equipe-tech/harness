@@ -1,14 +1,15 @@
-import { test } from 'bun:test'
+import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 import { Html } from 'effect/ui/html'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
-import { Locator } from 'effect/ui/testing'
+import { Locator, Scene } from 'effect/ui/testing'
 
 import { AppMessage } from '../../app-state.ts'
 import { EnvironmentDirectory } from '../environment-directory.ts'
+import { CopyButton } from './CopyButton.ts'
 import { environmentStatus } from './EnvironmentNotice.ts'
 import { environmentSidebar } from './EnvironmentSections.ts'
 
@@ -95,6 +96,41 @@ test('suggests a renewal only for a session that ended, never for a host that fa
   }
 })
 
+const refused = (name: string) =>
+  entry(name, { state: 'Revalidate', reason: 'Pairing', threads: [], projects: [] })
+
+const renewalOf = (name: string) =>
+  Locator.inside(
+    HtmlLocator.role('region', { name }),
+    Locator.text(`bun apps/desktop/scripts/manage-nodes.ts renew ${name}`),
+  )
+
+test.each([
+  ['Local is open', 'local'],
+  ['one of them is open', 'one'],
+])('two nodes whose sessions ended each offer their own renewal while %s', (_, active) => {
+  const shown = scene(active, entry('local'), refused('one'), refused('two'))
+    .expect(renewalOf('one'))
+    .toExist()
+    .expect(renewalOf('two'))
+    .toExist()
+
+  const copies = Scene.children(shown.view, CopyButton).map(({ props }) => props)
+  const label = 'Copy renew command'
+
+  expect(copies).toHaveLength(2)
+
+  expect(copies).toContainEqual({
+    text: 'bun apps/desktop/scripts/manage-nodes.ts renew one',
+    label,
+  })
+
+  expect(copies).toContainEqual({
+    text: 'bun apps/desktop/scripts/manage-nodes.ts renew two',
+    label,
+  })
+})
+
 test('leads back to Local from a node that has never loaded', () => {
   const main = HtmlLocator.role('main')
   const node = entry('node', { state: 'Connecting', threads: [], projects: [] })
@@ -104,4 +140,21 @@ test('leads back to Local from a node that has never loaded', () => {
     .toHaveText('Connecting…')
     .click(Locator.inside(main, HtmlLocator.role('button', { name: 'Go to Local' })))
     .emitted(AppMessage.ChoseEnvironment({ id: 'local' }))
+})
+
+test('an unconfirmed reply reopens its draft on the node that holds it', () => {
+  const unconfirmed = {
+    key: 'send:same:original',
+    state: 'Unconfirmed',
+    title: 'Review',
+    target: { thread: id },
+  } as const
+
+  const two = HtmlLocator.role('region', { name: 'two' })
+
+  scene('local', entry('local'), entry('one'), entry('two', { sends: [unconfirmed] }))
+    .expect(Locator.inside(two, Locator.text('Message not confirmed: Review')))
+    .toExist()
+    .click(HtmlLocator.role('button', { name: 'Open draft' }))
+    .emitted(AppMessage.OpenedAlert({ key: 'environment:["two","send:same:original"]' }))
 })

@@ -118,6 +118,13 @@ export const branchChatDraft = (
   }
 }
 
+const choices = ({ submitted: _submitted, restored: _restored, ...draft }: NewChatDraft) => draft
+
+export const keepsStart = (before: NewChatDraft | null, after: NewChatDraft | null) =>
+  before === null ||
+  (after !== null &&
+    (after.submitted?.remoteProject !== undefined || Equal.equals(choices(before), choices(after))))
+
 const draftKeys = Struct.keys(NewChatDraft.fields)
 
 export const submittedStart = (request: CreateThread) => ({

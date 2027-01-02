@@ -162,7 +162,7 @@ const failedCreate = (
   story
     .emitted(submittedEvent(story, inputId, projectName))
     .fail(CreateThread, new WorkspaceError({ reason: 'Unavailable' }))
-    .emitted(NewChatEvents.FailedSubmission({ inputId }))
+    .emitted(NewChatEvents.FailedSubmission({ inputId, reason: 'Unavailable' }))
 
   return args
 }
