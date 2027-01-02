@@ -847,7 +847,7 @@ A page lists the unfinished tasks in plan order and then the newest 20 finished 
 
 A task of a stopped owner has `stopped`: `ByUser` after a stop of the user, for one member or for the team, and `Unexpected` for any other end, such as a failure, a lost command, a run that ended with the task in hand or a deleted owner. `attention` has two reasons: an `Unexpected` stop, and a guarantee without a reviewer. [Rooms.summaries](../../apps/server/src/board-channels.ts) carries the same list as `board`, with a member to read as, so the sidebar needs no open Board.
 
-An owner can stop without a new Board revision. The [feed](../../apps/server/src/board-feed.ts) therefore listens to Board changes and to the threads. It keeps the objective and the current owners of each Room in memory and ignores an event of any other thread without a query. A matching event wakes only the readers of that Room, at most once every 100 milliseconds.
+An owner can stop without a new Board revision. The [feed](../../apps/server/src/board-feed.ts) therefore listens to Board changes and to the threads. It keeps the objective and the current owners of each Room in memory and ignores an event of any other thread without a query. A change that the sidebar shows at once, such as a new title, also wakes the readers when the thread is the origin of the Board. A matching event wakes only the readers of that Room, at most once every 100 milliseconds. A refresh of the Rooms wakes every open Board. A message of the user that starts a run causes one, as do changes of membership and of groups.
 
 ### Stopping a team
 

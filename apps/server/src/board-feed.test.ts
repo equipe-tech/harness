@@ -9,10 +9,11 @@ import { Deferred, Effect, Schema, Stream } from 'effect'
 import { Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
+import { hold } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { turn } from './board-expansion.fixture.ts'
 import { timed } from './room-delivery.fixture.ts'
 import type { Rooms } from './rooms.ts'
-import { reply, run, threadProject } from './scenario.test-utils.ts'
+import { pollUntil, reply, run, threadProject } from './scenario.test-utils.ts'
 import {
   approveTeam,
   directedBoard,
@@ -173,6 +174,63 @@ test('the Board title comes from the origin while it is a member and from the gr
       yield* catalog.archives.archive(source, 1)
 
       expect(yield* first(rooms, reader)).toMatchObject({ title: 'Build' })
+    }),
+  ))
+
+test('an open Board shows a new title of its origin without another change', () =>
+  timed(
+    Effect.gen(function* () {
+      const team = yield* openedBoard
+      const { rooms, catalog, execution } = yield* planningServer(team, [])
+      const pull = yield* Stream.toPull(rooms.watchBoard(team.reader))
+
+      yield* catalog.organization.rename(team.source, 'First title')
+
+      yield* pull
+
+      yield* catalog.organization.rename(team.source, 'Import repair')
+
+      execution.changes.publish(team.source, 'Interactive')
+
+      yield* TestClock.adjust('300 millis')
+
+      expect(yield* pull).toMatchObject([{ title: 'Import repair' }])
+    }),
+  ))
+
+test('an open Board shows the automatic title of its origin when it arrives', () =>
+  run(
+    Effect.gen(function* () {
+      const fixture = yield* threadProject
+      const { id } = fixture
+      const named = yield* Deferred.make<void>()
+      const working = yield* Deferred.make<void>()
+
+      const { rooms, execution } = yield* planningServer(
+        fixture,
+        [turn('open_team', 'open', {}), () => hold(working)],
+        true,
+        () => Effect.as(Deferred.await(named), 'Import repair'),
+      )
+
+      yield* execution.submit({ id, inputId: InputId.make('form'), text: 'Repair the import' })
+
+      yield* Deferred.await(working)
+
+      const summary = yield* pollUntil(
+        Effect.sync(() => rooms.summaries[0]),
+        (found) => found?.board !== undefined,
+      )
+
+      const { board, project, group } = yield* Effect.fromNullishOr(summary)
+      const { room, member } = yield* Effect.fromNullishOr(board)
+      const pull = yield* Stream.toPull(rooms.watchBoard({ project, group, room, member }))
+
+      expect(yield* pull).not.toMatchObject([{ title: 'Import repair' }])
+
+      yield* Deferred.succeed(named, undefined)
+
+      yield* pullUntil(pull, (frame) => frame._tag === 'Opened' && frame.title === 'Import repair')
     }),
   ))
 

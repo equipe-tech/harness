@@ -56,6 +56,7 @@ const boardOwners = Effect.fnUntraced(function* (sql: Sql, objectives: ReadonlyA
 
 export type ObservedBoard = {
   readonly objective: ObjectiveId
+  readonly origin: ThreadId
   readonly owners: ReadonlySet<ThreadId>
 }
 
@@ -69,9 +70,10 @@ export const boardChannels = Effect.fnUntraced(function* (
     readonly group: string
     readonly member: ThreadId
     readonly objective: ObjectiveId
+    readonly origin: ThreadId
     readonly unreviewed: number
   }>`
-    SELECT b.room, b.group_id AS "group", o.id AS objective, MIN(t.id) AS member, EXISTS (
+    SELECT b.room, b.group_id AS "group", o.id AS objective, o.origin, MIN(t.id) AS member, EXISTS (
       SELECT 1 FROM board_reviewers a WHERE a.objective=o.id
         AND a.criteria IS NOT NULL AND a.reviewer IS NULL AND a.sealed_revision IS NULL
     ) AS unreviewed
@@ -101,9 +103,9 @@ export const boardChannels = Effect.fnUntraced(function* (
   })
 
   const observed = new Map(
-    boards.map(({ room, objective }): [RoomId, ObservedBoard] => [
+    boards.map(({ room, objective, origin }): [RoomId, ObservedBoard] => [
       room,
-      { objective, owners: new Set(owners.get(objective)?.map(({ owner }) => owner)) },
+      { objective, origin, owners: new Set(owners.get(objective)?.map(({ owner }) => owner)) },
     ]),
   )
 

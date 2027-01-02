@@ -91,7 +91,7 @@ export const makeTitleObserver = Effect.fnUntraced(function* (
         yield* Effect.yieldNow
 
         if (yield* titleOnHandoff(output)) {
-          changes.publish(output.threadId, 'Durable')
+          changes.publish(output.threadId, 'Interactive')
         }
       }),
     )

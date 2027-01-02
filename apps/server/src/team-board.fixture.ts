@@ -11,6 +11,7 @@ import { invitationText } from './board-dispatch.ts'
 import { deliveryRoom, timed } from './room-delivery.fixture.ts'
 import { appendEvents, startedInput } from './scenario.test-utils.ts'
 import { makeTeamBoard } from './team-board.ts'
+import type { NameSuggestion } from './thread-naming.ts'
 import { conversation, requestServer } from './thread-requests.fixture.ts'
 import type { projectPair, Turn } from './thread-requests.fixture.ts'
 
@@ -158,6 +159,7 @@ export const planningServer = Effect.fnUntraced(function* (
   ),
   turns: ReadonlyArray<Turn>,
   teamPlanning: boolean = true,
+  suggest?: NameSuggestion,
 ) {
   const { database, directory } = fixture
   const id = 'source' in fixture ? fixture.source : fixture.id
@@ -169,7 +171,7 @@ export const planningServer = Effect.fnUntraced(function* (
     provider,
     undefined,
     undefined,
-    undefined,
+    suggest,
     { teamPlanning },
   )
 
