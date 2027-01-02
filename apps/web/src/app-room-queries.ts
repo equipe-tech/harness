@@ -7,9 +7,12 @@ import { GetInboxPreviews } from './queries/GetInboxPreviews.ts'
 import { GetMemberQuestion } from './queries/GetMemberQuestion.ts'
 import { WatchBoard } from './queries/WatchBoard.ts'
 import { WatchRoom } from './queries/WatchRoom.ts'
+import { WatchRunningCommands } from './queries/WatchRunningCommands.ts'
 import { boardTarget } from './workspace/board-state.ts'
+import { channelBoard } from './workspace/channel-attention.ts'
 import { roomMembers } from './workspace/room-members.ts'
-import { onScreenRoom, openRoomQuestion } from './workspace/room-panel.ts'
+import { onScreenChannel, onScreenRoom, openRoomQuestion, roomKey } from './workspace/room-panel.ts'
+import { idleTeam } from './workspace/team-stop.ts'
 
 const visible = ({ model, queries: { workspace } }: AppScope) =>
   AsyncResult.isSuccess(workspace) && workspace.value.rooms !== undefined
@@ -56,6 +59,23 @@ export const watchedBoard = ({
   readonly queries: Pick<AppScope['queries'], 'workspace'>
 }) => (AsyncResult.isSuccess(workspace) ? boardTarget(model, workspace.value.rooms) : undefined)
 
+const idleMembers = ({ model, queries: { workspace } }: AppScope) => {
+  const target = onScreenChannel(model)
+
+  if (!target || !AsyncResult.isSuccess(workspace)) {
+    return undefined
+  }
+
+  const { rooms, threads } = workspace.value
+  const members = roomMembers(threads, target, model.archives)
+
+  return channelBoard(rooms, target) &&
+    members.length > 0 &&
+    idleTeam(members, model.rooms.teamStops[roomKey(target)])
+    ? { threads: members.map(({ id }) => id).sort(Order.String) }
+    : undefined
+}
+
 const live = {
   dropPrevious: true,
   restore: false,
@@ -64,6 +84,7 @@ const live = {
 export const roomQueries = {
   room: { query: WatchRoom, ...live, args: visible },
   board: { query: WatchBoard, restore: false as const, args: watchedBoard },
+  runningCommands: { query: WatchRunningCommands, ...live, args: idleMembers },
   roomPreviews: { query: GetInboxPreviews, ...live, args: previews },
   memberQuestion: { query: GetMemberQuestion, ...live, args: memberQuestion },
 }

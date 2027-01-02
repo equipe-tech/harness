@@ -192,7 +192,7 @@ export const sidebarGroups = (h: H, model: AppModel, workspace: Workspace) => {
 
   const { selection, groupMenu } = model
   const panel = sidebarPanel(model)
-  const busy = selectionBusy(model) || model.rooms.loss !== null
+  const busy = selectionBusy(model) || model.rooms.loss !== null || model.rooms.team !== null
   const plans = busy ? null : selectionPlans(workspace, model)
   const unavailable = selection !== null && !busy && plans === null
 

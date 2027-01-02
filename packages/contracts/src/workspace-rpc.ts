@@ -1,11 +1,7 @@
 import { Schema, Struct } from 'effect'
 import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 
-import {
-  DeleteBackgroundCommand,
-  WatchBackgroundCommands,
-  WatchBackgroundLog,
-} from './background-command.ts'
+import { backgroundLiveRpcs, DeleteBackgroundCommand } from './background-command.ts'
 import { checkoutRpcs } from './checkout-rpc.ts'
 import { GroupThreads, ProjectGroups } from './coordination.ts'
 import { gitHubLiveRpcs, gitHubRpcs } from './github-connection.ts'
@@ -463,8 +459,7 @@ export const WorkspaceLiveRpc = RpcGroup.make(
   ...pullRequestLiveRpcs,
   ...roomLiveRpcs,
   ...terminalLiveRpcs,
-  WatchBackgroundCommands,
-  WatchBackgroundLog,
+  ...backgroundLiveRpcs,
   Rpc.make('WatchWorkspace', { success: WireWorkspace, error: WorkspaceError, stream: true }),
   Rpc.make('WatchThread', {
     payload: { id: ThreadId },

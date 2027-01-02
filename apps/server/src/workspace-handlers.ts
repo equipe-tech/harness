@@ -105,6 +105,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const lifecycle = yield* ThreadLifecycleStore
         const threadGroups = yield* ThreadGroupStore
         const rooms = yield* Rooms
+        const team = yield* TeamStop
         const workerLimit = yield* WorkerLimitStore
         const maintenance = yield* WorkspaceMaintenance
         const creation = yield* ThreadCreation
@@ -150,7 +151,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           GetMemory: ({ project }) => memory.read(project),
           ...terminalHandlers(execution.terminals),
           ...sideChatHandlers(sideChats, creation.ensureReady),
-          ...roomHandlers(rooms, yield* TeamStop),
+          ...roomHandlers(rooms, team),
           ChangeThreadLifecycle: lifecycle.change,
           GetThreadRules: () => lifecycle.get,
           UpdateThreadRule: ({ change }) =>
@@ -161,7 +162,10 @@ export const workspaceHandlers = (live: boolean, port: number) =>
                 Effect.ensuring(change.field === 'coordination' ? rooms.refresh : Effect.void),
               ),
           EditThreadGroup: (request) =>
-            threadGroups.group(request).pipe(
+            (request.action === 'ungroup' && request.confirmsTeam
+              ? team.end(request)
+              : threadGroups.group(request)
+            ).pipe(
               Effect.tap(() => Effect.sync(execution.changes.publishGroups)),
               Effect.ensuring(rooms.refresh),
             ),
@@ -349,8 +353,8 @@ export const workspaceHandlers = (live: boolean, port: number) =>
             archive
               .archive(id, { completedRevision })
               .pipe(Effect.map(archiveReceipt(id)), Effect.ensuring(rooms.refresh)),
-          UnarchiveThread: ({ id }) =>
-            archive.unarchive(id).pipe(
+          UnarchiveThread: ({ id, confirmsTeam }) =>
+            archive.unarchive(id, confirmsTeam).pipe(
               Effect.map(() => execution.changes.publishArchive(id)),
               Effect.ensuring(rooms.refresh),
             ),

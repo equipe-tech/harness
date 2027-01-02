@@ -13,6 +13,7 @@ import type {
   BoardTarget,
   FinishedTasks,
   ReadFinishedTasks,
+  TeamAudience,
 } from '@harness/contracts/board-view'
 import { InputId } from '@harness/contracts/ids'
 import type { RoomId } from '@harness/contracts/ids'
@@ -42,6 +43,7 @@ import { jsonDigest } from './json-digest.ts'
 import { RoomDelivery } from './room-delivery.ts'
 import { makeRoomFeed, readableRoom } from './room-feed.ts'
 import { makeRoomTools } from './room-tools.ts'
+import { teamAudience } from './team-audience.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { readOnly, unavailable } from './workspace-unavailable.ts'
 
@@ -277,6 +279,10 @@ const makeRooms = Effect.fnUntraced(function* (
             .withTransaction(readFinishedTasks(reader, request))
             .pipe(Effect.mapError(translate))
         : Effect.fail(new RoomError({ reason: 'Off' })),
+    audience: (target: RoomSummary) =>
+      teamPlanning
+        ? reader.withTransaction(teamAudience(reader, target)).pipe(Effect.mapError(translate))
+        : Effect.fail(new RoomError({ reason: 'Off' })),
     agent: makeRoomTools(reader, writer, authority, handoff),
     refresh,
     requestRefresh: Effect.asVoid(requested.open),
@@ -291,6 +297,7 @@ const readOnlyRooms = {
   watch: () => Stream.fromEffect(readOnly()),
   watchBoard: disabledBoard,
   finishedTasks: readOnly,
+  audience: readOnly,
   agent: readOnly,
   refresh: Effect.void,
   requestRefresh: Effect.void,
@@ -308,6 +315,7 @@ export class Rooms extends Context.Service<
     readonly finishedTasks: (
       request: ReadFinishedTasks,
     ) => Effect.Effect<FinishedTasks, RoomFailure>
+    readonly audience: (target: RoomSummary) => Effect.Effect<TeamAudience, RoomFailure>
     readonly agent: (
       identity: ToolCallIdentity,
       name: string,

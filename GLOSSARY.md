@@ -403,6 +403,10 @@ _Avoid_: Goal, captain
 An action of the user that stops every current member of a group with a Board and withdraws the agents that did not start yet. Each member stays stopped until the user writes to it or continues it.
 _Avoid_: Pause, which Harness can end by itself, and Stop, which reaches one thread
 
+**Team confirmation**:
+The approval of the user for one change of a group with a Board: adding an existing thread, restoring an archived member or deleting the group. It names the Room and the readers that the user saw, and it is void once they change.
+_Avoid_: Approval to start agents, which has a number of starts
+
 **Channel**:
 The entry of a group with a Board in the web app, above the threads of its members. It opens the Room or the Board. It is not a participant.
 _Avoid_: Group chat, team thread

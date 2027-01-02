@@ -2,12 +2,14 @@ import { sep } from 'node:path'
 
 import { releaseThreadWaits } from '@harness/agent-loop/background-waits'
 import { archiveHistory } from '@harness/agent-loop/thread-store'
+import type { ConfirmedTeam } from '@harness/contracts/coordination'
 import { ThreadId } from '@harness/contracts/ids'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Data, Effect, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
-import { requireUnprotectedGroup, reserveBoardChange } from './board-admission.ts'
+import { admitReaders, checkRestore, reserveBoardChange } from './board-admission.ts'
 import { authorizeOrganization } from './coordination.ts'
 import { onFindError, onUpdateError } from './thread-catalog-error.ts'
 import type { ThreadCatalogError } from './thread-catalog-error.ts'
@@ -198,13 +200,27 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
               : onUpdateError(cause),
           ),
         ),
-    checkUnarchive: (id: ThreadId) => requireUnprotectedGroup(sql, { thread: id }),
-    reserveRestore: (id: ThreadId) => reserveBoardChange(sql, id, 'Restore'),
-    unarchive: (id: ThreadId) =>
-      sql`UPDATE threads SET archived_at = NULL, archived_checkout = NULL WHERE id = ${id} OR coordinator = ${id}`.pipe(
-        Effect.asVoid,
-        Effect.mapError(onUpdateError),
-      ),
+    checkUnarchive: (id: ThreadId, confirmed?: ConfirmedTeam) => checkRestore(sql, id, confirmed),
+    reserveRestore: (id: ThreadId, confirmed?: ConfirmedTeam) =>
+      reserveBoardChange(sql, id, 'Restore', confirmed),
+    unarchive: (id: ThreadId, confirmed?: ConfirmedTeam) =>
+      Effect.gen(function* () {
+        const archived = yield* sql`
+          SELECT 1 FROM threads WHERE id = ${id} AND archived_at IS NOT NULL
+        `
+
+        yield* admitReaders(
+          sql,
+          { thread: id },
+          archived.length > 0 ? [id] : [],
+          confirmed,
+          sql`UPDATE threads SET archived_at = NULL, archived_checkout = NULL WHERE id = ${id} OR coordinator = ${id}`,
+        ).pipe(
+          Effect.catchTag('RoomError', () =>
+            Effect.fail(new WorkspaceError({ reason: 'DeletionChanged' })),
+          ),
+        )
+      }).pipe(Effect.mapError(onUpdateError)),
     worktreeUsers: (path: string, real: string) =>
       worktreeUsers({ path, real }).pipe(Effect.mapError(onFindError)),
     recordReclaim: ({ path, project, branch, head }: typeof WorktreeRevision.Type) =>

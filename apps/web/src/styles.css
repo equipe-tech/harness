@@ -1376,6 +1376,11 @@ textarea:focus-visible {
   color: var(--ink-text-muted);
   text-wrap: pretty;
 }
+.team-description {
+  display: grid;
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
+}
 .dialog-body {
   display: flex;
   flex-direction: column;

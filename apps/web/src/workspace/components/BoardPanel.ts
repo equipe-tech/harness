@@ -7,7 +7,12 @@ import { boardState } from '../board-state.ts'
 import type { BoardView } from '../board-state.ts'
 import { isReconnecting } from '../workspace-connection.ts'
 import { boardBody } from './BoardBody.ts'
-import { channelAttention, teamStopButton, teamStopStatus } from './ChannelHeader.ts'
+import {
+  channelAttention,
+  runningCommands,
+  teamStopButton,
+  teamStopStatus,
+} from './ChannelHeader.ts'
 import { panelFrame } from './PanelFrame.ts'
 import { roomGlance } from './RoomMembers.ts'
 import { channelTitle, missingGroup } from './RoomPanel.ts'
@@ -65,6 +70,7 @@ const boardContent = (h: H, view: RoomView, title: RoomPart): RoomPart => {
         h.div.class('room-headline').children(title, teamStopButton(h, view)),
         roomGlance(h, view, undefined, reconnecting),
         teamStopStatus(h, view),
+        runningCommands(h, view),
         channelAttention(h, view),
       ),
     board

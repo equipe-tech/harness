@@ -5,6 +5,7 @@ import { roomLossUpdates } from './app-room-loss.ts'
 import { roomPostUpdates } from './app-room-posts.ts'
 import { roomQuestionUpdates } from './app-room-questions.ts'
 import { roomPanelUpdates, roomTurnedOff } from './app-rooms.ts'
+import { teamPromptUpdates } from './app-team-prompt.ts'
 import { teamStopUpdates } from './app-team-stop.ts'
 
 export const roomUpdates = {
@@ -15,6 +16,7 @@ export const roomUpdates = {
   ...roomPostUpdates,
   ...roomLogUpdates,
   ...roomLossUpdates,
+  ...teamPromptUpdates,
   CaughtUpRoom: AppDef.update('CaughtUpRoom', ($, message) =>
     $.combine(
       ($) => caughtUp($, message),

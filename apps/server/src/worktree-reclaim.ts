@@ -1,6 +1,7 @@
 import { homedir } from 'node:os'
 import { basename, join, relative } from 'node:path'
 
+import type { ConfirmedTeam } from '@harness/contracts/coordination'
 import type { ThreadId } from '@harness/contracts/ids'
 import type {
   CleanStorage,
@@ -60,6 +61,7 @@ export class WorktreeReclaim extends Context.Service<
     readonly restore: <E>(
       thread: ArchivedCheckout,
       activate: Effect.Effect<void, E>,
+      confirmed?: ConfirmedTeam,
     ) => Effect.Effect<void, WorktreeRestoreError | E>
     readonly storage: Effect.Effect<StorageReport, WorkspaceError>
     readonly configure: (policy: StoragePolicy) => Effect.Effect<void, WorkspaceError>
@@ -192,7 +194,11 @@ export const worktreeReclaimLayer = (
         return yield* recovery.restoreMissing({ ...stored, id })
       })
 
-      const reopen = (project: string, thread: ArchivedCheckout) => {
+      const reopen = (
+        project: string,
+        thread: ArchivedCheckout,
+        confirmed: ConfirmedTeam | undefined,
+      ) => {
         const path = thread.cwd
 
         return Effect.gen(function* () {
@@ -203,7 +209,7 @@ export const worktreeReclaimLayer = (
               return yield* new WorktreeRestoreError({ path, cause: 'Foreign reclaim record' })
             }
 
-            const prepared = yield* management.reopenSaved(saved.value, thread.id)
+            const prepared = yield* management.reopenSaved(saved.value, thread.id, confirmed)
 
             return { saved: saved.value, ...prepared }
           }
@@ -233,11 +239,15 @@ export const worktreeReclaimLayer = (
         )
       }
 
-      const restore = <E>(thread: ArchivedCheckout, activate: Effect.Effect<void, E>) => {
+      const restore = <E>(
+        thread: ArchivedCheckout,
+        activate: Effect.Effect<void, E>,
+        confirmed?: ConfirmedTeam,
+      ) => {
         return exclusive(
           Effect.uninterruptibleMask((interruptible) =>
             Effect.gen(function* () {
-              const project = yield* archives.checkUnarchive(thread.id).pipe(
+              const project = yield* archives.checkUnarchive(thread.id, confirmed).pipe(
                 Effect.andThen(managedProject(thread)),
                 Effect.mapError((cause) => new WorktreeRestoreError({ path: thread.cwd, cause })),
               )
@@ -246,7 +256,7 @@ export const worktreeReclaimLayer = (
                 return yield* interruptible(activate)
               }
 
-              const restored = yield* reopen(project, thread)
+              const restored = yield* reopen(project, thread, confirmed)
 
               if (!restored) {
                 return yield* interruptible(activate)

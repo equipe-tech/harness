@@ -2,6 +2,7 @@ import { BoardTaskId } from '@harness/contracts/board'
 import { BoardTaskRow, FinishedTasks } from '@harness/contracts/board-view'
 import { GroupThreads } from '@harness/contracts/coordination'
 import { ThreadId, ToolCallId } from '@harness/contracts/ids'
+import type { RoomSummary } from '@harness/contracts/room'
 import {
   PostToRoom,
   RoomAction,
@@ -9,7 +10,6 @@ import {
   RoomId,
   RoomPost,
   RoomPostId,
-  RoomSummary,
 } from '@harness/contracts/room'
 import { ThreadSequence } from '@harness/contracts/thread-event'
 import { PlaceThreads } from '@harness/contracts/thread-placement'
@@ -23,6 +23,7 @@ import { MessageDraft } from './message-draft.ts'
 import { groupDraftKey } from './new-chat-draft.ts'
 import { RoomPostFailure, RoomReason } from './room-failure.ts'
 import { isRoomMember } from './room-members.ts'
+import { LostRoom, TeamPrompt } from './team-prompt.ts'
 import { coversCoordinator, shownBoard, shownChannel, shownRoom } from './worker-panel.ts'
 
 export const RoomKey = Schema.NonEmptyString
@@ -50,13 +51,6 @@ export type RoomDraft = typeof RoomDraft.Type
 const RoomEdit = Schema.TaggedUnion({
   Group: { request: GroupThreads },
   Place: { request: PlaceThreads },
-})
-
-const LostRoom = Schema.Struct({
-  room: Schema.NullOr(RoomId),
-  group: RoomSummary.fields.group,
-  name: Schema.String,
-  posts: Schema.NullOr(Schema.Natural),
 })
 
 export const RoomLoss = Schema.Struct({
@@ -154,6 +148,7 @@ export const RoomPanel = Schema.Struct({
     }),
   ),
   loss: Schema.NullOr(RoomLoss),
+  team: Schema.NullOr(TeamPrompt),
   unfolded: Schema.NullOr(Schema.Boolean),
   finished: Schema.Boolean,
   origin: Schema.NullOr(Schema.Struct({ from: RoomOrigin, key: RoomKey })),
@@ -182,6 +177,7 @@ export const initialRooms = (drafts: RoomPanel['drafts']): RoomPanel => ({
   resending: null,
   resends: [],
   loss: null,
+  team: null,
   unfolded: null,
   finished: false,
   origin: null,

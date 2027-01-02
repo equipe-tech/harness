@@ -1,5 +1,6 @@
 import { deliverySettlement } from '@harness/agent-loop/thread-store'
 import type { StoppedMember, StoppedTeam, StopTeam } from '@harness/contracts/board-view'
+import type { GroupThreads, ProjectGroups } from '@harness/contracts/coordination'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import { RoomError } from '@harness/contracts/room'
 import type { RoomFailure } from '@harness/contracts/room'
@@ -16,11 +17,14 @@ const off = () => Effect.fail(new RoomError({ reason: 'Off' }))
 
 export class TeamStop extends Context.Service<
   TeamStop,
-  { readonly stop: (request: StopTeam) => Effect.Effect<StoppedTeam, RoomFailure> }
+  {
+    readonly stop: (request: StopTeam) => Effect.Effect<StoppedTeam, RoomFailure>
+    readonly end: (request: typeof GroupThreads.Type) => Effect.Effect<ProjectGroups, RoomFailure>
+  }
 >()('@harness/server/TeamStop') {
-  static readonly readOnly = Layer.succeed(TeamStop, { stop: readOnly })
+  static readonly readOnly = Layer.succeed(TeamStop, { stop: readOnly, end: readOnly })
 
-  static readonly off = TeamStop.of({ stop: off })
+  static readonly off = TeamStop.of({ stop: off, end: off })
 }
 
 type Member = Pick<StoppedMember, 'thread' | 'title'> & { readonly since: number }
@@ -38,7 +42,7 @@ const members = (sql: Sql, { room, member }: StopTeam) => sql<Member>`
   ORDER BY t.id
 `
 
-const unstarted = (sql: Sql, { room, member }: StopTeam) => sql<Unstarted>`
+export const unstartedAgents = (sql: Sql, { room, member }: StopTeam) => sql<Unstarted>`
   SELECT i.input_id AS request, i.thread_id AS thread, i.source,
     COALESCE(t.title, json_extract(intent.payload, '$.title')) AS title
   FROM board_invitations i JOIN board_objectives o ON o.id = i.objective
@@ -58,7 +62,7 @@ const unstarted = (sql: Sql, { room, member }: StopTeam) => sql<Unstarted>`
 `
 
 const retireUnstarted = Effect.fnUntraced(function* (sql: Sql, request: StopTeam) {
-  const found = yield* unstarted(sql, request)
+  const found = yield* unstartedAgents(sql, request)
 
   if (found.length > 0) {
     yield* sql`
@@ -88,7 +92,7 @@ const checkBoard = Effect.fnUntraced(function* (sql: Sql, { project, group, room
 export const makeTeamStop = (
   sql: Sql,
   { changes, stopMember }: Pick<ThreadExecution['Service'], 'changes' | 'stopMember'>,
-): Effect.Effect<TeamStop['Service'], never, Scope.Scope> =>
+): Effect.Effect<Pick<TeamStop['Service'], 'stop'>, never, Scope.Scope> =>
   Effect.gen(function* () {
     const scope = yield* Effect.scope
 
@@ -181,5 +185,5 @@ export const makeTeamStop = (
         : answer
     })
 
-    return TeamStop.of({ stop: (request) => detached(stopTeam(request)) })
+    return { stop: (request) => detached(stopTeam(request)) }
   })
