@@ -32,18 +32,21 @@ export const requireRoomSupport = <A, E extends { readonly _tag: string }, R>(
     error instanceof RoomError ? error : undefined,
   )
 
+const direct = <Request, A, E extends { readonly _tag: string }, R>(
+  call: (client: WorkspaceClient['Service']) => (request: Request) => Effect.Effect<A, E, R>,
+) =>
+  Effect.map(
+    WorkspaceClient,
+    (client) => (request: Request) => requireRoomSupport(call(client)(request)),
+  )
+
 export class ChangeRoom extends Command.Service<ChangeRoom>()('workspace/ChangeRoom', {
   args: Change.fields,
   error: RoomFailure,
   mode: 'queue',
   group: ['project', 'group'],
 }) {
-  static readonly layer = this.toLayer(
-    Effect.map(
-      WorkspaceClient,
-      (client) => (request) => requireRoomSupport(client.ChangeRoom(request)),
-    ),
-  )
+  static readonly layer = this.toLayer(direct((client) => client.ChangeRoom))
 }
 
 class RoomPostOrder extends Context.Service<
@@ -99,12 +102,7 @@ export class ReadRoomPosts extends Command.Service<ReadRoomPosts>()('workspace/R
   success: RoomPage,
   error: RoomFailure,
 }) {
-  static readonly layer = this.toLayer(
-    Effect.map(
-      WorkspaceClient,
-      (client) => (request) => requireRoomSupport(client.ReadRoomPosts(request)),
-    ),
-  )
+  static readonly layer = this.toLayer(direct((client) => client.ReadRoomPosts))
 }
 
 const countPosts =
@@ -187,12 +185,7 @@ export class ReadFinishedTasks extends Command.Service<ReadFinishedTasks>()(
   'workspace/ReadFinishedTasks',
   { args: ReadFinished.fields, success: FinishedTasks, error: RoomFailure },
 ) {
-  static readonly layer = this.toLayer(
-    Effect.map(
-      WorkspaceClient,
-      (client) => (request) => requireRoomSupport(client.ReadFinishedTasks(request)),
-    ),
-  )
+  static readonly layer = this.toLayer(direct((client) => client.ReadFinishedTasks))
 }
 
 export class StopTeam extends Command.Service<StopTeam>()('workspace/StopTeam', {
@@ -200,12 +193,7 @@ export class StopTeam extends Command.Service<StopTeam>()('workspace/StopTeam', 
   success: StoppedTeam,
   error: RoomFailure,
 }) {
-  static readonly layer = this.toLayer(
-    Effect.map(
-      WorkspaceClient,
-      (client) => (request) => requireRoomSupport(client.StopTeam(request)),
-    ),
-  )
+  static readonly layer = this.toLayer(direct((client) => client.StopTeam))
 }
 
 export const roomCommandLayer = Layer.mergeAll(
