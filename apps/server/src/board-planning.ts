@@ -11,9 +11,10 @@ import { toolOutputLimit } from '@harness/agent-loop/tool-output'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import { BoardRead } from '@harness/contracts/board'
 import type { BoardError, BoardPage, BoardSnapshot } from '@harness/contracts/board'
-import { Effect, Schema } from 'effect'
+import { Array, Effect, Result, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
+import { isFinished } from './board-tasks.ts'
 import type { Rooms } from './rooms.ts'
 import type { makeTeamBoard } from './team-board.ts'
 
@@ -22,24 +23,33 @@ type Coordination = ThreadCoordination['Service']
 const messages = {
   InvalidInput: 'Pass only the documented planning arguments.',
   Denied:
-    'This run cannot plan this team. Do not substitute another group or ask for permission yourself.',
+    'This run cannot make this change to the Board. Do not substitute another group or ask for permission yourself.',
   RoomOff:
     'This group has no active Room. Only the user can turn it on. Leave the group unchanged.',
-  Conflict:
-    'This request already has a different goal or plan. Keep the approved goal and criteria.',
-  Changed:
-    'The audience or revision changed. Read the Board again, or wait for a fresh user request before forming a team.',
-  Limit: 'The team limit was reached. Do not open another objective to retry.',
+  Conflict: 'This request was already used for a different change. Read the Board again.',
+  Changed: 'The Board or its group changed. Read the Board again before retrying.',
+  Limit: 'The limit of this run or Board was reached. Finish or cancel work before adding more.',
   NotFound: 'Task not found. Read the Board again.',
-  NotReady: 'This task cannot be replanned now. Read the Board again.',
-  InvalidDependency: 'Use tasks from this plan and avoid circular prerequisites.',
-  NotOwner: 'This attempt belongs to another member or run.',
+  NotReady: 'The task is not in a state that allows this. Read the Board again.',
+  InvalidDependency:
+    'Use tasks of this Board that were not cancelled and avoid circular prerequisites.',
+  NotOwner: 'This task is held by another member or under another attempt. Read the Board again.',
   Busy: 'Work is still outstanding. Do not assume it stopped.',
+  Uncertain:
+    'Part of the work has no confirmed result. Check the real state, then Claim your own task again by ID. The new attempt can complete or release it.',
+  HasDependents:
+    'Other tasks depend on this one. Pass replacedBy with the task IDs that they need instead, or [] to free them.',
+  GuaranteeActive:
+    'This Board already has an active guarantee. Deliver it, or ask the user to change or end it with Criteria.',
   Unavailable: 'Board access failed. Check the current plan before retrying a change.',
 } satisfies Record<BoardError['reason'], string>
 
-export const planningFailure = ({ reason }: BoardError) =>
-  new ToolFailure({ message: messages[reason] })
+export const planningFailure = ({ reason, work = [] }: BoardError) =>
+  new ToolFailure({
+    message: work.length
+      ? `${messages[reason]} Outstanding: ${work.join('; ')}.`
+      : messages[reason],
+  })
 
 const decodeRead = Schema.decodeUnknownEffect(BoardRead, { onExcessProperty: 'error' })
 
@@ -55,11 +65,18 @@ const serializePage = (board: BoardSnapshot, start: number, end: number) => {
     ...board,
     tasks,
     ready: board.ready.filter((id) => ids.has(id)),
+    stopped: board.stopped.filter((id) => ids.has(id)),
     ...(end < board.tasks.length && { next: { revision: board.revision, offset: end } }),
   } satisfies BoardPage)
 }
 
-const boardPage = (board: BoardSnapshot, cursor: BoardPage['next']) => {
+const boardPage = (saved: BoardSnapshot, cursor: BoardPage['next']) => {
+  const [open, finished] = Array.partition(saved.tasks, (task) =>
+    isFinished(task) ? Result.succeed(task) : Result.fail(task),
+  )
+
+  const board = { ...saved, tasks: [...open, ...finished] }
+
   if (cursor && cursor.revision !== board.revision) {
     return Effect.fail(new ToolFailure({ message: messages.Changed }))
   }
@@ -100,11 +117,14 @@ export const coordinationAccess =
       .unsafe<{ readonly access: CoordinationAccess }>(
         `SELECT CASE
         WHEN NOT EXISTS (SELECT 1 FROM room_members WHERE thread_id = ?) THEN 'Requests'
-        WHEN ? AND EXISTS (
-          SELECT 1 FROM board_runs b JOIN board_objectives o ON o.id = b.objective
-          JOIN room_members m ON m.room = o.room AND m.thread_id = b.thread_id
-          WHERE b.thread_id = ? AND b.run_id = ? AND b.revoked = 0
-        ) THEN 'Board'
+        WHEN ? THEN COALESCE((
+          SELECT CASE WHEN a.reviewer = m.thread_id AND a.criteria IS NOT NULL AND a.sealed_revision IS NULL
+            THEN 'Review' ELSE 'Board' END
+          FROM room_members m JOIN board_objectives o USING(room)
+          LEFT JOIN board_reviewers a ON a.objective = o.id WHERE m.thread_id = ? AND NOT EXISTS (
+            SELECT 1 FROM board_runs b WHERE b.thread_id = m.thread_id AND b.run_id = ? AND b.revoked = 1
+          )
+        ), 'Room')
         ELSE 'Room' END AS access
        WHERE EXISTS (${coordinationAccessSql})`,
         [
@@ -121,16 +141,19 @@ export const boardPlanning = (
   board: Effect.Success<ReturnType<typeof makeTeamBoard>>,
   rooms: Rooms['Service'],
 ) => {
-  const openTeam: NonNullable<Coordination['openTeam']> = (identity, goal) =>
+  const openTeam: NonNullable<Coordination['openTeam']> = (identity, opening) =>
     identity.nested
       ? Effect.fail(new ToolFailure({ message: messages.Denied }))
-      : board.openTeam(identity, goal).pipe(
+      : board.openTeam(identity, opening).pipe(
           Effect.tap((reply) => (reply._tag === 'Opened' ? rooms.requestRefresh : Effect.void)),
           Effect.mapError(planningFailure),
         )
 
   const recoverAttempt: NonNullable<Coordination['recoverAttempt']> = (identity, command) =>
     board.recoverAttempt(identity, command).pipe(Effect.mapError(planningFailure))
+
+  const changeCriteria: NonNullable<Coordination['changeCriteria']> = (identity, command) =>
+    board.changeCriteria(identity, command).pipe(Effect.mapError(planningFailure))
 
   const execute: Coordination['execute'] = Effect.fnUntraced(function* (identity, name, args) {
     if (
@@ -154,5 +177,5 @@ export const boardPlanning = (
     return 'tasks' in result ? yield* boardPage(result, input?.cursor) : JSON.stringify(result)
   })
 
-  return { openTeam, recoverAttempt, execute }
+  return { openTeam, recoverAttempt, changeCriteria, execute }
 }

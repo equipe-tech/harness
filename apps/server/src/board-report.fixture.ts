@@ -4,10 +4,11 @@ import type { Schema } from 'effect'
 
 import { opened } from './board-dispatch.fixture.ts'
 import { makeBoardReports, pendingBoardReports } from './board-reports.ts'
+import { criteria } from './team-board.fixture.ts'
 import { ended } from './thread-requests.events.fixture.ts'
 
-export const decision = (report: string) => ({
-  revision: 4,
+export const decision = (report: string, revision = 5) => ({
+  revision,
   generation: 1,
   assessment: 'Privateassessment',
   report,
@@ -18,15 +19,28 @@ export const readyReport = Effect.gen(function* () {
   const { objective, board, asSource, plan, store, source, sql } = team
 
   yield* asSource(
+    board.planning(plan('guarantee'), {
+      revision: 1,
+      action: { _tag: 'Guarantee', criteria, tasks: [] },
+    }),
+  )
+
+  yield* asSource(
     board.mutate(plan('create'), {
       objective,
-      revision: 1,
-      action: { _tag: 'Create', title: 'Build', expected: 'Build passes', needs: [] },
+      revision: 2,
+      action: {
+        _tag: 'Create',
+        title: 'Build',
+        expected: 'Build passes',
+        needs: [],
+        guaranteed: true,
+      },
     }),
   )
 
   const claim = yield* asSource(
-    board.mutate(plan('claim'), { objective, revision: 2, action: { _tag: 'Claim' } }),
+    board.mutate(plan('claim'), { objective, revision: 3, action: { _tag: 'Claim' } }),
   )
 
   const task = yield* Effect.fromNullishOr(claim.task)
@@ -35,7 +49,7 @@ export const readyReport = Effect.gen(function* () {
   yield* asSource(
     board.mutate(plan('build'), {
       objective,
-      revision: 3,
+      revision: 4,
       action: { _tag: 'Complete', task, attempt, result: 'Built', evidence: 'Build passed' },
     }),
   )
@@ -61,8 +75,8 @@ export const readyReport = Effect.gen(function* () {
     item: { _tag: 'ToolCall' as const, name: 'review_board', toolCallId, arguments: args },
   })
 
-  const review = (report: string, writer = board) =>
-    asSource(writer.review(identity, decision(report), boundary))
+  const review = (report: string, writer = board, revision = 5) =>
+    asSource(writer.review(identity, decision(report, revision), boundary))
 
   const seal = Effect.fnUntraced(function* (report: string) {
     yield* store.append(source, call(decision(report)))

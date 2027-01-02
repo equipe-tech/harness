@@ -1,9 +1,7 @@
-import { ObjectiveId } from '@harness/contracts/board'
 import type { BoardExpansion } from '@harness/contracts/board'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 
 export const expansion = {
-  objective: ObjectiveId.make('imports'),
   command: {
     revision: 4,
     peers: [{ title: 'Review', task: 'Check the patch', checkout: 'current' }],

@@ -13,16 +13,16 @@ import { ServerClient } from '../../cli/src/server-client.ts'
 import { localServer } from './local-connection.ts'
 import { qaPlatform } from './qa-workspace.fixture.ts'
 import { tagged } from './scenario.test-utils.ts'
-import { goal, privateReference } from './team-board.fixture.ts'
+import { privateReference } from './team-board.fixture.ts'
 import { workspaceStream } from './workspace-rpc.fixture.ts'
 
 const sender = ThreadId.make('member-1')
 const peer = ThreadId.make('member-2')
-const open = 'open_team ' + JSON.stringify(goal)
+const open = 'open_team ' + JSON.stringify({})
 const invite = 'invite_peer ' + JSON.stringify({ revision: 1, member: peer })
 
 const invitation =
-  'You are invited to work on a shared objective. Read it with board. Share only deliberate findings or tasks. Your reply stays private.'
+  'You are invited to work on the shared Board of this group. Read it with board. Share only deliberate findings or tasks. Your reply stays private.'
 
 const task = {
   revision: 2,
@@ -213,7 +213,7 @@ describe.skipIf(process.platform !== 'darwin')(
       expect(JSON.stringify(sent)).not.toContain('draft-923')
     })
 
-    test('the invited peer reads the objective, creates one ready task and shares only the deliberate Room post', () => {
+    test('the invited peer reads the Board, creates one ready task and shares only the deliberate Room post', () => {
       const { sent, received, posts } = observed.before
       const { objective } = receipt(results(sent, 'open_team').at(-1))
       const [before, after] = results(received, 'board')
@@ -221,7 +221,6 @@ describe.skipIf(process.platform !== 'darwin')(
       expect(tagged(received, 'InputAccepted')).toHaveLength(1)
 
       expect(snapshot(before)).toMatchObject({
-        ...goal,
         objective,
         origin: sender,
         revision: 2,

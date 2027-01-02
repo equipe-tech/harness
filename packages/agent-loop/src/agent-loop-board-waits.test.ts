@@ -36,6 +36,10 @@ const work = 'Fix the parser.'
 const request = InputId.make('invitation:parser')
 const toolCallId = ToolCallId.make('wait')
 const responseId = ResponseId.make('response')
+
+const interrupted =
+  '{"interrupted":"The user sent a message, so this wait ended without a signal."}'
+
 const signal = 'Ready. Read the Board again before claiming work.'
 
 const invitation = {
@@ -240,11 +244,15 @@ test.each([true, false])(
   },
 )
 
-test.each(['Interrupt', 'FollowUp'] as const)(
-  'a private %s fences an invited Board wait even with planning disabled',
-  async (delivery) => {
+test.each([
+  { delivery: 'Interrupt', id: 'private' },
+  { delivery: 'FollowUp', id: 'private' },
+  { delivery: 'Interrupt', id: 'room:post' },
+] as const)(
+  'the user $delivery $id ends an invited Board wait and joins its run even with planning disabled',
+  async ({ delivery, id }) => {
     const provider = scriptedProvider([stop])
-    const privateId = InputId.make('private')
+    const privateId = InputId.make(id)
 
     const events = await runWithDelegation(
       provider,
@@ -260,23 +268,28 @@ test.each(['Interrupt', 'FollowUp'] as const)(
       }),
     )
 
-    expect(events.slice(6, 9)).toMatchObject([
-      { _tag: 'ToolCallFinished', runId: savedRun, toolCallId, outcome: { _tag: 'Cancelled' } },
-      { _tag: 'RunCancelled', runId: savedRun },
-      { _tag: 'InputAccepted', inputId: privateId },
+    expect(events.slice(6, 8)).toMatchObject([
+      {
+        _tag: 'ToolCallFinished',
+        runId: savedRun,
+        toolCallId,
+        outcome: { _tag: 'Completed', content: interrupted },
+      },
+      { _tag: 'InputAccepted', inputId: privateId, runId: savedRun },
     ])
 
-    expect(provider.requestAt(0).runId).not.toBe(savedRun)
+    expect(events.filter(({ _tag }) => _tag === 'InputAccepted')).toHaveLength(2)
+    expect(events.at(-1)).toMatchObject({ _tag: 'RunEnded', runId: savedRun })
+    expect(provider.requests).toMatchObject([{ runId: savedRun }])
 
-    expect(provider.requestAt(0).messages.at(-1)).toMatchObject({
-      _tag: 'UserMessage',
-      text: 'Private request.',
-    })
+    const last = provider.requestAt(0).messages.at(-1)
+
+    expect(last).toMatchObject({ _tag: 'UserMessage', text: 'Private request.' })
   },
 )
 
-test('unrelated queued input cannot take over a parked Board run', async () => {
-  const provider = scriptedProvider([stop, stop])
+test('an outcome of another thread cannot end a parked Board wait', async () => {
+  const provider = scriptedProvider([stop])
 
   const events = await runWithDelegation(
     provider,
@@ -285,8 +298,6 @@ test('unrelated queued input cannot take over a parked Board run', async () => {
       const loop = yield* AgentLoop
 
       yield* restore
-
-      yield* loop.submit(thread, 'Room guidance', 'Interrupt', InputId.make('room:post'))
 
       yield* loop.submit(
         thread,

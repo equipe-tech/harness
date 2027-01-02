@@ -28,7 +28,7 @@ type Check = ThreadCreation['Service']['checkAgent']
 
 type Prepare = { readonly audience: BoardAudience; readonly objective: ObjectiveId }
 
-const unavailable = () => new ToolFailure({ message: 'Could not start peers for this objective.' })
+const unavailable = () => new ToolFailure({ message: 'Could not start peers for this Board.' })
 
 const prepare = Effect.fnUntraced(function* (
   thread: SavedThread,
@@ -65,7 +65,7 @@ const prepare = Effect.fnUntraced(function* (
     }),
   )
 
-  return { objective, command, placements } satisfies BoardExpansion
+  return { command, placements } satisfies BoardExpansion
 })
 
 export const peerProposals = (

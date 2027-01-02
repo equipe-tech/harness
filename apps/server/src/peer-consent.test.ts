@@ -1,26 +1,15 @@
 import { expect, test } from 'bun:test'
 
-import { savePost } from '@harness/agent-loop/room-posts'
-import { residentDatabaseWorkers, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
+import { residentDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { BoardReceipt, BoardPage } from '@harness/contracts/board'
-import { InputId, RunId } from '@harness/contracts/ids'
-import { RoomPostId } from '@harness/contracts/room'
+import { InputId } from '@harness/contracts/ids'
 import type { PendingQuestion } from '@harness/contracts/workspace-rpc'
-import { Context, Effect, Layer, Schema, Stream } from 'effect'
-import { SqlClient } from 'effect/sql'
+import { Effect, Schema, Stream } from 'effect'
 
-import {
-  answer,
-  approved,
-  ask,
-  grouped,
-  pendingQuestion,
-  proposal,
-  rejected,
-} from './board-consent.fixture.ts'
+import { answer, pendingQuestion, rejected } from './board-consent.fixture.ts'
 import { opening, plan, proposed, turn } from './board-expansion.fixture.ts'
-import { run, tagged, resultOf, reply } from './scenario.test-utils.ts'
-import { goal, planningServer } from './team-board.fixture.ts'
+import { reply, run, tagged, threadProject } from './scenario.test-utils.ts'
+import { planningServer } from './team-board.fixture.ts'
 import { names, completed, runsEnded } from './thread-requests.fixture.ts'
 
 const read = turn('board', 'read', {})
@@ -68,11 +57,6 @@ const authorize = Effect.fnUntraced(function* (server: Server, current: PendingQ
   const events = yield* runsEnded(server, id, 1)
   const questions = tagged(events, 'QuestionAsked')
 
-  const expected = yield* Effect.fromNullishOr(
-    questions[1]?.team?.expansion?.placements.map(({ target }) => target),
-  )
-
-  expect(tagged(events, 'ThreadRequested').map(({ target }) => target)).toEqual(expected)
   expect(tagged(events, 'InputAccepted')).toHaveLength(1)
 
   expect(tagged(events, 'QuestionAnswered').map((event) => event.teamQuestionSequence)).toEqual(
@@ -128,12 +112,11 @@ test.each([
   ),
 )
 
-test('a correction keeps the plan and asks once for only the revised readers', () =>
+test('a correction keeps the plan and asks again about only the revised batch', () =>
   run(
     Effect.gen(function* () {
       const server = yield* opening(
         read,
-        retry,
         turn('start_peers', 'revised', smaller),
         turn('start_peers', 'start', smaller),
       )
@@ -145,115 +128,36 @@ test('a correction keeps the plan and asks once for only the revised readers', (
       const current = yield* afterDecision(server)
 
       expect(names(provider.requestAt(3))).toContain('board')
-      expect(resultOf(provider.requestAt(5), 'retry')?.outcome._tag).toBe('Failed')
+      expect(snapshot(completed(provider.requestAt(4), 'read')).revision).toBe(2)
       expect(current.questions[0]?.preview).toContain('Investigator')
       expect(current.questions[0]?.preview).not.toContain('Reviewer')
 
       const events = yield* authorize(server, current)
 
       expect(tagged(events, 'ThreadRequested')).toMatchObject([{ title: 'Investigator' }])
-
-      expect(tagged(events, 'QuestionAsked').map((q) => q.team?.expansion?.objective)).toEqual([
-        receipt(completed(provider.requestAt(1), 'open')).objective,
-        snapshot(completed(provider.requestAt(4), 'read')).objective,
-      ])
     }),
   ))
 
-test('a stale yes is not recorded and the user can request an updated audience on the same plan', () =>
+test('a restart with a corrected proposal rejects the old choice and starts only the revised peer', () =>
   run(
     Effect.gen(function* () {
-      const server = yield* opening(read, retry, turn('start_peers', 'start', proposed))
-      const { database, id, execution, pending, provider, store, history } = server
-
-      const sql = Context.get(
-        yield* Layer.build(threadDatabaseWriter(database)),
-        SqlClient.SqlClient,
-      )
-
-      yield* savePost(sql, {
-        threadId: id,
-        runId: RunId.make('post'),
-        post: RoomPostId.make('posts'),
-        text: 'A new finding',
-      })
-
-      const stale = answer(id, pending, approve)
-
-      expect(yield* rejected(server, stale)).toBe('TeamProposalChanged')
-      expect(yield* rejected(server, stale)).toBe('TeamProposalChanged')
-      expect(yield* pendingQuestion({ database, source: id }, server)).toEqual(pending)
-      expect(yield* store.read(id)).toEqual(history)
-      expect(provider.requests).toHaveLength(3)
-
-      yield* execution.submit({
-        ...answer(id, pending, correction('Update the proposal')),
-        inputId: InputId.make('refresh'),
-      })
-
-      const current = yield* afterDecision(server)
-
-      expect(current.questions[0]?.preview).not.toBe(pending.questions[0]?.preview)
-
-      const events = yield* authorize(server, current)
-
-      expect(tagged(events, 'QuestionAsked').map((q) => q.team?.audience.sequence)).toEqual([0, 1])
-      expect(tagged(events, 'ThreadRequested')).toHaveLength(2)
-    }),
-  ))
-
-test.each([
-  {
-    kind: 'explicit defaults',
-    peers: proposed.peers.map((peer) => ({
-      ...peer,
-      model: 'stub',
-      thinking: 'low',
-      speed: 'standard',
-    })),
-  },
-  { kind: 'reordered peers', peers: [...proposed.peers].reverse() },
-])('a correction never prompts again for the same effective batch with $kind', ({ peers }) =>
-  run(
-    Effect.gen(function* () {
-      const server = yield* opening(turn('start_peers', 'same', { revision: 2, peers }), read)
-      const { execution, id, pending, store, provider } = server
-
-      yield* execution.submit(answer(id, pending, correction('Only the first peer')))
-
-      yield* execution.follow({ id, after: 0, resume: false }).pipe(Stream.runDrain)
-
-      const events = yield* store.read(id)
-
-      expect(tagged(events, 'ThreadRequested')).toEqual([])
-      expect(tagged(events, 'QuestionAsked')).toHaveLength(1)
-      expect(resultOf(provider.requestAt(4), 'same')?.outcome._tag).toBe('Failed')
-      expect(snapshot(completed(provider.requestAt(5), 'read')).revision).toBe(2)
-    }),
-  ),
-)
-
-test('restart with a corrected proposal preserves formation, rejects the old choice and starts only the revised peer', () =>
-  run(
-    Effect.gen(function* () {
-      const room = yield* grouped
-      const { source: id, database, sql } = room
+      const fixture = yield* threadProject
+      const { id, database } = fixture
+      const thread = { database, source: id }
 
       const saved = yield* Effect.gen(function* () {
-        const server = yield* planningServer(room, [
-          proposal,
+        const server = yield* planningServer(fixture, [
           ...plan,
           turn('start_peers', 'update', smaller),
         ])
 
-        const { pending: formation } = yield* ask(server, room)
         const { execution } = server
 
-        yield* execution.submit(answer(id, formation, approved))
+        yield* execution.submit({ id, inputId: InputId.make('team'), text: 'Form a team.' })
 
         yield* execution.follow({ id, after: 0, resume: false }).pipe(Stream.runDrain)
 
-        const original = yield* pendingQuestion(room, server)
+        const original = yield* pendingQuestion(thread, server)
 
         yield* execution.submit({
           ...answer(id, original, correction('Only the first peer')),
@@ -262,7 +166,7 @@ test('restart with a corrected proposal preserves formation, rejects the old cho
 
         yield* execution.follow({ id, after: 0, resume: false }).pipe(Stream.runDrain)
 
-        const updated = yield* pendingQuestion(room, server)
+        const updated = yield* pendingQuestion(thread, server)
 
         expect(updated.toolCallId).not.toBe(original.toolCallId)
         expect(tagged(yield* server.store.read(id), 'ThreadRequested')).toHaveLength(0)
@@ -271,8 +175,7 @@ test('restart with a corrected proposal preserves formation, rejects the old cho
       }).pipe(Effect.provide(residentDatabaseWorkers(database)), Effect.scoped)
 
       yield* Effect.gen(function* () {
-        const server = yield* planningServer(room, [
-          turn('open_team', 'replay', goal),
+        const server = yield* planningServer(fixture, [
           read,
           turn('start_peers', 'confirmed', smaller),
           reply('Requested.'),
@@ -280,7 +183,7 @@ test('restart with a corrected proposal preserves formation, rejects the old cho
 
         const { execution, provider } = server
 
-        expect(yield* pendingQuestion(room, server)).toEqual(saved.updated)
+        expect(yield* pendingQuestion(thread, server)).toEqual(saved.updated)
 
         expect(
           yield* rejected(server, {
@@ -296,22 +199,19 @@ test('restart with a corrected proposal preserves formation, rejects the old cho
         const events = yield* runsEnded(server, id, 1)
 
         expect(yield* execution.submit(request)).toBe(request.inputId)
-        expect(tagged(events, 'QuestionAsked')).toHaveLength(3)
+        expect(tagged(events, 'QuestionAsked')).toHaveLength(2)
         expect(tagged(events, 'ThreadRequested')).toMatchObject([{ title: 'Investigator' }])
         expect(tagged(events, 'InputAccepted')).toHaveLength(1)
 
-        const last = provider.requestAt(3)
-        const original = receipt(completed(last, 'replay'))
+        const last = provider.requestAt(2)
+        const board = snapshot(completed(last, 'read'))
 
-        expect(snapshot(completed(last, 'read'))).toMatchObject({
-          objective: original.objective,
-          revision: 2,
-          tasks: [{ title: 'Reproduce' }],
+        expect(board).toMatchObject({ revision: 2, tasks: [{ title: 'Reproduce' }] })
+
+        expect(receipt(completed(last, 'confirmed'))).toMatchObject({
+          objective: board.objective,
+          revision: 3,
         })
-
-        expect(yield* sql`SELECT id,revision FROM board_objectives`.values).toEqual([
-          [original.objective, 3],
-        ])
       }).pipe(Effect.provide(residentDatabaseWorkers(database)), Effect.scoped)
     }),
   ))

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { BunServices } from '@effect/platform-bun'
-import { InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
+import { ToolCallId } from '@harness/contracts/ids'
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, Layer } from 'effect'
 
@@ -9,9 +9,9 @@ import { scriptedProvider, stop } from '../../../packages/agent-loop/src/agent-l
 import { reviewer } from './board-dispatch.fixture.ts'
 import { turn } from './board-expansion.fixture.ts'
 import { boardPlanning } from './board-planning.ts'
-import { charged, continuation as note, inputId, parkReady } from './board-wake-dispatch.fixture.ts'
+import { charged, inputId, parkReady } from './board-wake-dispatch.fixture.ts'
 import { Rooms } from './rooms.ts'
-import { pollUntil, run, startedInput } from './scenario.test-utils.ts'
+import { pollUntil, run } from './scenario.test-utils.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 import { userStops } from './thread-requests.events.fixture.ts'
 import { makeThreadRequests } from './thread-requests.ts'
@@ -57,7 +57,7 @@ const claimedWait = Effect.fnUntraced(function* (scope: 'Full' | 'Notices') {
       AND json_extract(t.body,'$.state.member')=${threadId} AND json_extract(t.body,'$.state.run')=${runId}
   `.values
 
-  expect(yield* state).toEqual([['Claimed', 5, 5]])
+  expect(yield* state).toEqual([['Claimed', 5, 4]])
 
   return { ...room, state, task, attempt, threadId, runId }
 })
@@ -121,11 +121,12 @@ const preparing = Effect.fnUntraced(function* (scope: 'Full' | 'Notices') {
 
   expect(provider.requests).toEqual([])
 
-  expect(yield* sql`SELECT state,settled FROM board_waits WHERE attempt=${attempt}`.values).toEqual(
-    [['Consumed', 1]],
-  )
+  expect(
+    yield* sql`SELECT state,settled FROM board_waits WHERE thread_id=${threadId} AND run_id=${runId}
+      AND tool_call_id='control'`.values,
+  ).toEqual([['Consumed', 1]])
 
-  expect(yield* state).toEqual([['Claimed', 5, 5]])
+  expect(yield* state).toEqual([['Claimed', 5, 4]])
 
   return { ...room, provider, finish }
 })
@@ -140,7 +141,7 @@ test.each(['Full', 'Notices'] as const)(
 
         expect(provider.requestAt(0).runId).toBe(runId)
         expect(events.at(-1)).toMatchObject({ _tag: 'RunEnded', runId })
-        expect(yield* state).toEqual([['Completed', 6, 6]])
+        expect(yield* state).toEqual([['Completed', 6, 5]])
 
         expect(yield* sql`SELECT count(*) FROM room_wakes WHERE id<0`.values).toEqual([[2]])
       }),
@@ -159,97 +160,6 @@ test('denying a paid Continue after acceptance still suspends the invited claim'
 
       expect(provider.requests).toEqual([])
       expect(events.at(-1)).toMatchObject({ _tag: 'RunCancelled', runId })
-      expect(yield* state).toEqual([['Suspended', 6, 6]])
-    }),
-  ))
-
-const held = claimedWait('Full')
-
-const accepted = { _tag: 'InputAccepted', inputId, runId: RunId.make('planning') } as const
-const indirect = InputId.make('room:continue')
-
-test.each([
-  { reason: 'a private DM', events: startedInput(inputId, accepted.runId, 'Other work') },
-  { reason: 'a withdrawn Continue', events: [note, { _tag: 'InputWithdrawn', inputId }, accepted] },
-  {
-    reason: 'an indirect Continue',
-    events: [
-      { ...note, inputId: indirect },
-      { ...accepted, inputId: indirect },
-    ],
-  },
-  { reason: 'a follow-up', events: [{ ...note, delivery: 'FollowUp' }, accepted] },
-  { reason: 'a nonempty Continue', events: [{ ...note, text: 'Other work' }, accepted] },
-  { reason: 'a background input', events: [{ ...note, background: [] }, accepted] },
-  { reason: 'a different input', events: [note, { ...accepted, inputId: InputId.make('other') }] },
-  {
-    reason: 'another pending note',
-    events: [note, { ...note, inputId: InputId.make('other') }, accepted],
-  },
-  { reason: 'a different run', events: [note, { ...accepted, runId: RunId.make('other') }] },
-  {
-    reason: 'an unrelated receipt',
-    events: [
-      {
-        _tag: 'ToolCallFinished',
-        runId: accepted.runId,
-        toolCallId: ToolCallId.make('other'),
-        outcome: { _tag: 'Completed', content: 'Other result' },
-      },
-      note,
-      accepted,
-    ],
-  },
-  {
-    reason: 'ordinary Continue after progress',
-    events: [
-      {
-        _tag: 'ItemCompleted',
-        runId: accepted.runId,
-        responseId: ResponseId.make('next'),
-        item: { _tag: 'AssistantText', text: 'Got it.' },
-      },
-      note,
-      accepted,
-    ],
-  },
-] as const)('a paid wait does not protect the claim on $reason', ({ events }) =>
-  run(
-    Effect.gen(function* () {
-      const { store, source, state } = yield* held
-
-      yield* store.appendBatch(source, events)
-
-      expect(yield* state).toEqual([['Suspended', 6, 6]])
-    }),
-  ),
-)
-
-test.each(['attempt', 'sequence', 'request'])(
-  'a mismatched wait %s cannot protect the claim on Continue',
-  (field) =>
-    run(
-      Effect.gen(function* () {
-        const { store, source, state, sql } = yield* held
-
-        yield* sql`UPDATE board_waits SET ${sql(field)}=${field === 'sequence' ? 1 : 'other'} WHERE thread_id=${source}`
-
-        yield* store.appendBatch(source, [note, accepted])
-
-        expect(yield* state).toEqual([['Suspended', 6, 6]])
-      }),
-    ),
-)
-
-test('a mismatched consumed signal cannot protect the claim on Continue', () =>
-  run(
-    Effect.gen(function* () {
-      const { store, source, state, sql } = yield* held
-
-      yield* sql`UPDATE board_signals SET revision=revision+1 WHERE thread_id=${source} AND state='Consumed'`
-
-      yield* store.appendBatch(source, [note, accepted])
-
-      expect(yield* state).toEqual([['Suspended', 6, 6]])
+      expect(yield* state).toEqual([['Suspended', 6, 5]])
     }),
   ))

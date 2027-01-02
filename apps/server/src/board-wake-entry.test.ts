@@ -35,6 +35,33 @@ const barrier = Effect.gen(function* () {
   }
 })
 
+const dm = { inputId: InputId.make('dm'), text: 'New direction' }
+
+const joinedOnce = Effect.fnUntraced(function* ({
+  released,
+  provider,
+  debit,
+}: Pick<Effect.Success<ReturnType<typeof recovery>>, 'released' | 'provider' | 'debit'>) {
+  const events = yield* released
+  const last = provider.requests.at(-1)
+
+  expect(tagged(events, 'RunCancelled')).toEqual([])
+
+  expect(tagged(events, 'InputAccepted')).toMatchObject([
+    { runId: reviewer },
+    { inputId: dm.inputId, runId: reviewer },
+  ])
+
+  expect(last?.runId).toBe(reviewer)
+
+  expect(
+    last?.messages.filter((entry) => entry._tag === 'UserMessage' && entry.text === dm.text),
+  ).toHaveLength(1)
+
+  expect(tagged(events, 'RunEnded')).toMatchObject([{ runId: reviewer }])
+  expect(yield* debit).toEqual([[1]])
+})
+
 const beforeEntry =
   (sql: SqlClient.SqlClient, pause: Effect.Effect<void>): Statement.Transformer =>
   (statement) =>
@@ -263,10 +290,11 @@ test('a terminal first-pull failure reaches the run without a dispatch retry', (
     }),
   ))
 
-test('a private DM during deferred provider entry does not steer the invited run', () =>
+test('a private DM during deferred provider entry joins the paid run before its first request', () =>
   run(
     Effect.gen(function* () {
-      const { sql, target, execution, resume, provider, debit, released } = yield* recovery()
+      const room = yield* recovery()
+      const { sql, target, execution, resume, provider } = room
       const { pause, reached, release } = yield* barrier
 
       yield* resume.pipe(
@@ -275,16 +303,13 @@ test('a private DM during deferred provider entry does not steer the invited run
 
       yield* reached
 
-      yield* execution.submit({ id: target, inputId: InputId.make('dm'), text: 'New direction' })
+      yield* execution.submit({ id: target, ...dm })
 
       yield* release
 
-      const events = yield* released
+      yield* joinedOnce(room)
 
       expect(provider.requests).toHaveLength(1)
-      expect(provider.requestAt(0).runId).not.toBe(reviewer)
-      expect(tagged(events, 'RunCancelled')).toMatchObject([{ runId: reviewer }])
-      expect(yield* debit).toEqual([[1]])
     }),
   ))
 
@@ -366,22 +391,19 @@ test.each([
     ),
 )
 
-test('a private DM supersedes a recovered partial rather than resuming its invitation', () =>
+test('a private DM joins the paid run of a recovered partial', () =>
   run(
     Effect.gen(function* () {
-      const { execution, target, released, provider, debit, store } = yield* recovery()
+      const room = yield* recovery()
+      const { execution, target, provider, store } = room
 
       yield* store.appendBatch(target, savedProgress(reviewer, 'partial'))
 
-      yield* execution.submit({ id: target, inputId: InputId.make('dm'), text: 'New direction' })
+      yield* execution.submit({ id: target, ...dm })
 
-      const events = yield* released
+      yield* joinedOnce(room)
 
       expect(provider.requests).toHaveLength(1)
-      expect(provider.requestAt(0).runId).not.toBe(reviewer)
-      expect(provider.requestAt(0).messages.at(-1)).toMatchObject({ text: 'New direction' })
-      expect(tagged(events, 'RunCancelled')).toMatchObject([{ runId: reviewer }])
-      expect(yield* debit).toEqual([[1]])
     }),
   ))
 

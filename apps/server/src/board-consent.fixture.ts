@@ -11,7 +11,7 @@ import { Effect, Stream } from 'effect'
 import { responseEnded, toolCall } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { deliveryRoom } from './room-delivery.fixture.ts'
 import { pollUntil, startedInput, tagged } from './scenario.test-utils.ts'
-import { goal, privateReference, planningServer } from './team-board.fixture.ts'
+import { privateReference, planningServer } from './team-board.fixture.ts'
 import type { Turn } from './thread-requests.fixture.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
@@ -27,10 +27,10 @@ export const approved = {
 export const planInput = InputId.make('request')
 
 export const proposal: Turn = () =>
-  Stream.make(toolCall('open_team', 'invite', goal), responseEnded('ToolUse'))
+  Stream.make(toolCall('open_team', 'invite', {}), responseEnded('ToolUse'))
 
 export const repeat: Turn = () =>
-  Stream.make(toolCall('open_team', 'confirm', goal), responseEnded('ToolUse'))
+  Stream.make(toolCall('open_team', 'confirm', {}), responseEnded('ToolUse'))
 
 export const pendingQuestion = (
   { database, source: id }: Pick<Group, 'database' | 'source'>,
@@ -77,6 +77,12 @@ export const ask = Effect.fnUntraced(function* (server: Server, room: Group) {
   return { saved, pending: yield* pendingQuestion(room, server) }
 })
 
+export const askedAgain = (server: Server, id: Group['source']) =>
+  pollUntil(
+    server.store.read(id),
+    (events) => tagged(events, 'QuestionAsked').length === 2 && !server.execution.agentBusy(id),
+  )
+
 export const answer = (
   id: Group['source'],
   question: PendingQuestion,
@@ -106,8 +112,6 @@ export const replacement = Effect.fnUntraced(function* (room: Group) {
 
   yield* server.execution.cancel(source, first.runId)
 
-  yield* post(room, 'Changed history')
-
   yield* server.execution.submit({
     id: source,
     inputId: InputId.make('again'),
@@ -127,7 +131,7 @@ export const replacement = Effect.fnUntraced(function* (room: Group) {
   ])
 
   expect(current.runId).not.toBe(first.runId)
-  expect(current.questions[0]?.preview).not.toBe(first.questions[0]?.preview)
+  expect(current.toolCallId).not.toBe(first.toolCallId)
   expect(replyText(current.questions, approved)).toBe(replyText(first.questions, approved))
 
   return { first, current }

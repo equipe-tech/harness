@@ -1,4 +1,4 @@
-import { pendingPrivateInput, runInputs } from '@harness/agent-loop/run-authority'
+import { pendingPrivateInput, queuedMessages, runInputs } from '@harness/agent-loop/run-authority'
 import { taskContinuation } from '@harness/agent-loop/task-delegation'
 import {
   invitationPrefix,
@@ -140,7 +140,7 @@ const waitingForDelivery = (
   run: { readonly runId: RunId; readonly input: number },
   delegates: boolean,
 ) =>
-  unreadBoardWake(events, run.runId) ||
+  (unreadBoardWake(events, run.runId) && !queuedMessages(events).length) ||
   waitingForAgent(events, { readyRun: run.runId }) ||
   (onlyInvitationReplies(events, run.runId, run.input) && !pendingPrivateInput(events)) ||
   (delegates && taskContinuation(events) === 'Ready')

@@ -15,7 +15,7 @@ import { ServerClient } from '../../cli/src/server-client.ts'
 import { localServer } from './local-connection.ts'
 import { qaPlatform } from './qa-workspace.fixture.ts'
 import { tagged } from './scenario.test-utils.ts'
-import { goal, privateReference } from './team-board.fixture.ts'
+import { privateReference } from './team-board.fixture.ts'
 import { workspaceStream } from './workspace-rpc.fixture.ts'
 
 const sender = ThreadId.make('outside')
@@ -30,7 +30,7 @@ const repair = { title: 'Fix import', expected: 'A passing regression test' }
 
 const plan = [
   'script',
-  'open_team ' + JSON.stringify(goal),
+  'open_team ' + JSON.stringify({}),
   'plan_board ' +
     JSON.stringify({ revision: 1, action: { _tag: 'Create', ...reproduce, needs: [] } }),
   'plan_board ' +
@@ -132,10 +132,6 @@ const prepare = Effect.gen(function* () {
   const { pendingQuestion } = yield* client.GetThread({ id: sender })
   const { questions, toolCallId } = yield* Effect.fromNullishOr(pendingQuestion)
 
-  const placement = yield* Effect.fromNullishOr(
-    tagged(proposed, 'QuestionAsked')[0]?.team?.expansion?.placements[0],
-  )
-
   yield* client.SubmitThreadInput({
     id: sender,
     inputId: InputId.make('decision'),
@@ -146,9 +142,12 @@ const prepare = Effect.gen(function* () {
   const confirmed = yield* history(client, sender)
   const intent = yield* Effect.fromNullishOr(tagged(confirmed, 'ThreadRequested')[0])
 
-  yield* awaitClosure(intent.request)
+  const { target, request } = intent
+  const create = yield* Effect.fromNullishOr(intent.create)
 
-  return { initial, proposed, placement }
+  yield* awaitClosure(request)
+
+  return { initial, proposed, placement: { target, create } }
 })
 
 const persisted = (database: string) => {
@@ -168,7 +167,7 @@ const persisted = (database: string) => {
     tasks,
     wakes: db.query('SELECT thread_id,author,counted FROM room_wakes ORDER BY id').values(),
     receipts,
-    objectives: db.query('SELECT id, revision, goal, criteria FROM board_objectives').all(),
+    objectives: db.query('SELECT id, revision FROM board_objectives').all(),
     rooms: db.query('SELECT room, revision FROM team_boards').all(),
     members: db.query('SELECT thread_id FROM room_members ORDER BY thread_id').values().flat(),
   }
@@ -258,7 +257,7 @@ describe.skipIf(process.platform !== 'darwin')('a solo DM on the sandboxed QA se
     observed = await exercise()
   }, 90_000)
 
-  test('one structured decision approves the exact new peer after planning in the original DM', () => {
+  test('one structured decision starts the new peer after planning in the original DM', () => {
     const { initial, proposed, placement } = observed
     const { sent, project, cwd, group, posts } = observed.before
     const [open, first, second, ask, save] = calls(sent)
@@ -286,8 +285,8 @@ describe.skipIf(process.platform !== 'darwin')('a solo DM on the sandboxed QA se
       {
         toolCallId,
         team: {
-          audience: { members: [sender], group: group.id, room: posts.room, revision: 3 },
-          expansion: { objective, command: proposal, placements: [placement] },
+          _tag: 'Peers',
+          audience: { members: [sender], group: group.id, room: posts.room, project },
         },
       },
     ])
@@ -352,7 +351,6 @@ describe.skipIf(process.platform !== 'darwin')('a solo DM on the sandboxed QA se
     })
 
     expect(snapshot(read?.output)).toMatchObject({
-      ...goal,
       objective,
       origin: sender,
       revision: 4,
@@ -470,10 +468,10 @@ describe.skipIf(process.platform !== 'darwin')('a solo DM on the sandboxed QA se
     const { board, sent, posts } = observed.after
     const { objective } = receipt(calls(sent)[0]?.output)
 
-    expect(board.objectives).toEqual([{ id: objective, revision: 6, ...goal }])
-    expect(board.rooms).toEqual([{ room: posts.room, revision: 7 }])
+    expect(board.objectives).toEqual([{ id: objective, revision: 6 }])
+    expect(board.rooms).toEqual([{ room: posts.room, revision: 6 }])
     expect(board.members).toEqual([sender, observed.placement.target].sort())
-    expect(board.receipts.map(({ revision }) => revision)).toEqual([1, 2, 3, 4, 5, 6])
+    expect(board.receipts.map(({ revision }) => revision)).toEqual([2, 3, 4, 5, 6])
     expect(observed.after).toEqual(observed.before)
   })
 })

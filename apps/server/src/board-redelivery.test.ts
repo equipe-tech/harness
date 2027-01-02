@@ -206,7 +206,6 @@ test.each([
   { reason: 'recipient stop', admitted: 0, withdrawn: 1 },
   { reason: 'retirement', admitted: 0, withdrawn: 1 },
   { reason: 'disabled coordination', admitted: 0, withdrawn: 1 },
-  { reason: 'pause', admitted: 0, withdrawn: 1 },
   { reason: 'revoked binding', admitted: 1, withdrawn: 0 },
 ])('recovery refuses a saved peer after $reason', ({ reason, admitted, withdrawn }) =>
   run(
@@ -219,10 +218,6 @@ test.each([
       switch (reason) {
         case 'retirement':
           yield* sql`UPDATE board_invitations SET retired=1`
-
-          break
-        case 'pause':
-          yield* sql`UPDATE board_objectives SET paused=1`
 
           break
         case 'disabled coordination':
@@ -283,11 +278,11 @@ test.each(['inline', 'resident'])(
 
           expect(yield* accept).toEqual([])
 
-          yield* sql`UPDATE board_objectives SET paused = 1`
+          yield* sql`UPDATE threads SET read_only=1 WHERE id=${target}`
 
           expect(yield* enqueue).toEqual([])
 
-          yield* sql`UPDATE board_objectives SET paused = 0`
+          yield* sql`UPDATE threads SET read_only=0 WHERE id=${target}`
 
           expect(yield* enqueue).toHaveLength(1)
           expect(yield* enqueue).toEqual([])

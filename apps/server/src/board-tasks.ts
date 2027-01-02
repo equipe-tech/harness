@@ -7,11 +7,15 @@ type BoardActor = {
   readonly threadId: ThreadId
   readonly runId: RunId
   readonly operation: string
-  readonly directedByUser: boolean
-  readonly busy: boolean
 }
 
+type Action<Tag extends BoardAction['_tag']> = Extract<BoardAction, { _tag: Tag }>
+
+type Change = Effect.Effect<readonly [BoardTask, ...Array<BoardTask>], BoardError>
+
 const rejectTaskChange = (reason: BoardError['reason']) => Effect.fail(new BoardError({ reason }))
+
+const changed = (task: BoardTask): Change => Effect.succeed([task])
 
 const readyForClaim = (tasks: ReadonlyArray<BoardTask>) => {
   const completed = new Set(
@@ -29,24 +33,32 @@ export const readyBoardTasks = (tasks: ReadonlyArray<BoardTask>): ReadonlyArray<
     .map(({ id }) => id)
     .toArray()
 
-const canReplan = (state: BoardTask['state']) => state._tag === 'Open' || state._tag === 'Blocked'
+export const isFinished = ({ state }: BoardTask) =>
+  state._tag === 'Completed' || state._tag === 'Cancelled'
 
-const planTask = (tasks: ReadonlyArray<BoardTask>, task: BoardTask) => {
-  if (!canReplan(task.state)) {
-    return rejectTaskChange('NotReady')
-  }
+export const reviewedTask = (tasks: ReadonlyArray<BoardTask>) => {
+  const counted = tasks.filter(({ guaranteed }) => guaranteed)
 
-  const dependencies = new Map(tasks.map(({ id, needs }) => [id, needs]))
+  return counted.every(isFinished)
+    ? counted.find(({ state }) => state._tag === 'Completed')?.id
+    : undefined
+}
+
+const checkNeeds = (tasks: ReadonlyArray<BoardTask>, task: BoardTask) => {
+  const known = new Map(tasks.map((entry) => [entry.id, entry]))
+
+  known.set(task.id, task)
+
   const reachable = new Set(task.needs)
 
   for (const id of reachable) {
-    const needs = dependencies.get(id)
+    const entry = known.get(id)
 
-    if (id === task.id || needs === undefined) {
+    if (id === task.id || !entry || entry.state._tag === 'Cancelled') {
       return rejectTaskChange('InvalidDependency')
     }
 
-    for (const prerequisite of needs) {
+    for (const prerequisite of entry.needs) {
       reachable.add(prerequisite)
     }
   }
@@ -54,19 +66,41 @@ const planTask = (tasks: ReadonlyArray<BoardTask>, task: BoardTask) => {
   return Effect.succeed(task)
 }
 
-const holdsAttempt = (state: BoardTask['state']) =>
-  state._tag === 'Claimed' || state._tag === 'Suspended'
+export const heldAttempt = ({ state }: BoardTask) =>
+  state._tag === 'Claimed' || state._tag === 'Suspended' ? state : undefined
 
-const claimBoardTask = (
+const createTask = (
+  tasks: ReadonlyArray<BoardTask>,
+  { title, expected, needs, guaranteed }: Action<'Create'>,
+  actor: BoardActor,
+): Change => {
+  if (tasks.filter((task) => !isFinished(task)).length >= boardLimits.tasks) {
+    return rejectTaskChange('Limit')
+  }
+
+  return Effect.flatMap(
+    checkNeeds(tasks, {
+      id: BoardTaskId.make('task:' + actor.operation),
+      author: actor.threadId,
+      title,
+      expected,
+      needs,
+      ...(guaranteed && { guaranteed }),
+      state: { _tag: 'Open' },
+    }),
+    changed,
+  )
+}
+
+const claimable = (
   tasks: ReadonlyArray<BoardTask>,
   id: BoardTaskId | undefined,
-  actor: BoardActor,
+  member: ThreadId,
 ) => {
-  if (
-    actor.busy ||
-    tasks.some(({ state }) => holdsAttempt(state) && state.member === actor.threadId)
-  ) {
-    return rejectTaskChange('Busy')
+  const held = tasks.find((task) => heldAttempt(task)?.member === member)
+
+  if (held) {
+    return held.id === id ? Effect.succeed(held) : rejectTaskChange('Busy')
   }
 
   const ready = readyForClaim(tasks)
@@ -76,91 +110,177 @@ const claimBoardTask = (
     return rejectTaskChange(id === undefined ? 'NotReady' : 'NotFound')
   }
 
-  if (!ready(task)) {
+  return ready(task) ? Effect.succeed(task) : rejectTaskChange('NotReady')
+}
+
+const claimTask = (
+  tasks: ReadonlyArray<BoardTask>,
+  { task: id }: Action<'Claim'>,
+  { threadId: member, runId: run, operation }: BoardActor,
+): Change =>
+  Effect.flatMap(claimable(tasks, id, member), (task) =>
+    changed({
+      ...task,
+      state: { _tag: 'Claimed', attempt: AttemptId.make('attempt:' + operation), member, run },
+    }),
+  )
+
+const editTask = (
+  tasks: ReadonlyArray<BoardTask>,
+  task: BoardTask,
+  { title, expected, needs, reason }: Action<'Edit'>,
+  { threadId }: BoardActor,
+): Change => {
+  const fields = { ...(title && { title }), ...(expected && { expected }), ...(needs && { needs }) }
+  const owner = heldAttempt(task)?.member
+
+  if (isFinished(task)) {
     return rejectTaskChange('NotReady')
   }
 
-  return Effect.succeed<BoardTask>({
+  if (owner && owner !== threadId) {
+    return rejectTaskChange('NotOwner')
+  }
+
+  if (Object.keys(fields).length === 0) {
+    return rejectTaskChange('InvalidInput')
+  }
+
+  const edited = {
     ...task,
-    state: {
-      _tag: 'Claimed',
-      attempt: AttemptId.make('attempt:' + actor.operation),
-      member: actor.threadId,
-      run: actor.runId,
-    },
-  })
+    ...fields,
+    lastEdit: { member: threadId, reason },
+  }
+
+  return Effect.flatMap(needs ? checkNeeds(tasks, edited) : Effect.succeed(edited), changed)
 }
 
 const settleAttempt = (
   task: BoardTask,
   action: Extract<BoardAction, { attempt: AttemptId }>,
-  actor: BoardActor,
-) => {
+  { threadId }: BoardActor,
+): Change => {
   const { state } = task
 
   if (
-    state._tag !== 'Claimed' ||
-    state.member !== actor.threadId ||
-    state.run !== actor.runId ||
+    heldAttempt(task)?.member !== threadId ||
+    !('attempt' in state) ||
     state.attempt !== action.attempt
   ) {
     return rejectTaskChange('NotOwner')
   }
 
+  if (state._tag === 'Suspended') {
+    return rejectTaskChange('Uncertain')
+  }
+
   switch (action._tag) {
     case 'Block':
-      return Effect.succeed<BoardTask>({
+      return changed({
         ...task,
-        state: { _tag: 'Blocked', reason: action.reason, member: actor.threadId },
+        state: { _tag: 'Blocked', reason: action.reason, member: threadId },
       })
     case 'Release':
-      return Effect.succeed<BoardTask>({ ...task, state: { _tag: 'Open' } })
+      return changed({ ...task, state: { _tag: 'Open' } })
     case 'Complete':
-      return Effect.succeed<BoardTask>({
+      return changed({
         ...task,
         state: { ...state, _tag: 'Completed', result: action.result, evidence: action.evidence },
       })
   }
 }
 
-const cancelBoardTask = (task: BoardTask, reason: string, actor: BoardActor) => {
-  if (!actor.directedByUser) {
-    return rejectTaskChange('Denied')
+const resolveTask = (
+  task: BoardTask,
+  { resolution }: Action<'Resolve'>,
+  { threadId: member }: BoardActor,
+): Change =>
+  task.state._tag === 'Blocked'
+    ? changed({
+        ...task,
+        lastResolution: { reason: task.state.reason, member, resolution },
+        state: { _tag: 'Open' },
+      })
+    : rejectTaskChange('NotReady')
+
+const inheritGuarantee = (
+  tasks: ReadonlyArray<BoardTask>,
+  { guaranteed }: BoardTask,
+  replacements: ReadonlyArray<BoardTaskId>,
+) =>
+  guaranteed
+    ? tasks.flatMap((task) =>
+        replacements.includes(task.id) && !task.guaranteed ? [{ ...task, guaranteed }] : [],
+      )
+    : []
+
+const cancelTask = Effect.fnUntraced(function* (
+  tasks: ReadonlyArray<BoardTask>,
+  task: BoardTask,
+  { reason, replacedBy }: Action<'Cancel'>,
+) {
+  if (heldAttempt(task)) {
+    return yield* rejectTaskChange('NotOwner')
   }
 
-  if (holdsAttempt(task.state)) {
-    return rejectTaskChange('Busy')
+  if (isFinished(task)) {
+    return yield* rejectTaskChange('NotReady')
   }
 
-  if (!canReplan(task.state)) {
-    return rejectTaskChange('NotReady')
+  const dependents = tasks.filter((entry) => !isFinished(entry) && entry.needs.includes(task.id))
+
+  if (dependents.length && !replacedBy) {
+    return yield* rejectTaskChange('HasDependents')
   }
 
-  return Effect.succeed<BoardTask>({ ...task, state: { _tag: 'Cancelled', reason } })
-}
+  const cancelled: BoardTask = { ...task, state: { _tag: 'Cancelled', reason } }
+  const replacements = replacedBy ?? []
+  const updated = new Map(tasks.map((entry) => [entry.id, entry]))
+
+  updated.set(task.id, cancelled)
+
+  yield* checkNeeds([...updated.values()], {
+    ...cancelled,
+    id: BoardTaskId.make('replacement'),
+    needs: replacements,
+  })
+
+  const counted = inheritGuarantee(tasks, task, replacements)
+
+  for (const entry of counted) {
+    updated.set(entry.id, entry)
+  }
+
+  const moved = dependents.map(({ id, needs }) => {
+    const entry = updated.get(id) ?? task
+    const kept = needs.filter((need) => need !== task.id)
+    const next = { ...entry, needs: [...new Set([...kept, ...replacements])] }
+
+    updated.set(id, next)
+
+    return next
+  })
+
+  for (const entry of moved) {
+    yield* checkNeeds([...updated.values()], entry)
+  }
+
+  const others = new Map([...counted, ...moved].map((entry) => [entry.id, entry]))
+
+  return [cancelled, ...others.values()] as const
+})
 
 export const changeBoardTask = (
   tasks: ReadonlyArray<BoardTask>,
   action: BoardAction,
   actor: BoardActor,
-): Effect.Effect<BoardTask, BoardError> => {
+): Change => {
   if (action._tag === 'Create') {
-    if (tasks.length >= boardLimits.tasks) {
-      return rejectTaskChange('Limit')
-    }
-
-    return planTask(tasks, {
-      id: BoardTaskId.make('task:' + actor.operation),
-      author: actor.threadId,
-      title: action.title,
-      expected: action.expected,
-      needs: action.needs,
-      state: { _tag: 'Open' },
-    })
+    return createTask(tasks, action, actor)
   }
 
   if (action._tag === 'Claim') {
-    return claimBoardTask(tasks, action.task, actor)
+    return claimTask(tasks, action, actor)
   }
 
   const task = tasks.find(({ id }) => id === action.task)
@@ -170,22 +290,12 @@ export const changeBoardTask = (
   }
 
   switch (action._tag) {
-    case 'Link':
-      return planTask(tasks, { ...task, needs: action.needs })
+    case 'Edit':
+      return editTask(tasks, task, action, actor)
     case 'Resolve':
-      return task.state._tag === 'Blocked'
-        ? Effect.succeed<BoardTask>({
-            ...task,
-            lastResolution: {
-              reason: task.state.reason,
-              member: actor.threadId,
-              resolution: action.resolution,
-            },
-            state: { _tag: 'Open' },
-          })
-        : rejectTaskChange('NotReady')
+      return resolveTask(task, action, actor)
     case 'Cancel':
-      return cancelBoardTask(task, action.reason, actor)
+      return cancelTask(tasks, task, action)
     default:
       return settleAttempt(task, action, actor)
   }

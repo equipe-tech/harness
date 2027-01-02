@@ -3,16 +3,18 @@ import type { ThreadRequest } from '@harness/agent-loop/thread-requests'
 import { deliverySettlement, readHistoryRows, receiptEvent } from '@harness/agent-loop/thread-store'
 import type { SavedRow } from '@harness/agent-loop/thread-store'
 import { BoardError } from '@harness/contracts/board'
-import type { BoardInvitation, BoardReceipt } from '@harness/contracts/board'
-import type { InputId, ToolCallId } from '@harness/contracts/ids'
+import type { BoardReceipt, ObjectiveId } from '@harness/contracts/board'
+import { InputId } from '@harness/contracts/ids'
+import type { ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
+import { accessBoard } from './board-access.ts'
 import type { BoardExecution } from './board-execution.ts'
-import { reserveMember } from './board-journal.ts'
+import { advanceBoard } from './board-journal.ts'
 
-const invitationText =
-  'You are invited to work on a shared objective. Read it with board. Share only deliberate findings or tasks. Your reply stays private.'
+export const invitationText =
+  'You are invited to work on the shared Board of this group. Read it with board. Share only deliberate findings or tasks. Your reply stays private.'
 
 type PeerDispatch = {
   readonly receipt: BoardReceipt & { readonly inputId: InputId }
@@ -23,12 +25,12 @@ type PeerDispatch = {
 export const savedDispatch = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   actor: BoardExecution,
-  invitation: BoardInvitation,
+  member: ThreadId,
   receipt: BoardReceipt,
 ) {
-  const { inputId } = receipt
+  const { inputId, objective } = receipt
 
-  if (!inputId || receipt.objective !== invitation.objective) {
+  if (!inputId) {
     return yield* new BoardError({ reason: 'Unavailable' })
   }
 
@@ -42,7 +44,7 @@ export const savedDispatch = Effect.fnUntraced(function* (
     FROM board_dispatches d JOIN board_invitations i USING (input_id)
     JOIN thread_events e ON e.thread_id = i.source AND e.sequence = d.source_sequence
     WHERE i.input_id = ${inputId} AND i.source = ${actor.threadId}
-      AND i.thread_id = ${invitation.member} AND i.objective = ${invitation.objective}
+      AND i.thread_id = ${member} AND i.objective = ${objective}
       AND (i.retired = 0 OR EXISTS (
         SELECT 1 FROM board_peer_starts WHERE input_id = i.input_id
       ))
@@ -54,8 +56,8 @@ export const savedDispatch = Effect.fnUntraced(function* (
     intent?._tag !== 'ThreadRequested' ||
     intent.runId !== actor.runId ||
     intent.request !== inputId ||
-    intent.target !== invitation.member ||
-    intent.invitation !== invitation.objective
+    intent.target !== member ||
+    intent.invitation !== objective
   ) {
     return yield* new BoardError({ reason: 'Denied' })
   }
@@ -67,33 +69,59 @@ export const savedDispatch = Effect.fnUntraced(function* (
   } satisfies PeerDispatch
 })
 
+export const reserveInvitation = (
+  sql: SqlClient.SqlClient,
+  { threadId }: BoardExecution,
+  invitation: {
+    readonly objective: ObjectiveId
+    readonly member: ThreadId
+    readonly inputId: InputId
+  },
+) => sql`
+  INSERT INTO board_invitations(input_id, objective, thread_id, source, retired)
+  VALUES (${invitation.inputId}, ${invitation.objective}, ${invitation.member}, ${threadId}, 0)
+`
+
 export const dispatchPeer = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   actor: BoardExecution,
-  invitation: BoardInvitation,
+  { member, revision }: { readonly member: ThreadId; readonly revision: number },
   toolCallId: ToolCallId,
   capacity: boolean,
 ) {
+  const { objective, room } = yield* accessBoard(sql, actor)
+
+  const [eligible] = yield* sql`
+    SELECT 1 FROM room_members m JOIN threads t ON t.id = m.thread_id
+    WHERE m.room = ${room} AND t.id = ${member} AND t.id <> ${actor.threadId} AND t.read_only = 0
+      AND NOT EXISTS (SELECT 1 FROM thread_starts WHERE id = t.id)
+  `
+
+  if (!actor.mayCoordinate || !eligible) {
+    return yield* new BoardError({ reason: 'Denied' })
+  }
+
   if (!capacity) {
     return yield* new BoardError({ reason: 'Limit' })
   }
 
-  const receipt = yield* reserveMember(sql, actor, invitation)
-  const { member: target, objective } = invitation
-  const { inputId: request } = receipt
+  const receipt = yield* advanceBoard(sql, { objective, revision })
+  const inputId = InputId.make('invitation:' + actor.operation)
+
+  yield* reserveInvitation(sql, actor, { objective, member, inputId })
 
   yield* saveDispatch(sql, actor, {
     _tag: 'ThreadRequested',
     runId: actor.runId,
-    request,
-    target,
+    request: inputId,
+    target: member,
     toolCallId,
     text: invitationText,
     notify: false,
     invitation: objective,
   })
 
-  return receipt
+  return { ...receipt, inputId }
 })
 
 export const saveDispatch = Effect.fnUntraced(function* (

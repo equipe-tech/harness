@@ -279,34 +279,45 @@ test('a saved Continue cannot bypass a stopped invitation or block retirement', 
     }),
   ))
 
-test('private input takes over without accepting or carrying a previously queued Board Continue', () =>
+test('a private message enters the paid run once together with an earlier Board Continue', () =>
   run(
     Effect.gen(function* () {
-      const { store, target, execution, released, provider } = yield* recovery()
+      const { store, target, execution, released, provider, debit } = yield* recovery()
+      const privateInput = InputId.make('dm')
 
       yield* store.append(target, continuation)
-
-      const privateInput = InputId.make('dm')
 
       yield* execution.submit({ id: target, inputId: privateInput, text: 'Work in private.' })
 
       const events = yield* released
 
       expect(pendingInput(events)).toEqual([])
-      expect(tagged(events, 'RunCancelled')).toMatchObject([{ runId: reviewer }])
-      expect(tagged(events, 'InputWithdrawn')).toMatchObject([{ inputId }])
+      expect(tagged(events, 'RunCancelled')).toEqual([])
+      expect(tagged(events, 'InputWithdrawn')).toEqual([])
 
       expect(tagged(events, 'InputAccepted')).toMatchObject([
         { runId: reviewer },
-        { inputId: privateInput },
+        { inputId, runId: reviewer },
+        { inputId: privateInput, runId: reviewer },
       ])
 
-      expect(provider.requestAt(0).runId).not.toBe(reviewer)
-      expect(provider.requestAt(0).messages.at(-1)).toMatchObject({ text: 'Work in private.' })
+      const request = provider.requestAt(0)
+
+      expect(provider.requests).toHaveLength(1)
+      expect(request.runId).toBe(reviewer)
+      expect(completed(request, wake.toolCallId)).toContain('"until":"Ready"')
+
+      expect(
+        request.messages.filter(
+          (entry) => entry._tag === 'UserMessage' && entry.text === 'Work in private.',
+        ),
+      ).toHaveLength(1)
+
+      expect(yield* debit).toEqual([[1]])
     }),
   ))
 
-test('only a verified Board Continue preserves the original invitation, not ordinary Continue or private input', () =>
+test('only a verified Board Continue preserves the original invitation and private input brings the access of the user', () =>
   run(
     Effect.gen(function* () {
       const { store, target, accepted, receipt, charge } = yield* readyPeer
@@ -342,7 +353,14 @@ test('only a verified Board Continue preserves the original invitation, not ordi
 
       expect(status(later)).toMatchObject({ status: 'taken_over' })
       expect(invitationRun(later, reviewer)?.takeover).toBe(10)
-      expect(planningOrigin(later, target, reviewer)).toBeUndefined()
+
+      expect(planningOrigin(later, target, reviewer)).toMatchObject({
+        inputId: receipt.inputId,
+        kind: 'User',
+        source: null,
+        directed: true,
+        mayCoordinate: false,
+      })
     }),
   ))
 

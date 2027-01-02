@@ -9,7 +9,6 @@ import { Effect, Layer, Option } from 'effect'
 import { git } from './git-checkout.ts'
 import { planRequest } from './request-intent.ts'
 import { appendEvents, archivedAndCleaned, run, startedInput } from './scenario.test-utils.ts'
-import { goal } from './team-board.fixture.ts'
 import { makeTeamBoard } from './team-board.ts'
 import { ThreadDeletion, threadDeletionLayer } from './thread-deletion.ts'
 import { ThreadExecution } from './thread-execution.ts'
@@ -31,9 +30,7 @@ const protect = Effect.fnUntraced(function* (
 
   yield* appendEvents(database, threadId, startedInput(inputId, runId))
 
-  yield* authority.withOwnership(threadId, (owner) =>
-    owner.trackRun(board.open(call, goal, { threadId, inputId, audience: null })),
-  )
+  yield* authority.withOwnership(threadId, (owner) => owner.trackRun(board.openTeam(call, {})))
 
   yield* appendEvents(database, threadId, [ended(runId)])
 })

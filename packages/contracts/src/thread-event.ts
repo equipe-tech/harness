@@ -150,6 +150,7 @@ export const ThreadEventData = Schema.Union([
     continuation: Schema.optionalKey(Schema.Literal(true)),
     mayCoordinate: Schema.optionalKey(Schema.Literal(true)),
     mayNotify: Schema.optionalKey(Schema.Literal(true)),
+    mayUseBoard: Schema.optionalKey(Schema.Literal(true)),
     model: Schema.optionalKey(Schema.NonEmptyString),
     background: Schema.optionalKey(
       Schema.Array(

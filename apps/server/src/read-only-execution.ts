@@ -26,6 +26,7 @@ export const readOnlyExecution = {
   cancelInput: readOnly,
   follow: () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
   updateSettings: readOnly,
+  commandIds: () => Effect.succeed(new Set<number>()),
   closeCommandSessions: () => Effect.void,
   releaseTaskWorktrees: () => Effect.void,
   summarizeInheritance: readOnly,

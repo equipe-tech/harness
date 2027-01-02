@@ -12,31 +12,37 @@ import {
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { turn } from './board-expansion.fixture.ts'
 import { pollUntil, reply, run, tagged, threadProject } from './scenario.test-utils.ts'
-import { goal, planningServer } from './team-board.fixture.ts'
+import { criteria, planningServer } from './team-board.fixture.ts'
 import { completed } from './thread-requests.fixture.ts'
 import type { Turn } from './thread-requests.fixture.ts'
 
 const receipt = Schema.decodeUnknownSync(Schema.fromJsonString(BoardReceipt))
 
 const review = {
-  revision: 4,
+  revision: 5,
   generation: 1,
   assessment: 'Reviewed the regression test and verified the build.',
   report: 'Import verified.',
 }
 
 const start: ReadonlyArray<Turn> = [
-  turn('open_team', 'open', goal),
+  turn('open_team', 'open', { criteria }),
   turn('plan_board', 'create', {
-    revision: 1,
-    action: { _tag: 'Create', title: 'Check imports', expected: 'Test and review', needs: [] },
+    revision: 2,
+    action: {
+      _tag: 'Create',
+      title: 'Check imports',
+      expected: 'Test and review',
+      needs: [],
+      guaranteed: true,
+    },
   }),
-  turn('work_board', 'claim', { revision: 2, action: { _tag: 'Claim' } }),
+  turn('work_board', 'claim', { revision: 3, action: { _tag: 'Claim' } }),
   (request) => {
     const { task, attempt } = receipt(completed(request, 'claim'))
 
     return turn('work_board', 'complete', {
-      revision: 3,
+      revision: 4,
       action: {
         _tag: 'Complete',
         task: task ?? '',

@@ -26,8 +26,8 @@ const boardRoom = Effect.gen(function* () {
   const { sql, room, project, group } = fixture
 
   yield* sql`
-    INSERT INTO team_boards (room, project, group_id, revision)
-    VALUES (${room}, ${project}, ${group}, 7)
+    INSERT INTO team_boards (room, project, group_id, revision, slots)
+    VALUES (${room}, ${project}, ${group}, 7, 8)
   `
 
   return fixture
@@ -126,25 +126,29 @@ test('checks effective project, promotion and restore without treating a rename 
     }),
   ))
 
-test('a move suspends the departing owner, retires its invitations and pauses only its goals', () =>
+test('a move suspends the departing owner, retires its invitations and leaves no reviewer', () =>
   timed(
     Effect.gen(function* () {
       const { sql, source, target, room, project, policy } = yield* boardRoom
 
       yield* sql`
-        INSERT INTO board_objectives (id, room, origin, input_id, goal, criteria, revision, paused)
-        VALUES ('build', ${room}, ${source}, 'request', 'Build', 'Artifact', 2, 0),
-          ('audit', ${room}, ${target}, 'check', 'Audit', 'Report', 5, 0)
+        INSERT INTO board_objectives (id, room, origin, revision)
+        VALUES ('build', ${room}, ${source}, 2)
+      `
+
+      yield* sql`
+        INSERT INTO board_reviewers (objective, criteria, reviewer, generation)
+        VALUES ('build', 'The build passes', ${source}, 1)
       `
 
       yield* sql`
         INSERT INTO board_runs (thread_id, run_id, objective, input_id, revoked)
-        VALUES (${source}, 'first', 'build', 'request', 0), (${target}, 'second', 'audit', 'check', 0)
+        VALUES (${source}, 'first', 'build', 'request', 0), (${target}, 'second', 'build', 'check', 0)
       `
 
       yield* sql`
         INSERT INTO board_invitations (objective, thread_id, input_id, source, retired)
-        VALUES ('build', ${target}, 'out', ${source}, 0), ('audit', ${source}, 'in', ${target}, 0)
+        VALUES ('build', ${target}, 'out', ${source}, 0), ('build', ${source}, 'in', ${target}, 0)
       `
 
       const body = JSON.stringify({
@@ -165,12 +169,11 @@ test('a move suspends the departing owner, retires its invitations and pauses on
 
       expect(yield* sql`SELECT revision FROM team_boards`.values).toEqual([[8]])
 
-      expect(
-        yield* sql`SELECT id, revision, paused FROM board_objectives ORDER BY id`.values,
-      ).toEqual([
-        ['audit', 6, 0],
-        ['build', 3, 1],
-      ])
+      expect(yield* sql`SELECT revision FROM board_objectives`.values).toEqual([[3]])
+
+      expect(yield* sql`SELECT criteria, reviewer, generation FROM board_reviewers`.values).toEqual(
+        [['The build passes', null, 2]],
+      )
 
       expect(yield* sql`SELECT run_id, revoked FROM board_runs ORDER BY run_id`.values).toEqual([
         ['first', 1],

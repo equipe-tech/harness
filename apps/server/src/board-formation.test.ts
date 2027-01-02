@@ -1,64 +1,110 @@
 import { expect, test } from 'bun:test'
 
-import { Effect } from 'effect'
+import { Effect, Stream } from 'effect'
 
+import { responseEnded, toolCall } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import {
+  answer,
+  approved,
+  ask,
+  askedAgain,
+  grouped,
+  pendingQuestion,
+  proposal,
+  repeat,
+} from './board-consent.fixture.ts'
 import { timed } from './room-delivery.fixture.ts'
-import { createThread } from './scenario.test-utils.ts'
-import { directedBoard, goal, withTeam } from './team-board.fixture.ts'
+import { createThread, run, tagged } from './scenario.test-utils.ts'
+import { approveTeam, criteria, directedBoard, planningServer } from './team-board.fixture.ts'
+import type { Turn } from './thread-requests.fixture.ts'
 
-test('adding a reader without a post invalidates approval before formation', () =>
-  timed(
+test('a reader that joined after the question needs the user to approve again', () =>
+  run(
     Effect.gen(function* () {
-      const { database, project, policy, group, audience, direction, board, plan, asSource, sql } =
-        yield* directedBoard
-
+      const room = yield* grouped
+      const { database, project, policy, group, source, target, sql } = room
+      const server = yield* planningServer(room, [proposal, repeat])
+      const { pending } = yield* ask(server, room)
       const reader = yield* createThread(database, project)
 
       yield* policy.group({ action: 'add', project, group, expectedGroup: null, threads: [reader] })
 
-      expect(yield* audience).toMatchObject({
-        ...direction.audience,
-        members: [...direction.audience.members, reader].sort(),
+      yield* server.execution.submit(answer(source, pending, approved))
+
+      const history = yield* askedAgain(server, source)
+
+      expect(tagged(history, 'QuestionAsked')[1]?.team).toMatchObject({
+        audience: { members: [source, target, reader].sort() },
       })
 
-      const stale = asSource(board.open(plan('open'), goal, direction))
+      const current = yield* pendingQuestion(room, server)
 
-      expect(yield* Effect.flip(stale)).toMatchObject({ reason: 'Changed' })
-      expect(yield* sql`SELECT count(*) FROM board_objectives`.values).toEqual([[0]])
+      expect(current.questions[0]?.preview).toContain(`| ID "${reader}"`)
+      expect(yield* sql`SELECT id FROM board_objectives`).toEqual([])
     }),
   ))
 
-test('a successful formation retry binds its call ID across reopens and operation kinds', () =>
-  withTeam(({ board, reopen, opened, direction, plan, target, reservation }) =>
-    Effect.gen(function* () {
-      const { objective, revision } = reservation
-      const retry = plan('recover')
+const guaranteed: Turn = () =>
+  Stream.make(
+    toolCall('open_team', 'guarantee', { criteria: 'Publish the artifact' }),
+    responseEnded('ToolUse'),
+  )
 
-      expect(yield* board.open(retry, goal, direction)).toEqual(opened)
+test('approving the group does not approve criteria that the question did not show', () =>
+  run(
+    Effect.gen(function* () {
+      const room = yield* grouped
+      const { source, sql } = room
+
+      const server = yield* planningServer(room, [proposal, guaranteed])
+      const { pending: question } = yield* ask(server, room)
+
+      yield* server.execution.submit(answer(source, question, approved))
+
+      const asked = tagged(yield* askedAgain(server, source), 'QuestionAsked')[1]
+
+      expect(asked?.team).toMatchObject({ _tag: 'Open', criteria: 'Publish the artifact' })
+      expect(asked?.questions[0]?.preview).toContain('| Publish the artifact')
+      expect(yield* sql`SELECT room FROM team_boards`).toEqual([])
+    }),
+  ))
+
+test('repeating an opening with criteria under the same call ID starts one guarantee', () =>
+  timed(
+    Effect.gen(function* () {
+      const team = yield* directedBoard
+      const { board, reopen, plan, asSource, sql } = team
+      const call = plan('guarantee')
+
+      const { objective } = yield* asSource(approveTeam(team, plan('open')))
+      const receipt = { objective, revision: 2 }
+
+      expect(yield* asSource(board.openTeam(call, { criteria }))).toEqual({
+        _tag: 'Opened',
+        receipt,
+      })
 
       const restored = yield* reopen()
-      const conflict = { reason: 'Conflict' }
+      const again = asSource(restored.openTeam(call, { criteria }))
+      const other = asSource(restored.openTeam(call, { criteria: 'Publish' }))
+      const second = asSource(restored.openTeam(plan('second'), { criteria }))
 
-      const create = restored.mutate(retry, {
-        objective,
-        revision,
-        action: { _tag: 'Create', title: 'Review', expected: 'Report', needs: [] },
-      })
+      const create = asSource(
+        restored.mutate(call, {
+          revision: 2,
+          action: { _tag: 'Create', title: 'Review', expected: 'Report', needs: [] },
+        }),
+      )
 
-      expect(yield* Effect.flip(create)).toMatchObject(conflict)
+      expect(yield* again).toEqual({ _tag: 'Opened', receipt })
+      expect(yield* Effect.flip(other)).toMatchObject({ reason: 'Conflict' })
+      expect(yield* Effect.flip(create)).toMatchObject({ reason: 'Conflict' })
+      expect(yield* Effect.flip(second)).toMatchObject({ reason: 'GuaranteeActive' })
 
-      const invite = restored.invite(retry, { objective, revision, member: target })
-      const different = restored.open(retry, { ...goal, goal: 'Publish' }, direction)
+      expect(yield* sql`SELECT criteria, generation FROM board_reviewers`.values).toEqual([
+        ['Build passes and change is reviewed', 1],
+      ])
 
-      expect(yield* Effect.flip(invite)).toMatchObject(conflict)
-      expect(yield* Effect.flip(different)).toMatchObject(conflict)
-      expect(yield* restored.open(retry, goal, direction)).toEqual(opened)
-
-      expect(yield* restored.read(plan('read'), objective)).toMatchObject({
-        revision: 2,
-        tasks: [],
-      })
-
-      expect(yield* restored.audience(plan('audience'))).toMatchObject({ revision: 2 })
+      expect(yield* sql`SELECT revision FROM board_objectives`.values).toEqual([[2]])
     }),
   ))

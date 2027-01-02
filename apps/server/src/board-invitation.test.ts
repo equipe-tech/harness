@@ -10,7 +10,7 @@ import { responseEnded, toolCall } from '../../../packages/agent-loop/src/agent-
 import { pendingQuestion } from './board-consent.fixture.ts'
 import { deliveryRoom } from './room-delivery.fixture.ts'
 import { pollUntil, reply, run, tagged } from './scenario.test-utils.ts'
-import { goal, privateReference } from './team-board.fixture.ts'
+import { privateReference } from './team-board.fixture.ts'
 import {
   completed,
   conversation,
@@ -47,8 +47,8 @@ const team = Effect.fnUntraced(function* (
   const prior = { single: 0, full: 8, mixed: 7 }[scenario]
 
   const planner = [
-    turn('open_team', 'propose', goal),
-    turn('open_team', 'open', goal),
+    turn('open_team', 'propose', {}),
+    turn('open_team', 'open', {}),
     ...(scenario === 'mixed' ? [send(target, false)] : []),
     ...Array.from({ length: prior }, (_, i) =>
       turn('invite_peer', 'prior' + i, { member: target, revision: i + 1 }),
@@ -139,7 +139,7 @@ test('an authorized peer plans from its first request and only its deliberate Ro
         expect(names(first)).toContain('plan_board')
         expect(names(first)).not.toContain('invite_peer')
         expect(names(first)).not.toContain('message_thread')
-        expect(board).toMatchObject({ ...goal, origin: source, revision: 2, tasks: [] })
+        expect(board).toMatchObject({ origin: source, revision: 2, tasks: [] })
 
         expect(tagged(events, 'ThreadRequested')).toMatchObject([
           { invitation: board.objective, target, notify: false },
@@ -193,7 +193,7 @@ test('an exhausted invitation budget reports the limit instead of a permission e
         toolCallId: 'invite',
         outcome: {
           _tag: 'Failed',
-          message: 'The team limit was reached. Do not open another objective to retry.',
+          message: expect.stringContaining('The limit of this run or Board was reached.'),
         },
       })
     }),

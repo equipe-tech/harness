@@ -13,13 +13,12 @@ import { SqlClient } from 'effect/sql'
 
 import type { ThreadExecution } from './thread-execution.ts'
 
-const originalRecipient = 'SELECT id FROM board_objectives WHERE origin = OLD.id'
-
 export const boardReportSchema: ReadonlyArray<string> = [
   `CREATE TABLE IF NOT EXISTS board_reports (
     objective TEXT NOT NULL REFERENCES board_reviewers(objective),
     revision INTEGER NOT NULL CHECK (revision > 0),
     generation INTEGER NOT NULL CHECK (generation > 0),
+    reviewer TEXT NOT NULL,
     delivery_id TEXT NOT NULL UNIQUE,
     assessment TEXT NOT NULL,
     text TEXT NOT NULL,
@@ -36,21 +35,19 @@ export const boardReportSchema: ReadonlyArray<string> = [
   ) STRICT, WITHOUT ROWID`,
   `CREATE TRIGGER IF NOT EXISTS board_report_delete AFTER DELETE ON threads
   BEGIN
-    DELETE FROM board_report_receipts WHERE objective IN (${originalRecipient});
-    DELETE FROM board_reports WHERE objective IN (${originalRecipient});
+    DELETE FROM board_report_receipts WHERE recipient=OLD.id;
+    DELETE FROM board_reports WHERE reviewer=OLD.id;
   END`,
 ]
 
 const pending = (sql: SqlClient.SqlClient) => sql`
   FROM board_reports p
-  JOIN board_reviewers a ON a.objective=p.objective AND a.generation=p.generation
-    AND a.sealed_revision=p.revision
-  JOIN board_objectives o ON o.id=p.objective AND o.revision=p.revision
+  JOIN board_objectives o ON o.id=p.objective
   JOIN team_boards b ON b.room=o.room
   JOIN rooms r ON r.id=b.room AND r.project=b.project AND r.group_id=b.group_id
-  JOIN room_members m ON m.room=r.id AND m.thread_id=a.reviewer
+  JOIN room_members m ON m.room=r.id AND m.thread_id=p.reviewer
   JOIN threads t ON t.id=m.thread_id
-  WHERE o.paused=0 AND t.read_only=0 AND t.side_access IS NULL
+  WHERE t.read_only=0 AND t.side_access IS NULL
     AND NOT EXISTS (SELECT 1 FROM board_report_receipts d
       WHERE d.objective=p.objective AND d.revision=p.revision)
     AND NOT EXISTS (SELECT 1 FROM workspace_settings WHERE name='coordination' AND value='false')
@@ -75,7 +72,7 @@ const reportScope = (sql: SqlClient.SqlClient, batch?: Affected) => {
   const where = []
 
   if (batch.threads.size) {
-    where.push(sql`a.reviewer IN ${sql.in([...batch.threads])}`)
+    where.push(sql`p.reviewer IN ${sql.in([...batch.threads])}`)
   }
 
   if (batch.rooms.size) {
@@ -91,7 +88,7 @@ const reportScope = (sql: SqlClient.SqlClient, batch?: Affected) => {
 
 export const pendingBoardReports = (reader: SqlClient.SqlClient, affected?: Affected) =>
   reader<{ readonly deliveryId: string; readonly threadId: ThreadId }>`
-    SELECT p.delivery_id AS deliveryId,a.reviewer AS threadId ${pending(reader)} AND (${reportScope(reader, affected)}) ORDER BY p.objective, p.revision
+    SELECT p.delivery_id AS deliveryId,p.reviewer AS threadId ${pending(reader)} AND (${reportScope(reader, affected)}) ORDER BY p.objective, p.revision
   `
 
 const validReport = Schema.is(
@@ -121,7 +118,7 @@ export const makeBoardReports = Effect.fnUntraced(function* (
   const deliver = Effect.fnUntraced(function* (deliveryId: string, releasing?: ThreadId) {
     const [report] = yield* sql`
       SELECT p.objective, p.revision, p.generation, p.delivery_id AS deliveryId,
-        p.assessment, p.text, a.reviewer AS recipient
+        p.assessment, p.text, p.reviewer AS recipient
       ${pending(sql)} AND p.delivery_id=${deliveryId}
     `
 

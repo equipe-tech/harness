@@ -4,7 +4,6 @@ import { savedWatches } from '@harness/agent-loop/background-waits'
 import { coordinationScope } from '@harness/agent-loop/run-authority'
 import { residentDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { BoardReceipt, BoardSnapshot } from '@harness/contracts/board'
-import { InputId } from '@harness/contracts/ids'
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Clock, Deferred, Effect, Layer, Schema, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -14,7 +13,6 @@ import { turn } from './board-expansion.fixture.ts'
 import { invitationAccess, invitationRun } from './invitation-run.ts'
 import { deliveryRoom } from './room-delivery.fixture.ts'
 import { pollUntil, reply, run, tagged } from './scenario.test-utils.ts'
-import { planningServer } from './team-board.fixture.ts'
 import { makeTeamBoard } from './team-board.ts'
 import {
   completed,
@@ -406,46 +404,5 @@ test('an unavailable admission reader is retried without treating a later revoca
       expect(yield* access(target, invitation)).toBe(false)
       expect(reads).toBe(4)
       expect(yield* sql`SELECT state FROM board_waits`.values).toEqual([['Cancelled']])
-    }),
-  ))
-
-test('a private DM queued after charge preempts the unread result even with planning off', () =>
-  run(
-    Effect.gen(function* () {
-      const room = yield* deliveryRoom
-      const { target, store, sql, database, directory } = room
-      const { runId, toolCallId } = yield* charged(room)
-      const inputId = InputId.make('takeover')
-
-      yield* store.append(target, {
-        _tag: 'InputQueued',
-        inputId,
-        delivery: 'FollowUp',
-        text: 'Private next task.',
-        attachments: [],
-        mentions: [],
-      })
-
-      expect(yield* sql`SELECT state,settled FROM board_waits`.values).toEqual([['Cancelled', 0]])
-
-      const server = yield* planningServer(
-        { database, directory, id: target },
-        [reply('Starting fresh.')],
-        false,
-      )
-
-      const history = yield* runsEnded(server, target, 1)
-
-      expect(tagged(history, 'RunCancelled')).toMatchObject([{ runId }])
-
-      expect(tagged(history, 'ToolCallFinished')).toMatchObject([
-        { runId, toolCallId, outcome: { _tag: 'Completed' } },
-      ])
-
-      expect(tagged(history, 'InputAccepted')).toMatchObject([{ runId }, { inputId }])
-      expect(yield* sql`SELECT settled FROM board_waits`.values).toEqual([[1]])
-      expect(server.provider.requests).toHaveLength(1)
-      expect(server.provider.requestAt(0).runId).not.toBe(runId)
-      expect(names(server.provider.requestAt(0))).not.toContain('work_board')
     }),
   ))

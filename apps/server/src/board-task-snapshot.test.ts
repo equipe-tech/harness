@@ -1,9 +1,11 @@
 import { expect, test } from 'bun:test'
 
+import type { RunId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
 
 import type { reservedBoard } from './team-board.fixture.ts'
 import { withTeam } from './team-board.fixture.ts'
+import { userStops } from './thread-requests.events.fixture.ts'
 
 const claimedByReviewer = Effect.fnUntraced(function* ({
   board,
@@ -26,26 +28,33 @@ const claimedByReviewer = Effect.fnUntraced(function* ({
   return { objective, task, attempt, runId: owner.runId }
 })
 
-test('pausing the owning run suspends the saved claim and advances the revision', () =>
-  withTeam((team) =>
-    Effect.gen(function* () {
-      const { board, target, store, plan } = team
-      const { objective, task, attempt, runId } = yield* claimedByReviewer(team)
+const pausedRun = (runId: RunId) =>
+  ({ _tag: 'RunPaused', runId, reason: 'RateLimited', message: 'Paused' }) as const
 
-      yield* store.append(target, {
-        _tag: 'RunPaused',
-        runId,
-        reason: 'RateLimited',
-        message: 'Paused',
-      })
+test.each([
+  { stop: 'pausing', event: pausedRun, state: 'Claimed', revision: 4 },
+  { stop: 'cancelling', event: userStops, state: 'Suspended', revision: 5 },
+])(
+  '$stop the owning run leaves its task $state, held and listed as stopped',
+  ({ event, state, revision }) =>
+    withTeam((team) =>
+      Effect.gen(function* () {
+        const { board, target, store, plan } = team
+        const { objective, task, attempt, runId } = yield* claimedByReviewer(team)
 
-      expect(yield* board.read(plan('read'), objective)).toMatchObject({
-        revision: 5,
-        ready: [],
-        tasks: [{ id: task, state: { _tag: 'Suspended', member: target, run: runId, attempt } }],
-      })
-    }),
-  ))
+        expect(yield* board.read(plan('before'), objective)).toMatchObject({ stopped: [] })
+
+        yield* store.append(target, event(runId))
+
+        expect(yield* board.read(plan('read'), objective)).toMatchObject({
+          revision,
+          ready: [],
+          stopped: [task],
+          tasks: [{ id: task, state: { _tag: state, member: target, run: runId, attempt } }],
+        })
+      }),
+    ),
+)
 
 test('the next member reads the blocker resolution without bypassing new prerequisites', () =>
   withTeam((team) =>
@@ -67,10 +76,10 @@ test('the next member reads the blocker resolution without bypassing new prerequ
 
       const prerequisite = yield* Effect.fromNullishOr(dependency.task)
 
-      yield* board.mutate(plan('link'), {
+      yield* board.mutate(plan('edit'), {
         objective,
         revision: 6,
-        action: { _tag: 'Link', task, needs: [prerequisite] },
+        action: { _tag: 'Edit', task, needs: [prerequisite], reason: 'Check the license first' },
       })
 
       yield* board.mutate(plan('resolve'), {

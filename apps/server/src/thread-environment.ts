@@ -182,6 +182,7 @@ export const makeThreadEnvironment = <E>(
       taskWorktrees,
       summarizeInheritance: yield* makeInheritanceSummaries(database, tools),
       withIdleCheckout: sessions.withIdleCheckout,
+      commandIds: sessions.sessionIds,
       closeCommandSessions: (ids: ReadonlyArray<ThreadId>) =>
         Effect.forEach(ids, sessions.closeThread, { discard: true }).pipe(
           Effect.andThen(terminals.closeThreads(ids)),

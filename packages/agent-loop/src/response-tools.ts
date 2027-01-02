@@ -6,13 +6,18 @@ import type { CodeModeCells } from './code-mode-cells.ts'
 import { codeModeCatalog, codeModeTools, loopCatalog } from './code-mode-tools.ts'
 import type { LoopCatalog } from './code-mode-tools.ts'
 import type { ModelCapability, ModelSettings } from './model-provider.ts'
-import { coordinationScope, planningOrigin } from './run-authority.ts'
+import { coordinationScope, latestDecision, planningOrigin } from './run-authority.ts'
 import type { CoordinationScope, PlanningOrigin } from './run-authority.ts'
 import type { Run } from './run-response.ts'
 import { sideChatRefusal } from './side-chat-role.ts'
 import { pendingInterrupt } from './thread-control.ts'
 import type { ThreadControl } from './thread-control.ts'
-import { isTeamProposal, ThreadCoordination, startPeersName } from './thread-coordination.ts'
+import {
+  isTeamProposal,
+  reachesBoard,
+  startPeersName,
+  ThreadCoordination,
+} from './thread-coordination.ts'
 import type { CoordinationAccess } from './thread-coordination.ts'
 import type { ThreadStore } from './thread-store.ts'
 import type { ToolOutputSpill } from './tool-output.ts'
@@ -76,7 +81,12 @@ export const responseTools = Effect.fnUntraced(function* (
       return bind(catalog, catalog.workTools(registry))
     }
 
-    return { Requests: toolsFor('Requests'), Room: toolsFor('Room'), Board: toolsFor('Board') }
+    return {
+      Requests: toolsFor('Requests'),
+      Room: toolsFor('Room'),
+      Board: toolsFor('Board'),
+      Review: toolsFor('Review'),
+    }
   }
 
   const scoped = coordination && {
@@ -85,7 +95,7 @@ export const responseTools = Effect.fnUntraced(function* (
   }
 
   const permittedTools = (current: typeof standard, origin: PlanningOrigin) =>
-    origin.peerDecision?.action === 'Declined'
+    latestDecision(origin.decisions, 'Peers')?.action === 'Declined'
       ? { ...current, tools: current.tools.filter(({ name }) => name !== startPeersName) }
       : current
 
@@ -110,7 +120,7 @@ export const responseTools = Effect.fnUntraced(function* (
 
     const catalog = scoped[scope]
 
-    if (!coordination.openTeam && access !== 'Board') {
+    if (!coordination.openTeam && !reachesBoard(access)) {
       return catalog[access]
     }
 

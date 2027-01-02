@@ -303,25 +303,29 @@ const reviewInput = Effect.fnUntraced(function* ({
     )
 })
 
-test('a parked Board call and its unread result both defer a pending Room delivery', () =>
+test.each([
+  { stage: 'parked', last: 'ResponseEnded' },
+  { stage: 'charged', last: 'ToolCallFinished' },
+])('a $stage Board call accepts a pending Room delivery', ({ stage, last }) =>
   timed(
     Effect.gen(function* () {
       const room = yield* readyPeer
-      const { store, target } = room
-      const parked = yield* store.read(target)
+      const { store, target, charge } = room
       const submit = yield* reviewInput(room)
-      const refused = { _tag: 'DeferredInputRefused', reason: 'BoardWait' }
 
-      expect(yield* Effect.flip(submit())).toMatchObject(refused)
-      expect(yield* store.read(target)).toEqual(parked)
-      expect(yield* room.charge).toBe(true)
+      yield* Effect.when(charge, Effect.succeed(stage === 'charged'))
 
-      const charged = yield* store.read(target)
+      const before = yield* store.read(target)
 
-      expect(yield* Effect.flip(submit())).toMatchObject(refused)
-      expect(yield* store.read(target)).toEqual(charged)
+      expect(before.at(-1)).toMatchObject({ _tag: last })
+      expect(yield* submit()).toMatchObject({ inputId: 'room:Review', interrupt: true })
+
+      const added = yield* store.read(target)
+
+      expect(added.slice(before.length)).toMatchObject([{ inputId: 'room:Review' }])
     }),
-  ))
+  ),
+)
 
 test('removing a project before the first append refuses the still-pending delivery', () =>
   timed(

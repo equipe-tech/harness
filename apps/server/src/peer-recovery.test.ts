@@ -10,14 +10,20 @@ import { post } from './board-consent.fixture.ts'
 import { makeCoordinationOperations } from './coordination-operations.ts'
 import { git } from './git-checkout.ts'
 import { authorizePeer } from './peer-admission.ts'
-import { approvedStart, recoveredStart, reserveStart, saveStart } from './peer-recovery.fixture.ts'
+import {
+  approvedStart,
+  leaveGroup,
+  recoveredStart,
+  reserveStart,
+  saveStart,
+} from './peer-recovery.fixture.ts'
 import { makeRequestDelivery, trackRequest } from './request-delivery.ts'
 import { run, tagged, startedInput } from './scenario.test-utils.ts'
 import { privateReference } from './team-board.fixture.ts'
 import { ThreadArchive } from './thread-archive.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { ThreadOrganization } from './thread-organization.ts'
-import { ended } from './thread-requests.events.fixture.ts'
+import { ended, userStops } from './thread-requests.events.fixture.ts'
 import { names, requestServer, conversation } from './thread-requests.fixture.ts'
 import { commit } from './worktree-placement.fixture.ts'
 
@@ -39,29 +45,54 @@ const changes = [
   },
 ]
 
-test.each(changes)('a change to $name invalidates the decision before reservation', ({ change }) =>
+test('a batch planned against an older plan saves nothing', () =>
   run(
     Effect.gen(function* () {
-      const team = yield* approvedStart()
-      const { sql, source, store, confirm } = team
+      const { sql, source, store, confirm } = yield* approvedStart()
 
-      yield* change(team)
+      yield* sql`UPDATE board_objectives SET revision=revision+1`
 
       expect(yield* Effect.flip(confirm())).toMatchObject({ reason: 'Changed' })
       expect(tagged(yield* store.read(source), 'ThreadRequested')).toEqual([])
       expect(yield* sql`SELECT count(*) FROM board_invitations`.values).toEqual([[0]])
     }),
-  ),
-)
+  ))
 
-test.each(changes)('a change to $name invalidates a saved start before recovery', ({ change }) =>
+test.each(changes)('a change to $name does not hold back a saved start', ({ change }) =>
   run(
     Effect.gen(function* () {
       const team = yield* reserveStart()
-      const { sql, request } = team
+      const { request } = team
 
       yield* change(team)
 
+      const { origin, peer } = yield* recoveredStart(team)
+
+      expect(tagged(origin, 'ThreadRequestClosed')).toMatchObject([
+        { request, status: 'completed' },
+      ])
+
+      expect(tagged(peer, 'InputAccepted')).toMatchObject([{ inputId: request }])
+    }),
+  ),
+)
+
+const withdrawals = [
+  {
+    name: 'the user stops the run that asked for it',
+    saved: Effect.flatMap(approvedStart(), (team) => saveStart(team, userStops)),
+  },
+  {
+    name: 'the agent that asked for it leaves the group',
+    saved: reserveStart().pipe(Effect.tap(leaveGroup)),
+  },
+]
+
+test.each(withdrawals)('a saved start is withdrawn when $name', ({ saved }) =>
+  run(
+    Effect.gen(function* () {
+      const team = yield* saved
+      const { sql, request } = team
       const { origin, peer, provider } = yield* recoveredStart(team)
 
       expect(tagged(origin, 'ThreadRequestClosed')).toMatchObject([
@@ -79,49 +110,6 @@ test.each(changes)('a change to $name invalidates a saved start before recovery'
     }),
   ),
 )
-
-test('reopening a protected Board upgrades the old insert trigger and admits the approved peer once', () =>
-  run(
-    Effect.gen(function* () {
-      const team = yield* reserveStart()
-      const { sql, source, target, peer, request, room } = team
-
-      yield* sql`DROP TRIGGER board_membership_insert`
-
-      yield* sql`
-        CREATE TRIGGER IF NOT EXISTS board_membership_insert BEFORE INSERT ON threads
-        WHEN (NEW.coordinator IS NULL AND NEW.archived_at IS NULL AND EXISTS (
-          SELECT room FROM team_boards
-          WHERE project = COALESCE(NEW.project, NEW.cwd)
-            AND group_id = CASE WHEN json_valid(NEW.thread_group) THEN json_extract(NEW.thread_group, '$.id') END
-        )) OR EXISTS (
-          SELECT 1 FROM threads t WHERE (t.id = NEW.id OR t.origin_input = NEW.origin_input)
-            AND t.coordinator IS NULL AND EXISTS (
-              SELECT room FROM team_boards
-              WHERE project = COALESCE(t.project, t.cwd)
-                AND group_id = CASE WHEN json_valid(t.thread_group) THEN json_extract(t.thread_group, '$.id') END
-            )
-        )
-        BEGIN
-          SELECT RAISE(ABORT, 'Board membership requires admission');
-        END
-      `
-
-      const recovered = yield* recoveredStart(team)
-
-      expect(tagged(recovered.origin, 'ThreadRequestClosed')).toMatchObject([
-        { request, status: 'completed' },
-      ])
-
-      expect(tagged(recovered.peer, 'InputAccepted').map(({ inputId }) => inputId)).toEqual([
-        request,
-      ])
-
-      expect(
-        yield* sql`SELECT thread_id FROM room_members WHERE room=${room} ORDER BY thread_id`.values,
-      ).toEqual([source, target, peer].sort().map((id) => [id]))
-    }),
-  ))
 
 test('recovery reuses the private reservation without forwarding the DM or inheriting Full', () =>
   run(
@@ -217,38 +205,47 @@ test('restart after the join resumes its own first input once without consulting
     }),
   ))
 
-test.each(['settings', 'private work'])(
-  'a change to %s after joining retires the unaccepted invitation',
-  (change) =>
-    run(
-      Effect.gen(function* () {
-        const team = yield* placed
-        const { peer, sql, store, request } = team
-        const runId = RunId.make('own-work')
+test('a change to the settings of a joined agent retires the invitation that it did not accept', () =>
+  run(
+    Effect.gen(function* () {
+      const team = yield* placed
+      const { peer, sql } = team
 
-        if (change === 'settings') {
-          yield* sql`UPDATE threads SET thinking='high' WHERE id=${peer}`
-        } else {
-          yield* store.appendBatch(peer, [
-            ...startedInput(InputId.make('private-work'), runId),
-            ended(runId),
-          ])
-        }
+      yield* sql`UPDATE threads SET thinking='high' WHERE id=${peer}`
 
-        const result = yield* recoveredStart(team)
+      const result = yield* recoveredStart(team)
 
-        expect(tagged(result.origin, 'ThreadRequestClosed')).toMatchObject([
-          { status: 'unavailable' },
-        ])
+      expect(tagged(result.origin, 'ThreadRequestClosed')).toMatchObject([
+        { status: 'unavailable' },
+      ])
 
-        expect(result.provider.requests).toHaveLength(0)
+      expect(result.provider.requests).toHaveLength(0)
+      expect(tagged(result.peer, 'InputQueued')).toEqual([])
+    }),
+  ))
 
-        expect(tagged(result.peer, 'InputQueued').some((input) => input.inputId === request)).toBe(
-          false,
-        )
-      }),
-    ),
-)
+test('a message that the user sends to a joined agent first does not cancel its invitation', () =>
+  run(
+    Effect.gen(function* () {
+      const team = yield* placed
+      const { peer, store, request } = team
+      const runId = RunId.make('own-work')
+      const message = InputId.make('private-work')
+
+      yield* store.appendBatch(peer, [...startedInput(message, runId), ended(runId)])
+
+      const result = yield* recoveredStart(team)
+
+      expect(tagged(result.origin, 'ThreadRequestClosed')).toMatchObject([
+        { request, status: 'completed' },
+      ])
+
+      expect(tagged(result.peer, 'InputAccepted').map(({ inputId }) => inputId)).toEqual([
+        message,
+        request,
+      ])
+    }),
+  ))
 
 test('a fresh approval cannot bypass capacity and a saved retry does not spend it twice', () =>
   run(
@@ -286,44 +283,37 @@ test('a forged start cannot borrow a saved invitation to create a different chec
     }),
   ))
 
-test.each(changes)(
-  'a change to $name on the insert connection cancels admission with no partial join',
-  ({ change }) =>
-    run(
-      Effect.gen(function* () {
-        const approved = yield* approvedStart()
-        const { creation, catalog } = yield* approved.server()
-        const team = yield* saveStart(approved)
-        const { sql, source, peer, admission, intent, create } = team
-        const stageLog: Array<string> = []
+test('an agent whose inviter leaves the group while it is being created does not join', () =>
+  run(
+    Effect.gen(function* () {
+      const approved = yield* approvedStart()
+      const { creation, catalog } = yield* approved.server()
+      const team = yield* saveStart(approved)
+      const { sql, source, peer, admission, intent, create } = team
+      const stageLog: Array<string> = []
 
-        const recheck: PeerAdmission = (writer, stage) =>
-          Effect.gen(function* () {
-            stageLog.push(stage)
+      const recheck: PeerAdmission = (writer, stage) =>
+        Effect.gen(function* () {
+          stageLog.push(stage)
 
-            if (stage === 'Insert') {
-              yield* Effect.orDie(
-                Effect.gen(function* () {
-                  yield* change({ ...team, sql: writer })
-                }),
-              )
-            }
+          if (stage === 'Insert') {
+            yield* Effect.orDie(leaveGroup({ sql: writer, source }))
+          }
 
-            return yield* admission(writer, stage)
-          })
+          return yield* admission(writer, stage)
+        })
 
-        const result = yield* Effect.result(
-          creation.placeAgent(peer, create, intent.title, source, undefined, recheck),
-        )
+      const result = yield* Effect.result(
+        creation.placeAgent(peer, create, intent.title, source, undefined, recheck),
+      )
 
-        expect(stageLog.at(-1)).toBe('Insert')
-        expect(result._tag).toBe('Failure')
-        expect(yield* catalog.find(peer)).toEqual(Option.none())
-        expect(yield* sql`SELECT state FROM board_peer_starts`.values).toEqual([['Reserved']])
-        expect(yield* sql`SELECT count(*) FROM coordination_starts`.values).toEqual([[0]])
-      }),
-    ),
-)
+      expect(stageLog.at(-1)).toBe('Insert')
+      expect(result._tag).toBe('Failure')
+      expect(yield* catalog.find(peer)).toEqual(Option.none())
+      expect(yield* sql`SELECT state FROM board_peer_starts`.values).toEqual([['Reserved']])
+      expect(yield* sql`SELECT count(*) FROM coordination_starts`.values).toEqual([[0]])
+    }),
+  ))
 
 test('a restarted remote peer reuses the committed worktree without a second fetch', () =>
   run(

@@ -114,6 +114,7 @@ export class ThreadExecution extends Context.Service<
       readonly updateSettings: (
         request: UpdateThreadSettings,
       ) => Effect.Effect<void, WorkspaceError | ThreadSettingsError>
+      readonly commandIds: CommandSessions['Service']['sessionIds']
       readonly closeCommandSessions: (ids: ReadonlyArray<ThreadId>) => Effect.Effect<void>
       readonly releaseTaskWorktrees: (coordinator: ThreadId) => Effect.Effect<void>
       readonly summarizeInheritance: (
@@ -278,9 +279,7 @@ export const threadExecutionLayer = <E>(
             return current._tag === 'Continuation' &&
               current.agentWait &&
               refusesWait(current, error)
-              ? pauseFailedWait(database, id, error, current.agentWait, () =>
-                  changes.recheckBoard({ issuer: id }),
-                )
+              ? pauseFailedWait(database, id, error, current.agentWait)
               : Effect.void
           }),
           Effect.scoped,
@@ -480,6 +479,7 @@ export const threadExecutionLayer = <E>(
         cancelInput: (id, inputId) => cancel(tasks.cancelInput(id, inputId)),
         follow,
         updateSettings,
+        commandIds: environment.commandIds,
         closeCommandSessions: environment.closeCommandSessions,
         releaseTaskWorktrees: environment.taskWorktrees.release,
         summarizeInheritance: environment.summarizeInheritance,

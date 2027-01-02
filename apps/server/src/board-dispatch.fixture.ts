@@ -2,14 +2,14 @@ import { RunId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
 
 import { tagged } from './scenario.test-utils.ts'
-import { directedBoard, goal } from './team-board.fixture.ts'
+import { approveTeam, directedBoard } from './team-board.fixture.ts'
 
 export const reviewer = RunId.make('resume-review')
 
 export const opened = Effect.gen(function* () {
   const room = yield* directedBoard
-  const { board, direction, plan, asSource, target } = room
-  const { objective } = yield* asSource(board.open(plan('open'), goal, direction))
+  const { board, plan, asSource, target } = room
+  const { objective } = yield* asSource(approveTeam(room, plan('open')))
   const identity = plan('dispatch')
   const args = { member: target, revision: 1 }
   const invite = asSource(board.invitePeer(identity, args, true))

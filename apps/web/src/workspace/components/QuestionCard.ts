@@ -249,11 +249,7 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
 
       const settled = QuestionCardEvents.Settled({ accepted: failure === null })
 
-      return failure === 'TeamProposalChanged'
-        ? kept($.evolve({ ...unansweredDraft($.props.questions), sending: false, failure })).emit(
-            settled,
-          )
-        : $.evolve(failure === null ? {} : { sending: false, failure }).emit(settled)
+      return $.evolve(failure === null ? {} : { sending: false, failure }).emit(settled)
     },
   },
   view: (h, model) => {

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { savedWatches } from '@harness/agent-loop/background-waits'
 import { AttemptId } from '@harness/contracts/board'
-import { CellId, InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { QuestionReply } from '@harness/contracts/question'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect } from 'effect'
@@ -12,43 +12,27 @@ import { suspendedWork } from './board-signals.fixture.ts'
 import { pendingBoardSignals } from './board-signals.ts'
 import { makeWorkerWithdrawals } from './board-worker-withdrawals.ts'
 import { run, startedInput } from './scenario.test-utils.ts'
-import { ended, fromPeer, userStops } from './thread-requests.events.fixture.ts'
+import { ended, userStops } from './thread-requests.events.fixture.ts'
 
 const stale = AttemptId.make('earlier')
 const worker = ThreadId.make('compiler')
 const workerRun = RunId.make('compile')
 const call = ToolCallId.make('build')
 const cellId = CellId.make('session')
+const nested = { cellId, line: 1 }
 
-const suspended = Effect.fnUntraced(function* (
-  history?: (runId: RunId) => ReadonlyArray<ThreadEventData>,
-) {
-  const team = yield* suspendedWork(history)
-  const { read, recover, attempt, runId, target, task } = team
-
-  const held = Effect.gen(function* () {
-    expect(yield* Effect.flip(recover())).toMatchObject({ reason: 'Busy' })
-
-    expect(yield* read).toMatchObject({
-      revision: 6,
-      ready: [],
-      tasks: [
-        { state: { _tag: 'Suspended', attempt, run: runId, member: target } },
-        { state: { _tag: 'Open' }, needs: [task] },
-      ],
-    })
-  })
-
-  return { ...team, held }
+const proposes = (uncertain: ReadonlyArray<string>) => ({
+  _tag: 'Confirm',
+  proposal: { _tag: 'Recover', uncertain },
 })
 
-test('recovery offers Ready once after approval, not on proposal, refusal or receipt replay', () =>
+test('recovery offers Ready once after approval, not on proposal or receipt replay', () =>
   run(
     Effect.gen(function* () {
       const { register, admit, sql, source, task, recover, answer } = yield* suspendedWork()
-      const wait = yield* register(7, { until: 'Ready', task })
+      const wait = yield* register(7, { until: 'Ready' })
 
-      expect(yield* Effect.flip(recover())).toMatchObject({ reason: 'Denied' })
+      expect(yield* recover()).toMatchObject(proposes([]))
       expect(yield* pendingBoardSignals(sql)).toEqual([])
 
       yield* answer()
@@ -56,56 +40,38 @@ test('recovery offers Ready once after approval, not on proposal, refusal or rec
       const receipt = yield* recover()
 
       expect(yield* pendingBoardSignals(sql)).toEqual([wait])
-      expect(yield* admit(wait.operation)).toEqual({ until: 'Ready', task, revision: 7 })
-      expect(yield* recover()).toEqual(receipt)
-      expect(yield* sql`SELECT author, sequence FROM room_wakes`.values).toEqual([[source, 7]])
-    }),
-  ))
 
-test('replaying an older recovery restores only the reopened task and keeps unrelated readiness', () =>
-  run(
-    Effect.gen(function* () {
-      const team = yield* suspendedWork()
-      const { register, admit, sql, source, create, asSource } = team
-
-      yield* team.answer()
-
-      yield* team.recover()
-
-      const other = yield* asSource(create(7))
-
-      yield* sql`DELETE FROM board_signal_causes`
-
-      const reopened = yield* register(8, { until: 'Ready', task: team.task })
-      const unrelated = yield* register(9, { until: 'Ready', task: other }, team.plan)
-
-      expect(yield* admit(reopened.operation)).toEqual({
+      expect(yield* admit(wait.operation)).toEqual({
         until: 'Ready',
-        task: team.task,
+        task,
+        cause: 'Ready',
         revision: 7,
       })
 
-      expect(yield* admit(unrelated.operation)).toEqual({
-        until: 'Ready',
-        task: other,
-        revision: 8,
-      })
-
-      expect(yield* sql`SELECT author, sequence FROM room_wakes ORDER BY sequence`.values).toEqual([
-        [source, 7],
-        [source, 8],
-      ])
+      expect(yield* recover()).toEqual(receipt)
+      expect(yield* sql`SELECT author, sequence FROM room_wakes`.values).toEqual([[source, 7]])
     }),
   ))
 
 test('a cancelled peer needs exact consent, then a new run can reclaim only with a new attempt', () =>
   run(
     Effect.gen(function* () {
-      const team = yield* suspended()
+      const team = yield* suspendedWork()
       const { answer, recover, read, objective, task, attempt, command, target, source } = team
       const { asSource, asTarget, board, store, plan, review, sql, reopen } = team
 
-      expect(yield* Effect.flip(recover())).toMatchObject({ reason: 'Denied' })
+      expect(yield* recover()).toMatchObject({
+        _tag: 'Confirm',
+        proposal: {
+          _tag: 'Recover',
+          task,
+          attempt,
+          member: target,
+          title: 'Build',
+          expected: 'Artifact',
+          uncertain: [],
+        },
+      })
 
       yield* answer()
 
@@ -131,16 +97,32 @@ test('a cancelled peer needs exact consent, then a new run can reclaim only with
         reason: 'Changed',
       })
 
-      const again = yield* asSource(
-        board.invite(plan('again'), { member: target, objective, revision: 7 }),
+      const { receipt: again } = yield* asSource(
+        board.invitePeer(plan('again'), { member: target, revision: 7 }, true),
       )
 
       const next = { ...review('again'), runId: RunId.make('again') }
 
-      yield* store.appendBatch(target, fromPeer(again.inputId, next.runId, source))
+      yield* store.appendBatch(target, [
+        {
+          _tag: 'InputQueued',
+          inputId: again.inputId,
+          text: 'Join again.',
+          delivery: 'FollowUp',
+          mentions: [],
+          attachments: [],
+          origin: {
+            kind: 'Request',
+            request: again.inputId,
+            thread: source,
+            invitation: objective,
+          },
+        },
+        { _tag: 'InputAccepted', inputId: again.inputId, runId: next.runId },
+      ])
 
       const taken = yield* asTarget(
-        board.mutate(next, { objective, revision: 8, action: { _tag: 'Claim', task } }),
+        board.mutate(next, { revision: 8, action: { _tag: 'Claim', task } }),
       )
 
       const fresh = yield* Effect.fromNullishOr(taken.attempt)
@@ -148,7 +130,7 @@ test('a cancelled peer needs exact consent, then a new run can reclaim only with
       expect(fresh).not.toBe(attempt)
 
       const late = { _tag: 'Complete', task, attempt, result: 'Late', evidence: 'Old' } as const
-      const change = { objective, revision: 9, action: late }
+      const change = { revision: 9, action: late }
 
       expect(yield* Effect.flip(asTarget(board.mutate(review('late'), change)))).toMatchObject({
         reason: 'Denied',
@@ -172,37 +154,22 @@ test('a cancelled peer needs exact consent, then a new run can reclaim only with
         tasks: [{ state: { _tag: 'Claimed', member: target, attempt: fresh } }, { needs: [task] }],
       })
 
-      expect(yield* sql`SELECT revision FROM team_boards`.values).toEqual([[9]])
-
-      yield* sql`DELETE FROM board_signal_causes`
-
-      const unrelated = yield* asSource(team.create(9))
-      const wait = yield* team.register(10, { until: 'Ready' }, plan)
-
-      expect(yield* team.admit(wait.operation)).toEqual({
-        until: 'Ready',
-        task: unrelated,
-        revision: 10,
-      })
+      expect(yield* sql`SELECT revision FROM team_boards`.values).toEqual([[8]])
     }),
   ))
 
 test.each([
   {
     reason: 'declined',
-    reply: { _tag: 'Answered', answers: [{ choices: ['Keep it suspended'] }] },
+    reply: { _tag: 'Answered', answers: [{ choices: ['Keep its owner'] }] },
   },
   { reason: 'dismissed', reply: { _tag: 'Dismissed' } },
-  {
-    reason: 'typed label',
-    reply: { _tag: 'Answered', answers: [{ choices: [], text: 'Reopen this task' }] },
-  },
 ] satisfies ReadonlyArray<{ reason: string; reply: QuestionReply }>)(
   'a $reason answer neither releases nor re-prompts for the attempt',
   ({ reply }) =>
     run(
       Effect.gen(function* () {
-        const { answer, read, recover } = yield* suspended()
+        const { answer, read, recover } = yield* suspendedWork()
 
         yield* answer(reply)
 
@@ -212,73 +179,79 @@ test.each([
     ),
 )
 
-test('a typed refresh only proposes a new question after the Room changes', () =>
+test('a typed approval label opens nothing and asks again', () =>
   run(
     Effect.gen(function* () {
-      const team = yield* suspended()
-      const { answer, recover, read } = team
+      const { answer, read, recover } = yield* suspendedWork()
 
-      yield* answer({ _tag: 'Answered', answers: [{ choices: [], text: 'Update this proposal' }] })
+      yield* answer({ _tag: 'Answered', answers: [{ choices: [], text: 'Reopen this task' }] })
 
-      expect(yield* Effect.flip(recover())).toMatchObject({ reason: 'Denied' })
-
-      yield* post(team, 'Later')
-
-      expect(yield* recover()).toMatchObject({
-        _tag: 'Confirm',
-        proposal: { audience: { sequence: 1 }, recovery: { attempt: team.attempt, revision: 6 } },
-      })
-
+      expect(yield* recover()).toMatchObject(proposes([]))
       expect(yield* read).toMatchObject({ revision: 6, ready: [] })
     }),
   ))
 
-test('a Room post after approval requires a fresh choice rather than consuming stale authority', () =>
+test('an approval still opens the task after the Room and the rest of the Board move on', () =>
   run(
     Effect.gen(function* () {
-      const team = yield* suspended()
+      const team = yield* suspendedWork()
+      const { answer, asSource, command, create, read, recover, task } = team
 
-      yield* team.answer()
+      yield* answer()
 
       yield* post(team, 'After approval')
 
-      expect(yield* team.recover()).toMatchObject({
-        _tag: 'Confirm',
-        proposal: { audience: { sequence: 1 }, recovery: { attempt: team.attempt } },
+      const added = yield* asSource(create(6))
+
+      expect(yield* recover({ ...command, revision: 7 })).toMatchObject({
+        receipt: { revision: 8, task },
       })
 
-      expect(yield* team.read).toMatchObject({ revision: 6, ready: [] })
+      expect(yield* read).toMatchObject({ revision: 8, ready: [task, added] })
     }),
   ))
 
-test('a changed claimant invalidates even a structured approval at the same revision', () =>
+test('an approval does not take the task from an owner that came back and claimed it', () =>
   run(
     Effect.gen(function* () {
-      const { sql, answer, recover, read } = yield* suspended()
+      const team = yield* suspendedWork()
+      const { answer, asTarget, board, command, read, recover, review, store, target, task } = team
+      const back = { ...review('resume'), runId: RunId.make('direct') }
 
       yield* answer()
 
-      yield* sql`UPDATE board_tasks SET body = json_set(body, '$.state.run', 'other') WHERE owner IS NOT NULL`
+      yield* store.appendBatch(target, startedInput(InputId.make('direct'), back.runId))
 
-      expect(yield* Effect.flip(recover())).toMatchObject({ reason: 'Changed' })
-      expect(yield* read).toMatchObject({ revision: 6, ready: [] })
-    }),
-  ))
-
-test('the writer checks live ownership, waits and command receipts on the prior run after approval', () =>
-  run(
-    Effect.gen(function* () {
-      const { answer, sql, runId, store, target, held, recover, asTarget } = yield* suspended(
-        (id) => [{ _tag: 'CommandSessionOpened', runId: id, sessionId: 20 }, ended(id)],
+      const { attempt } = yield* asTarget(
+        board.mutate(back, { revision: 6, action: { _tag: 'Claim', task } }),
       )
 
+      yield* store.append(target, ended(back.runId))
+
+      expect(yield* Effect.flip(recover({ ...command, revision: 7 }))).toMatchObject({
+        reason: 'NotOwner',
+      })
+
+      expect(yield* read).toMatchObject({
+        revision: 7,
+        stopped: [task],
+        tasks: [{ state: { _tag: 'Claimed', member: target, attempt } }, {}],
+      })
+    }),
+  ))
+
+test('recovery refuses an owner with an open command, a saved wait or a live run', () =>
+  run(
+    Effect.gen(function* () {
+      const team = yield* suspendedWork((id) => [
+        { _tag: 'CommandSessionOpened', runId: id, sessionId: 20 },
+        ended(id),
+      ])
+
+      const { answer, sql, runId, store, target, read, recover, asTarget } = team
       const watches = savedWatches(sql)
 
-      yield* answer()
-
-      yield* held
-
-      yield* watches.save({
+      const save = watches.save({
         threadId: target,
         runId,
         id: 901,
@@ -290,6 +263,20 @@ test('the writer checks live ownership, waits and command receipts on the prior 
         },
       })
 
+      const held = Effect.gen(function* () {
+        const failure = yield* Effect.flip(recover())
+
+        expect(yield* read).toMatchObject({
+          revision: 5,
+          ready: [],
+          tasks: [{ state: { _tag: 'Claimed', attempt: team.attempt } }, {}],
+        })
+
+        return failure
+      })
+
+      expect(yield* held).toMatchObject({ reason: 'Busy', work: ['command 20'] })
+
       yield* store.append(target, {
         _tag: 'CommandSessionClosed',
         runId,
@@ -297,27 +284,47 @@ test('the writer checks live ownership, waits and command receipts on the prior 
         reason: 'Exited',
       })
 
-      yield* held
+      yield* answer()
+
+      yield* save
+
+      expect(yield* held).toMatchObject({ reason: 'Busy' })
 
       yield* watches.cancel(target, 901)
 
-      yield* asTarget(held)
+      expect(yield* asTarget(held)).toMatchObject({ reason: 'Busy' })
 
-      expect(yield* recover()).toMatchObject({ receipt: { revision: 7 } })
+      expect(yield* recover()).toMatchObject({ receipt: { revision: 6 } })
     }),
   ))
 
-const unsettled = [
+const launch = (runId: RunId, name = 'exec_command') =>
+  ({
+    _tag: 'ToolCallStarted',
+    runId,
+    toolCallId: call,
+    nested: { ...nested, name, arguments: {} },
+  }) as const
+
+const finish = (runId: RunId, outcome: 'InterruptedByRestart' | 'Cancelled') =>
+  ({
+    _tag: 'ToolCallFinished',
+    runId,
+    toolCallId: call,
+    nested,
+    outcome: { _tag: outcome },
+  }) as const
+
+const unread = 'tool calls that never reported a result'
+
+const stops = [
   {
-    name: 'missing tool receipt',
-    events: (runId) => [{ _tag: 'ToolCallStarted', runId, toolCallId: call }, ended(runId)],
-  },
-  {
-    name: 'pause without a terminal event',
+    name: 'a pause without a terminal event',
     events: (runId) => [{ _tag: 'RunPaused', runId, reason: 'RateLimited', message: 'Paused' }],
+    uncertain: [],
   },
   {
-    name: 'lost session from a previous run',
+    name: 'a lost session from before the claim',
     events: (runId) => [
       {
         _tag: 'CommandSessionClosed',
@@ -327,111 +334,80 @@ const unsettled = [
       },
       ended(runId),
     ],
+    uncertain: [],
   },
   {
-    name: 'interrupted command',
+    name: 'an interrupted file read',
+    events: (runId) => [launch(runId, 'read'), finish(runId, 'InterruptedByRestart'), ended(runId)],
+    uncertain: [],
+  },
+  {
+    name: 'an interrupted command',
+    events: (runId) => [launch(runId), finish(runId, 'InterruptedByRestart'), ended(runId)],
+    uncertain: ['exec_command call, interrupted by a restart'],
+  },
+  {
+    name: 'a call without a receipt',
     events: (runId) => [
       {
-        _tag: 'ToolCallStarted',
+        _tag: 'ItemCompleted',
         runId,
-        toolCallId: call,
-        nested: { cellId, line: 1, name: 'exec_command', arguments: { cmd: 'make' } },
+        responseId: ResponseId.make('response'),
+        item: { _tag: 'ToolCall', name: 'exec', arguments: 'build()', toolCallId: call },
       },
-      {
-        _tag: 'ToolCallFinished',
-        runId,
-        toolCallId: call,
-        nested: { cellId, line: 1 },
-        outcome: { _tag: 'InterruptedByRestart' },
-      },
+      { _tag: 'ToolCallStarted', runId, toolCallId: call },
       ended(runId),
     ],
+    uncertain: [unread],
   },
   {
-    name: 'live cell',
+    name: 'a cell without an end',
     events: (runId) => [{ _tag: 'CellStarted', runId, toolCallId: call, cellId }, userStops(runId)],
+    uncertain: [unread],
   },
   {
-    name: 'uncollected cell',
-    events: (runId) => [
-      { _tag: 'CellStarted', runId, toolCallId: call, cellId },
-      {
-        _tag: 'ToolCallFinished',
-        runId,
-        toolCallId: call,
-        cellDelivery: { cellId, status: 'Yielded' },
-        outcome: { _tag: 'Completed', content: 'Yielded' },
-      },
-      { _tag: 'CellEnded', runId, cellId, status: 'Completed' },
-      ended(runId),
-    ],
-  },
-  {
-    name: 'cancelled launch with no session receipt',
-    events: (runId) => [
-      {
-        _tag: 'ToolCallStarted',
-        runId,
-        toolCallId: call,
-        nested: { cellId, line: 1, name: 'exec_command', arguments: { cmd: 'make' } },
-      },
-      {
-        _tag: 'ToolCallFinished',
-        runId,
-        toolCallId: call,
-        nested: { cellId, line: 1 },
-        outcome: { _tag: 'Cancelled' },
-      },
-      userStops(runId),
-    ],
-  },
-  {
-    name: 'open task',
+    name: 'a worker without a receipt',
     events: (runId) => [
       { _tag: 'TaskDelegated', worker, runId, toolCallId: call, task: 'Build' },
       ended(runId),
     ],
+    uncertain: ['worker "compiler", stopped without a confirmed result'],
   },
 ] satisfies ReadonlyArray<{
   name: string
   events: (runId: RunId) => ReadonlyArray<ThreadEventData>
+  uncertain: ReadonlyArray<string>
 }>
 
-test.each(unsettled)('approved recovery holds the attempt with $name', ({ events }) =>
-  run(
-    Effect.gen(function* () {
-      const { answer, held } = yield* suspended(events)
+test.each(stops)(
+  'the question about a stopped owner states the doubt left by $name',
+  ({ events, uncertain }) =>
+    run(
+      Effect.gen(function* () {
+        const { answer, read, recover, task } = yield* suspendedWork(events)
 
-      yield* answer()
+        expect(yield* recover()).toMatchObject(proposes(uncertain))
 
-      yield* held
-    }),
-  ),
+        yield* answer()
+
+        expect(yield* recover()).toMatchObject({ _tag: 'Opened', receipt: { task } })
+        expect(yield* read).toMatchObject({ ready: [task], stopped: [] })
+      }),
+    ),
 )
 
-test('an interrupted file read is not an unconfirmed command launch', () =>
+test('a cancelled launch with no session receipt is a doubt, because the command can still run', () =>
   run(
     Effect.gen(function* () {
-      const { answer, recover } = yield* suspended((runId) => [
-        {
-          _tag: 'ToolCallStarted',
-          runId,
-          toolCallId: call,
-          nested: { cellId, line: 1, name: 'read', arguments: { path: 'README.md' } },
-        },
-        {
-          _tag: 'ToolCallFinished',
-          runId,
-          toolCallId: call,
-          nested: { cellId, line: 1 },
-          outcome: { _tag: 'InterruptedByRestart' },
-        },
-        ended(runId),
+      const { recover } = yield* suspendedWork((runId) => [
+        launch(runId),
+        finish(runId, 'Cancelled'),
+        userStops(runId),
       ])
 
-      yield* answer()
-
-      expect(yield* recover()).toMatchObject({ receipt: { revision: 7 } })
+      expect(yield* recover()).toMatchObject(
+        proposes([expect.stringContaining('exec_command call')]),
+      )
     }),
   ))
 
@@ -442,27 +418,31 @@ const cancelledWorker = (runId: RunId): ReadonlyArray<ThreadEventData> => [
   userStops(runId),
 ]
 
-test('a cancelled coordinator needs confirmed non-delivery when a worker receipt is missing', () =>
+const unconfirmed = 'worker "compiler", stopped without a confirmed result'
+
+test('a missing worker receipt is a doubt until the non-delivery is confirmed', () =>
   run(
     Effect.gen(function* () {
-      const { answer, database, target, store, held, recover } = yield* suspended(cancelledWorker)
+      const { answer, database, target, store, recover } = yield* suspendedWork(cancelledWorker)
 
-      yield* answer()
-
-      yield* held
+      expect(yield* recover()).toMatchObject(proposes([unconfirmed]))
 
       const record = makeWorkerWithdrawals(database, {}, { settingUp: () => false }, store.read)
 
       yield* record(target, yield* store.read(target))
 
+      expect(yield* recover()).toMatchObject(proposes([]))
+
+      yield* answer()
+
       expect(yield* recover()).toMatchObject({ receipt: { revision: 7 } })
     }),
   ))
 
-test('a late worker command keeps the old attempt until the actual worker exits', () =>
+test('an approval does not cover a worker command that appears later and has not exited', () =>
   run(
     Effect.gen(function* () {
-      const { answer, store, held, recover } = yield* suspended(cancelledWorker)
+      const { answer, store, recover } = yield* suspendedWork(cancelledWorker)
 
       yield* answer()
 
@@ -471,11 +451,13 @@ test('a late worker command keeps the old attempt until the actual worker exits'
         { _tag: 'CommandSessionOpened', runId: workerRun, sessionId: 11 },
       ])
 
-      yield* held
+      const busy = { reason: 'Busy', work: ['command 11 of worker "compiler"'] }
+
+      expect(yield* Effect.flip(recover())).toMatchObject(busy)
 
       yield* store.append(worker, userStops(workerRun))
 
-      yield* held
+      expect(yield* Effect.flip(recover())).toMatchObject(busy)
 
       yield* store.append(worker, {
         _tag: 'CommandSessionClosed',
@@ -483,6 +465,10 @@ test('a late worker command keeps the old attempt until the actual worker exits'
         sessionId: 11,
         reason: 'Exited',
       })
+
+      expect(yield* recover()).toMatchObject(proposes([]))
+
+      yield* answer(undefined, 'again')
 
       expect(yield* recover()).toMatchObject({ receipt: { revision: 7 } })
     }),

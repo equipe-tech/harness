@@ -1,25 +1,18 @@
 import { BoardError } from '@harness/contracts/board'
-import type {
-  BoardAudience,
-  BoardExpansion,
-  BoardGoal,
-  BoardProposal,
-  BoardRecovery,
-} from '@harness/contracts/board'
+import type { BoardProposal } from '@harness/contracts/board'
 import type { ThreadId } from '@harness/contracts/ids'
-import { Effect, Equal } from 'effect'
+import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import type { BoardExecution } from './board-execution.ts'
 import { teamQuestion } from './board-question.ts'
+import type { QuestionDetails } from './board-question.ts'
 
 export const proposeTeam = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   actor: BoardExecution,
-  goal: BoardGoal,
-  audience: BoardAudience,
-  expansion?: BoardExpansion,
-  recovery?: BoardRecovery,
+  proposal: BoardProposal,
+  details: Pick<QuestionDetails, 'expansion' | 'current'> = {},
 ) {
   const [group] = yield* sql<{ readonly name: string | null }>`
     SELECT json_extract(thread_group, '$.name') AS name FROM threads WHERE id = ${actor.threadId}
@@ -27,28 +20,14 @@ export const proposeTeam = Effect.fnUntraced(function* (
 
   const readers = yield* sql<{ readonly id: ThreadId; readonly title: string | null }>`
     SELECT t.id, t.title FROM room_members m JOIN threads t ON t.id = m.thread_id
-    WHERE m.room = ${audience.room} ORDER BY t.id
+    WHERE m.room = (SELECT room FROM room_members WHERE thread_id = ${actor.threadId}) ORDER BY t.id
   `
 
-  if (
-    !group?.name ||
-    !Equal.equals(
-      readers.map(({ id }) => id),
-      audience.members,
-    )
-  ) {
+  if (!group?.name) {
     return yield* new BoardError({ reason: 'Changed' })
   }
 
-  const proposal: BoardProposal = {
-    ...goal,
-    inputId: actor.inputId,
-    audience,
-    ...(expansion && { expansion }),
-    ...(recovery && { recovery }),
-  }
-
-  const question = yield* teamQuestion(proposal, group.name, readers)
+  const question = yield* teamQuestion(proposal, { ...details, name: group.name, readers })
 
   return { _tag: 'Confirm' as const, question, proposal }
 })

@@ -34,7 +34,7 @@ test('a late registration keeps the original actor and respects recent uncounted
     Effect.gen(function* () {
       const task = yield* create()
 
-      yield* mutate(3, { _tag: 'Link', task, needs: [] }, review)
+      yield* mutate(3, { _tag: 'Edit', task, title: 'Compile all', reason: 'Scope' }, review)
 
       const other = yield* create(4, [], review)
 
@@ -46,7 +46,14 @@ test('a late registration keeps the original actor and respects recent uncounted
       const reverse = yield* register(8, { until: 'Ready', task: other }, plan)
 
       expect(yield* pendingBoardSignals(sql)).toEqual([reverse])
-      expect(yield* admit(reverse.operation)).toEqual({ until: 'Ready', task: other, revision: 5 })
+
+      expect(yield* admit(reverse.operation)).toEqual({
+        until: 'Ready',
+        task: other,
+        cause: 'Ready',
+        revision: 5,
+      })
+
       expect((yield* roomBudget(sql, room)).used).toBe(1)
 
       yield* TestClock.adjust('5 minutes')
@@ -100,7 +107,12 @@ test('a Room reservation between signal and acceptance permanently blocks that B
 
       const next = yield* create(3)
 
-      expect(yield* admit(wait.operation)).toEqual({ until: 'Ready', task: next, revision: 4 })
+      expect(yield* admit(wait.operation)).toEqual({
+        until: 'Ready',
+        task: next,
+        cause: 'Ready',
+        revision: 4,
+      })
 
       const retry = yield* register(8, { until: 'Ready', task })
 
@@ -144,7 +156,12 @@ test('the twentieth wake on the Board blocks only subsequent posts in the same p
       const task = yield* create()
       const wait = yield* register(7, { until: 'Ready' })
 
-      expect(yield* admit(wait.operation)).toEqual({ until: 'Ready', task, revision: 3 })
+      expect(yield* admit(wait.operation)).toEqual({
+        until: 'Ready',
+        task,
+        cause: 'Ready',
+        revision: 3,
+      })
 
       yield* resetRoomBudget(sql, room, 0)
 
@@ -193,7 +210,13 @@ test('a Room reservation consumes the last shared slot and a watch refund never 
       yield* watches.cancel(target, 7)
 
       expect(yield* pendingBoardSignals(sql)).toEqual([wait])
-      expect(yield* admit(wait.operation)).toEqual({ until: 'Ready', task, revision: 3 })
+
+      expect(yield* admit(wait.operation)).toEqual({
+        until: 'Ready',
+        task,
+        cause: 'Ready',
+        revision: 3,
+      })
 
       yield* save
 
@@ -248,7 +271,13 @@ test('a reset releases exhausted waits once but cannot extend a fixed autonomous
         },
       )
 
-      expect(yield* admit(wait.operation)).toEqual({ until: 'Ready', task, revision: 3 })
+      expect(yield* admit(wait.operation)).toEqual({
+        until: 'Ready',
+        task,
+        cause: 'Ready',
+        revision: 3,
+      })
+
       expect(yield* admit(wait.operation)).toBeUndefined()
       expect((yield* roomBudget(sql, room)).used).toBe(1)
     }),
@@ -258,15 +287,17 @@ test.each([
   ['mutation', 'Cancelled'],
   ['admission', 'Waiting'],
 ])(
-  'a permanent pair block at %s retires a completed Help target and suspends the listener claim',
+  'a permanent pair block at %s retires a completed Help target and leaves the listener claim with its owner',
   (stage, initial) =>
     withSignals(({ sql, room, source, target, register, create, claim, mutate, review, admit }) =>
       Effect.gen(function* () {
         const task = yield* create()
         const other = yield* create(3)
-        const held = yield* claim(4, other, review)
+
+        yield* claim(4, other, review)
+
         const attempt = yield* claim(5, task)
-        const wait = yield* register(7, { until: 'Help', task }, review, held)
+        const wait = yield* register(7, { until: 'Help', task })
 
         if (stage === 'mutation') {
           yield* history(sql, room, source, target, 20)
@@ -291,7 +322,7 @@ test.each([
         expect(
           yield* sql`SELECT json_extract(body,'$.state._tag') FROM board_tasks WHERE id=${other}`
             .values,
-        ).toEqual([['Suspended']])
+        ).toEqual([['Claimed']])
 
         expect((yield* roomBudget(sql, room)).used).toBe(20)
       }),

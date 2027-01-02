@@ -1,127 +1,151 @@
+import { pendingBoardWait } from '@harness/agent-loop/thread-coordination'
+import {
+  projectPendingQuestion,
+  projectThreadRun,
+  runIsObserved,
+} from '@harness/agent-loop/thread-status'
+import { readSavedHistory } from '@harness/agent-loop/thread-store'
 import { BoardError } from '@harness/contracts/board'
-import type {
-  BoardAudience,
-  BoardRecover,
-  BoardRecovery,
-  BoardTask,
-  ObjectiveId,
-} from '@harness/contracts/board'
-import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
+import type { BoardProposal, BoardRecover, BoardTask } from '@harness/contracts/board'
+import type { ThreadId } from '@harness/contracts/ids'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect, Equal } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
-import { accessObjective, boardAudience } from './board-access.ts'
-import { verifySuspendedWork } from './board-execution.ts'
+import { accessBoard, boardFailure } from './board-access.ts'
 import type { BoardExecution } from './board-execution.ts'
 import {
   advanceBoard,
+  checkBoardBudget,
   recordBoardChange,
   recordedBoardChange,
   savedBoardTasks,
-  storeTask,
+  storeTasks,
 } from './board-journal.ts'
 import { proposeTeam } from './board-proposal.ts'
+import { boardWork } from './board-settlement.ts'
+import type { BoardActivity } from './board-settlement.ts'
+import { heldAttempt } from './board-tasks.ts'
 
-const recoveryTarget = (
-  objective: ObjectiveId,
-  tasks: ReadonlyArray<BoardTask>,
-  { revision, action }: BoardRecover,
-) => {
-  const task = tasks.find(({ id }) => id === action.task)
+type Sql = SqlClient.SqlClient
 
-  if (task?.state._tag !== 'Suspended' || task.state.attempt !== action.attempt) {
-    return Effect.fail(new BoardError({ reason: 'NotOwner' }))
+const interruptedRun = (events: ReadonlyArray<ThreadEvent>) =>
+  projectThreadRun(events).runId !== undefined &&
+  !projectPendingQuestion(events) &&
+  !pendingBoardWait(events) &&
+  !runIsObserved(events, false)
+
+const stoppedOwner = Effect.fnUntraced(function* (
+  sql: Sql,
+  activity: BoardActivity,
+  { id }: BoardTask,
+  member: ThreadId,
+) {
+  const [row] = yield* sql<{
+    readonly since: number
+    readonly stopped: number
+    readonly present: number
+  }>`
+    SELECT since, EXISTS (SELECT 1 FROM board_stopped_tasks WHERE task = id) AS stopped,
+      EXISTS (SELECT 1 FROM threads WHERE threads.id = owner) AS present
+    FROM board_tasks WHERE id = ${id}
+  `
+
+  if (!row) {
+    return yield* boardFailure('NotFound')
   }
 
-  const { id, title, expected, state } = task
-  const { member, run, attempt } = state
-
-  const recovery: BoardRecovery = {
-    objective,
-    revision,
-    task: id,
-    attempt,
-    member,
-    run,
-    title,
-    expected,
+  if (!row.present) {
+    return ['the thread of the owner was deleted, so its work cannot be checked']
   }
 
-  return Effect.succeed({ task, recovery })
-}
+  const events = yield* readSavedHistory(sql)(member)
+  const interrupted = !row.stopped && interruptedRun(events)
 
-const recoveryOperation = (actor: BoardExecution, objective: ObjectiveId, input: BoardRecover) => {
-  const decision = actor.recoveries?.findLast(
-    ({ proposal, action }) =>
-      action === 'Approved' &&
-      proposal.recovery?.attempt === input.action.attempt &&
-      proposal.recovery.revision === input.revision,
-  )
+  if (activity.running.has(member) || !(row.stopped || interrupted)) {
+    return yield* boardFailure('Busy')
+  }
 
-  const command = JSON.stringify(['Recover', { objective, ...input }, decision?.inputId])
+  const { open, uncertain } = yield* boardWork(sql, activity, {
+    threadId: member,
+    events,
+    since: row.since,
+  })
 
-  return { command, approval: decision?.proposal }
-}
+  if (open.length) {
+    return yield* new BoardError({ reason: 'Busy', work: open })
+  }
 
-const refused = (actor: BoardExecution, target: BoardRecovery, audience: BoardAudience) =>
-  actor.recoveries?.some(
-    ({ proposal, action }) =>
-      proposal.recovery?.attempt === target.attempt &&
-      (action === 'Declined' ||
-        (action === 'Revise' &&
-          proposal.recovery.revision === target.revision &&
-          Equal.equals(proposal.audience, audience))),
-  )
+  return interrupted ? ['a run that stopped when the server did', ...uncertain] : uncertain
+})
 
-export const recoverSuspendedAttempt = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  authority: ThreadAuthority,
+const recoveryDecision = ({ decisions }: BoardExecution, proposal: BoardProposal) =>
+  decisions.findLast((decision) => Equal.equals(decision.proposal, proposal))?.action
+
+export const recoverTask = Effect.fnUntraced(function* (
+  sql: Sql,
+  activity: BoardActivity,
   actor: BoardExecution,
-  objective: ObjectiveId,
   input: BoardRecover,
 ) {
-  const { origin, paused, revision, goal, criteria } = yield* accessObjective(sql, actor, objective)
+  const { objective, revision } = yield* accessBoard(sql, actor)
 
-  if (origin !== actor.threadId || paused) {
-    return yield* new BoardError({ reason: 'Denied' })
+  if (!actor.mayCoordinate) {
+    return yield* boardFailure('Denied')
   }
 
-  const { command, approval } = recoveryOperation(actor, objective, input)
-  const saved = yield* recordedBoardChange(sql, actor, command, false)
+  const command = JSON.stringify(['Recover', input])
+  const saved = yield* recordedBoardChange(sql, actor, command)
 
   if (saved) {
     return { _tag: 'Opened' as const, receipt: saved }
   }
 
   if (revision !== input.revision) {
-    return yield* new BoardError({ reason: 'Changed' })
+    return yield* boardFailure('Changed')
   }
 
+  const { attempt } = input.action
   const tasks = yield* savedBoardTasks(sql, objective)
-  const { task, recovery } = yield* recoveryTarget(objective, tasks, input)
-  const audience = yield* boardAudience(sql, actor)
+  const task = tasks.find(({ id }) => id === input.action.task)
+  const held = task && heldAttempt(task)
 
-  if (!audience || refused(actor, recovery, audience)) {
-    return yield* new BoardError({ reason: 'Denied' })
+  if (!held || held.attempt !== attempt || held.member === actor.threadId) {
+    return yield* boardFailure('NotOwner')
   }
 
-  if (!approval || !Equal.equals(approval.audience, audience)) {
-    return yield* proposeTeam(sql, actor, { goal, criteria }, audience, undefined, recovery)
+  const { id, title, expected } = task
+  const { member } = held
+  const uncertain = yield* stoppedOwner(sql, activity, task, member)
+
+  const proposal: BoardProposal = {
+    _tag: 'Recover',
+    task: id,
+    attempt,
+    member,
+    title,
+    expected,
+    uncertain,
   }
 
-  const proposal = { goal, criteria, audience, inputId: actor.inputId, recovery }
+  const decision = recoveryDecision(actor, proposal)
 
-  if (!Equal.equals(proposal, approval)) {
-    return yield* new BoardError({ reason: 'Changed' })
+  if (decision === 'Declined') {
+    return yield* boardFailure('Denied')
   }
 
-  yield* verifySuspendedWork(sql, authority, recovery)
+  if (decision !== 'Approved') {
+    return yield* proposeTeam(sql, actor, proposal)
+  }
 
-  const next = yield* advanceBoard(sql, recovery)
+  yield* checkBoardBudget(sql, actor)
 
-  const reopened = yield* storeTask(sql, actor, next, tasks, { ...task, state: { _tag: 'Open' } })
+  const receipt = { ...(yield* advanceBoard(sql, { objective, revision })), task: id }
 
-  const receipt = yield* recordBoardChange(sql, actor, command, reopened)
+  yield* storeTasks(sql, actor, receipt, tasks, [{ ...task, state: { _tag: 'Open' } }])
 
-  return { _tag: 'Opened' as const, receipt }
+  return {
+    _tag: 'Opened' as const,
+    receipt: yield* recordBoardChange(sql, actor, command, receipt),
+  }
 })

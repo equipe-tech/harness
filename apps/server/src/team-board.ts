@@ -6,88 +6,61 @@ import {
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { ToolCallIdentity } from '@harness/agent-loop/tool-registry'
 import {
+  BoardCriteria,
   BoardError,
-  BoardGoal,
-  BoardInvitation,
   BoardInvite,
+  BoardMemberPlan,
   BoardMemberWork,
-  BoardMutation,
-  BoardPlan,
+  BoardOpening,
   BoardRecover,
   BoardReview,
   BoardStart,
   BoardWait,
 } from '@harness/contracts/board'
-import type {
-  BoardExpansion,
-  BoardReceipt,
-  BoardTaskId,
-  ObjectiveId,
-} from '@harness/contracts/board'
-import type { InputId, ThreadId } from '@harness/contracts/ids'
+import type { BoardExpansion, BoardReceipt } from '@harness/contracts/board'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { boardAudience, BoardDirection, guardBoardRun, openObjective } from './board-access.ts'
-import { recoverSuspendedAttempt } from './board-attempt-recovery.ts'
+import { guardBoardRun } from './board-access.ts'
+import { recoverTask } from './board-attempt-recovery.ts'
 import { dispatchPeer, savedDispatch } from './board-dispatch.ts'
 import { boardWriterFailure, makeBoardExecution } from './board-execution.ts'
 import type { BoardExecution } from './board-execution.ts'
 import { expandBoard } from './board-expansion.ts'
+import { formBoard } from './board-formation.ts'
+import { applyGuarantee, changeGuarantee } from './board-guarantee.ts'
 import {
-  applyBoardMutation,
+  applyBoardAction,
   checkBoardBudget,
   recordBoardChange,
   recordedBoardChange,
-  reserveMember,
 } from './board-journal.ts'
-import { proposeTeam } from './board-proposal.ts'
 import { boardSnapshot, reviewObjective } from './board-review.ts'
 import { installBoardSchema } from './board-schema.ts'
+import type { BoardActivity } from './board-settlement.ts'
 import { parkBoardWait, resumeBoardWait } from './board-waits.ts'
 import type { BoardChange } from './thread-changes.ts'
 
-type Cancellation = {
-  readonly threadId: ThreadId
-  readonly inputId: InputId
-  readonly objective: ObjectiveId
-  readonly task: BoardTaskId
-  readonly revision: number
-}
-
-const invalid = () => new BoardError({ reason: 'InvalidInput' })
+type Sql = SqlClient.SqlClient
 
 const decoded = <A>(schema: Schema.Codec<A, unknown>, input: unknown) =>
   Schema.decodeUnknownEffect(schema, { onExcessProperty: 'error' })(input).pipe(
-    Effect.mapError(invalid),
+    Effect.mapError(() => new BoardError({ reason: 'InvalidInput' })),
   )
 
 const translate = (error: unknown) =>
   error instanceof BoardError ? error : new BoardError({ reason: 'Unavailable' })
 
-const cancellationConfirmed = (
-  actor: BoardExecution,
-  input: BoardMutation,
-  approval?: Cancellation,
-) =>
-  actor.kind === 'User' &&
-  approval?.inputId === actor.inputId &&
-  approval.threadId === actor.threadId &&
-  approval.objective === input.objective &&
-  approval.revision === input.revision &&
-  input.action._tag === 'Cancel' &&
-  approval.task === input.action.task
-
 const saveChange = Effect.fnUntraced(function* <E>(
-  sql: SqlClient.SqlClient,
+  sql: Sql,
   actor: BoardExecution,
   command: string,
   change: Effect.Effect<BoardReceipt, E>,
-  policy: 'Change' | 'Open' | 'Settle' = 'Change',
+  policy: 'Change' | 'Settle' = 'Change',
 ) {
-  const saved = yield* recordedBoardChange(sql, actor, command, policy === 'Open')
+  const saved = yield* recordedBoardChange(sql, actor, command)
 
   if (saved) {
     return saved
@@ -97,78 +70,35 @@ const saveChange = Effect.fnUntraced(function* <E>(
     yield* checkBoardBudget(sql, actor)
   }
 
-  const receipt = yield* change
-
-  return yield* recordBoardChange(sql, actor, command, receipt)
+  return yield* recordBoardChange(sql, actor, command, yield* change)
 })
 
-const boundObjective = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
+const changeBoard = Effect.fnUntraced(function* (
+  sql: Sql,
   actor: BoardExecution,
+  input: unknown,
+  work: boolean,
 ) {
-  const [binding] = yield* sql<{ readonly objective: ObjectiveId }>`
-    SELECT objective FROM board_runs
-    WHERE thread_id = ${actor.threadId} AND run_id = ${actor.runId}
-      AND input_id = ${actor.inputId} AND revoked = 0
-  `
+  const { revision, action } = yield* work
+    ? decoded(BoardMemberWork, input)
+    : decoded(BoardMemberPlan, input)
 
-  return binding?.objective
-})
-
-const differentGoal = (goal: BoardGoal, approval: BoardGoal) =>
-  approval.goal !== goal.goal || approval.criteria !== goal.criteria
-
-const formationDecision = (actor: BoardExecution) =>
-  actor.approval?.expansion ? actor.formation : actor.approval
-
-const userDirection = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  actor: BoardExecution,
-  goal: BoardGoal,
-) {
-  if (actor.kind !== 'User') {
-    return yield* new BoardError({ reason: 'Denied' })
-  }
-
-  const { threadId, inputId } = actor
-  const approval = formationDecision(actor)
-
-  if (approval && differentGoal(goal, approval)) {
-    return yield* new BoardError({ reason: 'Conflict' })
-  }
-
-  if (!approval && !(yield* boundObjective(sql, actor))) {
-    const audience = yield* boardAudience(sql, actor)
-
-    if (audience) {
-      return yield* proposeTeam(sql, actor, goal, audience)
-    }
-  }
-
-  return { threadId, inputId, audience: approval?.audience ?? null }
-})
-
-const saveMutation = (
-  sql: SqlClient.SqlClient,
-  actor: BoardExecution,
-  input: BoardMutation,
-  approval?: Cancellation,
-) => {
-  const approved = cancellationConfirmed(actor, input, approval)
-
-  return saveChange(
+  return yield* saveChange(
     sql,
     actor,
-    JSON.stringify(['Mutate', input, approved]),
-    applyBoardMutation(sql, actor, input, approved),
-    'attempt' in input.action ? 'Settle' : 'Change',
+    JSON.stringify(['Mutate', { revision, action }]),
+    action._tag === 'Guarantee'
+      ? applyGuarantee(sql, actor, revision, action)
+      : applyBoardAction(sql, actor, revision, action),
+    'attempt' in action ? 'Settle' : 'Change',
   )
-}
+})
 
 export const makeTeamBoard = Effect.fnUntraced(function* (
   database: string,
   authority: ThreadAuthority,
   changed: (change: BoardChange) => Effect.Effect<void> = () => Effect.void,
+  commandIds: BoardActivity['commandIds'] = () => Effect.succeed(undefined),
 ) {
   const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
   const sql = Context.get(yield* Layer.build(threadDatabaseWriter(database)), SqlClient.SqlClient)
@@ -176,7 +106,8 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
   yield* installBoardSchema(sql)
 
   const resident = yield* serverDatabase(database)
-  const execution = makeBoardExecution(store, authority)
+  const activity = { running: authority.running, commandIds }
+  const execution = makeBoardExecution(store, activity)
 
   const transaction = <A, E>(
     identity: ToolCallIdentity,
@@ -208,6 +139,9 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
   const written = (actor: BoardExecution) =>
     sql.afterCommit(Effect.sync(() => resident?.notifyHistory(actor.threadId)))
 
+  const announce = ({ objective }: Pick<BoardReceipt, 'objective'>) =>
+    sql.afterCommit(changed({ objective }))
+
   const parkBoard = (
     identity: ToolCallIdentity,
     wait: BoardWait,
@@ -216,17 +150,17 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
     transaction(
       identity,
       Effect.fnUntraced(function* (actor) {
-        const objective = yield* boundObjective(sql, actor)
-
-        if (!objective) {
-          return yield* new BoardError({ reason: 'Denied' })
-        }
-
-        yield* parkBoardWait(sql, actor, identity, objective, yield* decoded(BoardWait, wait), end)
+        const board = yield* parkBoardWait(
+          sql,
+          actor,
+          identity,
+          yield* decoded(BoardWait, wait),
+          end,
+        )
 
         yield* written(actor)
 
-        yield* sql.afterCommit(changed({ objective }))
+        yield* announce(board)
       }),
       'Wait',
     )
@@ -239,26 +173,19 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
     transaction(
       identity,
       Effect.fnUntraced(function* (actor) {
-        const objective = yield* boundObjective(sql, actor)
-
-        if (!objective) {
-          return yield* new BoardError({ reason: 'Denied' })
-        }
-
-        const deliveryId = yield* reviewObjective(
+        const sealed = yield* reviewObjective(
           sql,
           actor,
           identity,
-          objective,
           yield* decoded(BoardReview, input),
           end,
         )
 
         yield* written(actor)
 
-        yield* sql.afterCommit(changed({ objective }))
+        yield* announce(sealed)
 
-        return deliveryId
+        return sealed.deliveryId
       }),
       'Wait',
     )
@@ -288,57 +215,11 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
       'Wait',
     )
 
-  const form = (identity: ToolCallIdentity, goal: BoardGoal, direction?: BoardDirection) =>
+  const openTeam = (identity: ToolCallIdentity, opening: BoardOpening) =>
     transaction(
       identity,
       Effect.fnUntraced(function* (actor) {
-        const validated = yield* decoded(BoardGoal, goal)
-
-        const consent = yield* direction === undefined
-          ? userDirection(sql, actor, validated)
-          : decoded(BoardDirection, direction)
-
-        if ('_tag' in consent) {
-          return consent
-        }
-
-        const receipt = yield* saveChange(
-          sql,
-          actor,
-          JSON.stringify(['Open', validated, consent]),
-          openObjective(sql, actor, validated, consent),
-          'Open',
-        )
-
-        return { _tag: 'Opened' as const, receipt }
-      }),
-    )
-
-  const open = (identity: ToolCallIdentity, goal: BoardGoal, direction: BoardDirection) =>
-    form(identity, goal, direction).pipe(
-      Effect.flatMap((reply) =>
-        reply._tag === 'Opened' ? Effect.succeed(reply.receipt) : Effect.fail(invalid()),
-      ),
-    )
-
-  const invite = (identity: ToolCallIdentity, invitation: BoardInvitation) =>
-    transaction(
-      identity,
-      Effect.fnUntraced(function* (actor) {
-        const validated = yield* decoded(BoardInvitation, invitation)
-
-        const receipt = yield* saveChange(
-          sql,
-          actor,
-          JSON.stringify(['Invite', validated]),
-          reserveMember(sql, actor, validated),
-        )
-
-        if (!receipt.inputId) {
-          return yield* new BoardError({ reason: 'Unavailable' })
-        }
-
-        return { ...receipt, inputId: receipt.inputId }
+        return yield* formBoard(sql, actor, yield* decoded(BoardOpening, opening))
       }),
     )
 
@@ -346,25 +227,11 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
     transaction(
       identity,
       Effect.fnUntraced(function* (actor) {
-        const objective = yield* boundObjective(sql, actor)
-
-        if (identity.nested || actor.kind !== 'User' || !objective) {
+        if (identity.nested) {
           return yield* new BoardError({ reason: 'Denied' })
         }
 
-        const input = { objective, ...(yield* decoded(BoardInvite, args)) }
-
-        const [member] = yield* sql`
-          SELECT 1 FROM board_objectives o JOIN room_members m ON m.room = o.room
-          JOIN threads t ON t.id = m.thread_id
-          WHERE o.id = ${objective} AND o.origin = ${actor.threadId} AND o.paused = 0
-            AND t.id = ${input.member} AND t.read_only = 0
-            AND NOT EXISTS (SELECT 1 FROM thread_starts WHERE id = t.id)
-        `
-
-        if (!member) {
-          return yield* new BoardError({ reason: 'Denied' })
-        }
+        const input = yield* decoded(BoardInvite, args)
 
         const receipt = yield* saveChange(
           sql,
@@ -373,7 +240,7 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
           dispatchPeer(sql, actor, input, identity.toolCallId, capacity),
         )
 
-        const dispatch = yield* savedDispatch(sql, actor, input, receipt)
+        const dispatch = yield* savedDispatch(sql, actor, input.member, receipt)
 
         yield* written(actor)
 
@@ -382,60 +249,42 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
       'SQL',
     )
 
-  const mutate = (identity: ToolCallIdentity, request: BoardMutation, approval?: Cancellation) =>
-    transaction(
-      identity,
-      Effect.fnUntraced(function* (actor) {
-        const input = yield* decoded(BoardMutation, request)
-
-        const receipt = yield* saveMutation(sql, actor, input, approval)
-
-        yield* sql.afterCommit(changed({ objective: input.objective }))
-
-        return receipt
-      }),
-    )
-
   const planning = (identity: ToolCallIdentity, plan?: Schema.Json, work = false) =>
     transaction(
       identity,
       Effect.fnUntraced(function* (actor) {
-        const objective = yield* boundObjective(sql, actor)
-
-        if (!objective) {
-          return yield* new BoardError({ reason: 'Denied' })
-        }
-
         if (plan === undefined) {
-          return yield* boardSnapshot(sql, actor, objective)
+          return yield* boardSnapshot(sql, actor)
         }
 
-        const input = yield* work ? decoded(BoardMemberWork, plan) : decoded(BoardPlan, plan)
+        const receipt = yield* changeBoard(sql, actor, plan, work)
 
-        const receipt = yield* saveMutation(sql, actor, { ...input, objective })
-
-        yield* sql.afterCommit(changed({ objective }))
+        yield* announce(receipt)
 
         return receipt
       }),
     )
 
-  const recoverAttempt = (identity: ToolCallIdentity, command: BoardRecover) =>
+  const confirmed = <A>(
+    identity: ToolCallIdentity,
+    schema: Schema.Codec<A, unknown>,
+    command: A,
+    change: (
+      actor: BoardExecution,
+      input: A,
+    ) => ReturnType<typeof recoverTask> | ReturnType<typeof changeGuarantee>,
+  ) =>
     transaction(
       identity,
       Effect.fnUntraced(function* (actor) {
-        const objective = yield* boundObjective(sql, actor)
-
-        if (identity.nested || actor.kind !== 'User' || !objective) {
+        if (identity.nested) {
           return yield* new BoardError({ reason: 'Denied' })
         }
 
-        const input = yield* decoded(BoardRecover, command)
-
-        const result = yield* recoverSuspendedAttempt(sql, authority, actor, objective, input)
+        const result = yield* change(actor, yield* decoded(schema, command))
 
         if (result._tag === 'Opened') {
-          yield* sql.afterCommit(changed({ objective }))
+          yield* announce(result.receipt)
         }
 
         return result
@@ -451,18 +300,17 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
     transaction(
       identity,
       Effect.fnUntraced(function* (actor) {
-        const objective = yield* boundObjective(sql, actor)
-
-        if (identity.nested || actor.kind !== 'User' || !objective) {
+        if (identity.nested) {
           return yield* new BoardError({ reason: 'Denied' })
         }
+
+        const input = yield* decoded(BoardStart, command)
 
         const result = yield* expandBoard(
           sql,
           actor,
-          objective,
           identity.toolCallId,
-          yield* decoded(BoardStart, command),
+          input,
           capacity,
           prepared,
         )
@@ -480,18 +328,17 @@ export const makeTeamBoard = Effect.fnUntraced(function* (
     parkBoard,
     resumeBoard,
     review,
-
-    recoverAttempt,
     startPeers,
-    open,
-    openTeam: (identity: ToolCallIdentity, goal: BoardGoal) => form(identity, goal),
+    openTeam,
     planning,
-    invite,
     invitePeer,
-    mutate,
-    audience: (identity: ToolCallIdentity) =>
-      transaction(identity, (actor) => boardAudience(sql, actor)),
-    read: (identity: ToolCallIdentity, objective: ObjectiveId) =>
-      transaction(identity, (actor) => boardSnapshot(sql, actor, objective)),
+    recoverAttempt: (identity: ToolCallIdentity, command: BoardRecover) =>
+      confirmed(identity, BoardRecover, command, (actor, input) =>
+        recoverTask(sql, activity, actor, input),
+      ),
+    changeCriteria: (identity: ToolCallIdentity, command: BoardCriteria) =>
+      confirmed(identity, BoardCriteria, command, (actor, input) =>
+        changeGuarantee(sql, actor, input),
+      ),
   }
 })

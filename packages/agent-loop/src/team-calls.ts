@@ -1,10 +1,12 @@
 import {
-  BoardGoal,
+  BoardCriteria,
   BoardMemberWork,
+  BoardOpening,
   BoardRecover,
   BoardStart,
   BoardWait,
 } from '@harness/contracts/board'
+import type { BoardProposal } from '@harness/contracts/board'
 import type { ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { Deferred, Effect, Option, Result, Schema } from 'effect'
@@ -22,6 +24,7 @@ import {
   isTeamProposal,
   openTeamName,
   planBoardName,
+  reachesBoard,
   reviewBoardName,
   startPeersName,
   waitBoardName,
@@ -37,12 +40,14 @@ import { ToolFailure } from './tool-registry.ts'
 import type { ToolCallIdentity } from './tool-registry.ts'
 import type { CallStage, RunWait, StagedCall } from './worker-calls.ts'
 
-const decodeGoal = Schema.decodeUnknownOption(BoardGoal, { onExcessProperty: 'error' })
+const decodeOpening = Schema.decodeUnknownOption(BoardOpening, { onExcessProperty: 'error' })
 const decodeStart = Schema.decodeUnknownOption(BoardStart, { onExcessProperty: 'error' })
 const decodeWait = Schema.decodeUnknownOption(BoardWait, { onExcessProperty: 'error' })
 const isWork = Schema.is(BoardMemberWork)
 const decodeRecovery = Schema.decodeUnknownOption(BoardRecover, { onExcessProperty: 'error' })
 const isRecovery = Schema.is(BoardRecover)
+const decodeCriteria = Schema.decodeUnknownOption(BoardCriteria, { onExcessProperty: 'error' })
+const isCriteria = Schema.is(BoardCriteria)
 const unavailable = 'Team planning is unavailable for this run.'
 
 type TeamCalls = {
@@ -62,7 +67,9 @@ const settlesAttempt = ({ name, arguments: args }: StagedCall) =>
   name === workBoardName && isWork(args) && 'attempt' in args.action
 
 const needsConfirmation = ({ name, arguments: args }: StagedCall) =>
-  isTeamProposal(name) || (name === workBoardName && isRecovery(args))
+  isTeamProposal(name) ||
+  (name === workBoardName && isRecovery(args)) ||
+  (name === planBoardName && isCriteria(args))
 
 const planningTools = new Set([boardName, planBoardName])
 
@@ -208,7 +215,7 @@ const commitBoardCall = Effect.fnUntraced(function* (
   const history = yield* store.readForRun(threadId)
   const origin = planningOrigin(history, threadId, runId)
 
-  if (!origin || (yield* coordination.allowed(threadId, runId)) !== 'Board') {
+  if (!origin || !reachesBoard(yield* coordination.allowed(threadId, runId))) {
     return yield* new ToolFailure({ message: unavailable })
   }
 
@@ -281,17 +288,38 @@ export const settleBoardCall = Effect.fnUntraced(function* (
   return 'Continue' as const
 })
 
-const recoveryProposal = (
-  item: StagedCall,
-  identity: ToolCallIdentity,
-  { recoverAttempt }: ThreadCoordination['Service'],
-  access: false | CoordinationAccess,
-) => {
-  const command = decodeRecovery(item.arguments)
+type Proposal = () => Effect.Effect<TeamReply, ToolFailure>
 
-  return recoverAttempt && access === 'Board' && Option.isSome(command)
-    ? () => recoverAttempt(identity, command.value)
-    : unavailable
+const boardProposal = (
+  { name, arguments: args }: StagedCall,
+  identity: ToolCallIdentity,
+  { recoverAttempt, changeCriteria, startPeers }: ThreadCoordination['Service'],
+): string | Proposal => {
+  if (name === workBoardName) {
+    const command = decodeRecovery(args)
+
+    return recoverAttempt && Option.isSome(command)
+      ? () => recoverAttempt(identity, command.value)
+      : unavailable
+  }
+
+  if (name === planBoardName) {
+    const command = decodeCriteria(args)
+
+    return changeCriteria && Option.isSome(command)
+      ? () => changeCriteria(identity, command.value)
+      : unavailable
+  }
+
+  if (!startPeers) {
+    return unavailable
+  }
+
+  const command = decodeStart(args)
+
+  return Option.isSome(command)
+    ? () => startPeers(identity, command.value)
+    : 'Provide the Board revision and a batch of peers with a title, task and checkout each.'
 }
 
 const prepareProposal = (
@@ -299,36 +327,30 @@ const prepareProposal = (
   identity: ToolCallIdentity,
   service: ThreadCoordination['Service'],
   access: false | CoordinationAccess,
-): string | (() => Effect.Effect<TeamReply, ToolFailure>) => {
-  const { name, arguments: args } = item
-  const { openTeam, startPeers } = service
+): string | Proposal => {
+  const { openTeam } = service
 
-  if (name === workBoardName) {
-    return recoveryProposal(item, identity, service, access)
-  }
-
-  if (name === startPeersName) {
-    if (!startPeers || access !== 'Board') {
-      return unavailable
-    }
-
-    const command = decodeStart(args)
-
-    return Option.isSome(command)
-      ? () => startPeers(identity, command.value)
-      : 'Provide the Board revision and a batch of peers with a title, task and checkout each.'
+  if (item.name !== openTeamName) {
+    return reachesBoard(access) ? boardProposal(item, identity, service) : unavailable
   }
 
   if (!openTeam || !access) {
     return unavailable
   }
 
-  const goal = decodeGoal(args)
+  const opening = decodeOpening(item.arguments)
 
-  return Option.isSome(goal)
-    ? () => openTeam(identity, goal.value)
-    : 'Provide only a short goal and completion criteria.'
+  return Option.isSome(opening)
+    ? () => openTeam(identity, opening.value)
+    : 'Provide no arguments, or only the criteria that the user set.'
 }
+
+const proposalTags = new Map<string, BoardProposal['_tag']>([
+  [openTeamName, 'Open'],
+  [startPeersName, 'Peers'],
+  [workBoardName, 'Recover'],
+  [planBoardName, 'Criteria'],
+])
 
 export const teamCallStages = ({
   phase,
@@ -367,10 +389,7 @@ export const teamCallStages = ({
     const reply = result.success
 
     if (reply._tag === 'Confirm') {
-      if (
-        (item.name === startPeersName) !== (reply.proposal.expansion !== undefined) ||
-        (item.name === workBoardName) !== (reply.proposal.recovery !== undefined)
-      ) {
+      if (proposalTags.get(item.name) !== reply.proposal._tag) {
         return yield* refuse(toolCallId, unavailable)
       }
 
@@ -402,20 +421,13 @@ export const teamCallStages = ({
       if (
         Deferred.isDoneUnsafe(stop) ||
         !origin ||
-        ((proposal || item.name === invitePeerName) && origin.kind !== 'User')
+        ((proposal || item.name === invitePeerName) && !origin.mayCoordinate)
       ) {
         return yield* refuse(item.toolCallId, unavailable)
       }
 
       if (proposal) {
         return yield* Effect.uninterruptible(propose(item))
-      }
-
-      if (settlesAttempt(item) && (yield* outstanding(phase, history))) {
-        return yield* refuse(
-          item.toolCallId,
-          'Finish workers and commands and collect pending cells before settling the Board attempt.',
-        )
       }
 
       const { name, toolCallId, arguments: args } = item

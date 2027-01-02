@@ -33,13 +33,11 @@ test('a conflict on the second placement rolls back the entire approved batch', 
       ).pipe(Effect.provide(threadCatalogLayer(database)))
 
       expect(yield* Effect.flip(confirm())).toMatchObject({ reason: 'Conflict' })
-      expect(yield* sql`SELECT revision FROM team_boards`.values).toEqual([[1]])
+      expect(yield* sql`SELECT revision FROM team_boards`.values).toEqual([[0]])
+      expect(yield* sql`SELECT slots FROM team_boards`.values).toEqual([[8]])
       expect(yield* sql`SELECT revision FROM board_objectives`.values).toEqual([[1]])
 
-      expect(yield* sql`SELECT json_extract(command,'$[0]') FROM board_operations`.values).toEqual([
-        ['Open'],
-      ])
-
+      expect(yield* sql`SELECT id FROM board_operations`).toEqual([])
       expect(yield* sql`SELECT count(*) FROM board_invitations`.values).toEqual([[0]])
       expect(yield* sql`SELECT count(*) FROM board_dispatches`.values).toEqual([[0]])
       expect(yield* sql`SELECT count(*) FROM board_peer_starts`.values).toEqual([[0]])
@@ -193,7 +191,7 @@ test('a retired peer keeps its saved batch receipt without reopening either clos
       yield* sql`UPDATE threads SET thinking='high' WHERE id=${peer}`
 
       const board = yield* team.reopen()
-      const replay = asSource(board.startPeers(plan('retry'), command, false))
+      const replay = asSource(board.startPeers(plan('reserve'), command, false))
       const second = yield* Effect.fromNullishOr(team.placements[1])
       const first = { target: peer, request }
       const other = { target: second.target, request: second.create.inputId }
@@ -220,7 +218,8 @@ test('a retired peer keeps its saved batch receipt without reopening either clos
 
       expect(tagged(yield* store.read(source), 'ThreadRequested')).toMatchObject([first, other])
       expect(yield* sql`SELECT count(*) FROM board_dispatches`.values).toEqual([[2]])
-      expect(yield* sql`SELECT count(*) FROM board_operations`.values).toEqual([[2]])
+      expect(yield* sql`SELECT count(*) FROM board_operations`.values).toEqual([[1]])
+      expect(yield* sql`SELECT slots FROM team_boards`.values).toEqual([[6]])
       expect(yield* sql`SELECT revision FROM board_objectives`.values).toEqual([[2]])
 
       yield* team.allow(false)

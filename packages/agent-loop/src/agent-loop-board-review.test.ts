@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 
+import { ObjectiveId } from '@harness/contracts/board'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { Deferred, Effect, Fiber, Layer, Stream } from 'effect'
 
@@ -56,7 +57,7 @@ const board = (methods: Partial<ThreadCoordination['Service']>) =>
   Layer.merge(
     TaskDelegation.layer(),
     Layer.succeed(ThreadCoordination, {
-      allowed: () => Effect.succeed('Board'),
+      allowed: () => Effect.succeed('Review'),
       execute: unexpected,
       ...methods,
     }),
@@ -227,7 +228,7 @@ test('a Notices member cannot review even when the Board writer is available', a
 
   const events = await runWithDelegation(
     provider,
-    board({ reviewBoard: unexpected }),
+    board({ reviewBoard: unexpected, canResumeInvitation: () => Effect.succeed(true) }),
     Effect.gen(function* () {
       const loop = yield* AgentLoop
       const request = InputId.make('invitation')
@@ -235,10 +236,13 @@ test('a Notices member cannot review even when the Board writer is available', a
       yield* loop.submit(thread, task, 'FollowUp', request, [], undefined, undefined, [], {
         kind: 'Request',
         request,
+        invitation: ObjectiveId.make('imports'),
         thread: ThreadId.make('peer'),
       })
 
-      return yield* runAndRead
+      yield* loop.run(thread, { agent: [request] })
+
+      return yield* ThreadStore.use((store) => store.read(thread))
     }),
   )
 
@@ -250,7 +254,7 @@ test('a Notices member cannot review even when the Board writer is available', a
 })
 
 test('review requires both advertised and current Board access', async () => {
-  let access: 'Room' | 'Board' = 'Board'
+  let access: 'Room' | 'Review' = 'Review'
 
   const provider = scriptedProvider([
     () => {
@@ -259,7 +263,7 @@ test('review requires both advertised and current Board access', async () => {
       return Stream.make(review('revoked'), responseEnded('ToolUse'))
     },
     () => {
-      access = 'Board'
+      access = 'Review'
 
       return Stream.make(review('unadvertised'), responseEnded('ToolUse'))
     },
@@ -278,10 +282,16 @@ test('review requires both advertised and current Board access', async () => {
   expect(outcome(events, 'unadvertised')).toMatchObject({ _tag: 'Failed' })
 })
 
-test('Board access alone does not advertise a missing review writer', async () => {
+test.each([
+  {
+    missing: 'an active guarantee',
+    methods: { allowed: () => Effect.succeed('Board' as const), reviewBoard: unexpected },
+  },
+  { missing: 'the review writer', methods: {} },
+])('Board access does not advertise review without $missing', async ({ methods }) => {
   const provider = scriptedProvider([stop])
 
-  await runWithDelegation(provider, board({}), submitAndRead(task))
+  await runWithDelegation(provider, board(methods), submitAndRead(task))
 
   const names = provider.requestAt(0).tools.map(({ name }) => name)
 

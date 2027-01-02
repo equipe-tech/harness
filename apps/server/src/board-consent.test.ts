@@ -12,6 +12,7 @@ import {
   answer,
   approved,
   ask,
+  askedAgain,
   grouped,
   incompleteProposal,
   peerProposal,
@@ -25,7 +26,7 @@ import {
 } from './board-consent.fixture.ts'
 import { deliveryRoom } from './room-delivery.fixture.ts'
 import { pollUntil, reply, resultOf, run, tagged } from './scenario.test-utils.ts'
-import { goal, privateReference, planningServer } from './team-board.fixture.ts'
+import { privateReference, planningServer } from './team-board.fixture.ts'
 import { completed, names, runsEnded } from './thread-requests.fixture.ts'
 import type { Turn } from './thread-requests.fixture.ts'
 
@@ -57,7 +58,7 @@ test('the saved audience and the original input survive a restart before the use
   run(
     Effect.gen(function* () {
       const room = yield* grouped
-      const { source, target, sql, database, group } = room
+      const { source, target, sql, database, group, project } = room
 
       const { saved, pending } = yield* planningServer(room, [proposal]).pipe(
         Effect.flatMap((server) => ask(server, room)),
@@ -65,15 +66,13 @@ test('the saved audience and the original input survive a restart before the use
         Effect.scoped,
       )
 
-      expect(saved.team).toMatchObject({
-        inputId: planInput,
-        ...goal,
+      expect(saved.team).toEqual({
+        _tag: 'Open',
         audience: {
+          project,
           group,
           room: room.room,
-          members: [source, target].sort(),
-          sequence: 1,
-          revision: 0,
+          members: source < target ? [source, target] : [target, source],
         },
       })
 
@@ -109,13 +108,11 @@ test('the saved audience and the original input survive a restart before the use
         )
 
         expect(snapshot).toEqual({
-          ...goal,
           ...receipt,
           origin: source,
-          review: { reviewer: source, generation: 1, status: 'Working' },
           tasks: [],
           ready: [],
-          paused: false,
+          stopped: [],
         })
 
         expect(names(last)).toContain('plan_board')
@@ -124,11 +121,9 @@ test('the saved audience and the original input survive a restart before the use
 
       yield* resume.pipe(Effect.provide(residentDatabaseWorkers(database)), Effect.scoped)
 
-      expect(yield* sql`SELECT origin, input_id, revision FROM board_objectives`.values).toEqual([
-        [source, planInput, 1],
+      expect(yield* sql`SELECT room, origin, revision FROM board_objectives`.values).toEqual([
+        [room.room, source, 1],
       ])
-
-      expect(yield* sql`SELECT count(*) FROM board_operations`.values).toEqual([[1]])
     }),
   ))
 
@@ -145,6 +140,8 @@ const fake: Turn = () =>
     responseEnded('ToolUse'),
   )
 
+type Decision = { readonly reason: string; readonly first: Turn; readonly reply: QuestionReply }
+
 const denials = [
   {
     reason: 'the user declines',
@@ -152,13 +149,16 @@ const denials = [
     reply: { _tag: 'Answered', answers: [{ choices: ['Keep it unchanged'] }] },
   },
   { reason: 'the user dismisses', first: proposal, reply: { _tag: 'Dismissed' } },
+] satisfies ReadonlyArray<Decision>
+
+const unconfirmed = [
   {
     reason: 'free text copies the option',
     first: proposal,
     reply: { _tag: 'Answered', answers: [{ choices: [], text: 'Use this group' }] },
   },
   { reason: 'the agent imitates the question', first: fake, reply: approved },
-] satisfies ReadonlyArray<{ reason: string; first: Turn; reply: QuestionReply }>
+] satisfies ReadonlyArray<Decision>
 
 test('a grouped proposal stops later sibling tools before they can post, send or delegate', () =>
   run(
@@ -168,7 +168,7 @@ test('a grouped proposal stops later sibling tools before they can post, send or
 
       const combined: Turn = () =>
         Stream.make(
-          toolCall('open_team', 'propose', goal),
+          toolCall('open_team', 'propose', {}),
           toolCall('post_room', 'share', { text: 'Start reproducing.' }),
           toolCall('message_thread', 'send', { thread: target, text: 'Go.' }),
           toolCall('delegate', 'delegate', { task: 'Reproduce' }),
@@ -179,7 +179,7 @@ test('a grouped proposal stops later sibling tools before they can post, send or
       const { saved } = yield* ask(server, room)
       const history = yield* server.store.read(source)
 
-      expect(saved.team).toMatchObject(goal)
+      expect(saved.team?._tag).toBe('Open')
       expect(yield* sql`SELECT text FROM room_posts`.values).toEqual([['Earlier']])
       expect(tagged(history, 'TaskDelegated')).toEqual([])
       expect(tagged(history, 'ThreadRequested')).toEqual([])
@@ -194,7 +194,7 @@ test('a grouped proposal stops later sibling tools before they can post, send or
 
 const retryAndPost: Turn = () =>
   Stream.make(
-    toolCall('open_team', 'confirm', goal),
+    toolCall('open_team', 'confirm', {}),
     toolCall('post_room', 'share', { text: 'Starting work.' }),
     responseEnded('ToolUse'),
   )
@@ -232,39 +232,21 @@ test.each(denials)('leaves the existing group unchanged when $reason', (decision
   ),
 )
 
-const replaceGoal =
-  (field: string): Turn =>
-  () =>
-    Stream.make(
-      toolCall('open_team', 'replace', { ...goal, [field]: 'Publish the artifact' }),
-      responseEnded('ToolUse'),
-    )
-
-test.each(['goal', 'criteria'])('approval cannot be transferred to another %s', (field) =>
+test.each(unconfirmed)('asks the user for real when $reason', ({ first, reply: given }) =>
   run(
     Effect.gen(function* () {
       const room = yield* grouped
       const { source, sql } = room
-
-      const server = yield* planningServer(room, [
-        proposal,
-        replaceGoal(field),
-        reply('No change.'),
-      ])
-
+      const server = yield* planningServer(room, [first, retryAndPost])
       const { pending: question } = yield* ask(server, room)
 
-      yield* server.execution.submit(answer(source, question, approved))
+      yield* server.execution.submit(answer(source, question, given))
 
-      const history = yield* runsEnded(server, source, 1)
+      const history = yield* askedAgain(server, source)
 
-      expect(tagged(history, 'QuestionAsked')).toHaveLength(1)
-
-      expect(resultOf(server.provider.requestAt(2), 'replace')?.outcome).toMatchObject({
-        _tag: 'Failed',
-      })
-
-      expect(yield* sql`SELECT * FROM board_operations`).toEqual([])
+      expect(tagged(history, 'QuestionAsked')[1]?.team?._tag).toBe('Open')
+      expect(yield* sql`SELECT text FROM room_posts`.values).toEqual([['Earlier']])
+      expect(yield* sql`SELECT room FROM team_boards`).toEqual([])
     }),
   ),
 )
@@ -399,7 +381,7 @@ test('fresh consent opens the Board after a cancelled proposal reused the same c
         completed(last, 'board'),
       )
 
-      expect(snapshot).toMatchObject({ ...goal, objective: receipt.objective, origin: source })
+      expect(snapshot).toMatchObject({ objective: receipt.objective, origin: source })
 
       expect(tagged(history, 'QuestionAnswered')).toMatchObject([
         { runId: current.runId, toolCallId: 'invite', reply: approved },
@@ -470,24 +452,21 @@ test('disabling planning refuses approval and allows explicit dismissal without 
     }),
   ))
 
-test('a later post invalidates the exact proposal instead of approving the current room', () =>
+test('a post made while the user decides does not cost a second question', () =>
   run(
     Effect.gen(function* () {
       const room = yield* grouped
       const { source, sql } = room
-      const server = yield* planningServer(room, [proposal, repeat, reply('Ask again later.')])
+      const server = yield* planningServer(room, [proposal, repeat, reply('Ready.')])
       const { pending: question } = yield* ask(server, room)
 
       yield* post(room, 'Later')
 
       yield* server.execution.submit(answer(source, question, approved))
 
-      yield* runsEnded(server, source, 1)
+      const history = yield* runsEnded(server, source, 1)
 
-      expect(yield* sql`SELECT id FROM board_objectives`).toEqual([])
-
-      expect(resultOf(server.provider.requestAt(2), 'confirm')?.outcome).toMatchObject({
-        _tag: 'Failed',
-      })
+      expect(tagged(history, 'QuestionAsked')).toHaveLength(1)
+      expect(yield* sql`SELECT origin FROM board_objectives`.values).toEqual([[source]])
     }),
   ))

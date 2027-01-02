@@ -7,15 +7,16 @@ import {
 } from '@harness/agent-loop/thread-coordination'
 import type { ToolCallIdentity } from '@harness/agent-loop/tool-registry'
 import { BoardError } from '@harness/contracts/board'
-import type { AttemptId, BoardWait, BoardReview, ObjectiveId } from '@harness/contracts/board'
+import type { BoardWait, BoardReview, ObjectiveId } from '@harness/contracts/board'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
-import { Clock, Effect } from 'effect'
+import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
-import { accessObjective } from './board-access.ts'
+import { accessBoard, activeGuarantee } from './board-access.ts'
+import type { TeamBoard } from './board-access.ts'
 import type { BoardExecution } from './board-execution.ts'
-import { requireBoardSettlement } from './board-journal.ts'
-import { admitBoardSignal, refreshBoardSignals } from './board-signals.ts'
+import { bindBoardRun } from './board-journal.ts'
+import { admitBoardSignal, offerBoardSignals } from './board-signals.ts'
 
 type Sql = SqlClient.SqlClient
 
@@ -53,25 +54,6 @@ const invitationCurrent = Effect.fnUntraced(function* (
   })
 
   return (yield* sql.unsafe(query, params)).length > 0
-})
-
-const ownedAttempt = Effect.fnUntraced(function* (
-  sql: Sql,
-  actor: BoardExecution,
-  objective: ObjectiveId,
-) {
-  const [claim] = yield* sql<{ readonly attempt: AttemptId | null }>`
-   SELECT CASE WHEN objective=${objective} AND json_extract(body,'$.state._tag')='Claimed'
-     AND json_extract(body,'$.state.run')=${actor.runId}
-     THEN json_extract(body,'$.state.attempt') END AS attempt
-   FROM board_tasks WHERE owner=${actor.threadId}
- `
-
-  if (claim && !claim.attempt) {
-    return yield* refused('NotOwner')
-  }
-
-  return claim?.attempt ?? null
 })
 
 export const guardBoardCall = Effect.fnUntraced(function* (
@@ -116,7 +98,6 @@ export const guardBoardCall = Effect.fnUntraced(function* (
        END
      )
      AND NOT EXISTS (SELECT 1 FROM board_operations WHERE id=${actor.operation})
-     AND NOT EXISTS (SELECT 1 FROM board_formation_replays WHERE id=${actor.operation})
  `
 
   if (
@@ -129,29 +110,39 @@ export const guardBoardCall = Effect.fnUntraced(function* (
   }
 })
 
-const canWait = Effect.fnUntraced(function* (
+const canReview = Effect.fnUntraced(function* (
   sql: Sql,
-  actor: BoardExecution,
-  objective: ObjectiveId,
+  { threadId }: BoardExecution,
+  board: TeamBoard,
   wait: BoardWait,
 ) {
-  const current = yield* accessObjective(sql, actor, objective)
-
-  if (
-    current.paused ||
-    current.sealed !== null ||
-    !(yield* invitationCurrent(sql, actor, objective))
-  ) {
+  if (wait.task !== undefined || activeGuarantee(board)?.reviewer !== threadId) {
     return yield* refused()
   }
 
-  yield* requireBoardSettlement(sql, actor)
+  const [held] = yield* sql`
+    SELECT 1 FROM board_tasks WHERE owner=${threadId} AND json_extract(body,'$.guaranteed')=1
+  `
 
-  if (
-    wait.until === 'Review' &&
-    (wait.task !== undefined || actor.kind !== 'User' || current.reviewer !== actor.threadId)
-  ) {
+  if (held) {
+    return yield* refused('Busy')
+  }
+})
+
+const canWait = Effect.fnUntraced(function* (
+  sql: Sql,
+  actor: BoardExecution,
+  board: TeamBoard,
+  wait: BoardWait,
+) {
+  const { objective } = board
+
+  if (!(yield* invitationCurrent(sql, actor, objective))) {
     return yield* refused()
+  }
+
+  if (wait.until === 'Review') {
+    return yield* canReview(sql, actor, board, wait)
   }
 
   if (wait.task) {
@@ -167,38 +158,30 @@ const canWait = Effect.fnUntraced(function* (
   }
 })
 
-const mayHoldAttempt = (wait: BoardWait, attempt: AttemptId | null) =>
-  !attempt || wait.until !== 'Review'
-
 export const parkBoardWait = Effect.fnUntraced(function* (
   sql: Sql,
   actor: BoardExecution,
   identity: ToolCallIdentity,
-  objective: ObjectiveId,
   wait: BoardWait,
   end: End,
 ) {
   const { threadId, operation, runId } = actor
   const { toolCallId } = identity
+  const board = yield* accessBoard(sql, actor)
+  const { objective } = board
 
   const [existing] = yield* sql<{ readonly matches: number }>`
-    SELECT state='Waiting' AND objective=${objective} AND until=${wait.until}
-      AND task IS ${wait.task ?? null} AS matches FROM board_waits WHERE operation=${operation}
+    SELECT state='Waiting' AND until=${wait.until} AND task IS ${wait.task ?? null} AS matches
+    FROM board_waits WHERE operation=${operation}
   `
 
-  yield* canWait(sql, actor, objective, wait)
+  yield* canWait(sql, actor, board, wait)
 
   if (existing) {
-    return existing.matches ? undefined : yield* refused('Conflict')
+    return existing.matches ? board : yield* refused('Conflict')
   }
 
   yield* guardBoardCall(sql, actor, identity, wait, end)
-
-  const attempt = yield* ownedAttempt(sql, actor, objective)
-
-  if (!mayHoldAttempt(wait, attempt)) {
-    return yield* refused('Busy')
-  }
 
   const write = eventWriter(sql)
 
@@ -211,18 +194,15 @@ export const parkBoardWait = Effect.fnUntraced(function* (
 
   yield* write(threadId, end)
 
-  yield* sql`
-    INSERT INTO board_waits(operation,thread_id,run_id,tool_call_id,objective,until,task,attempt,sequence,request,state,generation)
-    VALUES (${operation},${threadId},${runId},${toolCallId},${objective},${wait.until},${wait.task ?? null},${attempt},${sequence},${actor.invitation?.origin.request ?? null},'Waiting',
-    CASE WHEN ${wait.until}='Review' THEN (SELECT generation FROM board_reviewers WHERE objective=${objective}) END)
-  `
-
-  yield* refreshBoardSignals(sql, objective)
+  yield* bindBoardRun(sql, actor, objective)
 
   yield* sql`
-    UPDATE board_reviewers SET cause=CASE WHEN ${wait.until}='Review' THEN cause ELSE ${threadId} END,
-      cause_at=${yield* Clock.currentTimeMillis} WHERE objective=${objective}
+    INSERT INTO board_waits(operation,thread_id,run_id,tool_call_id,objective,until,task,sequence,request,state)
+    VALUES (${operation},${threadId},${runId},${toolCallId},${objective},${wait.until},${wait.task ?? null},
+      ${sequence},${actor.invitation?.origin.request ?? null},'Waiting')
   `
+
+  yield* offerBoardSignals(sql, objective)
 
   const [terminal] = yield* sql`
     SELECT 1 FROM board_tasks WHERE id=${wait.task ?? null} AND json_extract(body,'$.state._tag')='Completed'
@@ -232,6 +212,8 @@ export const parkBoardWait = Effect.fnUntraced(function* (
   if (terminal) {
     return yield* refused('NotReady')
   }
+
+  return board
 })
 
 export const resumeBoardWait = Effect.fnUntraced(function* (
@@ -241,11 +223,8 @@ export const resumeBoardWait = Effect.fnUntraced(function* (
 ) {
   const { threadId, operation, runId } = actor
 
-  const [wait] = yield* sql<{
-    readonly objective: ObjectiveId
-    readonly attempt: AttemptId | null
-  }>`
-   SELECT w.objective,w.attempt FROM board_waits w
+  const [wait] = yield* sql`
+   SELECT 1 FROM board_waits w
    JOIN thread_events start ON start.thread_id=w.thread_id AND start.sequence=w.sequence
    JOIN thread_events boundary ON boundary.thread_id=w.thread_id AND boundary.sequence=w.sequence+1
    WHERE w.operation=${operation} AND w.thread_id=${threadId} AND w.run_id=${runId}
@@ -263,19 +242,10 @@ export const resumeBoardWait = Effect.fnUntraced(function* (
     return yield* refused('NotFound')
   }
 
-  const { objective } = wait
-  const current = yield* accessObjective(sql, actor, objective)
+  const { objective } = yield* accessBoard(sql, actor)
 
-  if (
-    current.paused ||
-    current.sealed !== null ||
-    !(yield* invitationCurrent(sql, actor, objective))
-  ) {
+  if (!(yield* invitationCurrent(sql, actor, objective))) {
     return false
-  }
-
-  if (wait.attempt !== (yield* ownedAttempt(sql, actor, objective))) {
-    return yield* refused('NotOwner')
   }
 
   const signal = yield* admitBoardSignal(sql, operation)

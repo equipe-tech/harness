@@ -1,499 +1,206 @@
 import { expect, test } from 'bun:test'
 
-import { planningOrigin } from '@harness/agent-loop/run-authority'
-import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import type { ThreadEventData } from '@harness/contracts/thread-event'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, Layer } from 'effect'
+import type { BoardCriteria } from '@harness/contracts/board'
+import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
+import { replyText } from '@harness/contracts/question'
+import { Effect } from 'effect'
 
-import { reviewer } from './board-dispatch.fixture.ts'
-import { boundary } from './board-review-readiness.fixture.ts'
-import { continuation, inputId, readyPeer } from './board-wake-dispatch.fixture.ts'
+import { decision, readyReport } from './board-report.fixture.ts'
+import { pendingBoardReports } from './board-reports.ts'
 import { run, startedInput } from './scenario.test-utils.ts'
-import { ended } from './thread-requests.events.fixture.ts'
+import { criteria, withTeam } from './team-board.fixture.ts'
+import { startedTests } from './thread-requests.events.fixture.ts'
 
-const peer = Effect.gen(function* () {
-  const team = yield* readyPeer
-  const { board, asSource, plan, objective, charge, sql } = team
+const helping = RunId.make('helping')
+const report = 'Build verified.'
+const docs = { _tag: 'Create', title: 'Write docs', expected: 'A guide', needs: [] } as const
 
-  expect(yield* charge).toBe(true)
+const guarded = Effect.gen(function* () {
+  const team = yield* readyReport
+  const { target, store } = team
 
-  const claim = yield* asSource(
-    board.mutate(plan('claim'), { objective, revision: 3, action: { _tag: 'Claim' } }),
-  )
+  yield* store.appendBatch(target, startedInput(InputId.make('help'), helping))
 
-  const task = yield* Effect.fromNullishOr(claim.task)
-  const attempt = yield* Effect.fromNullishOr(claim.attempt)
-
-  const complete = asSource(
-    board.mutate(plan('complete'), {
-      objective,
-      revision: 4,
-      action: { _tag: 'Complete', task, attempt, result: 'Built', evidence: 'Build passed' },
-    }),
-  )
-
-  const ready = sql`SELECT revision FROM board_review_ready WHERE objective=${objective}`.values
-
-  return { ...team, task, complete, ready }
-})
-
-type Peer = Effect.Success<typeof peer>
-
-const seal = Effect.fnUntraced(function* (team: Peer, revision: number) {
-  const { store, source, plan, asSource, board, sql } = team
-  const call = plan('review')
-  const { runId, toolCallId } = call
-  const end = boundary(runId, 'End')
-  const decision = { revision, generation: 1, assessment: 'Build verified', report: 'Built.' }
-
-  yield* store.append(source, {
-    _tag: 'ItemCompleted',
-    runId,
-    responseId: end.responseId,
-    item: { _tag: 'ToolCall', name: 'review_board', toolCallId, arguments: decision },
+  const member = (name: string) => ({
+    threadId: target,
+    runId: helping,
+    toolCallId: ToolCallId.make(name),
   })
 
-  const result = yield* Effect.result(asSource(board.review(call, decision, end)))
-  const reports = yield* sql`SELECT revision FROM board_reports`.values
-
-  if (result._tag === 'Failure') {
-    expect(result.failure).toMatchObject({ reason: 'NotReady' })
-  } else {
-    expect(reports).toEqual([[revision]])
-  }
-
-  return reports
+  return { ...team, member }
 })
 
-const runId = reviewer
-const accepted = { _tag: 'InputAccepted', runId, inputId } as const
-const start = { _tag: 'CommandSessionOpened', runId, sessionId: 14 } as const
-const close = { _tag: 'CommandSessionClosed', runId, sessionId: 14, reason: 'Exited' } as const
-
-test('Continue keeps the paid run and its subsequent command in scope through restart', () =>
+test('delivery waits only for the guaranteed tasks and ends the guarantee, not the Board', () =>
   run(
     Effect.gen(function* () {
-      const team = yield* peer
-      const { store, target, complete, ready, reopen } = team
+      const team = yield* guarded
+      const { board, asSource, asTarget, plan, member, source, target, store, sql } = team
 
-      yield* complete
+      const { task } = yield* asTarget(board.mutate(member('add'), { revision: 5, action: docs }))
+      const other = yield* Effect.fromNullishOr(task)
 
-      yield* store.appendBatch(target, [continuation, accepted])
+      yield* asTarget(board.mutate(member('claim'), { revision: 6, action: { _tag: 'Claim' } }))
 
-      expect(planningOrigin(yield* store.read(target), target, runId)?.kind).toBe('Invitation')
-      expect(yield* ready).toEqual([])
+      yield* store.append(target, startedTests(helping, 9))
 
-      yield* store.appendBatch(target, [start, ended(runId)])
+      const read = asSource(board.read(plan('read')))
 
-      yield* reopen()
+      expect(yield* read).toMatchObject({ revision: 7, review: { status: 'Ready' } })
 
-      expect(yield* seal(team, 5)).toEqual([])
+      yield* store.append(source, team.call(decision(report, 7)))
 
-      yield* store.append(target, close)
+      const deliveryId = yield* Effect.fromNullishOr(yield* team.review(report, board, 7))
 
-      expect(yield* ready).toEqual([[5]])
-    }),
-  ))
-
-const failedAcceptance = (
-  id: string,
-  reason: 'ThreadStoreFailed' | 'ProviderUnavailable' | 'InvalidRequest',
-): ReadonlyArray<ThreadEventData> => {
-  const inputId = InputId.make(id)
-
-  return [
-    { ...continuation, inputId },
-    { _tag: 'InputWithdrawn', inputId },
-    {
-      _tag: 'RunPaused',
-      runId,
-      reason,
-      failedBoardNote: inputId,
-      message: 'Could not accept input',
-    },
-  ]
-}
-
-test('a fresh Continue after failed acceptances still owns work under the original debit', () =>
-  run(
-    Effect.gen(function* () {
-      const team = yield* peer
-      const { store, target, complete, ready, sql } = team
-
-      yield* complete
-
-      yield* store.appendBatch(target, [
-        ...failedAcceptance('first', 'ThreadStoreFailed'),
-        ...failedAcceptance('second', 'InvalidRequest'),
-        ...failedAcceptance('third', 'ProviderUnavailable'),
-        continuation,
-        accepted,
-      ])
-
-      expect(planningOrigin(yield* store.read(target), target, runId)?.kind).toBe('Invitation')
-
-      expect(yield* sql`SELECT count(*) FROM room_wakes WHERE thread_id=${target}`.values).toEqual([
-        [1],
-      ])
-
-      yield* store.appendBatch(target, [start, ended(runId)])
-
-      expect(yield* seal(team, 5)).toEqual([])
-
-      yield* store.append(target, close)
-
-      expect(yield* ready).toEqual([[5]])
-    }),
-  ))
-
-test('retiring the dispatch during a response retry cannot erase work after Continue', () =>
-  run(
-    Effect.gen(function* () {
-      const team = yield* peer
-      const { store, target, complete, sql, allow, ready, reopen, policy, project } = team
-      const responseId = ResponseId.make('retry')
-
-      yield* complete
-
-      yield* store.appendBatch(target, [
-        continuation,
-        accepted,
-        start,
-        {
-          _tag: 'ItemCompleted',
-          runId,
-          responseId,
-          item: { _tag: 'AssistantText', text: 'Partial' },
-        },
-        {
-          _tag: 'ResponseRetryScheduled',
-          runId,
-          responseId,
-          reason: 'TransportFailed',
-          attempt: 1,
-          retryAt: 0,
-        },
-      ])
-
-      expect(yield* ready).toEqual([])
-
-      yield* allow(false)
-
-      yield* allow(true)
-
-      expect(yield* sql`SELECT state FROM board_waits WHERE thread_id=${target}`.values).toEqual([
-        ['Cancelled'],
-      ])
-
-      expect(yield* ready).toEqual([])
-
-      yield* store.appendBatch(target, [{ ...close, reason: 'Lost' }, ended(runId)])
-
-      yield* policy.group({ action: 'remove', project, threads: [target] })
-
-      yield* reopen()
-
-      expect(yield* seal(team, 6)).toEqual([])
-    }),
-  ))
-
-test.each(['Interrupt', 'FollowUp'] as const)(
-  'an unmarked %s withdrawal and pause cannot admit a later Board Continue',
-  (delivery) =>
-    run(
-      Effect.gen(function* () {
-        const { store, target, complete, ready } = yield* peer
-        const other = InputId.make('not-an-interrupt')
-
-        yield* complete
-
-        yield* store.appendBatch(target, [
-          { ...continuation, inputId: other, delivery },
-          { _tag: 'InputWithdrawn', inputId: other },
-          { _tag: 'RunPaused', runId, reason: 'ThreadStoreFailed', message: 'Storage failure' },
-          continuation,
-          accepted,
-          start,
-        ])
-
-        expect(planningOrigin(yield* store.read(target), target, runId)).toBeUndefined()
-        expect(yield* ready).toEqual([[5]])
-      }),
-    ),
-)
-
-test.each([
-  { reason: 'private message', queued: startedInput(inputId, runId)[0] },
-  { reason: 'follow-up', queued: { ...continuation, delivery: 'FollowUp' } as const },
-  { reason: 'new account', queued: { ...continuation, account: 'private' } },
-])('a $reason does not inherit the scope of the paid peer wake', ({ queued }) =>
-  run(
-    Effect.gen(function* () {
-      const team = yield* peer
-      const { store, target, complete } = team
-
-      yield* complete
-
-      yield* store.appendBatch(target, [queued, accepted, start])
-
-      expect(planningOrigin(yield* store.read(target), target, runId)).toBeUndefined()
-      expect(yield* seal(team, 5)).toEqual([[5]])
-    }),
-  ),
-)
-
-test('a second pending input prevents an empty interruption from extending the Board run', () =>
-  run(
-    Effect.gen(function* () {
-      const { store, target, complete, ready } = yield* peer
-      const [other] = startedInput(InputId.make('other'), runId)
-
-      yield* complete
-
-      yield* store.appendBatch(target, [other, continuation, accepted, start])
-
-      expect(planningOrigin(yield* store.read(target), target, runId)).toBeUndefined()
-      expect(yield* ready).toEqual([[5]])
-    }),
-  ))
-
-test('review must wait for actionable Help even before the parked peer consumes its signal', () =>
-  run(
-    Effect.gen(function* () {
-      const { source, plan, asSource, target, store, board, asTarget, task, complete, ready, sql } =
-        yield* peer
-
-      const toolCallId = ToolCallId.make('help')
-      const wait = { until: 'Help', task } as const
-      const end = boundary(runId, 'Continue')
-      const call = { threadId: target, runId, toolCallId }
-
-      yield* store.append(target, {
-        _tag: 'ItemCompleted',
-        runId,
-        responseId: end.responseId,
-        item: { _tag: 'ToolCall', name: 'wait_board', toolCallId, arguments: wait },
+      expect(yield* read).toMatchObject({
+        revision: 7,
+        review: { status: 'Sealed', reviewer: source, generation: 1 },
+        tasks: [{ state: { _tag: 'Completed' } }, { state: { _tag: 'Claimed', member: target } }],
       })
 
-      yield* asTarget(board.parkBoard(call, wait, end))
+      const late = asSource(
+        board.mutate(plan('late'), { revision: 7, action: { ...docs, guaranteed: true } }),
+      )
 
-      yield* complete
+      expect(yield* Effect.flip(late)).toMatchObject({ reason: 'InvalidInput' })
 
-      const listener = plan('reviewer')
-      const condition = { until: 'Review' } as const
-      const parked = boundary(listener.runId, 'Continue')
+      yield* asSource(board.mutate(plan('next'), { revision: 7, action: docs }))
 
-      yield* store.append(source, {
-        _tag: 'ItemCompleted',
-        runId: listener.runId,
-        responseId: parked.responseId,
-        item: {
-          _tag: 'ToolCall',
-          name: 'wait_board',
-          toolCallId: listener.toolCallId,
-          arguments: condition,
+      yield* asTarget(
+        board.planning(member('guarantee'), {
+          revision: 8,
+          action: { _tag: 'Guarantee', criteria: 'The guide is clear', tasks: [other] },
+        }),
+      )
+
+      expect(yield* read).toMatchObject({
+        revision: 9,
+        review: {
+          criteria: 'The guide is clear',
+          reviewer: target,
+          generation: 2,
+          status: 'Working',
         },
       })
 
-      yield* asSource(board.parkBoard(listener, condition, parked))
-
-      const listen = asSource(board.resumeBoard(listener))
-
-      expect(yield* listen).toBe(false)
-      expect(yield* sql`SELECT until FROM board_pending_signals`.values).toEqual([['Help']])
-      expect(yield* ready).toEqual([])
-      expect(yield* asTarget(board.resumeBoard(call))).toBe(true)
-      expect(yield* ready).toEqual([])
-
-      yield* store.append(target, ended(runId))
-
-      expect(yield* ready).toEqual([[5]])
-      expect(yield* listen).toBe(true)
-
-      expect(yield* sql`SELECT revision,state,actor FROM board_reviews`.values).toEqual([
-        [5, 'Consumed', target],
-      ])
-
-      expect(yield* sql`SELECT author FROM room_wakes WHERE thread_id=${source}`.values).toEqual([
-        [target],
-      ])
+      expect(yield* pendingBoardReports(sql)).toEqual([{ deliveryId, threadId: source }])
     }),
   ))
 
-const deletion = Effect.gen(function* () {
-  const team = yield* peer
-  const { database, target, complete } = team
-  const catalog = Context.get(yield* Layer.build(threadCatalogLayer(database)), ThreadCatalog)
-  const { deletions } = catalog
-
-  yield* complete
-
-  const remove = Effect.scoped(
-    Effect.gen(function* () {
-      yield* deletions.reserveDeparture(target)
-
-      yield* deletions.remove(target, yield* deletions.snapshot(target), null)
-    }),
-  )
-
-  return { ...team, catalog, remove }
-})
-
-const toolCallId = ToolCallId.make('launch')
-const nested = { cellId: CellId.make('script'), line: 1 }
-
-const interrupted: ReadonlyArray<ThreadEventData> = [
-  {
-    _tag: 'ToolCallStarted',
-    runId,
-    toolCallId,
-    nested: { ...nested, name: 'exec_command', arguments: { cmd: 'make' } },
-  },
-  {
-    _tag: 'ToolCallFinished',
-    runId,
-    toolCallId,
-    nested,
-    outcome: { _tag: 'InterruptedByRestart' },
-  },
-]
-
-test.each([
-  { outcome: 'lost command', events: [start, { ...close, reason: 'Lost' } as const] },
-  { outcome: 'interrupted launch', events: interrupted },
-  { outcome: 'missing command exit', events: [start] },
-])('peer deletion cannot replace settlement evidence: $outcome', ({ events }) =>
+test('a reviewer that leaves frees the active guarantee for another member', () =>
   run(
     Effect.gen(function* () {
-      const team = yield* deletion
-      const { store, target, ready, remove, reopen } = team
+      const team = yield* guarded
+      const { board, asTarget, member, source, target, policy, project } = team
+      const read = asTarget(board.read(member('read')))
 
-      yield* store.appendBatch(target, [...events, ended(runId)])
+      const take = (revision: number) =>
+        asTarget(
+          board.planning(member('guarantee-' + revision), {
+            revision,
+            action: { _tag: 'Guarantee', criteria: 'The guide is clear', tasks: [] },
+          }),
+        )
 
-      expect(yield* ready).toEqual([])
+      expect(yield* Effect.flip(take(5))).toMatchObject({ reason: 'GuaranteeActive' })
 
-      yield* remove
+      yield* policy.group({ action: 'remove', project, threads: [source] })
 
-      yield* reopen()
+      expect((yield* read).review).toEqual({
+        criteria,
+        reviewer: null,
+        generation: 2,
+        status: 'Ready',
+      })
 
-      expect(yield* store.read(target)).toEqual([])
-      expect(yield* seal(team, 6)).toEqual([])
-    }),
-  ),
-)
+      yield* take(6)
 
-test('a recorded exit permits review after deletion, missing evidence alone does not', () =>
-  run(
-    Effect.gen(function* () {
-      const { store, target, ready, remove, sql } = yield* deletion
+      const { revision, review, tasks } = yield* read
 
-      yield* store.appendBatch(target, [start, close, ended(runId)])
+      expect(revision).toBe(7)
 
-      yield* remove
+      expect(review).toEqual({
+        criteria: 'The guide is clear',
+        reviewer: target,
+        generation: 3,
+        status: 'Working',
+      })
 
-      expect(yield* ready).toEqual([[6]])
-
-      yield* sql`DELETE FROM board_review_departures WHERE thread_id=${target}`
-
-      expect(yield* ready).toEqual([])
+      expect(tasks).toHaveLength(1)
+      expect(tasks[0]).not.toHaveProperty('guaranteed')
     }),
   ))
 
-test('deleting a queued invitation report is not evidence of withdrawal', () =>
-  run(
+test('an invited run cannot start a guarantee', () =>
+  withTeam(({ board, review, plan }) =>
     Effect.gen(function* () {
-      const { store, target, receipt, ready, remove } = yield* deletion
+      const start = board.planning(review('guarantee'), {
+        revision: 2,
+        action: { _tag: 'Guarantee', criteria, tasks: [] },
+      })
 
-      yield* store.appendBatch(target, [
-        start,
-        close,
-        ended(runId),
-        {
-          ...receipt,
-          inputId: InputId.make('invitation:report'),
-          text: '',
-          continuation: true,
-          mayNotify: true,
-          background: [{ id: 14, status: 'completed' }],
-        },
-      ])
-
-      expect(yield* ready).toEqual([])
-
-      yield* remove
-
-      expect(yield* ready).toEqual([])
+      expect(yield* Effect.flip(start)).toMatchObject({ reason: 'Denied' })
+      expect(yield* board.read(plan('read'))).not.toHaveProperty('review')
     }),
   ))
 
-test.each([
-  { reason: 'Exited', reports: [[6]] },
-  { reason: 'Lost', reports: [] },
-] as const)(
-  'deleting both threads preserves the worker command disposition: $reason',
-  ({ reason, reports }) =>
-    run(
-      Effect.gen(function* () {
-        const team = yield* deletion
-        const { store, target, catalog, remove } = team
-        const worker = ThreadId.make('!first')
-        const build = RunId.make('build')
-
-        yield* catalog.prepareWorker(worker, target)
-
-        yield* store.appendBatch(target, [
-          { _tag: 'TaskDelegated', runId, worker, toolCallId, task: 'Build' },
-          { _tag: 'TaskFinished', runId, toolCallId },
-          ended(runId),
-        ])
-
-        yield* store.appendBatch(worker, [
-          ...startedInput(InputId.make('task:launch'), build),
-          { ...start, runId: build },
-          { ...close, runId: build, reason },
-          ended(build),
-        ])
-
-        yield* remove
-
-        expect(yield* store.read(worker)).toEqual([])
-        expect(yield* seal(team, 6)).toEqual(reports)
-      }),
-    ),
-)
-
-const build = CellId.make('build')
-
-const delivery = (cellId: CellId, status: 'Yielded' | 'Collected') => ({
-  _tag: 'ToolCallFinished' as const,
-  runId,
-  toolCallId: status === 'Yielded' ? toolCallId : ToolCallId.make('collect'),
-  cellDelivery: { cellId, status },
-  outcome: { _tag: 'Completed' as const, content: 'Done' },
-})
-
-test.each([
-  { receipt: 'Yielded', extra: [], reports: [] },
-  { receipt: 'another cell', extra: [delivery(CellId.make('other'), 'Collected')], reports: [] },
-  { receipt: 'Collected', extra: [delivery(build, 'Collected')], reports: [[5]] },
-] as const)('a peer cell must deliver its output before sealing: $receipt', ({ extra, reports }) =>
+test('criteria change or end only after the user approves the exact proposal', () =>
   run(
     Effect.gen(function* () {
-      const team = yield* peer
-      const { target, store, complete } = team
+      const { board, asSource, plan, source, store } = yield* readyReport
+      const read = asSource(board.read(plan('read')))
 
-      yield* complete
+      const approve = Effect.fnUntraced(function* (command: BoardCriteria, choice: string) {
+        const identity = plan('criteria-' + command.revision)
+        const { runId, toolCallId } = identity
+        const change = asSource(board.changeCriteria(identity, command))
+        const asked = yield* change
 
-      yield* store.appendBatch(target, [
-        { _tag: 'CellStarted', runId, toolCallId, cellId: build },
-        { _tag: 'CellEnded', runId, cellId: build, status: 'Completed' },
-        delivery(build, 'Yielded'),
-        ...extra,
-        ended(runId),
-      ])
+        if (asked._tag !== 'Confirm') {
+          return yield* Effect.die('Expected a question')
+        }
 
-      expect(yield* seal(team, 5)).toEqual(reports)
+        const questions = [asked.question]
+        const reply = { _tag: 'Answered', answers: [{ choices: [choice] }] } as const
+        const before = yield* store.read(source)
+
+        const question = yield* store.append(source, {
+          _tag: 'QuestionAsked',
+          runId,
+          toolCallId,
+          questions,
+          team: asked.proposal,
+        })
+
+        expect(yield* Effect.flip(change)).toMatchObject({ reason: 'Denied' })
+
+        yield* store.append(source, {
+          _tag: 'QuestionAnswered',
+          runId,
+          toolCallId,
+          inputId: InputId.make('approval-' + before.length),
+          teamQuestionSequence: question.sequence,
+          text: replyText(questions, reply),
+          reply,
+        })
+
+        return yield* change
+      })
+
+      const stricter = 'Build passes on Linux too'
+
+      const opened = yield* approve(
+        { revision: 5, action: { _tag: 'Criteria', criteria: stricter } },
+        'Change the criteria',
+      )
+
+      expect(opened).toMatchObject({ _tag: 'Opened', receipt: { revision: 6 } })
+      expect((yield* read).review).toMatchObject({ criteria: stricter, generation: 2 })
+
+      yield* approve(
+        { revision: 6, action: { _tag: 'Criteria', criteria: null } },
+        'End the guarantee',
+      )
+
+      expect(yield* read).not.toHaveProperty('review')
     }),
-  ),
-)
+  ))

@@ -4,7 +4,6 @@ import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-eve
 import { Data, Effect } from 'effect'
 
 import { AttachmentError } from './attachment-store.ts'
-import { approvesPeers, approvesRecovery } from './run-authority.ts'
 import { recordRunCancellation } from './run-cancellation.ts'
 import type { Submission } from './thread-input.ts'
 import { liveTeamQuestionAction, ordinaryQuestionId, teamQuestionId } from './thread-status.ts'
@@ -12,11 +11,7 @@ import type { PendingQuestion, TeamPlanning } from './thread-status.ts'
 import type { ThreadStore } from './thread-store.ts'
 
 export class AnswerRejected extends Data.TaggedError('AnswerRejected')<{
-  readonly reason:
-    | 'QuestionClosed'
-    | 'InvalidAnswer'
-    | 'TeamPlanningUnavailable'
-    | 'TeamProposalChanged'
+  readonly reason: 'QuestionClosed' | 'InvalidAnswer' | 'TeamPlanningUnavailable'
 }> {}
 
 const targetsQuestion = (
@@ -45,19 +40,6 @@ const validateAnswer = Effect.fnUntraced(function* (
   }
 })
 
-const answerGuard = (source: ThreadId, { team }: PendingQuestion, answer: Submission['answer']) => {
-  if (!team) {
-    return
-  }
-
-  const approval = team.recovery ? approvesRecovery : approvesPeers
-
-  const peerProposal =
-    (team.expansion || team.recovery) && answer && approval(answer.reply) ? team : undefined
-
-  return { coordination: { source, ...(peerProposal && { peerProposal }) } }
-}
-
 const answerEvent = (
   inputId: InputId,
   { text, answer }: Submission,
@@ -70,18 +52,6 @@ const answerEvent = (
   text,
   ...(answer && { reply: answer.reply }),
   ...(question.team && { teamQuestionSequence: question.sequence }),
-})
-
-const rejectedApproval = Effect.fnUntraced(function* (
-  threadId: ThreadId,
-  question: PendingQuestion,
-  planning: TeamPlanning,
-) {
-  const action = yield* liveTeamQuestionAction(threadId, question, planning)
-
-  return yield* new AnswerRejected({
-    reason: action === 'Confirm' ? 'TeamProposalChanged' : 'TeamPlanningUnavailable',
-  })
 })
 
 export const commitAnswer = Effect.fnUntraced(function* (
@@ -103,7 +73,7 @@ export const commitAnswer = Effect.fnUntraced(function* (
   const { runId, toolCallId } = question
 
   const event = answerEvent(inputId, submission, question)
-  const guard = answerGuard(threadId, question, answer)
+  const guard = question.team && { coordination: { source: threadId } }
 
   const unavailable = () =>
     answer?.reply._tag === 'Dismissed'
@@ -130,8 +100,6 @@ export const commitAnswer = Effect.fnUntraced(function* (
   const saved = yield* store.appendBatch(threadId, batch, undefined, guard)
 
   if (guard && !saved.length) {
-    return yield* guard.coordination.peerProposal
-      ? rejectedApproval(threadId, question, planning)
-      : unavailable()
+    return yield* unavailable()
   }
 })

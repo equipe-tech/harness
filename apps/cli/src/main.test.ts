@@ -800,23 +800,19 @@ describe('a pending team question', () => {
               toolCallId: ToolCallId.make('open-team'),
               questions: [
                 {
-                  question: 'Use the group "Import" for this team?',
+                  question: 'Open the shared board of the group "Import"?',
                   field: 'SingleChoice',
                   options: [{ label: 'Use this group' }, { label: 'Keep it unchanged' }],
-                  preview: 'The readers can see the goal.',
+                  preview: 'The readers can see the board.',
                 },
               ],
               team: {
-                inputId,
-                goal: 'Repair the import',
-                criteria: 'Build passes',
+                _tag: 'Open',
                 audience: {
                   project,
                   group: 'import',
                   room: RoomId.make('import-room'),
                   members: [id],
-                  sequence: 0,
-                  revision: 0,
                 },
               },
             },
@@ -848,7 +844,7 @@ describe('a pending team question', () => {
   })
 
   test('prints where to respond without offering a typed answer', () => {
-    expect(followed.err).toContain('Question: Use the group "Import" for this team?')
+    expect(followed.err).toContain('Question: Open the shared board of the group "Import"?')
     expect(followed.err).toContain(direction)
     expect(followed.err).not.toContain('Use this group')
     expect(followed.err).not.toContain('"answer"')

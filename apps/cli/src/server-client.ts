@@ -22,7 +22,6 @@ import { RpcClient, RpcSerialization } from 'effect/rpc'
 import { Socket } from 'effect/socket'
 
 import { CommandError, reportError } from './terminal-output.ts'
-import { teamQuestionPlace } from './thread-reply.ts'
 
 export const serverFileErrors = {
   UntrustedServerFile: (error: UntrustedServerFile) =>
@@ -124,7 +123,6 @@ const reasons: Record<WorkspaceError['reason'], string> = {
   OpenRun: 'The thread has an open run.',
   InheritorOpenRun: 'A thread opened from one of its side chats is still working.',
   DeletionChanged: 'The thread changed after the deletion was confirmed.',
-  TeamProposalChanged: `Nothing was approved because the proposal is out of date. Respond ${teamQuestionPlace}`,
   ServerOutdated: 'The Harness server is older than this client. Update it and retry.',
 }
 

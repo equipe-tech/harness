@@ -39,15 +39,13 @@ export const BoardAudience = Schema.Struct({
   group: Schema.NonEmptyString,
   room: RoomId,
   members: Schema.NonEmptyArray(ThreadId).check(Schema.isUnique()),
-  sequence: Schema.Natural,
-  revision: Schema.Natural,
 })
 
 export type BoardAudience = typeof BoardAudience.Type
 
-export const BoardGoal = Schema.Struct({ goal: summary, criteria: summary })
+export const BoardOpening = Schema.Struct({ criteria: Schema.optionalKey(summary) })
 
-export type BoardGoal = typeof BoardGoal.Type
+export type BoardOpening = typeof BoardOpening.Type
 
 const peerSpec = Schema.Struct({
   title: ThreadTitle,
@@ -68,7 +66,6 @@ export const BoardStart = Schema.Struct({
 export type BoardStart = typeof BoardStart.Type
 
 export const BoardExpansion = Schema.Struct({
-  objective: ObjectiveId,
   command: BoardStart,
   placements: Schema.NonEmptyArray(
     Schema.Struct({
@@ -85,22 +82,23 @@ export type BoardExpansion = typeof BoardExpansion.Type
 const attempt = { attempt: AttemptId, member: ThreadId, run: RunId }
 
 const BoardRecovery = Schema.Struct({
-  objective: ObjectiveId,
-  revision: Schema.Natural,
   task: BoardTaskId,
-  ...attempt,
+  attempt: AttemptId,
+  member: ThreadId,
   title: ThreadTitle,
   expected: summary,
+  uncertain: Schema.Array(Schema.NonEmptyString),
 })
 
-export type BoardRecovery = typeof BoardRecovery.Type
-
-export const BoardProposal = Schema.Struct({
-  inputId: InputId,
-  audience: BoardAudience,
-  expansion: Schema.optionalKey(BoardExpansion),
-  recovery: Schema.optionalKey(BoardRecovery),
-  ...BoardGoal.fields,
+export const BoardProposal = Schema.TaggedUnion({
+  Open: { audience: BoardAudience, criteria: Schema.optionalKey(summary) },
+  Peers: { audience: BoardAudience },
+  Recover: BoardRecovery.fields,
+  Criteria: {
+    objective: ObjectiveId,
+    generation: Schema.Natural,
+    criteria: Schema.NullOr(summary),
+  },
 })
 
 export type BoardProposal = typeof BoardProposal.Type
@@ -111,6 +109,8 @@ export const BoardTask = Schema.Struct({
   title: ThreadTitle,
   expected: summary,
   needs,
+  guaranteed: Schema.optionalKey(Schema.Literal(true)),
+  lastEdit: Schema.optionalKey(Schema.Struct({ member: ThreadId, reason: summary })),
   lastResolution: Schema.optionalKey(
     Schema.Struct({ reason: summary, member: ThreadId, resolution: summary }),
   ),
@@ -129,24 +129,56 @@ export type BoardTask = typeof BoardTask.Type
 const claim = { task: BoardTaskId, attempt: AttemptId }
 
 export const BoardAction = Schema.TaggedUnion({
-  Create: { title: ThreadTitle, expected: summary, needs },
-  Link: { task: BoardTaskId, needs },
+  Create: {
+    title: ThreadTitle,
+    expected: summary,
+    needs,
+    guaranteed: Schema.optionalKey(Schema.Literal(true)),
+  },
+  Edit: {
+    task: BoardTaskId,
+    title: Schema.optionalKey(ThreadTitle),
+    expected: Schema.optionalKey(summary),
+    needs: Schema.optionalKey(needs),
+    reason: summary,
+  },
   Claim: { task: Schema.optionalKey(BoardTaskId) },
   Block: { ...claim, reason: summary },
   Resolve: { task: BoardTaskId, resolution: summary },
   Release: claim,
   Complete: { ...claim, result: summary, evidence: summary },
-  Cancel: { task: BoardTaskId, reason: summary },
+  Cancel: { task: BoardTaskId, reason: summary, replacedBy: Schema.optionalKey(needs) },
 })
 
 export type BoardAction = typeof BoardAction.Type
 
-export const BoardPlan = Schema.Struct({
+const Guarantee = Schema.TaggedStruct('Guarantee', { criteria: summary, tasks: needs })
+
+export type BoardGuarantee = typeof Guarantee.Type
+
+export const BoardCriteria = Schema.Struct({
   revision: Schema.Natural,
-  action: Schema.Union([BoardAction.cases.Create, BoardAction.cases.Link]),
+  action: Schema.TaggedStruct('Criteria', { criteria: Schema.NullOr(summary) }),
 })
 
-export type BoardPlan = typeof BoardPlan.Type
+export type BoardCriteria = typeof BoardCriteria.Type
+
+const planActions = [
+  BoardAction.cases.Create,
+  BoardAction.cases.Edit,
+  BoardAction.cases.Cancel,
+  Guarantee,
+] as const
+
+export const BoardMemberPlan = Schema.Struct({
+  revision: Schema.Natural,
+  action: Schema.Union(planActions),
+})
+
+export const BoardPlan = Schema.Struct({
+  revision: Schema.Natural,
+  action: Schema.Union([...planActions, BoardCriteria.fields.action]),
+})
 
 export const BoardMemberWork = Schema.Struct({
   revision: Schema.Natural,
@@ -171,25 +203,10 @@ export const BoardWork = Schema.Struct({
   action: Schema.Union([BoardMemberWork.fields.action, BoardRecover.fields.action]),
 })
 
-export const BoardMutation = Schema.Struct({
-  objective: ObjectiveId,
-  revision: Schema.Natural,
-  action: BoardAction,
-})
-
-export type BoardMutation = typeof BoardMutation.Type
-
 export const BoardInvite = Schema.Struct({
   revision: Schema.Natural,
   member: ThreadId,
 })
-
-export const BoardInvitation = Schema.Struct({
-  objective: ObjectiveId,
-  ...BoardInvite.fields,
-})
-
-export type BoardInvitation = typeof BoardInvitation.Type
 
 export const BoardReceipt = Schema.Struct({
   objective: ObjectiveId,
@@ -220,25 +237,25 @@ export const BoardReport = Schema.Struct({
 export const BoardSnapshot = Schema.Struct({
   objective: ObjectiveId,
   revision: Schema.Natural,
-  ...BoardGoal.fields,
   origin: ThreadId,
   review: Schema.optionalKey(
     Schema.Struct({
+      criteria: summary,
       reviewer: Schema.NullOr(ThreadId),
       generation: Schema.Natural,
       status: Schema.Literals(['Working', 'Ready', 'Sealed']),
     }),
   ),
-  paused: Schema.Boolean,
   tasks: Schema.Array(BoardTask),
   ready: Schema.Array(BoardTaskId),
+  stopped: Schema.Array(BoardTaskId),
 })
 
 export type BoardSnapshot = typeof BoardSnapshot.Type
 
 const boardCursor = Schema.Struct({
   revision: Schema.Natural,
-  offset: Schema.Int.check(Schema.isGreaterThan(0), Schema.isLessThan(boardLimits.tasks)),
+  offset: Schema.Int.check(Schema.isGreaterThan(0)),
 })
 
 export const BoardRead = Schema.Struct({ cursor: Schema.optionalKey(boardCursor) })
@@ -264,5 +281,9 @@ export class BoardError extends Schema.TaggedError<BoardError>()('BoardError', {
     'InvalidDependency',
     'NotOwner',
     'Busy',
+    'Uncertain',
+    'HasDependents',
+    'GuaranteeActive',
   ]),
+  work: Schema.optionalKey(Schema.Array(Schema.String)),
 }) {}

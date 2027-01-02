@@ -1,149 +1,192 @@
 import { expect, test } from 'bun:test'
 
-import { InputId } from '@harness/contracts/ids'
+import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
 
 import { timed } from './room-delivery.fixture.ts'
 import { startedInput } from './scenario.test-utils.ts'
-import { directedBoard, goal, reservedBoard, withTeam } from './team-board.fixture.ts'
+import { reservedBoard, withTeam } from './team-board.fixture.ts'
 import { ended, userStops } from './thread-requests.events.fixture.ts'
 
-test('an entire user input is not a consent receipt and must never enter the journal', () =>
-  timed(
-    Effect.gen(function* () {
-      const { board, plan, direction, asSource, sql } = yield* directedBoard
-      const accidental = { ...direction, text: 'Personal message', account: 'customer' }
-      const result = yield* Effect.result(asSource(board.open(plan('form'), goal, accidental)))
+type Team = Effect.Success<typeof reservedBoard>
 
-      expect(yield* sql`SELECT command FROM board_operations`).toEqual([])
-      expect(result).toMatchObject({ _tag: 'Failure', failure: { reason: 'InvalidInput' } })
-    }),
-  ))
+const claimed = Effect.fnUntraced(function* (
+  { board, review, reservation }: Team,
+  owner: Team['review'] = review,
+) {
+  const { revision } = reservation
 
-test('an interrupted formation recovers its original receipt on another call without charging it', () =>
-  timed(
-    Effect.gen(function* () {
-      const { reopen, opened, direction, plan, asSource, sql } = yield* reservedBoard
-      const { threadId, inputId, audience } = direction
-      const board = yield* reopen()
+  yield* board.mutate(review('create'), {
+    revision,
+    action: { _tag: 'Create', title: 'Build', expected: 'Artifact', needs: [] },
+  })
 
-      const recovery = board.open(plan('recover'), goal, { audience, inputId, threadId })
+  const receipt = yield* board.mutate(owner('claim'), { revision: 3, action: { _tag: 'Claim' } })
+  const task = yield* Effect.fromNullishOr(receipt.task)
+  const attempt = yield* Effect.fromNullishOr(receipt.attempt)
 
-      expect(yield* asSource(recovery)).toEqual(opened)
-      expect(yield* sql`SELECT count(*) FROM board_operations`.values).toEqual([[2]])
+  return { task, attempt }
+})
 
-      const conflict = board.open(plan('again'), { ...goal, goal: 'Publish' }, direction)
+const result = { result: 'Done', evidence: 'Output' }
 
-      expect(yield* Effect.flip(asSource(conflict))).toMatchObject({ reason: 'Conflict' })
-    }),
-  ))
-
-test.each(['command lost', 'run cancelled', 'run ended', 'redirected run'])(
-  'a claim is suspended rather than completed or returned to the queue after %s',
+test.each(['command lost', 'run cancelled'])(
+  'after %s only the owner takes the suspended task again, with a new attempt',
   (reason) =>
-    withTeam(({ board, review, plan, target, store, reservation }) =>
+    withTeam((team) =>
       Effect.gen(function* () {
-        const { objective, revision } = reservation
+        const { board, review, plan, target, store } = team
+        const { task, attempt } = yield* claimed(team)
+        const { runId } = review('claim')
+        const resumed = reason === 'command lost' ? runId : RunId.make('resumed')
+        const owner = (name: string) => ({ ...review(name), runId: resumed })
 
-        yield* board.mutate(review('create'), {
-          objective,
-          revision,
-          action: { _tag: 'Create', title: 'Build', expected: 'Artifact', needs: [] },
-        })
-
-        const owner = review('claim')
-        const { runId } = owner
-
-        const receipt = yield* board.mutate(owner, {
-          objective,
-          revision: 3,
-          action: { _tag: 'Claim' },
-        })
-
-        const task = yield* Effect.fromNullishOr(receipt.task)
-        const attempt = yield* Effect.fromNullishOr(receipt.attempt)
-
-        if (reason === 'command lost') {
-          yield* store.appendBatch(target, [
-            { _tag: 'CommandSessionOpened', sessionId: 10, runId },
-            { _tag: 'CommandSessionClosed', sessionId: 10, runId, reason: 'Lost' },
-          ])
-        } else if (reason === 'redirected run') {
-          yield* store.appendBatch(
-            target,
-            startedInput(InputId.make('redirect'), runId, 'Switch to a private request'),
-          )
-        } else {
-          yield* store.append(target, reason === 'run ended' ? ended(runId) : userStops(runId))
-        }
-
-        const outcome = yield* Effect.result(
-          board.mutate(review('finish'), {
-            objective,
-            revision: 4,
-            action: { _tag: 'Complete', task, attempt, result: 'Done', evidence: 'Output' },
-          }),
+        yield* store.appendBatch(
+          target,
+          reason === 'command lost'
+            ? [
+                { _tag: 'CommandSessionOpened', sessionId: 10, runId },
+                { _tag: 'CommandSessionClosed', sessionId: 10, runId, reason: 'Lost' },
+              ]
+            : [userStops(runId), ...startedInput(InputId.make('resume'), resumed)],
         )
 
-        expect(yield* board.read(plan('read'), objective)).toMatchObject({
+        expect(yield* board.read(plan('read'))).toMatchObject({
           revision: 5,
           ready: [],
           tasks: [{ id: task, state: { _tag: 'Suspended', member: target, attempt, run: runId } }],
         })
 
-        expect(outcome).toMatchObject({ _tag: 'Failure' })
+        const complete = { _tag: 'Complete', task, attempt, ...result } as const
+        const claim = { _tag: 'Claim', task } as const
+
+        expect(
+          yield* Effect.flip(board.mutate(owner('late'), { revision: 5, action: complete })),
+        ).toMatchObject({ reason: 'Uncertain' })
+
+        expect(
+          yield* Effect.flip(board.mutate(plan('take'), { revision: 5, action: claim })),
+        ).toMatchObject({ reason: 'NotReady' })
+
+        const again = yield* board.mutate(owner('again'), { revision: 5, action: claim })
+        const fresh = yield* Effect.fromNullishOr(again.attempt)
+
+        expect(fresh).not.toBe(attempt)
+
+        expect(
+          yield* board.mutate(owner('finish'), {
+            revision: 6,
+            action: { ...complete, attempt: fresh },
+          }),
+        ).toMatchObject({ revision: 7, task })
       }),
     ),
 )
 
-test('a peer can settle existing work but cannot take new work after the origin leaves', () =>
-  withTeam(({ board, source, review, policy, project, reservation }) =>
+test('a peer that the user writes to can ask to reopen the task of the stopped origin', () =>
+  timed(
     Effect.gen(function* () {
-      const { objective, revision } = reservation
+      const team = yield* reservedBoard
+      const { board, plan, source, store, target, review, asSource, asTarget } = team
 
-      const created = yield* board.mutate(review('create'), {
-        objective,
-        revision,
-        action: { _tag: 'Create', title: 'Build', expected: 'Artifact', needs: [] },
+      yield* team.accept()
+
+      const { task, attempt } = yield* claimed(team, plan).pipe(asSource, asTarget)
+      const direct = RunId.make('direct')
+      const call = { ...review('recover'), runId: direct }
+
+      yield* store.append(source, ended(plan('claim').runId))
+
+      yield* store.appendBatch(target, [
+        ended(review('claim').runId),
+        ...startedInput(InputId.make('direct'), direct, 'Take over the build.'),
+      ])
+
+      const command = { revision: 4, action: { _tag: 'Recover', task, attempt } } as const
+
+      expect(yield* asTarget(board.recoverAttempt(call, command))).toMatchObject({
+        _tag: 'Confirm',
+        proposal: { _tag: 'Recover', task, attempt, member: source, uncertain: [] },
       })
+    }),
+  ))
 
-      const taken = yield* board.mutate(review('claim'), {
-        objective,
-        revision: created.revision,
-        action: { _tag: 'Claim' },
+test('a resumed run that waits on the Board after a pause still holds its task', () =>
+  withTeam((team) =>
+    Effect.gen(function* () {
+      const { board, plan, review, store, target } = team
+
+      yield* claimed(team)
+
+      const { runId } = review('claim')
+      const toolCallId = ToolCallId.make('listen')
+
+      yield* store.appendBatch(target, [
+        { _tag: 'RunPaused', runId, reason: 'RateLimited', message: 'Paused' },
+        { _tag: 'ToolCallStarted', runId, toolCallId, boardWait: { until: 'Help' } },
+      ])
+
+      expect(yield* board.read(plan('read'))).toMatchObject({
+        stopped: [],
+        tasks: [{ state: { _tag: 'Claimed', member: target } }],
       })
+    }),
+  ))
 
-      const task = yield* Effect.fromNullishOr(taken.task)
-      const attempt = yield* Effect.fromNullishOr(taken.attempt)
+test('an owner whose run died with the server can lose the task, but only if the user agrees', () =>
+  timed(
+    Effect.gen(function* () {
+      const team = yield* reservedBoard
+      const { board, plan, asSource, asTarget } = team
+
+      yield* team.accept()
+
+      const { task, attempt } = yield* claimed(team).pipe(asSource, asTarget)
+
+      const recover = asSource(
+        board.recoverAttempt(plan('recover'), {
+          revision: 4,
+          action: { _tag: 'Recover', task, attempt },
+        }),
+      )
+
+      expect(yield* Effect.flip(asTarget(recover))).toMatchObject({ reason: 'Busy' })
+
+      expect(yield* recover).toMatchObject({
+        _tag: 'Confirm',
+        proposal: { uncertain: ['a run that stopped when the server did'] },
+      })
+    }),
+  ))
+
+test('a peer can settle its work and take more after the origin leaves', () =>
+  withTeam((team) =>
+    Effect.gen(function* () {
+      const { board, source, target, review, policy, project } = team
+      const { task, attempt } = yield* claimed(team)
 
       yield* policy.group({ action: 'remove', project, threads: [source] })
 
-      const paused = yield* board.read(review('refresh'), objective)
-
-      expect(paused).toMatchObject({ revision: 5, paused: true, ready: [] })
+      const { revision } = yield* board.read(review('refresh'))
 
       const release = board.mutate(review('release'), {
-        objective,
-        revision: 5,
+        revision,
         action: { _tag: 'Release', task, attempt },
       })
 
-      expect(yield* release).toMatchObject({ revision: 6, task })
-      expect(yield* release).toMatchObject({ revision: 6, task })
+      const released = yield* release
 
-      const more = board.mutate(review('more'), {
-        objective,
-        revision: 6,
+      expect(released).toMatchObject({ task })
+      expect(yield* release).toEqual(released)
+
+      yield* board.mutate(review('more'), {
+        revision: released.revision,
         action: { _tag: 'Claim' },
       })
 
-      expect(yield* Effect.flip(more)).toMatchObject({ reason: 'Denied' })
-
-      expect(yield* board.read(review('check'), objective)).toMatchObject({
-        revision: 6,
-        paused: true,
+      expect(yield* board.read(review('check'))).toMatchObject({
         ready: [],
-        tasks: [{ state: { _tag: 'Open' } }],
+        tasks: [{ id: task, state: { _tag: 'Claimed', member: target } }],
       })
     }),
   ))

@@ -28,7 +28,7 @@ import { ThreadCoordination } from './thread-coordination.ts'
 import { projectPendingQuestion, teamQuestionId } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
 
-const goal = { goal: 'Repair imports', criteria: 'An empty file imports successfully.' }
+const original = InputId.make('original')
 const receipt = { objective: ObjectiveId.make('import'), revision: 1 }
 
 const plan = {
@@ -37,15 +37,12 @@ const plan = {
 }
 
 const proposal = {
-  ...goal,
-  inputId: InputId.make('original'),
+  _tag: 'Open',
   audience: {
     project: 'project',
     group: 'group',
     room: RoomId.make('room'),
     members: [thread, ThreadId.make('peer')],
-    sequence: 3,
-    revision: 2,
   },
 } as const
 
@@ -59,7 +56,7 @@ const question = {
 const coordinating = (service: ThreadCoordination['Service']) =>
   Layer.merge(TaskDelegation.layer(), Layer.succeed(ThreadCoordination, service))
 
-const open = (id: string) => toolCall('open_team', id, goal)
+const open = (id: string) => toolCall('open_team', id, {})
 const opening = () => Stream.make(open('open'), responseEnded('ToolUse'))
 const ask = () => toolCall('ask', 'ordinary', { questions: [{ question: 'Which file?' }] })
 
@@ -80,7 +77,7 @@ test('a stream missing its end fails the proposed opening before retrying withou
     Effect.gen(function* () {
       const loop = yield* AgentLoop
 
-      yield* loop.submit(thread, 'Plan the fix.', 'Interrupt', proposal.inputId)
+      yield* loop.submit(thread, 'Plan the fix.', 'Interrupt', original)
 
       const running = yield* Effect.forkChild(runAndRead)
 
@@ -132,7 +129,7 @@ test('parks only the server proposal and refuses another opening or ask until th
   const respond = Effect.gen(function* () {
     const loop = yield* AgentLoop
 
-    yield* loop.submit(thread, 'Plan the fix.', 'Interrupt', proposal.inputId)
+    yield* loop.submit(thread, 'Plan the fix.', 'Interrupt', original)
 
     const parked = yield* runAndRead
 
@@ -250,7 +247,7 @@ test.each([
   },
 )
 
-test('a run that loses coordination scope cannot use its earlier team catalog', async () => {
+test('a run that loses coordination scope cannot open a team from its earlier catalog', async () => {
   const calls: Array<string> = []
   const selected = Deferred.makeUnsafe<RunId>()
   const resume = Deferred.makeUnsafe<void>()
@@ -259,7 +256,7 @@ test('a run that loses coordination scope cannot use its earlier team catalog', 
     ({ runId }) =>
       Stream.fromEffectDrain(
         Deferred.succeed(selected, runId).pipe(Effect.andThen(Deferred.await(resume))),
-      ).pipe(Stream.concat(attempts())),
+      ).pipe(Stream.concat(opening())),
     stop,
   ])
 
@@ -340,10 +337,7 @@ test('rejects forged approvals, objective selectors, non-planning actions and ne
 
   const provider = scriptedProvider([
     () =>
-      Stream.make(
-        toolCall('open_team', 'forged', { ...goal, approved: true }),
-        responseEnded('ToolUse'),
-      ),
+      Stream.make(toolCall('open_team', 'forged', { approved: true }), responseEnded('ToolUse')),
     () =>
       Stream.make(
         toolCall('ask', 'fake', { questions: [{ question: 'Allow?' }], team: proposal }),
@@ -380,7 +374,7 @@ test('rejects forged approvals, objective selectors, non-planning actions and ne
   })
 })
 
-test('a Notices run can plan before a sibling read and retains Room access without opening teams', async () => {
+test('an invited run can plan before a sibling read and retains Room access without opening teams', async () => {
   const calls: Array<string> = []
 
   const provider = scriptedProvider([
@@ -404,9 +398,12 @@ test('a Notices run can plan before a sibling read and retains Room access witho
       kind: 'Request',
       request,
       thread: ThreadId.make('peer'),
+      invitation: receipt.objective,
     })
 
-    return yield* runAndRead
+    yield* loop.run(thread, { agent: [request] })
+
+    return yield* ThreadStore.use((store) => store.read(thread))
   })
 
   const events = await runWithDelegation(

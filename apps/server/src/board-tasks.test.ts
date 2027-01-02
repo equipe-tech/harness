@@ -11,13 +11,9 @@ const member = {
   threadId: ThreadId.make('developer'),
   runId: RunId.make('first'),
   operation: 'a'.repeat(64),
-  directedByUser: false,
-  busy: false,
 }
 
 const peer = { ...member, threadId: ThreadId.make('reviewer') }
-const directed = { ...member, directedByUser: true }
-const owner = { ...member, busy: true }
 
 const fix: BoardTask = {
   id: BoardTaskId.make('fix'),
@@ -37,7 +33,7 @@ const suspended: BoardTask = { ...fix, state: { _tag: 'Suspended', ...binding } 
 const release: BoardAction = { _tag: 'Release', task: fix.id, attempt }
 const block: BoardAction = { _tag: 'Block', task: fix.id, attempt, reason: 'Missing package' }
 const resolve: BoardAction = { _tag: 'Resolve', task: fix.id, resolution: 'Installed package' }
-const cancel: BoardAction = { _tag: 'Cancel', task: fix.id, reason: 'Import removed' }
+const cancel = { _tag: 'Cancel', task: fix.id, reason: 'Import removed' } as const
 
 const complete: BoardAction = {
   _tag: 'Complete',
@@ -47,13 +43,20 @@ const complete: BoardAction = {
   evidence: 'Build passed',
 }
 
+const edit = (task: BoardTask, needs: ReadonlyArray<BoardTaskId>): BoardAction => ({
+  _tag: 'Edit',
+  task: task.id,
+  needs,
+  reason: 'New order',
+})
+
 const applyBoardAction = (tasks: ReadonlyArray<BoardTask>, action: BoardAction, actor = member) =>
-  Effect.runSync(changeBoardTask(tasks, action, actor))
+  Effect.runSync(changeBoardTask(tasks, action, actor))[0]
 
 const boardRefusal = (tasks: ReadonlyArray<BoardTask>, action: BoardAction, actor = member) =>
   Effect.runSync(Effect.flip(changeBoardTask(tasks, action, actor))).reason
 
-test('creates an attributed task only within the objective and its task budget', () => {
+test('creates an attributed task while fewer than 128 tasks are unfinished', () => {
   const create: BoardAction = {
     _tag: 'Create',
     title: 'Review fix',
@@ -66,7 +69,12 @@ test('creates an attributed task only within the objective and its task budget',
     id: BoardTaskId.make(String(i)),
   }))
 
-  expect(applyBoardAction([fix, ...tasks], create)).toEqual({
+  const finished = [
+    applyBoardAction([claimed], complete),
+    { ...applyBoardAction([docs], { ...cancel, task: docs.id }), id: BoardTaskId.make('dropped') },
+  ]
+
+  expect(applyBoardAction([...finished, ...tasks, docs], create)).toEqual({
     id: BoardTaskId.make('task:' + 'a'.repeat(64)),
     author: ThreadId.make('developer'),
     title: 'Review fix',
@@ -76,10 +84,7 @@ test('creates an attributed task only within the objective and its task budget',
   })
 
   expect(boardRefusal([], create)).toBe('InvalidDependency')
-
-  const cancelled = applyBoardAction([fix], cancel, directed)
-
-  expect(boardRefusal([cancelled, review, ...tasks], create)).toBe('Limit')
+  expect(boardRefusal([...finished, ...tasks, docs, review], create)).toBe('Limit')
 })
 
 test('rejects foreign references and direct or transitive cycles but accepts shared prerequisites', () => {
@@ -87,18 +92,13 @@ test('rejects foreign references and direct or transitive cycles but accepts sha
   const tasks = [fix, review, report]
 
   for (const id of [BoardTaskId.make('foreign'), fix.id, report.id]) {
-    expect(boardRefusal(tasks, { _tag: 'Link', task: fix.id, needs: [id] })).toBe(
-      'InvalidDependency',
-    )
+    expect(boardRefusal(tasks, edit(fix, [id]))).toBe('InvalidDependency')
   }
 
-  const linked = applyBoardAction(tasks, {
-    _tag: 'Link',
-    task: docs.id,
-    needs: [fix.id, review.id],
-  })
-
-  expect(linked.needs).toEqual([fix.id, review.id])
+  expect(applyBoardAction(tasks, edit(docs, [fix.id, review.id])).needs).toEqual([
+    fix.id,
+    review.id,
+  ])
 })
 
 test('claims in snapshot order without substituting a different task for a requested ID', () => {
@@ -122,47 +122,50 @@ test('claims in snapshot order without substituting a different task for a reque
   expect(readyBoardTasks(tasks)).toEqual([fix.id, docs.id])
 })
 
-test('keeps unresolved attempts reserved across runs and objectives', () => {
-  expect(boardRefusal([docs], { _tag: 'Claim' }, owner)).toBe('Busy')
+test('a held task is reserved for its owner, who alone edits it or claims it again by ID', () => {
+  const later = { ...member, runId: RunId.make('next'), operation: 'c'.repeat(64) }
 
   for (const task of [claimed, suspended]) {
-    expect(
-      boardRefusal([task, docs], { _tag: 'Claim' }, { ...member, runId: RunId.make('next') }),
-    ).toBe('Busy')
-
-    expect(boardRefusal([task], { _tag: 'Claim' }, peer)).toBe('NotReady')
-    expect(boardRefusal([task], cancel, directed)).toBe('Busy')
+    expect(boardRefusal([task, docs], { _tag: 'Claim' }, later)).toBe('Busy')
+    expect(boardRefusal([task, docs], { _tag: 'Claim', task: docs.id }, later)).toBe('Busy')
+    expect(boardRefusal([task], { _tag: 'Claim', task: fix.id }, peer)).toBe('NotReady')
+    expect(boardRefusal([task], cancel)).toBe('NotOwner')
     expect(boardRefusal([task], resolve)).toBe('NotReady')
+    expect(boardRefusal([task, docs], edit(fix, [docs.id]), peer)).toBe('NotOwner')
 
-    expect(boardRefusal([task, docs], { _tag: 'Link', task: fix.id, needs: [docs.id] })).toBe(
-      'NotReady',
-    )
+    expect(applyBoardAction([task, docs], edit(fix, [docs.id]))).toMatchObject({
+      needs: [docs.id],
+      state: task.state,
+    })
+
+    expect(applyBoardAction([task], { _tag: 'Claim', task: fix.id }, later).state).toEqual({
+      _tag: 'Claimed',
+      attempt: AttemptId.make('attempt:' + 'c'.repeat(64)),
+      member: ThreadId.make('developer'),
+      run: RunId.make('next'),
+    })
   }
 })
 
 test.each([release, block, complete])(
-  '$_tag requires the exact live owner, run and attempt',
+  '$_tag requires the exact live owner and attempt',
   (action) => {
     expect(boardRefusal([claimed], action, peer)).toBe('NotOwner')
+    expect(boardRefusal([suspended], action)).toBe('Uncertain')
 
-    expect(boardRefusal([claimed], action, { ...owner, runId: RunId.make('later') })).toBe(
-      'NotOwner',
-    )
-
-    expect(boardRefusal([suspended], action, owner)).toBe('NotOwner')
-
-    const released = applyBoardAction([claimed], release, owner)
+    const released = applyBoardAction([claimed], release)
     const reclaimed = applyBoardAction([released], { _tag: 'Claim' })
 
-    expect(boardRefusal([reclaimed], action, owner)).toBe('NotOwner')
+    expect(boardRefusal([released], action)).toBe('NotOwner')
+    expect(boardRefusal([reclaimed], action)).toBe('NotOwner')
   },
 )
 
 test('a peer can resolve a blocker without losing replanned prerequisites', () => {
-  const blocked = applyBoardAction([claimed], block, owner)
-  const linked = applyBoardAction([blocked, docs], { _tag: 'Link', task: fix.id, needs: [docs.id] })
+  const blocked = applyBoardAction([claimed], block)
+  const replanned = applyBoardAction([blocked, docs], edit(fix, [docs.id]), peer)
 
-  expect(linked.state).toEqual({
+  expect(replanned.state).toEqual({
     _tag: 'Blocked',
     reason: 'Missing package',
     member: ThreadId.make('developer'),
@@ -170,7 +173,7 @@ test('a peer can resolve a blocker without losing replanned prerequisites', () =
 
   expect(readyBoardTasks([blocked])).toEqual([])
 
-  const resolved = applyBoardAction([linked, docs], resolve, peer)
+  const resolved = applyBoardAction([replanned, docs], resolve, peer)
 
   expect(resolved.state).toEqual({ _tag: 'Open' })
   expect(readyBoardTasks([resolved, docs])).toEqual([docs.id])
@@ -178,7 +181,7 @@ test('a peer can resolve a blocker without losing replanned prerequisites', () =
 })
 
 test('completion retains evidence and ownership and unlocks only fully satisfied tasks', () => {
-  const completed = applyBoardAction([claimed], complete, owner)
+  const completed = applyBoardAction([claimed], complete)
   const report = { ...docs, needs: [fix.id, review.id] }
 
   expect(completed.state).toEqual({
@@ -189,28 +192,43 @@ test('completion retains evidence and ownership and unlocks only fully satisfied
   })
 
   expect(readyBoardTasks([review, report, completed])).toEqual([review.id])
-  expect(boardRefusal([completed], cancel, directed)).toBe('NotReady')
-
-  expect(boardRefusal([completed, docs], { _tag: 'Link', task: fix.id, needs: [docs.id] })).toBe(
-    'NotReady',
-  )
+  expect(boardRefusal([completed], cancel)).toBe('NotReady')
+  expect(boardRefusal([completed, docs], edit(fix, [docs.id]))).toBe('NotReady')
 })
 
-test('only user direction cancels open or blocked work and dependents require replanning', () => {
-  expect(boardRefusal([fix], cancel)).toBe('Denied')
+test('any member discards blocked work and frees its dependents without a cycle', () => {
+  const blocked = applyBoardAction([claimed], block)
+  const tasks = [blocked, review]
 
-  const cancelled = applyBoardAction([applyBoardAction([claimed], block, owner)], cancel, directed)
+  expect(boardRefusal(tasks, { ...cancel, replacedBy: [review.id] }, peer)).toBe(
+    'InvalidDependency',
+  )
+
+  const [cancelled, freed] = Effect.runSync(
+    changeBoardTask(tasks, { ...cancel, replacedBy: [] }, peer),
+  )
 
   expect(cancelled.state).toEqual({ _tag: 'Cancelled', reason: 'Import removed' })
-  expect(readyBoardTasks([cancelled, review])).toEqual([])
-  expect(boardRefusal([cancelled], cancel, directed)).toBe('NotReady')
-  expect(boardRefusal([cancelled], { _tag: 'Link', task: fix.id, needs: [] })).toBe('NotReady')
+  expect(freed).toEqual({ ...review, needs: [] })
+  expect(boardRefusal([cancelled], cancel)).toBe('NotReady')
+  expect(boardRefusal([cancelled], edit(fix, []))).toBe('NotReady')
+  expect(boardRefusal([cancelled, docs], edit(docs, [fix.id]))).toBe('InvalidDependency')
+})
 
-  const replanned = applyBoardAction([cancelled, review], {
-    _tag: 'Link',
-    task: review.id,
-    needs: [],
-  })
+test('replacing a guaranteed task keeps the guarantee on its replacements', () => {
+  const changes = Effect.runSync(
+    changeBoardTask(
+      [{ ...fix, guaranteed: true }, docs, review],
+      {
+        ...cancel,
+        replacedBy: [docs.id],
+      },
+      peer,
+    ),
+  )
 
-  expect(readyBoardTasks([cancelled, replanned])).toEqual([review.id])
+  expect(changes.slice(1)).toEqual([
+    { ...docs, guaranteed: true },
+    { ...review, needs: [docs.id] },
+  ])
 })

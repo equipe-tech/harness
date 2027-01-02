@@ -1,19 +1,42 @@
 import type { ToolCallIdentity } from '@harness/agent-loop/tool-registry'
+import type { BoardAction, ObjectiveId } from '@harness/contracts/board'
 import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
+import { replyText } from '@harness/contracts/question'
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Effect } from 'effect'
 import type { Scope } from 'effect'
 
+import { invitationText } from './board-dispatch.ts'
 import { deliveryRoom, timed } from './room-delivery.fixture.ts'
 import { appendEvents, startedInput } from './scenario.test-utils.ts'
 import { makeTeamBoard } from './team-board.ts'
-import { fromPeer } from './thread-requests.events.fixture.ts'
 import { conversation, requestServer } from './thread-requests.fixture.ts'
 import type { projectPair, Turn } from './thread-requests.fixture.ts'
 
 export const privateReference = 'case-1975'
-export const goal = { goal: 'Repair the import', criteria: 'Build passes and change is reviewed' }
+export const criteria = 'Build passes and change is reviewed'
+
+const planActions = new Set<BoardAction['_tag']>(['Create', 'Edit', 'Cancel'])
+
+type Change = {
+  readonly objective?: ObjectiveId
+  readonly revision: number
+  readonly action: BoardAction
+}
+
+const memberBoard = (board: Effect.Success<ReturnType<typeof makeTeamBoard>>) => ({
+  ...board,
+  mutate: (identity: ToolCallIdentity, { revision, action }: Change) =>
+    Effect.flatMap(
+      board.planning(identity, { revision, action }, !planActions.has(action._tag)),
+      (result) => ('tasks' in result ? Effect.die('Expected a receipt') : Effect.succeed(result)),
+    ),
+  read: (identity: ToolCallIdentity, _objective?: ObjectiveId) =>
+    Effect.flatMap(board.planning(identity), (result) =>
+      'tasks' in result ? Effect.succeed(result) : Effect.die('Expected a Board'),
+    ),
+})
 
 const inputId = InputId.make('team-request')
 const planner = RunId.make('planning')
@@ -29,7 +52,7 @@ export const startBoard = Effect.fnUntraced(function* ({
   target,
 }: Effect.Success<typeof projectPair>) {
   const authority = yield* makeThreadAuthority
-  const reopen = () => makeTeamBoard(database, authority)
+  const reopen = () => Effect.map(makeTeamBoard(database, authority), memberBoard)
   const board = yield* reopen()
   const plan = calls(source, planner)
   const review = calls(target, reviewer)
@@ -44,31 +67,75 @@ export const startBoard = Effect.fnUntraced(function* ({
       authority.withOwnership(thread, (owner) => owner.trackRun(work))
 
   const asSource = live(source)
-  const audience = asSource(board.audience(plan('audience')))
 
-  return { board, reopen, plan, review, asSource, asTarget: live(target), audience, inputId }
+  return { board, reopen, plan, review, asSource, asTarget: live(target), authority, inputId }
+})
+
+export const approveTeam = Effect.fnUntraced(function* (
+  { board, store }: Pick<Effect.Success<typeof directedBoard>, 'board' | 'store'>,
+  identity: ToolCallIdentity,
+) {
+  const { threadId, runId, toolCallId } = identity
+  const asked = yield* board.openTeam(identity, {})
+
+  if (asked._tag !== 'Confirm') {
+    return yield* Effect.die('Expected a question')
+  }
+
+  const questions = [asked.question]
+  const reply = { _tag: 'Answered', answers: [{ choices: ['Use this group'] }] } as const
+
+  const question = yield* store.append(threadId, {
+    _tag: 'QuestionAsked',
+    runId,
+    toolCallId,
+    questions,
+    team: asked.proposal,
+  })
+
+  yield* store.append(threadId, {
+    _tag: 'QuestionAnswered',
+    runId,
+    toolCallId,
+    inputId: InputId.make('approval'),
+    teamQuestionSequence: question.sequence,
+    text: replyText(questions, reply),
+    reply,
+  })
+
+  const opened = yield* board.openTeam(identity, {})
+
+  return opened._tag === 'Opened' ? opened.receipt : yield* Effect.die('Expected a Board')
 })
 
 export const directedBoard = Effect.gen(function* () {
   const room = yield* deliveryRoom
-  const session = yield* startBoard(room)
-  const audience = yield* Effect.fromNullishOr(yield* session.audience)
-  const direction = { threadId: room.source, inputId, audience }
 
-  return { ...room, ...session, direction }
+  return { ...room, ...(yield* startBoard(room)) }
 })
 
 export const reservedBoard = Effect.gen(function* () {
   const fixture = yield* directedBoard
-  const { board, direction, target, plan, asSource, store, source } = fixture
-  const opened = yield* asSource(board.open(plan('open'), goal, direction))
-  const invite = { objective: opened.objective, revision: opened.revision, member: target }
-  const reservation = yield* asSource(board.invite(plan('invite'), invite))
+  const { board, target, plan, asSource, store, source } = fixture
+  const opened = yield* asSource(approveTeam(fixture, plan('open')))
+  const invite = { revision: opened.revision, member: target }
+  const { receipt } = yield* asSource(board.invitePeer(plan('invite'), invite, true))
 
-  const accept = (id = reservation.inputId) =>
-    store.appendBatch(target, fromPeer(id, reviewer, source))
+  const accept = (id = receipt.inputId, invitation: ObjectiveId | undefined = opened.objective) =>
+    store.appendBatch(target, [
+      {
+        _tag: 'InputQueued',
+        inputId: id,
+        text: invitationText,
+        delivery: 'FollowUp',
+        mentions: [],
+        attachments: [],
+        origin: { kind: 'Request', request: id, thread: source, ...(invitation && { invitation }) },
+      },
+      { _tag: 'InputAccepted', inputId: id, runId: reviewer },
+    ])
 
-  return { ...fixture, opened, invite, reservation, accept }
+  return { ...fixture, opened, invite, reservation: receipt, accept }
 })
 
 export const withTeam = <E>(
