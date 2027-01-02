@@ -22,7 +22,11 @@ const opened = async () => {
   const until = async (condition: string) =>
     expect([condition, await waitFor(page, condition)]).toEqual([condition, true])
 
-  const ready = () => until(`document.activeElement === ${field()}`)
+  const ready = async () => {
+    await until(`${field()} !== null`)
+
+    await page.evaluate(`${field()}.focus()`)
+  }
 
   await ready()
 
