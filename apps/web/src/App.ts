@@ -208,13 +208,6 @@ export const AppNoDeps = AppDef.make({
       $.evolve({ created: (created) => (created === id ? null : created) }),
     ...sidebarViewUpdates,
     UpdatedSidebarTime: ($, { now }) => $.evolve({ sidebarNow: now }),
-    ToggledProject: ($, { project }) =>
-      $.evolve({
-        collapsed: (current) =>
-          current.includes(project)
-            ? current.filter((item) => item !== project)
-            : [...current, project],
-      }),
     ...paletteUpdates,
     ToggledSidebar: ($) => $.evolve({ panelOpen: (value) => !value }),
     ClosedSidebar: ($) => $.evolve({ panelOpen: false }),

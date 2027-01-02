@@ -75,6 +75,31 @@ test('does not save a sidebar revealed by Settings with a later panel width chan
   ])
 })
 
+test('reopens the sidebar with the same folded groups and open shelves', async () => {
+  const toggled = story()
+    .send(AppMessage.ToggledProject({ project: '/work/alpha' }))
+    .send(AppMessage.ToggledProject({ project: '["/work/beta","release"]' }))
+    .send(AppMessage.ToggledProject({ project: '/work/alpha' }))
+    .send(AppMessage.ToggledShelf({ shelf: 'Completed' }))
+
+  const initialLayout = await Effect.gen(function* () {
+    for (const args of saves(toggled)) {
+      yield* SaveShellLayout.make(decodeSave(args)).effect
+    }
+
+    return yield* loadShellLayout
+  }).pipe(Effect.provide(memoryStore), Effect.runPromise)
+
+  const { model } = Story.start(AppNoDeps, { selected: null, initialLayout }).keepPending(
+    'workspace',
+  )
+
+  expect([model.collapsed, model.openShelves]).toEqual([
+    ['["/work/beta","release"]'],
+    ['Completed'],
+  ])
+})
+
 test('merges edits from different tabs into the saved layout and clamps it on restore', async () => {
   const restored = await Effect.gen(function* () {
     yield* SaveShellLayout.make({ sidebarWidth: 900, sidebarCollapsed: true }).effect
@@ -89,5 +114,7 @@ test('merges edits from different tabs into the saved layout and clamps it on re
   expect(restored).toEqual({
     rail: { ...openRail, width: 360, collapsed: true },
     workerPanel: { ...closedWorkerPanel, width: 320, splitDiff: false },
+    collapsed: [],
+    openShelves: [],
   })
 })

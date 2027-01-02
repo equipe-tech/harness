@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { Component } from 'effect/ui'
 import { HtmlLocator } from 'effect/ui/html/testing'
 import { Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator, Story } from 'effect/ui/testing'
@@ -23,6 +24,7 @@ import { sidebarDrag } from './workspace/components/SidebarDrag.ts'
 import { GetThreadDeletion } from './workspace/components/ThreadDeletion.ts'
 import { PromptFolds } from './workspace/components/UserMessage.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
+import { SaveShellLayout } from './workspace/shell-layout.ts'
 
 const first = threadSummary({ id: ThreadId.make('thread-first'), title: 'Fix the composer' })
 const second = threadSummary({ id: ThreadId.make('thread-second'), title: 'Draft release notes' })
@@ -333,6 +335,7 @@ test('shows each grouped pin once and steps past a collapsed group with Alt+Up',
 
   view
     .click(HtmlLocator.role('button', { name: /^Docs.*1 pinned above/ }))
+    .resolve(SaveShellLayout, Component.noop)
     .expect(HtmlLocator.role('button', { name: /^Docs/ }))
     .toHaveAttribute('aria-expanded', 'false')
 

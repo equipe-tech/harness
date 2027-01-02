@@ -1,4 +1,5 @@
 import { AppDef } from './app-definition.ts'
+import { savedFoldedGroups, savedOpenShelves } from './workspace/shell-layout.ts'
 import { completedPage, isListView } from './workspace/sidebar-views.ts'
 
 export const sidebarViewUpdates = {
@@ -13,15 +14,25 @@ export const sidebarViewUpdates = {
     }),
   ),
   ChangedViewMenu: AppDef.update('ChangedViewMenu', ($, { open }) => $.evolve({ viewMenu: open })),
+  ToggledProject: AppDef.update('ToggledProject', ($, { project }) => {
+    const { collapsed } = $.model
+
+    const next = collapsed.includes(project)
+      ? collapsed.filter((item) => item !== project)
+      : [...collapsed, project]
+
+    return $.evolve({ collapsed: next }).run(savedFoldedGroups(next))
+  }),
   ToggledShelf: AppDef.update('ToggledShelf', ($, { shelf }) => {
-    const open = $.model.openShelves.includes(shelf)
+    const { openShelves } = $.model
+    const open = openShelves.includes(shelf)
+    const next = open ? openShelves.filter((name) => name !== shelf) : [...openShelves, shelf]
 
     return $.evolve({
-      openShelves: (current) =>
-        open ? current.filter((name) => name !== shelf) : [...current, shelf],
+      openShelves: next,
       ...(open && { selection: null }),
       ...(shelf === 'Completed' && { completedShown: completedPage }),
-    })
+    }).run(savedOpenShelves(next))
   }),
   ShowedMoreCompleted: AppDef.update('ShowedMoreCompleted', ($) =>
     $.evolve({ completedShown: (shown) => shown + completedPage }),

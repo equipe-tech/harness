@@ -5,6 +5,7 @@ import type { LifecycleRequest, ThreadLifecycle } from '@harness/contracts/threa
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
+import { Component } from 'effect/ui'
 import { HtmlLocator } from 'effect/ui/html/testing'
 import { Menu, MenuEvents } from 'effect/ui/kit'
 import { Story } from 'effect/ui/testing'
@@ -18,6 +19,7 @@ import { button } from './button-locator.fixture.ts'
 import { UnarchiveThread } from './workspace/components/ThreadArchive.ts'
 import type { LifecycleAction } from './workspace/lifecycle-actions.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
+import { SaveShellLayout } from './workspace/shell-layout.ts'
 
 const first: ThreadSummary = {
   id: ThreadId.make('docs'),
@@ -463,7 +465,8 @@ test('completes a selection at once and reports only the running thread, not one
     (story, { id }) => story.send(AppMessage.PickedSelection({ id, mode: 'Toggle' })),
     start()
       .loaded('workspace', { ...workspace, threads })
-      .send(AppMessage.ToggledShelf({ shelf: 'Completed' })),
+      .send(AppMessage.ToggledShelf({ shelf: 'Completed' }))
+      .resolve(SaveShellLayout, Component.noop),
   )
 
   story

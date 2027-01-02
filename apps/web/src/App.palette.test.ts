@@ -210,8 +210,8 @@ test('copies the branch that the palette loaded and asks before it deletes', () 
     .toExist()
 })
 
-test('rename reveals the row of a thread that the sidebar hides', () => {
-  const { model } = story()
+test('rename reveals the row of a thread that the sidebar hides and keeps its project open', () => {
+  const { model, pending } = story()
     .send(AppMessage.ToggledRail())
     .keepPending(SaveShellLayout)
     .send(AppMessage.SwitchedView({ view: 'Archived' }))
@@ -225,6 +225,8 @@ test('rename reveals the row of a thread that the sidebar hides', () => {
     [],
     false,
   ])
+
+  expect(pending.map(({ command }) => command.args)).toContainEqual({ foldedGroups: [] })
 })
 
 test('Enter on a command of the previous thread runs nothing after Back opens another one', () => {

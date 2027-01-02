@@ -5,6 +5,7 @@ import { Command } from 'effect/ui'
 import { withStorageLock } from '../settings/storage-lock.ts'
 import { openRail, railLimits } from './sidebar-rail.ts'
 import type { SidebarRail } from './sidebar-rail.ts'
+import { SidebarShelf } from './sidebar-views.ts'
 import { clampWidth } from './width-drag.ts'
 import { closedWorkerPanel, panelWidthLimits } from './worker-panel.ts'
 import type { WorkerPanel } from './worker-panel.ts'
@@ -14,11 +15,18 @@ export const ShellLayout = Schema.Struct({
   sidebarCollapsed: Schema.Boolean,
   panelWidth: Schema.Finite,
   splitDiff: Schema.optionalKey(Schema.Boolean),
+  foldedGroups: Schema.optionalKey(Schema.Array(Schema.String)),
+  openShelves: Schema.optionalKey(Schema.Array(SidebarShelf)),
 })
 
 type ShellLayout = typeof ShellLayout.Type
 
-type Shell = { readonly rail: SidebarRail; readonly workerPanel: WorkerPanel }
+type Shell = {
+  readonly rail: SidebarRail
+  readonly workerPanel: WorkerPanel
+  readonly collapsed: ReadonlyArray<string>
+  readonly openShelves: ReadonlyArray<SidebarShelf>
+}
 
 const shellLayoutKey = 'harness/shell-layout'
 
@@ -39,7 +47,14 @@ export const loadShellLayout = layoutStore.pipe(
 )
 
 export const restoredShell = (layout: ShellLayout | null): Shell => {
-  const { sidebarWidth, sidebarCollapsed, panelWidth, splitDiff } = layout ?? defaultLayout
+  const {
+    sidebarWidth,
+    sidebarCollapsed,
+    panelWidth,
+    splitDiff,
+    foldedGroups = [],
+    openShelves = [],
+  } = layout ?? defaultLayout
 
   return {
     rail: { ...openRail, width: clampWidth(railLimits, sidebarWidth), collapsed: sidebarCollapsed },
@@ -48,6 +63,8 @@ export const restoredShell = (layout: ShellLayout | null): Shell => {
       width: clampWidth(panelWidthLimits, panelWidth),
       splitDiff: splitDiff ?? closedWorkerPanel.splitDiff,
     },
+    collapsed: foldedGroups,
+    openShelves,
   }
 }
 
@@ -79,3 +96,9 @@ export const savedPanelWidth = ({ width }: WorkerPanel) =>
 
 export const savedDiffLayout = (splitDiff: boolean) =>
   SaveShellLayout.make({ splitDiff }).pipe(Command.asNoop)
+
+export const savedFoldedGroups = (foldedGroups: ReadonlyArray<string>) =>
+  SaveShellLayout.make({ foldedGroups }).pipe(Command.asNoop)
+
+export const savedOpenShelves = (openShelves: ReadonlyArray<SidebarShelf>) =>
+  SaveShellLayout.make({ openShelves }).pipe(Command.asNoop)
