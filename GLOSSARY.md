@@ -368,7 +368,7 @@ _Avoid_: Grant, permission
 A collection of independent threads in one project. Group membership does not change access to a thread or its lifecycle.
 
 **Room**:
-The shared log of one thread group, which the user turns on and off. Its members are the unarchived coordinators of the group.
+The shared log of one thread group. The user turns it on and off. A thread without a group that opens a team also creates one, and a room with a board stays on until the user deletes the group. Its members are the unarchived coordinators of the group.
 
 **Room post**:
 One text in a room, written by a member or the user. A post of a member is never input.
@@ -377,7 +377,7 @@ One text in a room, written by a member or the user. A post of a member is never
 A watch that a member starts to wake once for a mention or for any post that it receives. The member listens after its turn ends.
 
 **Room budget**:
-The number of times that posts of agents can wake members before the user writes again. The autonomous preset also sets a deadline. A paused room still receives posts.
+The number of times that posts of agents and signals of the board can wake members before the user writes again. The autonomous preset also sets a deadline. A paused room still receives posts.
 
 **Board**:
 The shared plan of a group. It lists the tasks, their owners and their results for every member. A group has one.

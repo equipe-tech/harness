@@ -4,6 +4,8 @@
 
 **Status:** Proposed
 
+**Amends:** who turns a room on and off and what its budget counts in [ADR-0137](0137-share-a-room-between-the-threads-of-a-group.md)
+
 **Issue:** [Harness #617](https://github.com/equipe-tech/harness/pull/617)
 
 ## Context
