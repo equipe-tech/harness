@@ -1,5 +1,3 @@
-import { buttonClass } from '#components/Button'
-import { describedHint } from '#components/ControlHint'
 import { dialogFrame } from '#components/DialogFrame'
 import type { DialogParts } from '#components/DialogFrame'
 
@@ -11,6 +9,7 @@ import { counted } from '../count-label.ts'
 import { showsRoomLoss } from '../ended-rooms.ts'
 import type { RoomLoss } from '../room-panel.ts'
 import { isReconnecting } from '../workspace-connection.ts'
+import { confirmActions } from './ConfirmActions.ts'
 
 const move = (edit: RoomLoss['edit']) => {
   if (edit._tag === 'Place') {
@@ -61,11 +60,8 @@ const consequence = (h: H, { edit, rooms }: RoomLoss) => {
 
 const content = (h: H, dialog: DialogParts, loss: RoomLoss, sequence: number, offline: boolean) => {
   const { edit, rooms, sending } = loss
-  const cancel = h.button.class(buttonClass({ variant: 'ghost' }))
-  const disabled = sending || offline || rooms.some(({ posts }) => posts === null)
   const amount = rooms.length
   const title = amount === 1 ? `Delete the room of "${rooms[0]?.name}"?` : `Delete ${amount} rooms?`
-  const action = `${move(edit)} and delete ${amount === 1 ? 'room' : counted(amount, 'room')}`
 
   return [
     h.div.class('dialog-header').children(dialog.title(h.h2.class('dialog-title')).children(title)),
@@ -83,20 +79,13 @@ const content = (h: H, dialog: DialogParts, loss: RoomLoss, sequence: number, of
             .children('New posts arrived. Check the number, then confirm again.'),
       ),
     h.div.class('dialog-footer').children(
-      h.div.class('dialog-status'),
-      h.div.class('dialog-actions').children(
-        dialog.initialFocus(dialog.close(cancel)).disabled(sending).children('Cancel'),
-        h.button
-          .class(buttonClass({ variant: 'destructive' }), 'room-action')
-          .attrs({
-            type: 'button',
-            'aria-busy': `${sending}`,
-            'aria-disabled': `${disabled}`,
-            ...describedHint(offline ? 'Waiting for the connection' : undefined),
-          })
-          .on('click', () => (disabled ? undefined : AppMessage.ConfirmedRoomLoss({ sequence })))
-          .children(action),
-      ),
+      confirmActions(h, dialog, {
+        label: `${move(edit)} and delete ${amount === 1 ? 'room' : counted(amount, 'room')}`,
+        confirmed: AppMessage.ConfirmedRoomLoss({ sequence }),
+        sending,
+        offline,
+        disabled: rooms.some(({ posts }) => posts === null),
+      }),
     ),
   ]
 }
