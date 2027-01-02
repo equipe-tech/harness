@@ -65,19 +65,11 @@ const codes = [
 
 const block = (lines: ReadonlyArray<string>) => ['```text', ...lines, '```']
 
-const previewOf = (
-  paragraphs: ReadonlyArray<string>,
-  sections: ReadonlyArray<string>,
-  summary: ReadonlyArray<string> = [],
-) => {
-  const coded = [...summary, ...sections].some((line) => line.includes('\\'))
+const previewOf = (paragraphs: ReadonlyArray<string>, sections: ReadonlyArray<string>) => {
+  const coded = sections.some((line) => line.includes('\\'))
   const notes = coded ? [...paragraphs, codes] : paragraphs
 
-  return [
-    ...(summary.length ? [...block(summary), ''] : []),
-    ...notes.flatMap((paragraph) => [paragraph, '']),
-    ...block(sections),
-  ].join('\n')
+  return [...notes.flatMap((paragraph) => [paragraph, '']), ...block(sections)].join('\n')
 }
 
 const opening = ({ criteria }: Proposal<'Open'>, { name, readers }: QuestionDetails) => {
@@ -148,6 +140,20 @@ const peerSections = Effect.fnUntraced(function* (
 
 const agents = (count: number) => (count === 1 ? '1 new agent' : `${count} new agents`)
 
+const peersBrief = (placements: BoardExpansion['placements']) =>
+  [
+    ...block(
+      placements.map(
+        ({ title, create: { model } }, index) =>
+          `${index + 1}. ${quoted(title)}, model ${quoted(model)}`,
+      ),
+    ),
+    '',
+    'Your approval sets the number, not the details. Any agent of the group that works on your request can use it with other instructions, another model or another checkout than you see here.',
+    '',
+    '',
+  ].join('\n')
+
 const peersQuestion = Effect.fnUntraced(function* (
   { limit }: Proposal<'Peers'>,
   { placements }: BoardExpansion,
@@ -156,6 +162,7 @@ const peersQuestion = Effect.fnUntraced(function* (
   const started = placements.length
   const later = limit - started
   const total = later > 0 ? `, and allow ${later} more later` : ', and allow no more'
+  const brief = peersBrief(placements)
 
   const peers = yield* Effect.forEach(placements, (placement, index) =>
     peerSections(placement, index, placements.length),
@@ -174,24 +181,22 @@ const peersQuestion = Effect.fnUntraced(function* (
           'Starts nothing and keeps the board. To change the proposal, type your correction instead.',
       },
     ],
-    preview: previewOf(
-      [
-        'Your approval sets the number, not the details. Any agent of the group that works on your request can use it with other instructions, another model or another checkout than you see here.',
-        'They read what is on the board and in the room now and what comes later. You cannot take back what they have read.',
-        'Each agent is an independent thread. It gets the instructions below, not a copy of this conversation.',
-        'Each agent adds to the usage of the account that serves it, and what it reads goes to the provider under that account. It can be any connected account of the provider of its model. Harness can skip or leave an account at its usage limit, even a preferred one.',
-        'One agent can start while another waits or fails.',
-      ],
-      [
-        ...peers.flat(),
-        ...section('Group', [quoted(name)]),
-        ...readerSections('Current reader', readers),
-      ],
-      placements.map(
-        ({ title, create: { model } }, index) =>
-          `${index + 1}. ${quoted(title)}, model ${quoted(model)}`,
+    preview:
+      brief +
+      previewOf(
+        [
+          'They read what is on the board and in the room now and what comes later. You cannot take back what they have read.',
+          'Each agent is an independent thread. It gets the instructions below, not a copy of this conversation.',
+          'Each agent adds to the usage of the account that serves it, and what it reads goes to the provider under that account. It can be any connected account of the provider of its model. Harness can skip or leave an account at its usage limit, even a preferred one.',
+          'One agent can start while another waits or fails.',
+        ],
+        [
+          ...peers.flat(),
+          ...section('Group', [quoted(name)]),
+          ...readerSections('Current reader', readers),
+        ],
       ),
-    ),
+    previewFold: brief.length,
   }
 })
 

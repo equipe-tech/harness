@@ -40,6 +40,7 @@ export const Question = Schema.Struct({
   options: Schema.Array(QuestionOption),
   preview: Schema.optionalKey(previewText),
   previewSize: Schema.optionalKey(PreviewSize),
+  previewFold: Schema.optionalKey(Schema.Natural),
 })
 
 export type Question = typeof Question.Type
@@ -119,7 +120,7 @@ export const previewsFit = (questions: ReadonlyArray<Question>) =>
 
 export const withoutPreviews = (questions: ReadonlyArray<Question>): ReadonlyArray<Question> =>
   questions.map((question) => ({
-    ...Struct.omit(question, ['preview', 'previewSize']),
+    ...Struct.omit(question, ['preview', 'previewSize', 'previewFold']),
     options: question.options.map((option) => Struct.omit(option, ['preview'])),
   }))
 

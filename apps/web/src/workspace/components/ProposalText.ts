@@ -19,9 +19,7 @@ export const proposalText = <M>(h: Html.H<M>, key: string, text: string) =>
         .class('code-block-header')
         .children(
           h.span,
-          h.div
-            .class('code-block-actions')
-            .children(CopyButton(h, { key: 'copy', props: { text } })),
+          h.div.class('code-block-actions').children(CopyButton(h, { key, props: { text } })),
         ),
       h.div
         .class('code-block-code proposal-text')
