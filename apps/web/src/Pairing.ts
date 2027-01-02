@@ -1,6 +1,13 @@
+import {
+  environmentHeader,
+  legacyWorkspaceScopeHeader,
+  WorkspaceEnvironment,
+} from '@harness/contracts/workspace-environment'
 import { workspaceScopeHeader } from '@harness/contracts/workspace-rpc'
+import { Schema } from 'effect'
 
 import { storeAccess } from './Access.ts'
+import { newChatDraftKey } from './workspace/saved-drafts.ts'
 
 const explain = (status: HTMLElement, ...content: ReadonlyArray<Node | string>) => {
   status.replaceChildren(...content)
@@ -25,13 +32,33 @@ export const pairBrowser = (status: HTMLElement) => {
     .then(async (response) => {
       const workspace = response.headers.get(workspaceScopeHeader)
 
-      return response.ok && workspace ? { session: await response.text(), workspace } : undefined
+      if (!response.ok || !workspace) {
+        return
+      }
+
+      const session = await response.text()
+
+      const descriptor = response.headers.get(environmentHeader)
+
+      const environment =
+        descriptor === null
+          ? undefined
+          : Schema.decodeSync(Schema.fromJsonString(WorkspaceEnvironment))(descriptor)
+
+      const legacy = response.headers.get(legacyWorkspaceScopeHeader)
+      const save = () => storeAccess(session, workspace, environment, legacy)
+
+      if (navigator.locks) {
+        await navigator.locks.request(newChatDraftKey, save)
+      } else {
+        save()
+      }
+
+      return true
     })
     .then(
-      (access) => {
-        if (access) {
-          storeAccess(access.session, access.workspace)
-
+      (paired) => {
+        if (paired) {
           location.replace('/')
         } else {
           explain(

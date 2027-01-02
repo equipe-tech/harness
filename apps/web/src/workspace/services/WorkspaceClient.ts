@@ -35,6 +35,7 @@ import {
 } from './thread-frames.ts'
 import type { WatchedThread } from './thread-frames.ts'
 import { threadWatchHeaders } from './thread-headers.ts'
+import { workspaceFailure } from './workspace-failure.ts'
 import { disconnectCause, workspaceRecovered } from './workspace-recovery.ts'
 import type { WorkspaceOutage } from './workspace-recovery.ts'
 
@@ -76,6 +77,7 @@ const WorkspacePingTimeout = Context.Reference<Effect.Effect<void>>('web/Workspa
 
 export const workspaceSocketProtocol = RpcClient.layerProtocolSocket({
   pingTimeout: workspacePingTimeout,
+  retryPolicy: Schedule.recurs(0),
   onPingTimeout: Effect.flatten(WorkspacePingTimeout),
 }).pipe(Layer.provide(RpcSerialization.layerJson))
 
@@ -248,8 +250,7 @@ const workspaceSnapshots = (open: OpenWatch) =>
     )
   })
 
-export const workspaceFailure = (error: { readonly _tag: string }) =>
-  error instanceof WorkspaceError ? error : new WorkspaceError({ reason: 'Unavailable' })
+export { workspaceFailure } from './workspace-failure.ts'
 
 export const workspaceCall = <Request, A, E extends { readonly _tag: string }, R>(
   call: (client: WorkspaceClient['Service']) => (request: Request) => Effect.Effect<A, E, R>,
@@ -408,11 +409,24 @@ export const workspaceWatches = (
   access: {
     readonly token: () => Redacted.Redacted<string> | undefined
     readonly lock: () => void
+    readonly verify?: (
+      exchange: (challenge: string) => Effect.Effect<string, WorkspaceError>,
+    ) => Effect.Effect<void, WorkspaceError>
+    readonly redirect?: () => void
+    readonly guard?: <A, E>(stream: Stream.Stream<A, E>) => Stream.Stream<A, E>
   },
 ) => {
   const open: OpenWatch = (request) =>
     Stream.unwrap(
-      Effect.map(watchClient, (client) => {
+      Effect.gen(function* () {
+        const client = yield* watchClient
+
+        if (access.verify) {
+          yield* access.verify((challenge) =>
+            requireServerSupport(client.ProveEnvironment({ challenge })),
+          )
+        }
+
         const token = access.token()
 
         const headers =
@@ -422,10 +436,15 @@ export const workspaceWatches = (
       }),
     ).pipe(
       Stream.provide(socketProtocol),
+      (stream) => (access.guard ? access.guard(stream) : stream),
       Stream.mapError(workspaceFailure),
-      Stream.tapError(({ reason }) =>
-        reason === 'Unauthorized' ? Effect.sync(access.lock) : Effect.void,
-      ),
+      Stream.tapError(({ reason }) => {
+        if (reason === 'EnvironmentMismatch' && access.redirect) {
+          return Effect.sync(access.redirect)
+        }
+
+        return reason === 'Unauthorized' ? Effect.sync(access.lock) : Effect.void
+      }),
     )
 
   return Layer.mergeAll(

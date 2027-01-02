@@ -8,6 +8,7 @@ export class WorkspaceError extends Schema.TaggedError<WorkspaceError>()('Worksp
     'Unavailable',
     'NotFound',
     'Unauthorized',
+    'EnvironmentMismatch',
     'Busy',
     'InvalidSettings',
     ...CheckoutFailure.literals,

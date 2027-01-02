@@ -1,5 +1,11 @@
 import { Schema } from 'effect'
 
+export const EnvironmentId = Schema.String.check(Schema.isUUID(4)).pipe(
+  Schema.brand('EnvironmentId'),
+)
+
+export type EnvironmentId = typeof EnvironmentId.Type
+
 export const ThreadId = Schema.NonEmptyString.pipe(Schema.brand('ThreadId'))
 
 export type ThreadId = typeof ThreadId.Type

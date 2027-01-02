@@ -38,6 +38,7 @@ import { FetchHttpClient } from 'effect/http'
 
 import { sessionKeyLength } from './browser-session.ts'
 import { activeWork, continuableWaits } from './continuable-waits.ts'
+import { loadEnvironmentId } from './environment-identity.ts'
 import { foregroundQuit } from './foreground-quit.ts'
 import { GitHubCliUpdates } from './github-cli-updates.ts'
 import { GitHubConnection } from './github-connection.ts'
@@ -231,6 +232,7 @@ const serve = Effect.fnUntraced(function* (
 
   const threads = Context.get(catalogContext, ThreadCatalog)
   const interrupted = yield* makeInterruptedRuns(database, quitting)
+  const environmentId = yield* loadEnvironmentId(database)
   const authority = yield* makeThreadAuthority
   const requests = yield* makeThreadRequests(database, authority, residentThread(threads))
 
@@ -330,6 +332,7 @@ const serve = Effect.fnUntraced(function* (
   const rooms = yield* requests.connect().pipe(Effect.provideContext(runtime))
 
   const server = yield* serveWorkspace({
+    environmentId,
     port,
     loopback,
     token: Redacted.make(token),

@@ -1,5 +1,5 @@
 import { Schema, Struct } from 'effect'
-import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
+import { Rpc, RpcGroup } from 'effect/rpc'
 
 import {
   DeleteBackgroundCommand,
@@ -69,6 +69,7 @@ import { UsageReport, UsageRequest } from './usage-report.ts'
 import { terminalLiveRpcs, terminalRpcs } from './user-terminal.ts'
 import { workerLimitRpcs } from './worker-limit.ts'
 import { WorkerProfile } from './worker-profile.ts'
+import { ProveEnvironment, WorkspaceAccess } from './workspace-environment.ts'
 import { WorkspaceError } from './workspace-error.ts'
 import { ThreadFailure, ThreadSummary, WireWorkspace } from './workspace-sync.ts'
 
@@ -270,9 +271,7 @@ export const workspaceSocketPath = '/live'
 export const workspaceScopeHeader = 'x-harness-workspace-scope'
 export const workspacePingTimeout = '15 seconds'
 
-export class WorkspaceAccess extends RpcMiddleware.Service<WorkspaceAccess>()('WorkspaceAccess', {
-  error: WorkspaceError,
-}) {}
+export { WorkspaceAccess } from './workspace-environment.ts'
 
 const UploadAttachment = Rpc.make('UploadAttachment', {
   payload: AttachmentUpload,
@@ -495,4 +494,6 @@ export const WorkspaceLiveRpc = RpcGroup.make(
     error: WorkspaceError,
     stream: true,
   }),
-).middleware(WorkspaceAccess)
+)
+  .middleware(WorkspaceAccess)
+  .add(ProveEnvironment)

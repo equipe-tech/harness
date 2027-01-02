@@ -1,3 +1,4 @@
+import { WorkspaceEnvironment } from '@harness/contracts/workspace-environment'
 import { Option, Redacted, Schema } from 'effect'
 
 import { isNewChatDraftKey, isSavedDraftKey, newChatDraftKey } from './workspace/saved-drafts.ts'
@@ -5,11 +6,62 @@ import { isNewChatDraftKey, isSavedDraftKey, newChatDraftKey } from './workspace
 const sessionKey = 'harness/session'
 
 const pairing = Schema.fromJsonString(
-  Schema.Struct({ session: Schema.NonEmptyString, workspace: Schema.NonEmptyString }),
+  Schema.Struct({
+    session: Schema.NonEmptyString,
+    workspace: Schema.NonEmptyString,
+    environment: Schema.optionalKey(WorkspaceEnvironment),
+  }),
 )
 
-export const storeAccess = (session: string, workspace: string) =>
-  localStorage.setItem(sessionKey, Schema.encodeSync(pairing)({ session, workspace }))
+const decodePairing = Schema.decodeUnknownOption(pairing)
+const legacySession = Schema.is(Schema.String.check(Schema.isPattern(/^\d{13}\.[\w-]{43}$/u)))
+const draftPrefix = (workspace: string) => `harness/workspace/${workspace}/`
+
+const draftKeys = (prefix: string) =>
+  Object.keys(localStorage).filter(
+    (key) => key.startsWith(prefix) && isSavedDraftKey(key.slice(prefix.length)),
+  )
+
+const upgradeDrafts = (legacy: string, workspace: string) => {
+  const previous = Option.getOrUndefined(decodePairing(localStorage.getItem(sessionKey)))
+
+  if (previous?.workspace !== legacy || previous.environment || !legacySession(previous.session)) {
+    return
+  }
+
+  const from = draftPrefix(legacy)
+  const to = draftPrefix(workspace)
+
+  for (const key of draftKeys(from)) {
+    const target = to + key.slice(from.length)
+    const value = localStorage.getItem(key)
+
+    if (value !== null && localStorage.getItem(target) === null) {
+      localStorage.setItem(target, value)
+    }
+
+    localStorage.removeItem(key)
+  }
+}
+
+export const storeAccess = (
+  session: string,
+  workspace: string,
+  environment?: typeof WorkspaceEnvironment.Type,
+  legacy?: string | null,
+) => {
+  const saved = Schema.encodeSync(pairing)({
+    session,
+    workspace,
+    ...(environment && { environment }),
+  })
+
+  if (environment && legacy && legacy !== workspace) {
+    upgradeDrafts(legacy, workspace)
+  }
+
+  localStorage.setItem(sessionKey, saved)
+}
 
 const guardedStorage = (active: () => boolean, prefix: string): Storage => {
   const scoped = (key: string) => (isSavedDraftKey(key) ? prefix + key : key)
@@ -65,11 +117,22 @@ const guardedStorage = (active: () => boolean, prefix: string): Storage => {
   }
 }
 
+const needsBinding = (session: string | null) =>
+  session !== null && (session.includes('.v1.') || session.trimStart().startsWith('{'))
+
+const readPairing = (saved: string | null) => {
+  const paired = Option.getOrUndefined(decodePairing(saved))
+  const session = paired?.session ?? saved
+  const invalid = !paired?.environment && needsBinding(session)
+  const token = session === null || invalid ? undefined : Redacted.make(session)
+  const prefix = paired ? draftPrefix(paired.workspace) : ''
+
+  return { invalid, token, prefix, environment: paired?.environment }
+}
+
 export const openAccess = () => {
   const saved = localStorage.getItem(sessionKey)
-  const paired = Option.getOrUndefined(Schema.decodeUnknownOption(pairing)(saved))
-  const token = saved === null ? undefined : Redacted.make(paired?.session ?? saved)
-  const prefix = paired ? `harness/workspace/${paired.workspace}/` : ''
+  const { invalid, token, prefix, environment } = readPairing(saved)
   const current = () => saved === localStorage.getItem(sessionKey)
   const lifetime = new AbortController()
 
@@ -89,9 +152,7 @@ export const openAccess = () => {
     if (current()) {
       localStorage.removeItem(sessionKey)
 
-      Object.keys(localStorage)
-        .filter((key) => key.startsWith(prefix) && isSavedDraftKey(key.slice(prefix.length)))
-        .forEach((key) => localStorage.removeItem(key))
+      draftKeys(prefix).forEach((key) => localStorage.removeItem(key))
     }
 
     redirect()
@@ -111,10 +172,18 @@ export const openAccess = () => {
     }
   }
 
+  if (invalid) {
+    redirect()
+  }
+
   return {
     signal: lifetime.signal,
-    token: () => token,
+    target:
+      token && environment
+        ? { _tag: 'Paired' as const, expected: environment.id, origin: location.origin, token }
+        : { _tag: 'Local' as const, token },
     lock,
+    redirect,
     storage: guardedStorage(() => !lifetime.signal.aborted && current(), prefix),
   }
 }

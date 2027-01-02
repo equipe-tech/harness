@@ -1,4 +1,6 @@
-import { Duration, Effect, Layer, Result } from 'effect'
+import type { EnvironmentId } from '@harness/contracts/ids'
+import { EnvironmentChallenge } from '@harness/contracts/workspace-environment'
+import { Duration, Effect, Layer, Option, Result, Schema } from 'effect'
 import { Mac, SecureRandom } from 'effect/crypto'
 import { Base64Url } from 'effect/encoding'
 
@@ -78,22 +80,49 @@ export const pairingCodes = () => {
   return { mint, redeem }
 }
 
-export const workspaceScope = (key: SessionKey) => sign(key, ['workspace', 'drafts'])
+export const workspaceScope = (key: SessionKey, id?: EnvironmentId) =>
+  sign(key, id ? ['workspace', 'drafts', id] : ['workspace', 'drafts'])
 
-export const mintSession = (key: SessionKey, now: number) =>
+const boundSession = (key: SessionKey, id: EnvironmentId, expires: string) =>
+  Effect.map(sign(key, ['session', id, expires]), (tag) => `${expires}.v1.${tag}`)
+
+export const mintSession = (key: SessionKey, now: number, id?: EnvironmentId) =>
   Effect.gen(function* () {
-    const expiresAt = String(now + Duration.toMillis(sessionLifetime))
+    const expires = String(now + Duration.toMillis(sessionLifetime))
 
-    return `${expiresAt}.${yield* sign(key, ['session', expiresAt])}`
+    return id
+      ? yield* boundSession(key, id, expires)
+      : `${expires}.${yield* sign(key, ['session', expires])}`
   })
 
-export const verifySession = (key: SessionKey, session: string, now: number) =>
+export const verifySession = (key: SessionKey, session: string, now: number, id?: EnvironmentId) =>
   Effect.gen(function* () {
-    const [expiresAt = '', tag = '', ...rest] = session.split('.')
+    const [expires = '', version = '', tag, ...rest] = session.split('.')
 
-    return (
-      Number(expiresAt) > now &&
-      rest.length === 0 &&
-      (yield* signs(key, tag, ['session', expiresAt]))
-    )
+    if (!(Number(expires) > now) || rest.length !== 0) {
+      return false
+    }
+
+    return tag === undefined
+      ? yield* signs(key, version, ['session', expires])
+      : version === 'v1' && id !== undefined && (yield* signs(key, tag, ['session', id, expires]))
   })
+
+const decodeChallenge = Schema.decodeUnknownOption(EnvironmentChallenge)
+
+export const challengedSession = Effect.fnUntraced(function* (
+  key: SessionKey,
+  id: EnvironmentId,
+  header: string | undefined,
+  now: number,
+) {
+  const challenge = Option.getOrUndefined(decodeChallenge(header))
+
+  if (!challenge || Number(challenge.expires) <= now) {
+    return
+  }
+
+  const session = yield* boundSession(key, id, challenge.expires)
+
+  return { session, nonce: challenge.nonce }
+})

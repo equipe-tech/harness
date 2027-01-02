@@ -44,6 +44,8 @@
     "./worker-limit": "./src/worker-limit.ts",
     "./worker-profile": "./src/worker-profile.ts",
     "./worker-role": "./src/worker-role.ts",
+    "./workspace-channel": "./src/workspace-channel.ts",
+    "./workspace-environment": "./src/workspace-environment.ts",
     "./workspace-rpc": "./src/workspace-rpc.ts",
     "./workspace-repair": "./src/workspace-repair.ts",
     "./workspace-sync": "./src/workspace-sync.ts"

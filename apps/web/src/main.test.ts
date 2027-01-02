@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 
-import { workspaceScopeHeader } from '@harness/contracts/workspace-rpc'
-
+import { pairedEnvironment, pairingResponse } from './access.fixture.ts'
 import { sharedBrowserPage, waitFor } from './browser.test-utils.ts'
 
 let server: Bun.Server<undefined>
@@ -38,14 +37,13 @@ beforeAll(async () => {
       '/tokens.css': new Response(Bun.file(new URL('./tokens.css', import.meta.url))),
       '/styles.css': new Response(Bun.file(new URL('./styles.css', import.meta.url))),
       '/locked': new Response('Locked'),
-      '/pair': new Response('<p id="pairing" hidden></p>', {
-        headers: { 'Content-Type': 'text/html' },
-      }),
-      '/session': async (request) =>
-        new Response('broken', {
-          status: (await request.text()) === 'used' ? 401 : 200,
-          headers: { 'Content-Encoding': 'gzip', [workspaceScopeHeader]: 'workspace-a' },
-        }),
+      '/pair': new Response(
+        '<p id="pairing" hidden></p><script type="module" src="/main.js"></script>',
+        {
+          headers: { 'Content-Type': 'text/html' },
+        },
+      ),
+      '/session': pairingResponse,
       '/main.js': new Response(bundle, { headers: { 'Content-Type': 'text/javascript' } }),
       '/access.js': new Response(access, { headers: { 'Content-Type': 'text/javascript' } }),
     },
@@ -85,9 +83,72 @@ const sessionTab = async (action: string, paired = true) => {
     const locked = new Promise(resolve => {
       tab.onload = () => resolve(tab.contentWindow.location.pathname)
     })
+    const upgrade = () => new Promise(resolve => {
+      tab.onload = () => {
+        if (tab.contentWindow.location.pathname === '/') resolve()
+      }
+      tab.src = '/pair#token=upgrade'
+    })
     ${action}
   })()`)
 }
+
+test('reopening an incompatible stored protocol locks the tab without exposing a token', async () => {
+  const result = await sessionTab(`
+    tab.contentWindow.localStorage.setItem(session, JSON.stringify({
+      session: '1893456000000.v1.' + 'b'.repeat(43), workspace: 'bound',
+      environment: ${JSON.stringify({ ...pairedEnvironment, protocol: 2 })}
+    }))
+    const reopened = tab.contentWindow.openTab()
+    return [reopened.target.token === undefined, reopened.signal.aborted, await locked]
+  `)
+
+  expect(result).toEqual([true, true, '/locked'])
+})
+
+test('upgrading a pairing moves pending drafts once without overwriting newer drafts', async () => {
+  const result = await sessionTab(`
+    const { openTab } = tab.contentWindow
+    await openTab('newer', 'bound').save('Newer')
+    const old = openTab('1893456000000.' + 'a'.repeat(43), 'legacy')
+    await old.save('Older')
+    await old.queue('Pending')
+    await upgrade()
+    const current = (await import('/access.js')).openTab()
+    const [restored] = await current.loadThreads()
+    return [(await current.load())?.message.text, restored?.submitted?.text, restored?.pending,
+      Object.keys(localStorage).filter(key => key.startsWith('harness/workspace/legacy/'))]
+  `)
+
+  expect(result).toEqual(['Newer', 'Pending', true, []])
+})
+
+test.each([
+  ['foreign', "await openTab(legacy, 'other').save('Other')"],
+  [
+    'bound',
+    `store.setItem(session, JSON.stringify({
+      session: legacy, workspace: 'legacy', environment: ${JSON.stringify(pairedEnvironment)}
+    }))`,
+  ],
+  ['malformed', "openTab('broken', 'legacy')"],
+  [
+    'locked',
+    `openTab(legacy, 'other').lock()
+    await locked`,
+  ],
+])('an upgrade ignores a %s pairing', async (_, change) => {
+  const result = await sessionTab(`
+    const { openTab, localStorage: store } = tab.contentWindow
+    const legacy = '1893456000000.' + 'a'.repeat(43)
+    await openTab(legacy, 'legacy').save('Private')
+    ${change}
+    await upgrade()
+    return (await import('/access.js')).openTab().load()
+  `)
+
+  expect(result).toBeNull()
+})
 
 test('sending an older draft cannot remove a newer version saved in another tab', async () => {
   const result = await sessionTab(`
@@ -385,8 +446,6 @@ test.each([
   await page.navigate(server.url.href)
 
   await page.navigate(new URL(`/pair#token=${code}`, server.url).href)
-
-  await page.evaluate("import('/main.js').then(() => null)")
 
   expect(await waitFor(page, "!document.querySelector('#pairing').hidden")).toBe(true)
 

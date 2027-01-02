@@ -2,7 +2,15 @@ import { basename } from 'node:path'
 
 import { BunHttpServer } from '@effect/platform-bun'
 import { GitHubStatus } from '@harness/contracts/github-connection'
+import type { EnvironmentId } from '@harness/contracts/ids'
 import { attachmentSizeLimit } from '@harness/contracts/input-attachment'
+import { channelHeader } from '@harness/contracts/workspace-channel'
+import {
+  environmentHeader,
+  environmentPath,
+  legacyWorkspaceScopeHeader,
+  WorkspaceEnvironment,
+} from '@harness/contracts/workspace-environment'
 import {
   WorkspaceAccess,
   WorkspaceError,
@@ -14,7 +22,7 @@ import {
   workspaceSocketPath,
   workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
-import { ByteSize, Clock, Effect, Layer, Redacted } from 'effect'
+import { ByteSize, Clock, Effect, Layer, Redacted, Schema } from 'effect'
 import type { Mac, SecureRandom } from 'effect/crypto'
 import { HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import { RpcSerialization, RpcServer } from 'effect/rpc'
@@ -28,6 +36,7 @@ import {
   verifySession,
   workspaceScope,
 } from './browser-session.ts'
+import { environmentHttp } from './environment-http.ts'
 import { currentGitHubCli, GitHubCliUpdates } from './github-cli-updates.ts'
 import { GitHubConnection } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
@@ -117,16 +126,35 @@ const pairingPath = '/pairing'
 
 const monotonicMillis = Effect.map(Clock.monotonicTimeNanos, (nanos) => Number(nanos / 1_000_000n))
 
-const browserSessions = (bytes: Uint8Array, url: URL) =>
+const encodeEnvironment = Schema.encodeSync(Schema.fromJsonString(WorkspaceEnvironment))
+
+const browserSessions = (bytes: Uint8Array, url: URL, id?: EnvironmentId) =>
   Effect.gen(function* () {
     const key = yield* sessionKey(bytes)
     const crypto = yield* Effect.context<Mac.Mac | SecureRandom.SecureRandom>()
     const codes = pairingCodes()
-    const scope = yield* workspaceScope(key)
+
+    const descriptor =
+      id &&
+      encodeEnvironment({
+        id,
+        protocol: 1,
+        capabilities: { commands: true, uploads: true, live: true },
+      })
+
+    const pairingHeaders = {
+      [workspaceScopeHeader]: yield* workspaceScope(key, id),
+      ...(descriptor && {
+        [environmentHeader]: descriptor,
+        [legacyWorkspaceScopeHeader]: yield* workspaceScope(key),
+      }),
+    }
+
+    const http = yield* environmentHttp(key, id)
 
     const verify = (session: string) =>
       Clock.currentTimeMillis.pipe(
-        Effect.flatMap((now) => verifySession(key, session, now)),
+        Effect.flatMap((now) => verifySession(key, session, now, id)),
         Effect.provideContext(crypto),
       )
 
@@ -135,8 +163,8 @@ const browserSessions = (bytes: Uint8Array, url: URL) =>
       const code = yield* Effect.orElseSucceed(request.text, () => '')
 
       return (yield* codes.redeem(code, yield* monotonicMillis))
-        ? HttpServerResponse.text(yield* mintSession(key, yield* Clock.currentTimeMillis), {
-            headers: { [workspaceScopeHeader]: scope },
+        ? HttpServerResponse.text(yield* mintSession(key, yield* Clock.currentTimeMillis, id), {
+            headers: pairingHeaders,
           })
         : denied(401)
     }).pipe(Effect.provideContext(crypto))
@@ -146,7 +174,7 @@ const browserSessions = (bytes: Uint8Array, url: URL) =>
       Effect.provideContext(crypto),
     )
 
-    return { verify, pair, link }
+    return { verify, pair, link, ...http }
   }).pipe(Effect.provide(sessionCrypto))
 
 type BrowserSessions = Effect.Success<ReturnType<typeof browserSessions>>
@@ -188,6 +216,7 @@ const pages = (sessions: BrowserSessions | undefined, { scripts, file }: Browser
       : Layer.mergeAll(
           HttpRouter.add('GET', '/pair', fileResponse('pair.html')),
           HttpRouter.add('POST', sessionPath, sessions.pair),
+          HttpRouter.add('POST', environmentPath, sessions.identify),
           HttpRouter.add('POST', pairingPath, Effect.map(sessions.link, HttpServerResponse.text)),
         ),
     ...browserEntries.map((entry) => scriptRoute(scripts, `/${entry}.js`)),
@@ -196,41 +225,49 @@ const pages = (sessions: BrowserSessions | undefined, { scripts, file }: Browser
   )
 }
 
-const requestGuard = (url: URL, authorize: Authorize) =>
-  HttpRouter.middleware(
+const handshakes = new Set([sessionPath, environmentPath])
+
+const commandBodyLimit = (channel: boolean) => ByteSize.bytes(65_536 + (channel ? 16 : 0))
+
+const trustedOrigin = (
+  url: URL,
+  { method, headers: incoming }: HttpServerRequest.HttpServerRequest,
+) =>
+  incoming.host === url.host &&
+  ((method !== 'POST' && incoming.upgrade === undefined) || incoming.origin === url.origin)
+
+const requestGuard = (url: URL, authorize: Authorize, sessions?: BrowserSessions) => {
+  const dispatch = sessions?.dispatch ?? (() => Effect.succeed(denied(401)))
+
+  return HttpRouter.middleware(
     (next) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest
         const { headers: incoming } = request
-        const path = new URL(request.originalUrl, url).pathname
+        const destination = new URL(request.originalUrl, url)
+        const path = destination.pathname
+        const channel = request.method === 'POST' && incoming[channelHeader] !== undefined
 
-        if (incoming.host !== url.host) {
-          return denied(403)
-        }
-
-        if (
-          (request.method === 'POST' || incoming.upgrade !== undefined) &&
-          incoming.origin !== url.origin
-        ) {
+        if (!trustedOrigin(url, request)) {
           return denied(403)
         }
 
         if (
           request.method === 'POST' &&
-          path !== sessionPath &&
+          !channel &&
+          !handshakes.has(path) &&
           !(yield* authorize(incoming.authorization))
         ) {
           return denied(401)
         }
 
-        const handler =
-          request.method === 'POST' && path !== workspaceUploadPath
-            ? next.pipe(
-                Effect.provideService(HttpServerRequest.MaxBodySize, ByteSize.kibibytes(64)),
-              )
-            : next
+        const handler = channel ? dispatch(next, destination) : next
 
-        const response = yield* handler
+        const response = yield* request.method === 'POST' && path !== workspaceUploadPath
+          ? handler.pipe(
+              Effect.provideService(HttpServerRequest.MaxBodySize, commandBodyLimit(channel)),
+            )
+          : handler
 
         return HttpServerResponse.setHeaders(
           response,
@@ -239,9 +276,11 @@ const requestGuard = (url: URL, authorize: Authorize) =>
       }),
     { global: true },
   )
+}
 
 type ServeOptions = {
   readonly port: number
+  readonly environmentId?: EnvironmentId
   readonly token?: Redacted.Redacted<string>
   readonly sessionKey?: Uint8Array
   readonly workspace: Layer.Layer<WorkspaceReader>
@@ -351,7 +390,7 @@ export const serveWorkspace = (options: ServeOptions) =>
     const sessions =
       expected === undefined || options.sessionKey === undefined
         ? undefined
-        : yield* browserSessions(options.sessionKey, url)
+        : yield* browserSessions(options.sessionKey, url, options.environmentId)
 
     const authorize: Authorize = (header = '') =>
       expected === undefined || header === expected
@@ -371,7 +410,7 @@ export const serveWorkspace = (options: ServeOptions) =>
     const layers = commandLayers(options, live)
     const { execution, creation, archive, deletion, accounts, github, repositories } = layers
 
-    const runtime = workspaceHandlers(live, port).pipe(
+    const runtime = workspaceHandlers(live, port, sessions?.prove).pipe(
       Layer.provide([
         layers.status,
         layers.maintenance,
@@ -426,7 +465,7 @@ export const serveWorkspace = (options: ServeOptions) =>
     const client = yield* browserAssets()
 
     const routes = Layer.mergeAll(rpc, pages(sessions, client)).pipe(
-      Layer.provide(requestGuard(url, authorize)),
+      Layer.provide(requestGuard(url, authorize, sessions)),
     )
 
     const app = yield* HttpRouter.toHttpEffect(routes)

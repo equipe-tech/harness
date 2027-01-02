@@ -81,7 +81,11 @@ const draftQuotas = (usage: ProviderUsage) => {
   }
 }
 
-export const workspaceHandlers = (live: boolean, port: number) =>
+export const workspaceHandlers = (
+  live: boolean,
+  port: number,
+  prove?: (challenge: string) => Effect.Effect<string | undefined>,
+) =>
   Layer.mergeAll(
     WorkspaceRpc.toLayer(
       Effect.gen(function* () {
@@ -386,6 +390,12 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const pullRequests = yield* PullRequests
 
         return {
+          ProveEnvironment: ({ challenge }) =>
+            Effect.gen(function* () {
+              const proof = yield* prove?.(challenge) ?? Effect.succeed(undefined)
+
+              return proof ?? (yield* new WorkspaceError({ reason: 'Unauthorized' }))
+            }),
           WatchWorkspace: (_, { headers }) => {
             const feed = showsSideChats(headers) ? workspace : workspace.withoutSideChats
 
