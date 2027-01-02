@@ -1,4 +1,5 @@
 import { sideChatsHeader } from '@harness/contracts/side-chat'
+import { threadStopsHeader } from '@harness/contracts/thread-requests-header'
 import {
   boardReviewHeader,
   roomPostsHeader,
@@ -14,6 +15,7 @@ export const threadReadHeaders = {
   [threadRequestsHeader]: '1',
   [threadNoticesHeader]: '1',
   [roomPostsHeader]: '1',
+  [threadStopsHeader]: '1',
   [boardReviewHeader]: '1',
   [sideChatsHeader]: '1',
 }

@@ -118,7 +118,7 @@ export const recordRunCancellation = (
 export const cancelledRun = (events: ReadonlyArray<ThreadEvent>, runId: RunId | undefined) =>
   runId !== undefined &&
   projectThreadRun(events).lastRunId === runId &&
-  events.some((event) => event._tag === 'RunCancelled' && event.runId === runId)
+  events.some((event) => event._tag === 'RunCancelled' && event.runId === runId && !event.afterEnd)
     ? Option.some({ runId, events })
     : Option.none<CancelledRun>()
 

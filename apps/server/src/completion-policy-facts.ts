@@ -1,5 +1,5 @@
 import { holdsThread } from '@harness/agent-loop/background-waits'
-import { lifecycleEvent } from '@harness/agent-loop/thread-store'
+import { runEvent } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { activePullRequest, PullRequest } from '@harness/contracts/pull-request'
 import { ThreadLifecycle } from '@harness/contracts/thread-lifecycle'
@@ -57,7 +57,7 @@ export const successfulRead = (sql: SqlClient.SqlClient, { id, readSequence }: C
   sql`
     SELECT 1 FROM (
       SELECT sequence, payload FROM thread_events
-      WHERE thread_id = ${id} AND ${lifecycleEvent(sql)}
+      WHERE thread_id = ${id} AND ${runEvent(sql)}
       ORDER BY sequence DESC LIMIT 1
     ) WHERE sequence <= ${readSequence} AND json_extract(payload, '$._tag') = 'RunEnded'
       AND json_type(payload, '$.failure') IS NULL

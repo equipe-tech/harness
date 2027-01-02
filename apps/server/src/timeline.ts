@@ -15,6 +15,7 @@ import { trackQueuedInputs } from './queued-inputs.ts'
 import type { RunBoundary } from './run-boundary.ts'
 import { pauseSettled } from './run-pause.ts'
 import { projectResponses } from './run-usage.ts'
+import { threadStopEntry } from './thread-stop-entry.ts'
 import { timelineRequests } from './timeline-requests.ts'
 import { emptySeal } from './timeline-seal.ts'
 import type { ProjectedWork, TimelineSeal } from './timeline-seal.ts'
@@ -393,6 +394,12 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
         limitPause = event.reason === 'UsageLimitReached' ? event : undefined
       },
       RunCancelled: (event) => {
+        if (event.afterEnd) {
+          entries.push(threadStopEntry(event))
+
+          return
+        }
+
         queued.closeRun()
 
         const last = entries.findLast((entry) => entry._tag !== 'Message' || !entry.report)

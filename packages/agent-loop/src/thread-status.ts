@@ -30,7 +30,7 @@ const runLifecycleTagSet = new Set<string>(runLifecycleTags)
 type RunLifecycleEvent = Extract<ThreadEvent, { _tag: (typeof runLifecycleTags)[number] }>
 
 const isRunLifecycleEvent = (event: ThreadEvent): event is RunLifecycleEvent =>
-  runLifecycleTagSet.has(event._tag)
+  runLifecycleTagSet.has(event._tag) && !(event._tag === 'RunCancelled' && event.afterEnd)
 
 const latestRunEvent = (events: ReadonlyArray<ThreadEvent>) => {
   const last = events.findLast(isRunLifecycleEvent)

@@ -1,5 +1,6 @@
 import { BunSocket } from '@effect/platform-bun'
 import { sideChatsHeader } from '@harness/contracts/side-chat'
+import { threadStopsHeader } from '@harness/contracts/thread-requests-header'
 import {
   boardReviewHeader,
   roomPostsHeader,
@@ -62,6 +63,7 @@ const connect = Effect.gen(function* () {
     [threadNoticesHeader]: '1',
     [sideChatsHeader]: '1',
     [roomPostsHeader]: '1',
+    [threadStopsHeader]: '1',
     [boardReviewHeader]: '1',
   }
 

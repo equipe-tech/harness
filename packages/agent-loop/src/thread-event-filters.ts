@@ -14,11 +14,19 @@ export const storedTagIn = (tags: ReadonlyArray<ThreadEvent['_tag']>) => `
   END
 `
 
-export const insertedLifecycle = `
+const insertedTagIs = (cases: string) => `
   CASE WHEN json_valid(NEW.payload) THEN
-    CASE json_extract(NEW.payload, '$._tag') ${eventTagCases(runLifecycleTags)} ELSE 0 END
+    CASE json_extract(NEW.payload, '$._tag') ${cases} ELSE 0 END
   ELSE 1 END
 `
+
+export const insertedLifecycle = insertedTagIs(eventTagCases(runLifecycleTags))
+
+export const insertedRunEvent = insertedTagIs(
+  `WHEN 'RunCancelled' THEN json_type(NEW.payload, '$.afterEnd') IS NULL ${eventTagCases(
+    runLifecycleTags.filter((tag) => tag !== 'RunCancelled'),
+  )}`,
+)
 
 const lifecycleTagList = runLifecycleTags.map((tag) => `'${tag}'`).join(', ')
 
@@ -35,6 +43,14 @@ export const lifecycleEvent = (
   payload: Statement.Fragment = sql`payload`,
 ) => sql`
   CASE WHEN json_valid(${payload}) THEN json_extract(${payload}, '$._tag') IN (${sql.literal(lifecycleTagList)}) ELSE 1 END
+`
+
+export const runEvent = (
+  sql: SqlClient.SqlClient,
+  payload: Statement.Fragment = sql`payload`,
+) => sql`
+  ${lifecycleEvent(sql, payload)}
+  AND CASE WHEN json_valid(${payload}) THEN json_type(${payload}, '$.afterEnd') IS NULL ELSE 1 END
 `
 
 export const acceptedEvent = (

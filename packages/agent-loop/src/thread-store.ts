@@ -38,7 +38,7 @@ import {
   serverDatabase,
   threadDatabaseReader,
 } from './thread-database.ts'
-import { lifecycleEvent, receiptEvent } from './thread-event-filters.ts'
+import { lifecycleEvent, receiptEvent, runEvent } from './thread-event-filters.ts'
 import { makeLogSearch } from './thread-log.ts'
 import { isReaderAdmissionFailure, ThreadStoreError } from './thread-store-error.ts'
 import { toolFailureOr } from './tool-registry.ts'
@@ -65,7 +65,7 @@ export { latestThreadAccount } from './event-schema.ts'
 
 export { isReaderAdmissionFailure, ThreadStoreError }
 
-export { lifecycleEvent, readHistoryRows, readSavedHistory }
+export { lifecycleEvent, runEvent, readHistoryRows, readSavedHistory }
 
 export type { SavedRow }
 

@@ -17,6 +17,21 @@ import { makeTimelineBases } from './timeline-bases.ts'
 import { projectWork } from './timeline.ts'
 import { workspaceStream } from './workspace-rpc.fixture.ts'
 
+test('an older client reads the stop of a thread without a run as text', () => {
+  const event = { _tag: 'RunCancelled', runId, afterEnd: true, sequence: 1, recordedAt: 5 } as const
+  const older = olderClient({})
+  const { timeline } = projectWork([event])
+
+  expect(timeline).toEqual([{ _tag: 'ThreadStopped', sequence: 1, at: 5 }])
+  expect(older?.shows({ _tag: 'EventAppended', event })).toBe(false)
+
+  expect(older?.frame({ _tag: 'Detail', thread: detail(1, timeline) })).toMatchObject({
+    thread: {
+      timeline: [{ _tag: 'Message', role: 'Assistant', text: 'You stopped this thread.' }],
+    },
+  })
+})
+
 const authorization = `Bearer ${Redacted.value(access)}`
 const announced = { 'x-harness-thread-requests': '1' }
 const current = { ...announced, 'x-harness-thread-notices': '1' }

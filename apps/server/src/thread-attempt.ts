@@ -176,7 +176,9 @@ export const joinAttempt = (current: Attempt, request: SubmitThreadInput) => {
 export const cancelledBy = (attempt: Attempt, events: ReadonlyArray<ThreadEvent>) =>
   attempt._tag === 'Input' &&
   Option.exists(inputRun(events, attempt.request.inputId), (runId) =>
-    events.some((event) => event._tag === 'RunCancelled' && event.runId === runId),
+    events.some(
+      (event) => event._tag === 'RunCancelled' && event.runId === runId && !event.afterEnd,
+    ),
   )
 
 export const storedThread = (database: string, id: ThreadId) =>

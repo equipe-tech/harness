@@ -252,7 +252,7 @@ export const views = Effect.fnUntraced(function* (database: string, id: ThreadId
     const reader = yield* WorkspaceReader
     const { threads } = yield* reader.readWorkspace()
 
-    return [threads.find((thread) => thread.id === id), yield* reader.GetThread({ id })]
+    return [threads.find((thread) => thread.id === id), yield* reader.GetThread({ id })] as const
   }).pipe(Effect.provide(localWorkspace(database, authority)))
 })
 

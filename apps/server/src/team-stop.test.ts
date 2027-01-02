@@ -2,23 +2,26 @@ import { expect, test } from 'bun:test'
 
 import { savedWaits } from '@harness/agent-loop/background-waits'
 import type { MemberStopAttempt } from '@harness/agent-loop/member-stop'
+import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
+import { storedThreadSettings } from '@harness/thread-runtime/thread-settings'
 import { Deferred, Effect, Fiber, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { hold } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { turn } from './board-expansion.fixture.ts'
 import { timed } from './room-delivery.fixture.ts'
-import { pollUntil, reply, run, tagged } from './scenario.test-utils.ts'
+import { pollUntil, reply, run, startedInput, tagged } from './scenario.test-utils.ts'
 import { directedBoard } from './team-board.fixture.ts'
 import { openedTeam, resultsOf, waitingTeam } from './team-stop.fixture.ts'
 import { makeTeamStop } from './team-stop.ts'
 import { makeThreadChanges } from './thread-changes.ts'
-import { ended } from './thread-requests.events.fixture.ts'
-import { names, runsEnded } from './thread-requests.fixture.ts'
+import { ended, fails } from './thread-requests.events.fixture.ts'
+import { names, runsEnded, viewOf, views } from './thread-requests.fixture.ts'
 import { makeThreadStop } from './thread-stop.ts'
+import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 test('members that only wait stay stopped when their checks pass after a restart', () =>
   run(
@@ -130,6 +133,86 @@ test('stopping one member ends its Board wait and leaves the other member workin
       expect(yield* sql`SELECT state FROM board_waits`.values).toEqual([['Cancelled']])
       expect(provider.requests.filter(({ threadId }) => threadId === target)).toHaveLength(1)
       expect(tagged(yield* store.read(source), 'RunCancelled')).toEqual([])
+    }),
+  ))
+
+test('the stop leaves the result of a member that had finished as it was', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, plan, serve, source, sql, store, target } = yield* openedTeam
+      const failed = RunId.make('failed')
+
+      yield* store.append(source, ended(plan('open').runId))
+
+      yield* store.appendBatch(target, [
+        ...startedInput(InputId.make('help'), failed),
+        fails(failed, 'OutputLimitReached'),
+      ])
+
+      const shown = (id: ThreadId) =>
+        Effect.gen(function* () {
+          const [summary, detail] = yield* views(database, id)
+
+          return {
+            run: yield* storedThreadSettings(sql).readRun(id),
+            live: projectThreadRun(yield* store.read(id)),
+            summary: { status: summary?.status, alert: summary?.alert },
+            status: detail.status,
+            alert: detail.alert,
+            failure: detail.failure,
+            timeline: detail.timeline,
+          }
+        })
+
+      const preview = Effect.gen(function* () {
+        const reader = yield* WorkspaceReader
+
+        const sequence =
+          (yield* store.read(source)).find((event) => event._tag === 'RunEnded')?.sequence ?? 0
+
+        return yield* reader.GetThreadAlertPreviews({
+          keys: [{ id: source, kind: 'Done', sequence }],
+        })
+      }).pipe(Effect.provide(localWorkspace(database, yield* makeThreadAuthority)))
+
+      const done = yield* shown(source)
+      const previewed = yield* preview
+      const broken = yield* shown(target)
+      const { stop } = yield* serve()
+
+      expect(done).toMatchObject({ status: 'Done', summary: { status: 'Done' } })
+      expect(broken).toMatchObject({ status: 'Failed', summary: { status: 'Failed' } })
+
+      expect(resultsOf(yield* stop())).toEqual({ [source]: 'Stopped', [target]: 'Stopped' })
+
+      const stopped = expect.objectContaining({ _tag: 'ThreadStopped' })
+
+      expect(yield* shown(source)).toEqual({ ...done, timeline: [...done.timeline, stopped] })
+      expect(previewed).toHaveLength(1)
+      expect(yield* preview).toEqual(previewed)
+      expect(yield* shown(target)).toEqual({ ...broken, timeline: [...broken.timeline, stopped] })
+    }),
+  ))
+
+test('a stopped member that only waited shows its last answer instead of the wait', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, serve, source } = yield* waitingTeam
+      const { stop } = yield* serve()
+
+      const shown = Effect.map(views(database, source), (found) => found.map(viewOf))
+
+      expect(yield* shown).toEqual([
+        { status: 'Running', waitingFor: ['Checks'] },
+        { status: 'Running', waitingFor: ['Checks'] },
+      ])
+
+      yield* stop(source)
+
+      expect(yield* shown).toEqual([
+        { status: 'Done', waitingFor: undefined },
+        { status: 'Done', waitingFor: undefined },
+      ])
     }),
   ))
 

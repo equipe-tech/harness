@@ -201,6 +201,11 @@ const entryView = <M>(
         .children(attachmentWithholdingNotice(entry.names))
     case 'RunStopped':
       return runStopView(h, entry, retry)
+    case 'ThreadStopped':
+      return h.p
+        .key(String(entry.sequence))
+        .class('workspace-notice')
+        .children('You stopped this thread.')
     case 'BackgroundFinished':
       return backgroundMessage(h, entry)
     case 'RunContinued':
