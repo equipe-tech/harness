@@ -23,7 +23,7 @@ type Sql = SqlClient.SqlClient
 
 export const teamLimitSchema = [
   `CREATE TABLE IF NOT EXISTS board_limits (
-    objective TEXT PRIMARY KEY NOT NULL REFERENCES team_boards(objective),
+    objective TEXT PRIMARY KEY NOT NULL REFERENCES team_boards(objective) ON DELETE CASCADE,
     percent INTEGER NOT NULL CHECK (percent BETWEEN ${teamLimitRange.minimum} AND ${teamLimitRange.maximum})
   ) STRICT, WITHOUT ROWID`,
   `CREATE TABLE IF NOT EXISTS board_limit_passes (

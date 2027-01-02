@@ -883,6 +883,17 @@ An open run goes through the ordinary [cancellation](../../apps/server/src/threa
 
 The answer has one result per member: `Stopped`, `AlreadyStopped`, `Continued` when the user wrote to it after the stop began, or `Unconfirmed` after a failure or 15 seconds. `complete` is false when the server could not withdraw the invitations or read the members again, so the client should offer to repeat. A `RunCancelled` with `afterEnd` is a stop of the thread and not the end of a run. The result, the failure and the unread mark of the last run stay, and the conversation shows the stop as its own `ThreadStopped` entry. A client that does not announce `x-harness-thread-stops` receives that entry as text. The stop continues on the server if the client disconnects or that time passes. Repeating it is safe.
 
+### Limiting a team to a share of the plan
+
+The user sets the [team limit](../../GLOSSARY.md) in the Room options. `ChangeRoom` saves it in `board_limits`, which goes away with the Board. [`team-limit.ts`](../../apps/server/src/team-limit.ts) owns the rule. The loop asks it through [`RequestLimit`](../../packages/agent-loop/src/request-limit.ts) right before it sends a model request.
+
+1. One lookup by primary key finds the limit of the thread, or of the coordinator of a worker. Without one, the check ends there. A thread outside a team never goes further.
+2. With a limit, the check reads the windows of the account from the quota ledger. It makes no provider request.
+3. Below the limit, the request goes out. At it, the check reads the history once to find out whether the run answers the user. If so, `board_limit_passes` exempts that run and its workers, also after a restart.
+4. Otherwise the run records `RunPaused` with the reason `UsageLimitReached` and a `teamLimit`: the share, the account, the window and its reset.
+
+The pause follows the scheduled quota resume, except that it reads the ledger and the current limit instead of waiting for 100% to clear. After a change of the limit, the server schedules every paused member that is now below it. The channel entry of the workspace carries the limit, the account of each member and the paused members. [ADR-0143](adr/0143-pause-a-team-at-a-share-of-the-plan.md) records the decision.
+
 ### Team planning
 
 The local server keeps agent planning off by default. `HARNESS_TEAM_PLANNING=true` enables the [planning tools](../../apps/server/src/board-planning.ts) for controlled runs. Use a disposable database. With planning off, a group that already has a Board keeps its limits: the client can still restore a member, but it must turn planning on to add a thread or delete the group. The client reads the Board and stops a team through [separate RPCs](#reading-the-board), which answer `Off` while planning is disabled.

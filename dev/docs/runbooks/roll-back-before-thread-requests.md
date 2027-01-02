@@ -6,6 +6,8 @@ The local user owns the database.
 
 A build that supports notices but not rooms can use a database that has rooms until a thread records `RoomPostsRead`. After that it cannot open that thread. Turning off the room does not remove the event. The room triggers still run on writes by an older build.
 
+A build that supports rooms but not the [team limit](../adr/0143-pause-a-team-at-a-share-of-the-plan.md) opens every thread. It shows a pause at the limit as a usage limit, and its scheduled resume still runs. It does not enforce the limit, so turn the limit off or stop the team before you return to it.
+
 A build that supports requests but not notices reads a database with requests. It cannot open a thread that holds `ThreadNoticeQueued`, `ThreadNoticeRead` or `RoomPostsRead`.
 
 A build older than requests must not open a database that holds requests, notices or reads of room posts:

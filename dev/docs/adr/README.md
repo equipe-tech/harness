@@ -142,6 +142,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0138](0138-give-each-project-a-captain.md) | Give each project a captain that plans and delegates | Proposed |
 | [0141](0141-show-the-images-an-agent-viewed.md) | Show the images an agent viewed | Accepted |
 | [0142](0142-coordinate-a-team-from-an-existing-thread.md) | Coordinate a team from an existing thread | Proposed |
+| [0143](0143-pause-a-team-at-a-share-of-the-plan.md) | Pause a team at a share of the plan | Proposed |
 
 ## When to write an ADR
 
