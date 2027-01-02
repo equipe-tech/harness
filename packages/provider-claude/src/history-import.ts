@@ -2,6 +2,7 @@ import { toolResult } from '@harness/agent-loop/event-text'
 import type { RequestImages } from '@harness/agent-loop/model-provider'
 import type { ModelMessage, ResponseItem } from '@harness/agent-loop/thread-projections'
 import type { ToolCallId } from '@harness/contracts/ids'
+import { isImageAttachment } from '@harness/contracts/input-attachment'
 
 import { withAccountReminder } from './account-reminder.ts'
 import type { AccountReminder } from './account-reminder.ts'
@@ -13,6 +14,7 @@ import type {
   UserBlock,
   UserContent,
 } from './cli-protocol.ts'
+import { documentBlocks } from './document-input.ts'
 import { replayToolName } from './mcp-inband.ts'
 import type { ToolAliases } from './mcp-inband.ts'
 import type { ToolResult, UserMessage } from './session-plan.ts'
@@ -26,18 +28,24 @@ export const textBlock = (text: string): Text => ({ type: 'text', text })
 const hasText = (message: UserMessage) =>
   message.attachments.length === 0 || /\S/u.test(message.text)
 
-const imageBlocks = (
+const attachmentBlocks = (
   message: UserMessage | ToolResult,
   images: RequestImages,
 ): ReadonlyArray<UserContent> =>
-  (message.attachments ?? []).map((attachment) => ({
-    type: 'image',
-    source: { type: 'base64', media_type: attachment.mediaType, data: images(attachment) },
-  }))
+  (message.attachments ?? []).flatMap((attachment): ReadonlyArray<UserContent> =>
+    isImageAttachment(attachment)
+      ? [
+          {
+            type: 'image',
+            source: { type: 'base64', media_type: attachment.mediaType, data: images(attachment) },
+          },
+        ]
+      : documentBlocks(images(attachment)),
+  )
 
 export const userBlocks = (message: UserMessage, images: RequestImages) => [
   ...(hasText(message) ? [textBlock(message.text)] : []),
-  ...imageBlocks(message, images),
+  ...attachmentBlocks(message, images),
 ]
 
 const resultBlock = (
@@ -46,7 +54,7 @@ const resultBlock = (
   images: RequestImages,
 ): UserBlock => {
   const { text, isError } = toolResult(message.outcome)
-  const blocks = imageBlocks(message, images)
+  const blocks = attachmentBlocks(message, images)
 
   const content =
     blocks.length || (text && !isError) ? [...(text ? [textBlock(text)] : []), ...blocks] : text
@@ -122,7 +130,7 @@ export const labeledHistory = (
   messages.some((message) => message._tag === 'UserMessage' && message.attachments.length > 0)
     ? messages.flatMap((message) => [
         textBlock(formatMessage(message)),
-        ...(message._tag === 'UserMessage' ? imageBlocks(message, images) : []),
+        ...(message._tag === 'UserMessage' ? attachmentBlocks(message, images) : []),
       ])
     : [textBlock(messages.map(formatMessage).join('\n\n'))]
 

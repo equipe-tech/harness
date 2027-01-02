@@ -11,6 +11,7 @@ import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Match } from 'effect'
 import type { Schema } from 'effect'
 
+import { fileNotes } from './file-notes.ts'
 import { appendNotes, mentionNotes } from './mention-notes.ts'
 import type { PendingInput } from './thread-projections.ts'
 
@@ -51,7 +52,7 @@ export const inputText = (
       ? text
       : `Attachments: ${attachments.map(({ name }) => JSON.stringify(name)).join(', ')}\n${text}`
 
-  const notes = mentionNotes(text, mentions)
+  const notes = [...fileNotes(attachments), ...mentionNotes(text, mentions)]
 
   if (limit === undefined) {
     return appendNotes(body, notes)

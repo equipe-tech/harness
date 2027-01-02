@@ -1,3 +1,4 @@
+import { fileAttachmentsHeader } from '@harness/contracts/input-attachment'
 import { sideChatsHeader } from '@harness/contracts/side-chat'
 import {
   roomPostsHeader,
@@ -14,6 +15,7 @@ export const threadReadHeaders = {
   [threadNoticesHeader]: '1',
   [roomPostsHeader]: '1',
   [sideChatsHeader]: '1',
+  [fileAttachmentsHeader]: '1',
 }
 
 export const threadWatchHeaders = {

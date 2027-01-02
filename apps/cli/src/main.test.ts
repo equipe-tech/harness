@@ -584,7 +584,7 @@ describe('an image attachment', () => {
     expect(withheld.code).toBe(0)
 
     expect(withheld.err.split('\n')).toContain(
-      'The provider rejected an image, so Harness skipped "calibration.png", "broken.png", "also-broken.png".',
+      'The provider rejected an attachment, so Harness skipped "calibration.png", "broken.png", "also-broken.png".',
     )
   })
 

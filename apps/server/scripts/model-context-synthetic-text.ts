@@ -1,5 +1,5 @@
 import { AttachmentId } from '@harness/contracts/input-attachment'
-import type { ImageMediaType, InputAttachment } from '@harness/contracts/input-attachment'
+import type { ImageMediaType, ImageAttachment } from '@harness/contracts/input-attachment'
 
 const vocabulary = [
   'ledger',
@@ -141,7 +141,7 @@ export const makeSyntheticText = (seed: number) => {
     return [...lines, '}'].join('\n')
   }
 
-  const attachment = (name: string, mediaType: ImageMediaType, size: number): InputAttachment => {
+  const attachment = (name: string, mediaType: ImageMediaType, size: number): ImageAttachment => {
     const sha256 = new Bun.CryptoHasher('sha256').update(`${seed}:${name}:${size}`).digest('hex')
 
     return { id: AttachmentId.make(sha256), name, mediaType, size, sha256 }

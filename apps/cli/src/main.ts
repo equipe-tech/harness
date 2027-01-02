@@ -2,7 +2,7 @@
 import { BunServices } from '@effect/platform-bun'
 import { matchAccount, selectModelSettings } from '@harness/agent-loop/model-provider'
 import { InputId, ThreadId } from '@harness/contracts/ids'
-import { attachmentCountLimit } from '@harness/contracts/input-attachment'
+import { inputAttachmentLimit } from '@harness/contracts/input-attachment'
 import type { AccountChoice } from '@harness/contracts/provider-account'
 import type { ThreadSettings } from '@harness/contracts/thread-settings'
 import {
@@ -41,8 +41,8 @@ type ThreadArguments = SettingsFlags & {
 const parameters = {
   prompt: Argument.String('prompt').pipe(Argument.optional),
   attach: Flag.String('attach').pipe(
-    Flag.atMost(attachmentCountLimit),
-    Flag.withDescription('Attach an image by path. Repeat to attach more images.'),
+    Flag.atMost(inputAttachmentLimit),
+    Flag.withDescription('Attach a file by path. Repeat to attach more files.'),
   ),
   thread: Flag.String('thread').pipe(Flag.optional, Flag.withDescription('Resume a thread by id.')),
   model: Flag.String('model').pipe(Flag.optional, Flag.withDescription('Model ID.')),

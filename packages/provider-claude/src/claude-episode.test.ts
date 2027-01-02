@@ -88,7 +88,10 @@ test('starts timing after history confirmation but before the live user write re
   expect(dispatch).toEqual({ _tag: 'Imported', startedAt: 100_000_000n })
 })
 
-const failedEpisode = (fields: Record<string, string | number | null>) => {
+const failedEpisode = (
+  fields: Record<string, string | number | null>,
+  sent?: Parameters<typeof streamEpisode>[5],
+) => {
   const child: ClaudeProcess = {
     ...idleProcess,
     read: decodeLine(
@@ -104,6 +107,7 @@ const failedEpisode = (fields: Record<string, string | number | null>) => {
       { startedAt: 0n },
       Effect.void,
       () => Effect.void,
+      sent,
     ).pipe(Stream.runDrain, Effect.flip),
   )
 }
@@ -185,6 +189,27 @@ const failedResults = [
 
 test.each(failedResults)('classifies a failed CLI result for %s', async (_name, fields, reason) => {
   expect((await failedEpisode(fields)).reason).toBe(reason)
+})
+
+test('reports a refused request with a PDF as a rejected attachment, and no other failure', async () => {
+  const sent = { images: true, documents: true }
+
+  const reason = async (fields: Record<string, string | number | null>) =>
+    (await failedEpisode(fields, sent)).reason
+
+  expect(await reason({ api_error_status: 400, result: 'The PDF is not valid.' })).toBe(
+    'ImageRejected',
+  )
+
+  expect(await reason({ result: 'Could not process PDF' })).toBe('ImageRejected')
+
+  expect(await reason({ api_error_status: 400, result: 'Prompt is too long' })).toBe(
+    'ContextOverflow',
+  )
+
+  expect(await reason({ api_error_status: 401 })).toBe('ProviderUnavailable')
+
+  expect(await reason({ api_error_status: 529 })).toBe('ProviderFailed')
 })
 
 test('shows the usage limit reset time without subsequent CLI result lines', async () => {

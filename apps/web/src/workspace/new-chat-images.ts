@@ -1,7 +1,7 @@
 import { Command } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { pickedImages } from './attachment-draft.ts'
+import { supportedPicks } from './attachment-draft.ts'
 import type { PickedImage } from './attachment-draft.ts'
 import { imageDropArea } from './components/Composer.ts'
 import type { ImageControls } from './components/Composer.ts'
@@ -24,8 +24,10 @@ export const chatImages = (h: Html.H<NewChatMessage>, model: NewChatModel, accep
     images: model.images,
     uploadErrors: model.uploadErrors,
     sending: model.sending,
-    accepting: accepts && !model.sending,
-    add: (files) => NewChatMessage.AddedImages({ images: pickedImages(files) }),
+    accepting: !model.sending,
+    takesImages: accepts,
+    add: (picked, rejected) =>
+      NewChatMessage.AddedImages(supportedPicks(picked, rejected, accepts)),
     remove: (key) => NewChatMessage.RemovedImage({ key }),
     draggedIn: NewChatMessage.DraggedFilesIn(),
   }

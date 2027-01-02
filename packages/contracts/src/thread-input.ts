@@ -3,7 +3,7 @@ import { Schema } from 'effect'
 import { Checkout } from './checkout.ts'
 import { ThreadGroup } from './coordination.ts'
 import { InputId, ThreadId, ToolCallId } from './ids.ts'
-import { attachmentCountLimit, AttachmentId } from './input-attachment.ts'
+import { AttachmentId, inputAttachmentLimit } from './input-attachment.ts'
 import { SubmittedMention } from './mention.ts'
 import { QuestionReply } from './question.ts'
 
@@ -54,7 +54,7 @@ export const SubmitThreadInput = Schema.Struct({
   inputId: InputId.check(Schema.isMaxLength(100)),
   text: Schema.String.check(Schema.isMaxLength(threadInputLength)),
   attachmentIds: Schema.optionalKey(
-    Schema.Array(AttachmentId).check(Schema.isMaxLength(attachmentCountLimit)),
+    Schema.Array(AttachmentId).check(Schema.isMaxLength(inputAttachmentLimit)),
   ),
   mentions: Schema.optionalKey(Schema.Array(SubmittedMention)),
   answer: Schema.optionalKey(Schema.Struct({ toolCallId: ToolCallId, reply: QuestionReply })),

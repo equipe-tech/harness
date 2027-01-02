@@ -7,6 +7,7 @@ import {
   readRequestImages,
 } from '@harness/agent-loop/model-provider'
 import type { ModelRequest, ProviderEvent, RequestImages } from '@harness/agent-loop/model-provider'
+import { hasDocuments } from '@harness/agent-loop/request-documents'
 import type { ProviderIssue } from '@harness/contracts/provider-account'
 import {
   Clock,
@@ -342,14 +343,10 @@ const makeProvider = Effect.fnUntraced(function* (
           Effect.uninterruptible,
         )
 
-    return streamEpisode(
-      child,
-      exchange,
-      dispatch,
-      checkRunBilling,
-      park,
-      hasRequestImages(request.messages),
-    )
+    return streamEpisode(child, exchange, dispatch, checkRunBilling, park, {
+      images: hasRequestImages(request.messages),
+      documents: hasDocuments(request.messages),
+    })
   })
 
   const serve = Effect.fnUntraced(function* (request: ModelRequest) {

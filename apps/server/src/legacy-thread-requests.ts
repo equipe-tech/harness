@@ -1,4 +1,5 @@
 import { agentInputLabel, roomPostLine } from '@harness/agent-loop/event-text'
+import { fileAttachmentsHeader } from '@harness/contracts/input-attachment'
 import { quotedText } from '@harness/contracts/quoted-text'
 import { requestFailureText } from '@harness/contracts/request-failure'
 import { sideChatsHeader } from '@harness/contracts/side-chat'
@@ -14,6 +15,8 @@ import type {
   ThreadOutput,
   TimelineEntry,
 } from '@harness/contracts/workspace-rpc'
+
+import { entryWithoutFiles, outputWithoutFiles } from './legacy-file-attachments.ts'
 
 const requestEvents = new Set<ThreadEvent['_tag']>([
   'ThreadRequested',
@@ -106,6 +109,7 @@ type Translation = {
   readonly detail: (thread: ThreadDetail) => ThreadDetail
   readonly frame: (frame: ThreadFrame) => ThreadFrame
   readonly shows: (output: ThreadOutput) => boolean
+  readonly output: (output: ThreadOutput) => ThreadOutput
 }
 
 const translateDetail = (
@@ -135,7 +139,9 @@ const translateFrame = (
 const translation = (
   translate: (entry: TimelineEntry) => TimelineEntry,
   hidden: (event: ThreadEvent) => boolean,
+  output: Translation['output'] = (shown) => shown,
 ): Translation => ({
+  output,
   detail: (thread) => translateDetail(translate, thread),
   frame: (frame) => translateFrame(translate, frame),
   shows: (output) => output._tag !== 'EventAppended' || !hidden(output.event),
@@ -155,12 +161,16 @@ const beforeSideChats: Translation = {
   detail: (thread) => thread,
   frame: (frame) => frame,
   shows: (output) => output._tag !== 'EventAppended' || !sideChatEvents.has(output.event._tag),
+  output: (output) => output,
 }
+
+const beforeFileAttachments = translation(entryWithoutFiles, () => false, outputWithoutFiles)
 
 const both = (first: Translation, second: Translation): Translation => ({
   detail: (thread) => second.detail(first.detail(thread)),
   frame: (frame) => second.frame(first.frame(frame)),
   shows: (output) => first.shows(output) && second.shows(output),
+  output: (output) => second.output(first.output(output)),
 })
 
 const translations = [
@@ -168,6 +178,7 @@ const translations = [
   [threadRequestsHeader, beforeRequests],
   [sideChatsHeader, beforeSideChats],
   [roomPostsHeader, beforeRoomPosts],
+  [fileAttachmentsHeader, beforeFileAttachments],
 ] as const
 
 export const olderClient = (

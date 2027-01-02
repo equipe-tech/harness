@@ -135,8 +135,16 @@ export const attachChipField = <T, R>(
     commitEdit(edited, 'Other', short ? [options.tooLong] : [])
   }
 
-  const commitPaste = (text: string, at: TextRange) =>
-    commitCut(options.pasted(value, at, lines(text)))
+  const commitPaste = (text: string, at: TextRange) => {
+    const edited = options.pasted(value, at, lines(text))
+    const fold = options.intake.folded(text, edited.cut === true)
+
+    if (fold === 'Inline') {
+      commitCut(edited)
+    } else if (fold === 'Attached') {
+      commit(at, undefined, 'Other')
+    }
+  }
 
   const insert: ChipField<T>['insert'] = (edit) => {
     if (composing) {
@@ -285,15 +293,18 @@ export const attachChipField = <T, R>(
       return
     }
 
-    if (text === '') {
-      insertFiles(filesOf(event.clipboardData), current())
-    } else {
+    const files = options.intake.pasted(event, text)
+
+    if (files === undefined) {
       commitPaste(text, current())
+    } else {
+      insertFiles(files, current())
     }
   }
 
-  const dropFiles = (files: ReadonlyArray<File>) => {
+  const dropFiles = (transfer: DataTransfer | null) => {
     const at = activeEnd(selection)
+    const files = options.intake.dropped(transfer)
 
     if (flags.acceptsFiles) {
       node.focus({ preventScroll: true })
@@ -327,7 +338,7 @@ export const attachChipField = <T, R>(
     }
 
     if (files.length > 0) {
-      dropFiles(files)
+      dropFiles(event.dataTransfer)
     } else if (inField) {
       dropText(event)
     }

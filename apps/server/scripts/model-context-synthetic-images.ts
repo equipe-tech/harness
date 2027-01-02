@@ -1,12 +1,12 @@
 import type { InputId } from '@harness/contracts/ids'
-import type { InputAttachment } from '@harness/contracts/input-attachment'
+import type { ImageAttachment } from '@harness/contracts/input-attachment'
 import type { Mention } from '@harness/contracts/mention'
 
 import type { SyntheticScenario } from './model-context-synthetic.ts'
 
 const megabyte = 1024 * 1024
 
-const imageRequest = (s: SyntheticScenario, images: ReadonlyArray<InputAttachment>) => {
+const imageRequest = (s: SyntheticScenario, images: ReadonlyArray<ImageAttachment>) => {
   const [shown] = images
   const path = s.text.source()
   const text = s.text.prose(s.text.between(120, 500))

@@ -1,6 +1,6 @@
 import { CellId } from '@harness/contracts/ids'
 import type { RunId, ThreadId } from '@harness/contracts/ids'
-import type { InputAttachment } from '@harness/contracts/input-attachment'
+import type { ImageAttachment } from '@harness/contracts/input-attachment'
 import type { CellDelivery, CellWorkerShutdown } from '@harness/contracts/thread-event'
 import { Context, Deferred, Effect, Layer, Option, Result } from 'effect'
 
@@ -58,7 +58,7 @@ export type CellObservation = {
   readonly state: Terminal | { readonly _tag: 'Yielded' }
   readonly output: string
   readonly imageNotices?: string
-  readonly images?: ReadonlyArray<InputAttachment>
+  readonly images?: ReadonlyArray<ImageAttachment>
   readonly truncated?: true
 }
 
@@ -100,7 +100,7 @@ const collectOutput = Effect.fnUntraced(function* (
 
   output.endObservation()
 
-  const images: Array<InputAttachment> = []
+  const images: Array<ImageAttachment> = []
   const omitted: Array<string> = []
 
   for (const image of selected) {

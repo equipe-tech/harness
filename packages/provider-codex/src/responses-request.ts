@@ -3,6 +3,7 @@ import { hasRequestImages } from '@harness/agent-loop/model-provider'
 import type { ModelRequest, RequestImages, Speed } from '@harness/agent-loop/model-provider'
 import { requestMessageBatches } from '@harness/agent-loop/thread-projections'
 import type { ModelMessage, ResponseItem } from '@harness/agent-loop/thread-projections'
+import { isImageAttachment } from '@harness/contracts/input-attachment'
 import type { InputAttachment } from '@harness/contracts/input-attachment'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import type { Schema } from 'effect'
@@ -73,7 +74,7 @@ const inputContent = (
   attachments?.length
     ? [
         ...(/\S/u.test(text) ? [{ type: 'input_text', text }] : []),
-        ...attachments.map((attachment) => ({
+        ...attachments.filter(isImageAttachment).map((attachment) => ({
           type: 'input_image',
           image_url: `data:${attachment.mediaType};base64,${images(attachment)}`,
           detail: 'auto',

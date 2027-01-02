@@ -4,9 +4,12 @@ import {
   AttachmentName,
   attachmentSizeLimit,
   detectImageMediaType,
+  fileAttachmentsHeader,
+  fileSizeLimit,
 } from '@harness/contracts/input-attachment'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, FileSystem, Schema } from 'effect'
+import { Effect, FileSystem, Option, Schema } from 'effect'
+import { Mime } from 'effect/http'
 
 import { ServerClient } from './server-client.ts'
 import { terminalInline } from './terminal-inline.ts'
@@ -33,13 +36,21 @@ const readPath = Effect.fnUntraced(function* (path: string) {
     return yield* unreadable()
   }
 
-  if (Number(info.size) > attachmentSizeLimit) {
+  if (Number(info.size) > fileSizeLimit) {
     return yield* new WorkspaceError({ reason: 'AttachmentTooLarge' })
   }
 
   const bytes = yield* fs.readFile(path).pipe(Effect.mapError(unreadable))
 
-  return { name, mediaType: detectImageMediaType(bytes) ?? '', bytes }
+  const image = detectImageMediaType(bytes)
+
+  if (image !== undefined && bytes.length > attachmentSizeLimit) {
+    return yield* new WorkspaceError({ reason: 'AttachmentTooLarge' })
+  }
+
+  const mediaType = image ?? Option.getOrElse(Mime.getType(name), () => 'application/octet-stream')
+
+  return { name, mediaType, bytes, isImage: image !== undefined }
 })
 
 export const uploadPaths = Effect.fnUntraced(function* (
@@ -50,14 +61,17 @@ export const uploadPaths = Effect.fnUntraced(function* (
     return []
   }
 
-  if (!imageInput) {
-    return yield* new WorkspaceError({ reason: 'ImageInputUnsupported' })
-  }
-
   const server = yield* ServerClient
   const uploads = yield* Effect.forEach(paths, readPath)
 
-  return yield* Effect.forEach(uploads, (upload) =>
-    Effect.map(server.UploadAttachment(upload), ({ id }) => id),
+  if (!imageInput && uploads.some(({ isImage }) => isImage)) {
+    return yield* new WorkspaceError({ reason: 'ImageInputUnsupported' })
+  }
+
+  return yield* Effect.forEach(uploads, ({ isImage: _, ...upload }) =>
+    Effect.map(
+      server.UploadAttachment(upload, { headers: { [fileAttachmentsHeader]: '1' } }),
+      ({ id }) => id,
+    ),
   )
 })

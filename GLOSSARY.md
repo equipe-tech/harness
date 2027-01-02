@@ -269,7 +269,7 @@ The timeline row that groups the work and intermediate assistant messages of a r
 _Avoid_: Turn fold, round, work block
 
 **Input attachment**:
-An image supplied with a user message. Its name and digest remain in thread history even if a request does not send the bytes.
+An image or a file supplied with a user message. Its name and digest remain in thread history even if a request does not send the bytes. The model receives the server path of a file.
 
 **Mention**:
 A typed reference inside user input, stored as a range over the exact text. The text in the range is the label that the model reads, and the browser shows the range as a chip. Text that only looks like a reference is not a mention, although a written `[[thread:ID]]` or `[[group:ID]]` grants the same access as a mention of that thread or group.
@@ -287,7 +287,7 @@ An `AGENTS.md` file in a directory below the working directory of a thread. The 
 _Avoid_: Subdirectory context, nested prompt
 
 **Attachment withholding**:
-A recorded decision to send earlier attachments by name after a provider rejects an image. It does not delete the attachment or affect new uploads.
+A recorded decision to send earlier attachments by name after a provider rejects an image or a PDF. It does not delete the attachment or affect new uploads.
 
 **Interrupt**:
 The default delivery of user input to a running thread. It stops the response at once, and the next model request carries the input. During a compaction, the input waits for the compaction to finish.

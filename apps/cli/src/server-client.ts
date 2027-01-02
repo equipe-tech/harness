@@ -1,4 +1,5 @@
 import { BunSocket } from '@effect/platform-bun'
+import { fileAttachmentsHeader } from '@harness/contracts/input-attachment'
 import { sideChatsHeader } from '@harness/contracts/side-chat'
 import {
   roomPostsHeader,
@@ -61,6 +62,7 @@ const connect = Effect.gen(function* () {
     [threadNoticesHeader]: '1',
     [sideChatsHeader]: '1',
     [roomPostsHeader]: '1',
+    [fileAttachmentsHeader]: '1',
   }
 
   const readThread = (request: Parameters<typeof client.GetThread>[0]) =>
@@ -106,8 +108,8 @@ const reasons: Record<WorkspaceError['reason'], string> = {
   ModelUnavailable: 'The saved model is unavailable. Choose a different model.',
   InvalidAccount: 'The account is no longer connected to the provider of the model.',
   InvalidInput: 'The Harness server rejected the input.',
-  InvalidAttachmentType: 'Attach a PNG, JPEG, GIF, or WebP image.',
-  AttachmentTooLarge: 'An image exceeds the 5 MiB attachment limit.',
+  InvalidAttachmentType: 'The server could not accept an attachment.',
+  AttachmentTooLarge: 'An attachment is too large. Images can have 5 MiB and other files 20 MiB.',
   TooManyAttachments: 'Too many attachments for one input.',
   UnknownAttachment: 'Could not access the attachment store.',
   ImageInputUnsupported: 'The selected model does not support image input.',

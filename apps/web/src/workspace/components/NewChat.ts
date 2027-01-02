@@ -80,11 +80,12 @@ import { submittedMessage } from '../thread-draft.ts'
 import { chipEditor } from './ChipEditor.ts'
 import {
   composerFrame,
-  composerImages,
   composerRow,
   acceptedImages,
+  fieldAttachments,
   sendButton,
 } from './Composer.ts'
+import { composerImages } from './ComposerAttachments.ts'
 import { composerContext, contextFact } from './ComposerContext.ts'
 import { fieldDrawer, shownRow } from './ComposerDrawer.ts'
 import { startingChatView } from './DisabledComposer.ts'
@@ -260,6 +261,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
             entered: () =>
               NewChatMessage.EnteredDraft({ newInputId: inputId(), shown: shownRow(drawer) }),
             images: acceptedImages(images),
+            attachments: fieldAttachments(images),
             drawer: fieldDrawer(h, drawer),
             mentionScope,
             historyScope: editScope(project, model),
@@ -308,8 +310,8 @@ const updateChat = NewChatDef.update({
     enteredChoice($, shown) ?? submittedDraft($, NewChatMessage.SubmittedDraft({ newInputId })),
   RanCommand: ranCommand,
   PickedMention: pickedMention,
-  AddedImages: ($, { images }) => {
-    const { draft, uploads } = addedImages($.model, images)
+  AddedImages: ($, { images, rejected }) => {
+    const { draft, uploads } = addedImages($.model, images, rejected)
 
     return $.evolve(draft).run(...uploadImages(uploads))
   },

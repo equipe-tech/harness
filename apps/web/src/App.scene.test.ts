@@ -332,7 +332,7 @@ test('tells the user to select the images again when their upload fails', () => 
     .expectExact(UploadImage)
     .fail(UploadImage, new WorkspaceError({ reason: 'Unavailable' }))
     .expect(HtmlLocator.role('alert'))
-    .toHaveText('Could not upload the images. Select them again to retry.')
+    .toHaveText('Could not upload the attachments. Select them again to retry.')
     .expect(HtmlLocator.role('img', { name: 'image.png' }))
     .toBeAbsent()
 })

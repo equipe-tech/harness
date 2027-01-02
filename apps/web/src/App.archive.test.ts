@@ -271,8 +271,8 @@ test('replaces a failed archive notice with the result of a later Stop', () => {
 })
 
 test('replaces a failed archive notice with the rejection of an image pasted into the draft', () => {
-  const note = new File(['note'], 'note.txt', { type: 'text/plain' })
-  const pasted = ChipTarget.Image({ key: ImageKey.make('note'), file: note })
+  const empty = new File([], 'empty.png', { type: 'image/png' })
+  const pasted = ChipTarget.Image({ key: ImageKey.make('empty'), file: empty })
 
   threadScene({ threads: [summary], preview: false })({
     ...threadDetail(summary),
@@ -289,11 +289,11 @@ test('replaces a failed archive notice with the rejection of an image pasted int
     .toHaveText('Stop the run before you archive this thread.')
     .mounted(ChipEditor, {
       _tag: 'Edited',
-      message: { text: 'note.txt ', mentions: [{ start: 0, end: 8, target: pasted }] },
+      message: { text: 'empty.png ', mentions: [{ start: 0, end: 9, target: pasted }] },
       caret: null,
     })
     .expect(HtmlLocator.role('alert'))
-    .toHaveText('Attach a PNG, JPEG, GIF, or WebP image.')
+    .toHaveText('An empty file cannot be attached.')
 })
 
 test('leaves a thread that another tab deleted and keeps a new thread until the list shows it', () => {

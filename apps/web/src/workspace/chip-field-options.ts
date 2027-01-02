@@ -1,3 +1,4 @@
+import type { AttachmentIntake } from './attachment-intake.ts'
 import type { ChipNodes } from './chip-field-surface.ts'
 import type { ChipText, Edited, TextRange } from './chip-text.ts'
 
@@ -20,6 +21,7 @@ export type FieldOptions<T, R> = {
     at: TextRange,
     files: ReadonlyArray<File>,
   ) => { edited: Edited<T>; rejected: ReadonlyArray<R> }
+  readonly intake: AttachmentIntake
   readonly pasted: (value: ChipText<T>, at: TextRange, text: string) => Edited<T>
   readonly tooLong: R
   readonly copied: (value: ChipText<T>) => string

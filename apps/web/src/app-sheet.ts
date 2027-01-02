@@ -23,7 +23,7 @@ import { canAcknowledge } from './app-thread-read.ts'
 import { backdrop, paintBackdrop } from './settings/components/Backdrop.ts'
 import type { Preferences } from './settings/preferences.ts'
 import { glassEnabled } from './settings/window-appearance.ts'
-import { pickedImages } from './workspace/attachment-draft.ts'
+import { supportedPicks } from './workspace/attachment-draft.ts'
 import { composer, imageDropArea } from './workspace/components/Composer.ts'
 import type { ImageControls } from './workspace/components/Composer.ts'
 import { disabledComposer, startingChatView } from './workspace/components/DisabledComposer.ts'
@@ -38,7 +38,7 @@ import type { PartialThread } from './workspace/services/thread-frames.ts'
 import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
 import { hostsSideChats } from './workspace/side-chats.ts'
 import { openedInput, sendingInput, startupBranch } from './workspace/starting-chat.ts'
-import { acceptsImages, blankDraft, pendingMessage } from './workspace/thread-draft.ts'
+import { acceptsAttachments, blankDraft, pendingMessage } from './workspace/thread-draft.ts'
 import { isSideChat, isWorker } from './workspace/thread-summary.ts'
 import { turnQuestions } from './workspace/turn-questions.ts'
 import { hasMultipleTurns, turnPreviews } from './workspace/turns.ts'
@@ -163,13 +163,16 @@ export const imageControls = (
   const draft = state.drafts[thread.id] ?? blankDraft
   const saving = state.settingsSaves[thread.id]?.saving === true
   const { id } = thread
+  const takesImages = thread.imageInput === true
 
   return {
     images: draft.images,
     uploadErrors: draft.uploadErrors,
     sending: draft.sending,
-    accepting: acceptsImages(thread, draft, saving),
-    add: (files) => AppMessage.AddedImages({ id, images: pickedImages(files) }),
+    accepting: acceptsAttachments(thread, draft, saving),
+    takesImages,
+    add: (picked, rejected) =>
+      AppMessage.AddedImages({ id, ...supportedPicks(picked, rejected, takesImages) }),
     remove: (key) => AppMessage.RemovedImage({ id, key }),
     draggedIn: AppMessage.DraggedFilesIn({ id }),
   }

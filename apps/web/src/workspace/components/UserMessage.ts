@@ -1,4 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
+import { isFileAttachment, isImageAttachment } from '@harness/contracts/input-attachment'
 import { MentionTarget } from '@harness/contracts/mention'
 import type { ThreadSummary, TimelineEntry } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
@@ -21,6 +22,7 @@ import { mentionChip } from './MentionChip.ts'
 import type { mentionParts } from './MentionChip.ts'
 import { groupMention, threadMention } from './MentionTargets.ts'
 import { messageTime } from './MessageTime.ts'
+import { SentFiles } from './SentFiles.ts'
 import { SentImageMention, SentImages } from './SentImages.ts'
 import type { PickThread } from './ThreadLink.ts'
 
@@ -249,6 +251,8 @@ export const userMessage = <M>(
   pick?: PickThread<M>,
 ) => {
   const { text, sequence, attachments = [] } = entry
+  const images = attachments.filter(isImageAttachment)
+  const files = attachments.filter(isFileAttachment)
   const queued = delivery !== undefined
   const hasText = text.trim().length > 0
   const hasBubble = attachments.length === 0 || hasText || Boolean(entry.mentions?.length)
@@ -284,10 +288,16 @@ export const userMessage = <M>(
             .class('message-sent')
             .attrs({ role: 'group', 'aria-label': entry.role })
             .children(
-              SentImages(h, {
-                key: `sent-images-${thread}-${sequence}`,
-                props: { thread, attachments },
-              }),
+              images.length > 0 &&
+                SentImages(h, {
+                  key: `sent-images-${thread}-${sequence}`,
+                  props: { thread, attachments: images },
+                }),
+              files.length > 0 &&
+                SentFiles(h, {
+                  key: `sent-files-${thread}-${sequence}`,
+                  props: { thread, files },
+                }),
               bubble,
             )
 

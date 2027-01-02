@@ -16,6 +16,7 @@ import type { Inheritance } from './parent-threads.ts'
 import type { QuotaObservation } from './quota-ledger.ts'
 import { messageImages } from './request-attachments.ts'
 import type { ModelImageInput } from './request-attachments.ts'
+import { isDocument } from './request-documents.ts'
 import { requestMessageBatches } from './thread-projections.ts'
 import type { ModelMessage, ResponseItem } from './thread-projections.ts'
 import type { ToolDefinition } from './tool-registry.ts'
@@ -271,8 +272,26 @@ export const hasRequestImages = (root: ReadonlyArray<ModelMessage>): boolean => 
   return imageCache.get(root) ?? containsImages(root)
 }
 
+const noBytes = new Uint8Array()
+
 const outsideRequest = (): never => {
   throw new Error('Provider requested image data outside the model request.')
+}
+
+const readImage = (request: ModelRequest, attachment: InputAttachment) => {
+  const missing = () =>
+    new ProviderError({
+      reason: 'AttachmentMissing',
+      message: `Cannot read attachment ${JSON.stringify(attachment.name)}.`,
+    })
+
+  if (!request.readAttachment) {
+    return Effect.fail(missing())
+  }
+
+  return request
+    .readAttachment(attachment)
+    .pipe(isDocument(attachment) ? Effect.orElseSucceed(() => noBytes) : Effect.mapError(missing))
 }
 
 export const readRequestImages = Effect.fnUntraced(function* (
@@ -297,17 +316,7 @@ export const readRequestImages = Effect.fnUntraced(function* (
         continue
       }
 
-      const missing = () =>
-        new ProviderError({
-          reason: 'AttachmentMissing',
-          message: `Cannot read attachment ${JSON.stringify(attachment.name)}.`,
-        })
-
-      if (!request.readAttachment) {
-        return yield* missing()
-      }
-
-      const bytes = yield* request.readAttachment(attachment).pipe(Effect.mapError(missing))
+      const bytes = yield* readImage(request, attachment)
 
       checked.add(attachment.sha256)
 

@@ -2,13 +2,16 @@ import {
   AttachmentRejection,
   attachmentCountLimit,
   attachmentSizeLimit,
-  ImageMediaType,
+  fileSizeLimit,
   InputAttachment,
+  inputAttachmentLimit,
 } from '@harness/contracts/input-attachment'
 import { threadInputLength, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Array, Equivalence, Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 
+import { isImageFile, typedImageFile } from './attachment-files.ts'
+import { nextPastedTextName } from './text-paste.ts'
 import type { ThreadDraft } from './thread-draft.ts'
 
 type Reason = WorkspaceError['reason']
@@ -20,21 +23,32 @@ export type ImageKey = typeof ImageKey.Type
 export const PickedImage = Schema.Struct({
   key: ImageKey,
   file: Schema.instanceOf(File),
+  pastedText: Schema.optionalKey(Schema.Literal(true)),
 })
 
 export type PickedImage = typeof PickedImage.Type
 
 export const PickedImages = Schema.Array(PickedImage)
 
+const draftFile = { key: ImageKey, file: PickedImage.fields.file }
+
 export const DraftImage = UiSchema.TaggedEnum({
-  Uploading: PickedImage.fields,
-  Uploaded: { ...PickedImage.fields, attachment: InputAttachment },
+  Uploading: draftFile,
+  Uploaded: { ...draftFile, attachment: InputAttachment },
 })
 
 export type DraftImage = typeof DraftImage.Type
 
-const noRoom = Schema.Literals(['ImageNameTooLong', 'TextTooLong'])
-const FileRejection = Schema.Union([AttachmentRejection, noRoom])
+const DraftRejection = Schema.Literals([
+  'ImageNameTooLong',
+  'TextTooLong',
+  'FolderAttachment',
+  'EmptyAttachment',
+  'TooManyFiles',
+  'ImageTooLarge',
+])
+
+const FileRejection = Schema.Union([AttachmentRejection, DraftRejection])
 
 const lengthLimit = threadInputLength.toLocaleString('en-US')
 
@@ -46,18 +60,25 @@ export const FileRejections = Schema.optionalKey(Schema.Array(FileRejection))
 
 export const attachmentDraftFields = {
   images: Schema.Array(DraftImage),
-  uploadErrors: Schema.Array(Schema.Union([WorkspaceError.fields.reason, noRoom])),
+  uploadErrors: Schema.Array(Schema.Union([WorkspaceError.fields.reason, DraftRejection])),
 }
 
 export const emptyAttachments = { images: [], uploadErrors: [] }
 
-export const pickedImages = (files: ReadonlyArray<File>): ReadonlyArray<PickedImage> =>
-  files.map((file) => ({ key: ImageKey.make(crypto.randomUUID()), file }))
+export const pickedImages = (
+  files: ReadonlyArray<File>,
+  pastedText = false,
+): ReadonlyArray<PickedImage> =>
+  files.map((file) => ({
+    key: ImageKey.make(crypto.randomUUID()),
+    file: typedImageFile(file),
+    ...(pastedText && { pastedText: true }),
+  }))
 
 export const attachmentFailureCopy: Record<AttachmentRejection, string> = {
-  InvalidAttachmentType: 'Attach a PNG, JPEG, GIF, or WebP image.',
-  AttachmentTooLarge: 'An image exceeds the attachment size limit.',
-  TooManyAttachments: 'Remove an attachment before adding more images.',
+  InvalidAttachmentType: 'A file could not be attached. Images must be PNG, JPEG, GIF, or WebP.',
+  AttachmentTooLarge: `A file exceeds the ${fileSizeLimit / 1024 ** 2} MB attachment limit.`,
+  TooManyAttachments: 'Remove an image before adding more images.',
   UnknownAttachment: 'An attachment is no longer available. Attach it again.',
   ImageInputUnsupported: 'This model does not accept images.',
   QuestionAttachmentsUnsupported: 'Answer the pending question without attachments.',
@@ -65,19 +86,23 @@ export const attachmentFailureCopy: Record<AttachmentRejection, string> = {
 
 type UploadError = Reason | FileRejection
 
-const roomCopy = {
+const draftRejectionCopy = {
+  FolderAttachment: 'Folders cannot be attached. Attach the files inside instead.',
+  EmptyAttachment: 'An empty file cannot be attached.',
+  TooManyFiles: `A message can have up to ${inputAttachmentLimit} attachments.`,
+  ImageTooLarge: `An image exceeds the ${attachmentSizeLimit / 1024 ** 2} MB limit.`,
   ImageNameTooLong: 'An image name did not fit. Shorten the message or use the attachment picker.',
   TextTooLong: lengthNotice,
 }
 
 const uploadFailureCopy = (reason: UploadError) => {
-  if (Schema.is(noRoom)(reason)) {
-    return roomCopy[reason]
+  if (Schema.is(DraftRejection)(reason)) {
+    return draftRejectionCopy[reason]
   }
 
   return Schema.is(AttachmentRejection)(reason)
     ? attachmentFailureCopy[reason]
-    : 'Could not upload the images. Select them again to retry.'
+    : 'Could not upload the attachments. Select them again to retry.'
 }
 
 export const uploadFailureText = (reasons: ReadonlyArray<UploadError>) =>
@@ -88,25 +113,68 @@ type AttachmentDraft = Pick<ThreadDraft, 'images' | 'uploadErrors' | 'sending' |
 export const isUploading = (draft: Pick<AttachmentDraft, 'images'>) =>
   draft.images.some(DraftImage.is('Uploading'))
 
+export const imageCount = (images: ReadonlyArray<Pick<DraftImage, 'file'>>) =>
+  images.filter(({ file }) => isImageFile(file)).length
+
 export const isFull = (draft: Pick<AttachmentDraft, 'images'>) =>
-  draft.images.length >= attachmentCountLimit
+  draft.images.length >= inputAttachmentLimit
+
+const hasAllImages = (draft: Pick<AttachmentDraft, 'images'>) =>
+  imageCount(draft.images) >= attachmentCountLimit
 
 export const attachmentIds = (draft: Pick<AttachmentDraft, 'images'>) =>
   draft.images.flatMap((image) => (image._tag === 'Uploaded' ? [image.attachment.id] : []))
 
 export const limitNotice = (draft: Pick<AttachmentDraft, 'images'>) =>
-  isFull(draft) ? attachmentFailureCopy.TooManyAttachments : undefined
+  hasAllImages(draft) ? attachmentFailureCopy.TooManyAttachments : undefined
 
-export const imageRejection = (file: File, count: number): AttachmentRejection | undefined => {
-  if (file.type !== '' && !Schema.is(ImageMediaType)(file.type)) {
-    return 'InvalidAttachmentType'
-  }
-
+export const imageRejection = (file: File, count: number): FileRejection | undefined => {
   if (file.size > attachmentSizeLimit) {
-    return 'AttachmentTooLarge'
+    return 'ImageTooLarge'
   }
 
   return count >= attachmentCountLimit ? 'TooManyAttachments' : undefined
+}
+
+export const fileRejection = (file: File, total: number): FileRejection | undefined => {
+  if (file.size === 0) {
+    return 'EmptyAttachment'
+  }
+
+  if (file.size > fileSizeLimit) {
+    return 'AttachmentTooLarge'
+  }
+
+  return total >= inputAttachmentLimit ? 'TooManyFiles' : undefined
+}
+
+const pickRejection = (file: File, images: ReadonlyArray<Pick<DraftImage, 'file'>>) =>
+  (isImageFile(file) ? imageRejection(file, imageCount(images)) : undefined) ??
+  fileRejection(file, images.length)
+
+const namedPick = (
+  { key, file, pastedText }: PickedImage,
+  held: ReadonlyArray<Pick<DraftImage, 'file'>>,
+) => ({
+  key,
+  file: pastedText
+    ? new File([file], nextPastedTextName(held.map((image) => image.file.name)), {
+        type: file.type,
+      })
+    : file,
+})
+
+export const supportedPicks = (
+  picked: ReadonlyArray<PickedImage>,
+  rejected: ReadonlyArray<FileRejection>,
+  takesImages: boolean,
+) => {
+  const images = takesImages ? picked : picked.filter(({ file }) => !isImageFile(file))
+
+  const refused: ReadonlyArray<FileRejection> =
+    images.length === picked.length ? [] : ['ImageInputUnsupported']
+
+  return { images, rejected: [...rejected, ...refused] }
 }
 
 const sameAttachments = Array.makeEquivalence(Equivalence.String)
@@ -115,7 +183,7 @@ const withImages = <D extends AttachmentDraft>(draft: D, images: ReadonlyArray<D
   ...draft,
   images,
   error: sameAttachments(attachmentIds(draft), attachmentIds({ images })) ? draft.error : null,
-  uploadErrors: isFull({ images })
+  uploadErrors: hasAllImages({ images })
     ? draft.uploadErrors
     : draft.uploadErrors.filter((reason) => reason !== 'TooManyAttachments'),
 })
@@ -132,8 +200,10 @@ export const addedImages = <D extends AttachmentDraft>(
   const uploads: Array<PickedImage> = []
   const rejections = [...rejectedFiles]
 
-  for (const image of picked) {
-    const rejected = imageRejection(image.file, draft.images.length + uploads.length)
+  for (const pick of picked) {
+    const held = [...draft.images, ...uploads]
+    const image = namedPick(pick, held)
+    const rejected = pickRejection(image.file, held)
 
     if (rejected === undefined) {
       uploads.push(image)

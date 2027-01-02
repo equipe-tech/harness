@@ -1,4 +1,8 @@
-import { AttachmentName, InputAttachment } from '@harness/contracts/input-attachment'
+import {
+  AttachmentName,
+  fileAttachmentsHeader,
+  InputAttachment,
+} from '@harness/contracts/input-attachment'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Schema } from 'effect'
 import { Command } from 'effect/ui'
@@ -25,7 +29,10 @@ export class UploadImage extends Command.Service<UploadImage>()('workspace/Uploa
         const bytes = yield* HtmlFiles.readAsBytes(file).pipe(Effect.mapError(workspaceFailure))
 
         return yield* client
-          .UploadAttachment({ name, mediaType: file.type, bytes })
+          .UploadAttachment(
+            { name, mediaType: file.type, bytes },
+            { headers: { [fileAttachmentsHeader]: '1' } },
+          )
           .pipe(Effect.mapError(workspaceFailure))
       })
 

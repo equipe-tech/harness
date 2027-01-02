@@ -226,12 +226,12 @@ export const AppNoDeps = AppDef.make({
     HighlightedDrawerRow: highlightedDrawerRow,
     ClosedDrawer: closedDrawer,
     ChangedModelMenu: changedModelMenu,
-    AddedImages: ($, { id, images }) => {
+    AddedImages: ($, { id, images, rejected }) => {
       if (startingThread($.queries, id)) {
         return $.model
       }
 
-      const { draft, uploads } = addedImages($.model.drafts[id] ?? blankDraft, images)
+      const { draft, uploads } = addedImages($.model.drafts[id] ?? blankDraft, images, rejected)
 
       return $.combine(
         ($) =>

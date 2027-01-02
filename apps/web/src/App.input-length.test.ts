@@ -52,6 +52,6 @@ test('shows file rejections even when the dropped batch leaves the message uncha
     })
     .expect(notice)
     .toHaveText(
-      'Attach a PNG, JPEG, GIF, or WebP image. An image name did not fit. Shorten the message or use the attachment picker.',
+      'A file could not be attached. Images must be PNG, JPEG, GIF, or WebP. An image name did not fit. Shorten the message or use the attachment picker.',
     )
 })

@@ -144,12 +144,8 @@ export const queuedRetry = (draft: ThreadDraft, thread: ThreadDetail, blocked: b
     : undefined
 }
 
-export const acceptsImages = (thread: ThreadDetail, draft: ThreadDraft, saving: boolean) =>
-  thread.imageInput === true &&
-  !isWorker(thread) &&
-  thread.status !== 'Waiting' &&
-  !draft.sending &&
-  !saving
+export const acceptsAttachments = (thread: ThreadDetail, draft: ThreadDraft, saving: boolean) =>
+  !isWorker(thread) && thread.status !== 'Waiting' && !draft.sending && !saving
 
 export const draftBlocked = (draft: ThreadDraft, busy: boolean) =>
   busy ||

@@ -17,6 +17,7 @@ const images = document.body.hasAttribute('data-images')
       images: [],
       uploadErrors: [],
       accepting: true,
+      takesImages: true,
       sending: false,
       add: () => Message.ChangedImages(),
       remove: () => Message.ChangedImages(),

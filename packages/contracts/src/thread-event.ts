@@ -3,7 +3,7 @@ import { Schema, SchemaGetter, Tuple } from 'effect'
 import { BackgroundCommand } from './background-command.ts'
 import { cellImageByteLimit, CheckpointDigest, ScriptCall } from './cell-script.ts'
 import { CellId, InputId, NoticeId, ResponseId, RunId, ThreadId, ToolCallId } from './ids.ts'
-import { attachmentCountLimit, InputAttachment, InputAttachments } from './input-attachment.ts'
+import { attachmentCountLimit, ImageAttachment, InputAttachments } from './input-attachment.ts'
 import { Mentions } from './mention.ts'
 import { legacyQuestion, QuestionReply, Questions } from './question.ts'
 import { RoomId, roomLimits } from './room.ts'
@@ -30,7 +30,7 @@ export const NestedToolCall = Schema.Struct({ cellId: CellId, ...ScriptCall.fiel
 
 export type NestedToolCall = typeof NestedToolCall.Type
 
-const CellImages = Schema.Array(InputAttachment).check(
+const CellImages = Schema.Array(ImageAttachment).check(
   Schema.isMaxLength(attachmentCountLimit),
   Schema.makeFilter(
     (images) => images.reduce((sum, image) => sum + image.size, 0) <= cellImageByteLimit,
@@ -346,7 +346,11 @@ export const ThreadEventData = Schema.Union([
     excerpts: Schema.Array(SummaryExcerpt),
     dropped: Schema.Natural,
   }),
-  Schema.TaggedStruct('AttachmentsWithheld', { runId: RunId, through: ThreadSequence }),
+  Schema.TaggedStruct('AttachmentsWithheld', {
+    runId: RunId,
+    through: ThreadSequence,
+    documents: Schema.optionalKey(Schema.Literal(true)),
+  }),
   Schema.TaggedStruct('InstructionsLoaded', {
     runId: RunId,
     files: Schema.NonEmptyArray(InstructionFile),

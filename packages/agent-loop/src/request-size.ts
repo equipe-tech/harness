@@ -1,11 +1,17 @@
+import type { InputAttachment } from '@harness/contracts/input-attachment'
 import { Function } from 'effect'
 
 import { contextProjection } from './context-prefix.ts'
 import { messageImages } from './request-attachments.ts'
+import { isDocument } from './request-documents.ts'
 import { contextMessages } from './thread-projections.ts'
 import type { ModelMessage } from './thread-projections.ts'
 
 const inlineImageTokens = 1600
+const documentPageTokens = 3000
+
+const attachmentTokens = (attachment: InputAttachment) =>
+  isDocument(attachment) ? attachment.pages * documentPageTokens : inlineImageTokens
 
 const messageCharacters = Function.memoize(
   (message: ModelMessage): number =>
@@ -21,16 +27,18 @@ const messageCharacters = Function.memoize(
 const arrayBrackets = '[]'.length
 
 export const requestSize = (messages: ReadonlyArray<ModelMessage>) => {
-  let images = 0
+  let imageTokens = 0
   let characters = arrayBrackets + Math.max(0, messages.length - 1)
 
   for (const message of messages) {
-    images += messageImages(message).length
+    for (const attachment of messageImages(message)) {
+      imageTokens += attachmentTokens(attachment)
+    }
 
     characters += messageCharacters(message)
   }
 
-  return { characters, imageTokens: images * inlineImageTokens }
+  return { characters, imageTokens }
 }
 
 export type RequestSize = ReturnType<typeof requestSize>

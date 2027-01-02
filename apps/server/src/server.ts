@@ -2,7 +2,7 @@ import { basename } from 'node:path'
 
 import { BunHttpServer } from '@effect/platform-bun'
 import { GitHubStatus } from '@harness/contracts/github-connection'
-import { attachmentSizeLimit } from '@harness/contracts/input-attachment'
+import { fileSizeLimit } from '@harness/contracts/input-attachment'
 import {
   WorkspaceAccess,
   WorkspaceError,
@@ -306,7 +306,7 @@ const commandLayers = (options: ServeOptions, live: boolean) => {
 
 const workspaceListeners = Effect.fnUntraced(function* ({ port, socket, loopback }: ServeOptions) {
   const limits = {
-    maxRequestBodySize: Math.ceil((attachmentSizeLimit * 4) / 3) + 64 * 1024,
+    maxRequestBodySize: Math.ceil((fileSizeLimit * 4) / 3) + 64 * 1024,
     websocket: {
       maxPayloadLength: 64 * 1024,
       highWaterMark: 128 * 1024,

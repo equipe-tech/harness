@@ -90,10 +90,10 @@ test('New chat accepts image drops over its header', () => {
           .mounted(FitComposerContext)
           .expectMount(newChatEditor({ text: '', mentions: [] }, undefined, true))
           .fire(title, 'dragenter')
-          .expect(Locator.text('Drop images to attach'))
+          .expect(Locator.text('Drop files to attach'))
           .toExist()
           .drop(title, { files: [new File(['image'], 'header.png', { type: 'image/png' })] })
-          .expect(Locator.text('Drop images to attach'))
+          .expect(Locator.text('Drop files to attach'))
           .toBeAbsent()
       }),
     ),

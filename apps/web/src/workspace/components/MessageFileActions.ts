@@ -1,6 +1,6 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Schema } from 'effect'
+import { Schema } from 'effect'
 import { Command, UiSchema } from 'effect/ui'
 import { Html, HtmlFiles } from 'effect/ui/html'
 
@@ -37,10 +37,10 @@ const report = (action: Action) => ({
   onFailure: () => settled(action, false),
 })
 
-const DownloadMessageFile = Command.make(
+export const DownloadFile = Command.make(
   'workspace/DownloadMessageFile',
   { args: { file: Schema.instanceOf(File) } },
-  ({ file }) => HtmlFiles.download(file).pipe(Effect.as(settled('Download', true))),
+  ({ file }) => HtmlFiles.download(file),
 )
 
 const labels = {
@@ -89,7 +89,11 @@ export const MessageFileActions = Html.component({
             RevealMessageFile.make({ id, path }).pipe(Command.match(report(action))),
           )
         case 'Download':
-          return file === null ? $.model : pending.run(DownloadMessageFile.make({ file }))
+          return file === null
+            ? $.model
+            : pending.run(
+                DownloadFile.make({ file }).pipe(Command.map(() => settled('Download', true))),
+              )
       }
     },
     SettledAction: ($, { action, succeeded }) =>

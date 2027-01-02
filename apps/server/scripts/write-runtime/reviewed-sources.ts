@@ -15,7 +15,7 @@ export const boundaries = {
   'packages/agent-loop/src/model-context.ts':
     '79103ad05927d5234187795dc89cf59184b29f70742d0fe98daebd2d8d589fb5',
   'packages/agent-loop/src/request-attachments.ts':
-    'f052e9efa682cb70322df18b51d74abeec5a56bab71d0db1937f32c42fac53a7',
+    'd6e51947399bb7f3e9563c1261dadc62a3690d853e3e80ea5d6f0d4d1955ae1d',
   'packages/agent-loop/src/cell-worker-pool.ts':
     '0d503b3a67c8f9d1a0a256ac88f4c0a796900221e20c7ebc0e774192ad9cc3f9',
   'packages/agent-loop/src/cell-worker.ts':
