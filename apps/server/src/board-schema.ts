@@ -38,6 +38,7 @@ const tables = [
     criteria TEXT,
     reviewer TEXT,
     generation INTEGER NOT NULL CHECK(generation>=1),
+    changes INTEGER NOT NULL DEFAULT 0,
     sealed_revision INTEGER CHECK(sealed_revision>0)
   ) STRICT, WITHOUT ROWID`,
   `CREATE TABLE IF NOT EXISTS board_invitations (

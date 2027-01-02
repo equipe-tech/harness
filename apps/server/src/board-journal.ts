@@ -1,4 +1,10 @@
-import { BoardError, BoardReceipt, BoardTask, boardLimits } from '@harness/contracts/board'
+import {
+  BoardError,
+  BoardReceipt,
+  BoardTask,
+  boardLimits,
+  settlesAttempt,
+} from '@harness/contracts/board'
 import type { BoardAction, ObjectiveId } from '@harness/contracts/board'
 import { Effect, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
@@ -6,7 +12,7 @@ import type { SqlClient } from 'effect/sql'
 import { accessBoard, activeGuarantee } from './board-access.ts'
 import type { BoardExecution } from './board-execution.ts'
 import { refreshBoardSignals } from './board-signals.ts'
-import { changeBoardTask, heldAttempt, isFinished } from './board-tasks.ts'
+import { changeBoardTask, heldAttempt, isFinished, nextVersion } from './board-tasks.ts'
 
 type Sql = SqlClient.SqlClient
 
@@ -83,20 +89,14 @@ export const checkBoardBudget = Effect.fnUntraced(function* (sql: Sql, actor: Bo
   }
 })
 
-export const advanceBoard = Effect.fnUntraced(function* (
-  sql: Sql,
-  { objective, revision }: Pick<BoardReceipt, 'objective' | 'revision'>,
-) {
-  const [advanced] = yield* sql`
-    UPDATE board_objectives SET revision = revision + 1
-    WHERE id = ${objective} AND revision = ${revision} RETURNING id
+export const advanceBoard = Effect.fnUntraced(function* (sql: Sql, objective: ObjectiveId) {
+  const [advanced] = yield* sql<{ readonly revision: number }>`
+    UPDATE board_objectives SET revision = revision + 1 WHERE id = ${objective} RETURNING revision
   `
 
-  if (!advanced) {
-    return yield* new BoardError({ reason: 'Changed' })
-  }
-
-  return { objective, revision: revision + 1 }
+  return advanced
+    ? { objective, revision: advanced.revision }
+    : yield* new BoardError({ reason: 'Unavailable' })
 })
 
 const decodeTasks = Schema.decodeUnknownEffect(
@@ -121,14 +121,21 @@ export const storeTasks = Effect.fnUntraced(function* (
   changes: ReadonlyArray<BoardTask>,
 ) {
   const after = new Map(before.map((task) => [task.id, task]))
+  const stored: Array<BoardTask> = []
+  const changed = new Set(changes.map(({ id }) => id))
 
-  for (const task of changes) {
+  for (const change of changes) {
+    const prior = after.get(change.id)
+    const task = { ...change, version: nextVersion(change, prior) }
+
+    stored.push(task)
+
     const held = heldAttempt(task)
     const started = held && !before.some((prior) => heldAttempt(prior)?.attempt === held.attempt)
 
     yield* sql`
       INSERT INTO board_tasks(id, objective, position, body, owner, since, finished)
-      VALUES (${task.id}, ${objective}, ${before.length}, ${JSON.stringify(task)},
+      VALUES (${task.id}, ${objective}, ${after.size}, ${JSON.stringify(task)},
         ${held?.member ?? null}, ${started ? sequence : null}, ${isFinished(task) ? revision : null})
       ON CONFLICT(id) DO UPDATE SET body = excluded.body, owner = excluded.owner,
         since = CASE WHEN excluded.owner IS NULL THEN NULL ELSE COALESCE(excluded.since, since) END,
@@ -139,12 +146,18 @@ export const storeTasks = Effect.fnUntraced(function* (
     after.set(task.id, task)
   }
 
+  if ([...before, ...stored].some(({ id, guaranteed }) => guaranteed && changed.has(id))) {
+    yield* sql`UPDATE board_reviewers SET changes = changes + 1 WHERE objective = ${objective}`
+  }
+
   yield* refreshBoardSignals(sql, objective, {
     actor: threadId,
     revision,
     before,
     after: [...after.values()],
   })
+
+  return stored
 })
 
 const requireSettlement = Effect.fnUntraced(function* (
@@ -157,7 +170,7 @@ const requireSettlement = Effect.fnUntraced(function* (
     SELECT since FROM board_tasks WHERE owner = ${actor.threadId} AND objective = ${objective}
   `
 
-  if (!held || (action._tag !== 'Claim' && !('attempt' in action))) {
+  if (!held || (action._tag !== 'Claim' && !settlesAttempt(action))) {
     return
   }
 
@@ -172,32 +185,57 @@ const requireSettlement = Effect.fnUntraced(function* (
   }
 })
 
+const claimedAttempt = ({ state }: BoardTask) => (state._tag === 'Claimed' ? [state.attempt] : [])
+
+const changeReceipt = (
+  { _tag }: BoardAction,
+  changes: ReadonlyArray<BoardTask>,
+): Omit<BoardReceipt, 'objective' | 'revision'> => {
+  if (_tag === 'Create') {
+    const [attempt] = changes.flatMap(claimedAttempt)
+
+    return { created: changes.map(({ id }) => id), ...(attempt && { attempt }) }
+  }
+
+  const [task] = changes
+
+  if (!task) {
+    return {}
+  }
+
+  const [attempt] = claimedAttempt(task)
+
+  return {
+    task: task.id,
+    version: task.version,
+    ...(attempt && { attempt }),
+    ...(_tag === 'Claim' && { claimed: task }),
+  }
+}
+
 export const applyBoardAction = Effect.fnUntraced(function* (
   sql: Sql,
   actor: BoardExecution,
-  revision: number,
   action: BoardAction,
 ) {
   const board = yield* accessBoard(sql, actor)
   const { objective } = board
 
-  if (action._tag === 'Create' && action.guaranteed && !activeGuarantee(board)) {
+  if (
+    action._tag === 'Create' &&
+    action.tasks.some(({ guaranteed }) => guaranteed) &&
+    !activeGuarantee(board)
+  ) {
     return yield* new BoardError({ reason: 'InvalidInput' })
   }
 
-  const receipt = yield* advanceBoard(sql, { objective, revision })
+  const receipt = yield* advanceBoard(sql, objective)
   const tasks = yield* savedBoardTasks(sql, objective)
   const changes = yield* changeBoardTask(tasks, action, actor)
 
   yield* requireSettlement(sql, actor, objective, action)
 
-  yield* storeTasks(sql, actor, receipt, tasks, changes)
+  const stored = yield* storeTasks(sql, actor, receipt, tasks, changes)
 
-  const [task] = changes
-
-  return {
-    ...receipt,
-    task: task.id,
-    ...(task.state._tag === 'Claimed' && { attempt: task.state.attempt }),
-  }
+  return { ...receipt, ...changeReceipt(action, stored) }
 })

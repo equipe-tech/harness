@@ -388,7 +388,7 @@ A piece of shared work on the Board, with an expected result and prerequisites. 
 _Avoid_: Task, when a worker task could be meant
 
 **Task owner**:
-The member that claimed a board task. It keeps the task across runs and messages until it finishes or gives it up.
+The member that claimed a board task. It keeps the task across runs, messages and stops until it finishes or gives it up.
 _Avoid_: Assignee, attempt
 
 **Stopped task**:
@@ -400,7 +400,7 @@ Criteria that the user asked the result of a team to meet, with one member that 
 _Avoid_: Goal, captain
 
 **Team stop**:
-An action of the user that stops every current member of a group with a Board and withdraws the agents that did not start yet. Each member stays stopped until the user writes to it or continues it.
+An action of the user that stops every current member of a group with a Board and withdraws the agents that did not start yet. Each member stays stopped until the user writes to it, continues it or approves its return.
 _Avoid_: Pause, which Harness can end by itself, and Stop, which reaches one thread
 
 **Channel**:

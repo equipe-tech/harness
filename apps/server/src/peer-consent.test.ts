@@ -14,7 +14,7 @@ import { names, completed, runsEnded } from './thread-requests.fixture.ts'
 
 const read = turn('board', 'read', {})
 const retry = turn('start_peers', 'retry', proposed)
-const smaller = { revision: 2, peers: proposed.peers.slice(0, 1) }
+const smaller = { peers: proposed.peers.slice(0, 1) }
 const approve = { _tag: 'Answered', answers: [{ choices: ['Start these peers'] }] } as const
 const decline = { _tag: 'Answered', answers: [{ choices: ['Do not start them'] }] } as const
 
@@ -76,7 +76,7 @@ test.each([
         read,
         retry,
         turn('start_peers', 'other', smaller),
-        turn('work_board', 'claim', { revision: 2, action: { _tag: 'Claim' } }),
+        turn('work_board', 'claim', { action: { _tag: 'Claim' } }),
       )
 
       const { id, pending, execution, provider } = server
@@ -91,7 +91,7 @@ test.each([
       expect(calls).not.toContain('start_peers')
 
       const original = receipt(completed(provider.requestAt(1), 'open'))
-      const task = receipt(completed(provider.requestAt(2), 'create')).task
+      const task = receipt(completed(provider.requestAt(2), 'create')).created?.[0]
       const last = provider.requestAt(7)
 
       expect(snapshot(completed(last, 'read'))).toMatchObject({

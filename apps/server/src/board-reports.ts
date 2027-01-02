@@ -95,7 +95,7 @@ const validReport = Schema.is(
   Schema.Struct({
     ...BoardReport.fields,
     recipient: ThreadId,
-    generation: BoardReview.fields.generation,
+    generation: Schema.Natural,
     assessment: BoardReview.fields.assessment,
   }),
 )

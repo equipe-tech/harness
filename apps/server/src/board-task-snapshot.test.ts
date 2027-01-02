@@ -13,16 +13,14 @@ const claimedByReviewer = Effect.fnUntraced(function* ({
   reservation,
   review,
 }: Effect.Success<typeof reservedBoard>) {
-  const { objective, revision } = reservation
+  const { objective } = reservation
 
   yield* board.mutate(review('create'), {
-    objective,
-    revision,
-    action: { _tag: 'Create', title: 'Build', expected: 'Artifact', needs: [] },
+    action: { _tag: 'Create', tasks: [{ title: 'Build', expected: 'Artifact', needs: [] }] },
   })
 
   const owner = review('claim')
-  const claim = yield* board.mutate(owner, { objective, revision: 3, action: { _tag: 'Claim' } })
+  const claim = yield* board.mutate(owner, { action: { _tag: 'Claim' } })
   const task = yield* Effect.fromNullishOr(claim.task)
   const attempt = yield* Effect.fromNullishOr(claim.attempt)
 
@@ -143,11 +141,11 @@ test('a member that left with a task can claim one on the Board of its next grou
 
       expect(opened).toMatchObject({ _tag: 'Opened' })
 
-      const create = { _tag: 'Create', title: 'Draft', expected: 'Text', needs: [] }
+      const create = { _tag: 'Create', tasks: [{ title: 'Draft', expected: 'Text', needs: [] }] }
 
-      yield* board.planning(call('create'), { revision: 1, action: create })
+      yield* board.planning(call('create'), { action: create })
 
-      const claim = board.planning(call('claim'), { revision: 2, action: { _tag: 'Claim' } }, true)
+      const claim = board.planning(call('claim'), { action: { _tag: 'Claim' } }, true)
 
       expect(yield* claim).toMatchObject({ attempt: expect.any(String) })
     }),
@@ -160,29 +158,30 @@ test('the next member reads the blocker resolution without bypassing new prerequ
       const { objective, task, attempt } = yield* claimedByReviewer(team)
 
       yield* board.mutate(review('block'), {
-        objective,
-        revision: 4,
         action: { _tag: 'Block', task, attempt, reason: 'Missing package' },
       })
 
       const dependency = yield* board.mutate(plan('create'), {
-        objective,
-        revision: 5,
-        action: { _tag: 'Create', title: 'Check license', expected: 'License report', needs: [] },
+        action: {
+          _tag: 'Create',
+          tasks: [{ title: 'Check license', expected: 'License report', needs: [] }],
+        },
       })
 
-      const prerequisite = yield* Effect.fromNullishOr(dependency.task)
+      const prerequisite = yield* Effect.fromNullishOr(dependency.created?.[0])
 
       yield* board.mutate(plan('edit'), {
-        objective,
-        revision: 6,
-        action: { _tag: 'Edit', task, needs: [prerequisite], reason: 'Check the license first' },
+        action: {
+          _tag: 'Edit',
+          task,
+          version: 2,
+          needs: [prerequisite],
+          reason: 'Check the license first',
+        },
       })
 
       yield* board.mutate(plan('resolve'), {
-        objective,
-        revision: 7,
-        action: { _tag: 'Resolve', task, resolution: 'Installed package' },
+        action: { _tag: 'Resolve', task, attempt, resolution: 'Installed package' },
       })
 
       const restored = yield* reopen()

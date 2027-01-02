@@ -23,17 +23,13 @@ const claim = Effect.fnUntraced(function* (
   { board, plan, reservation }: Team,
   owner: Team['plan'] = plan,
 ) {
-  const { objective, revision } = reservation
+  const { objective } = reservation
 
   yield* board.mutate(plan('create'), {
-    objective,
-    revision,
-    action: { _tag: 'Create', title: 'Compile', expected: 'Artifact', needs: [] },
+    action: { _tag: 'Create', tasks: [{ title: 'Compile', expected: 'Artifact', needs: [] }] },
   })
 
   const claimed = yield* board.mutate(owner('claim'), {
-    objective,
-    revision: 3,
     action: { _tag: 'Claim' },
   })
 
@@ -43,8 +39,6 @@ const claim = Effect.fnUntraced(function* (
 
   const complete = (target = board) =>
     target.mutate(owner('complete'), {
-      objective,
-      revision: 4,
       action: { _tag: 'Complete', task, attempt, result: 'Built', evidence: 'Artifact' },
     })
 
@@ -100,14 +94,15 @@ test('claiming the own task again accepts doubtful work but not work that is sti
   withTeam((team) =>
     Effect.gen(function* () {
       const { board, plan, source, store } = team
-      const { runId, held, objective, task } = yield* claim(team)
+      const { runId, held, task } = yield* claim(team)
       const again = { _tag: 'Claim', task } as const
 
       yield* store.append(source, { _tag: 'CommandSessionOpened', runId, sessionId: 30 })
 
-      expect(
-        yield* Effect.flip(board.mutate(plan('early'), { objective, revision: 4, action: again })),
-      ).toMatchObject({ reason: 'Busy', work: ['command 30'] })
+      expect(yield* Effect.flip(board.mutate(plan('early'), { action: again }))).toMatchObject({
+        reason: 'Busy',
+        work: ['command 30'],
+      })
 
       yield* store.appendBatch(source, [
         { _tag: 'CommandSessionClosed', runId, sessionId: 30, reason: 'Exited' },
@@ -117,12 +112,10 @@ test('claiming the own task again accepts doubtful work but not work that is sti
 
       yield* held([unconfirmed])
 
-      const receipt = yield* board.mutate(plan('again'), { objective, revision: 4, action: again })
+      const receipt = yield* board.mutate(plan('again'), { action: again })
       const fresh = yield* Effect.fromNullishOr(receipt.attempt)
 
       const settle = board.mutate(plan('settle'), {
-        objective,
-        revision: 5,
         action: { _tag: 'Release', task, attempt: fresh },
       })
 
@@ -152,13 +145,11 @@ test('a delegated task that has not reached its worker is open work, even for a 
   withTeam((team) =>
     Effect.gen(function* () {
       const { board, plan, source, store } = team
-      const { runId, objective, task, complete } = yield* claim(team)
+      const { runId, task, complete } = yield* claim(team)
 
       yield* store.append(source, delegate(runId))
 
       const again = board.mutate(plan('again'), {
-        objective,
-        revision: 4,
         action: { _tag: 'Claim', task },
       })
 
@@ -500,7 +491,7 @@ test('a worker command that died with the server is a doubt that the owner can s
       yield* held(['command 11 of worker "compiler"'], 'Busy')
 
       const restarted = yield* makeTeamBoard(database, authority, undefined, commandIds)
-      const again = { revision: 4, action: { _tag: 'Claim', task } }
+      const again = { action: { _tag: 'Claim', task } }
 
       expect(yield* restarted.planning(plan('again'), again, true)).toMatchObject({ revision: 5 })
     }),

@@ -11,42 +11,32 @@ import { ended, userStops } from './thread-requests.events.fixture.ts'
 
 const taskRequest: BoardAction = {
   _tag: 'Create',
-  title: 'Compile',
-  expected: 'A release build',
-  needs: [],
+  tasks: [{ title: 'Compile', expected: 'A release build', needs: [] }],
 }
 
 test('invitations spend no start, and a sender without capacity cannot consume a revision', () =>
-  withTeam(({ board, plan, review, invite, reservation, target, sql }) =>
+  withTeam(({ board, plan, review, invite, reservation, sql }) =>
     Effect.gen(function* () {
       const { objective, inputId } = reservation
 
-      expect(yield* board.invitePeer(plan('invite'), invite, false)).toMatchObject({
-        receipt: reservation,
-      })
+      expect(yield* board.invitePeer(plan('invite'), invite, false)).toMatchObject({ reservation })
 
       const ids = new Set([inputId])
 
-      for (let revision = 2; revision <= 8; revision++) {
-        const { receipt } = yield* board.invitePeer(
-          plan('invite' + revision),
-          { revision, member: target },
-          true,
-        )
+      for (let count = 2; count <= 8; count++) {
+        const next = yield* board.invitePeer(plan('invite' + count), invite, true)
 
-        ids.add(receipt.inputId)
+        ids.add(next.reservation.inputId)
       }
-
-      const ninth = { revision: 9, member: target }
 
       expect(ids.size).toBe(8)
       expect(yield* sql`SELECT slots FROM team_boards`.values).toEqual([[8]])
 
-      expect(yield* Effect.flip(board.invitePeer(review('peer'), ninth, true))).toMatchObject({
+      expect(yield* Effect.flip(board.invitePeer(review('peer'), invite, true))).toMatchObject({
         reason: 'Denied',
       })
 
-      expect(yield* Effect.flip(board.invitePeer(plan('overflow'), ninth, false))).toMatchObject({
+      expect(yield* Effect.flip(board.invitePeer(plan('overflow'), invite, false))).toMatchObject({
         reason: 'Limit',
       })
 
@@ -61,15 +51,11 @@ test('a member can settle its last claim without buying more mutations or starts
 
       for (let revision = 2; revision <= 32; revision++) {
         yield* board.mutate(review('new' + revision), {
-          objective,
-          revision,
           action: taskRequest,
         })
       }
 
       const receipt = yield* board.mutate(review('own'), {
-        objective,
-        revision: 33,
         action: { _tag: 'Claim' },
       })
 
@@ -79,16 +65,12 @@ test('a member can settle its last claim without buying more mutations or starts
       expect(
         yield* Effect.flip(
           board.mutate(review('one more'), {
-            objective,
-            revision: 34,
             action: taskRequest,
           }),
         ),
       ).toMatchObject({ reason: 'Limit' })
 
       const released = yield* board.mutate(review('return'), {
-        objective,
-        revision: 34,
         action: { _tag: 'Release', task, attempt },
       })
 
@@ -110,14 +92,12 @@ test('a stopped task stays claimed until its worker has a terminal receipt and l
       const workerRun = RunId.make('compile')
       const toolCallId = ToolCallId.make('delegate')
       const { runId } = plan('claim')
-      const { objective, revision } = reservation
+      const { objective } = reservation
 
       const work = Effect.gen(function* () {
-        yield* board.mutate(plan('build'), { objective, revision, action: taskRequest })
+        yield* board.mutate(plan('build'), { action: taskRequest })
 
         const claim = yield* board.mutate(plan('claim'), {
-          objective,
-          revision: 3,
           action: { _tag: 'Claim' },
         })
 
@@ -125,8 +105,6 @@ test('a stopped task stays claimed until its worker has a terminal receipt and l
         const attempt = yield* Effect.fromNullishOr(claim.attempt)
 
         const release = board.mutate(plan('release'), {
-          objective,
-          revision: 4,
           action: { _tag: 'Release', task, attempt },
         })
 
@@ -217,28 +195,22 @@ test('a stopped task stays claimed until its worker has a terminal receipt and l
 test('a dependent stays blocked until both the command and delegated work settle', () =>
   withTeam(({ board, review, reservation, store, target, plan }) =>
     Effect.gen(function* () {
-      const { objective, revision } = reservation
+      const { objective } = reservation
 
       const first = yield* board.mutate(review('build'), {
-        objective,
-        revision,
         action: taskRequest,
       })
 
-      const task = yield* Effect.fromNullishOr(first.task)
+      const task = yield* Effect.fromNullishOr(first.created?.[0])
 
       const next = yield* board.mutate(plan('test'), {
-        objective,
-        revision: 3,
-        action: { _tag: 'Create', title: 'Test', expected: 'Report', needs: [task] },
+        action: { _tag: 'Create', tasks: [{ title: 'Test', expected: 'Report', needs: [task] }] },
       })
 
       const owner = review('take')
       const { runId } = owner
 
       const receipt = yield* board.mutate(owner, {
-        objective,
-        revision: 4,
         action: { _tag: 'Claim' },
       })
 
@@ -259,8 +231,6 @@ test('a dependent stays blocked until both the command and delegated work settle
       ])
 
       const finish = board.mutate(review('finish'), {
-        objective,
-        revision: 5,
         action: { _tag: 'Complete', task, attempt, result: 'Built', evidence: 'Artifact' },
       })
 
@@ -303,7 +273,7 @@ test('a dependent stays blocked until both the command and delegated work settle
 
       expect(yield* board.read(plan('unblocked'), objective)).toMatchObject({
         revision: 6,
-        ready: [next.task],
+        ready: next.created,
       })
     }),
   ))

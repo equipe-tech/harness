@@ -54,6 +54,14 @@ test('a check named after the room is work, not listening', () => {
   expect(roomWaitText(check)).toBe('Waiting for Room: Group')
 })
 
+test('a member parked on the Board counts as waiting and names its task', () => {
+  const parked = member('parked', { status: 'Running', boardWait: 'to start Fix the import' })
+  const working = member('working', { status: 'Running' })
+
+  expect(roomMemberRows([parked, working]).counts).toBe('1 working · 1 waiting')
+  expect(roomWaitText(parked)).toBe('Waiting to start Fix the import')
+})
+
 test('lists inactive coordinators and placed starts, not children, outsiders or archived threads', () => {
   const coordinator = completed.id
 

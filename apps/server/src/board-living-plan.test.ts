@@ -10,7 +10,10 @@ import { reply, resultOf, run, threadProject } from './scenario.test-utils.ts'
 import { planningServer, privateReference } from './team-board.fixture.ts'
 import { completed, names, runsEnded } from './thread-requests.fixture.ts'
 
-const create = { _tag: 'Create', title: 'Reproduce', expected: 'Failing fixture', needs: [] }
+const create = (title = 'Reproduce', needs: ReadonlyArray<string> = []) => ({
+  action: { _tag: 'Create', tasks: [{ title, expected: 'Failing fixture', needs }] },
+})
+
 const readJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))
 
 const joined = Effect.gen(function* () {
@@ -36,7 +39,7 @@ test('a team opens from the request alone, with no goal, criteria or reviewer', 
 
       const server = yield* planningServer(fixture, [
         turn('open_team', 'open', {}),
-        turn('plan_board', 'create', { revision: 1, action: create }),
+        turn('plan_board', 'create', create()),
         turn('board', 'read', {}),
         reply('Planned.'),
       ])
@@ -72,32 +75,25 @@ test('discarding a task asks what happens to its dependents and moves them to th
     Effect.gen(function* () {
       const { board, plan, asSource, asTarget, member } = yield* joined
 
-      const add = Effect.fnUntraced(function* (
-        title: string,
-        revision: number,
-        needs: ReadonlyArray<string> = [],
-      ) {
-        const added = yield* asSource(
-          board.planning(plan(title), { revision, action: { ...create, title, needs } }),
-        )
+      const add = Effect.fnUntraced(function* (title: string, needs?: ReadonlyArray<string>) {
+        const added = yield* asSource(board.planning(plan(title), create(title, needs)))
 
-        return yield* Effect.fromNullishOr('task' in added ? added.task : undefined)
+        return yield* Effect.fromNullishOr('tasks' in added ? undefined : added.created?.[0])
       })
 
-      const wide = yield* add('Reproduce everywhere', 2)
-      const fix = yield* add('Fix', 3, [wide])
-      const narrow = yield* add('Reproduce on macOS', 4)
-      const discard = { _tag: 'Cancel', task: wide, reason: 'Only macOS fails' }
+      const wide = yield* add('Reproduce everywhere')
+      const fix = yield* add('Fix', [wide])
+      const narrow = yield* add('Reproduce on macOS')
+      const discard = { _tag: 'Cancel', task: wide, version: 1, reason: 'Only macOS fails' }
 
       const { reason } = yield* Effect.flip(
-        asTarget(board.planning(member('drop'), { revision: 5, action: discard })),
+        asTarget(board.planning(member('drop'), { action: discard })),
       )
 
       expect<string>(reason).toBe('HasDependents')
 
       yield* asTarget(
         board.planning(member('replace'), {
-          revision: 5,
           action: { ...discard, replacedBy: [narrow] },
         }),
       )
@@ -119,9 +115,9 @@ test('any member can rewrite a task that nobody took and the reason stays on it'
     Effect.gen(function* () {
       const { board, plan, asSource, asTarget, member, target } = yield* joined
 
-      const added = yield* asSource(board.planning(plan('create'), { revision: 2, action: create }))
+      const added = yield* asSource(board.planning(plan('create'), create()))
 
-      const task = yield* Effect.fromNullishOr('task' in added ? added.task : undefined)
+      const task = yield* Effect.fromNullishOr('tasks' in added ? undefined : added.created?.[0])
 
       const change = {
         title: 'Reproduce with a stale lockfile',
@@ -129,11 +125,11 @@ test('any member can rewrite a task that nobody took and the reason stays on it'
       }
 
       const reason = 'The cause is the lockfile'
-      const edit = { _tag: 'Edit', task, ...change, reason }
+      const edit = { _tag: 'Edit', task, version: 1, ...change, reason }
 
-      const outcome = yield* asTarget(
-        board.planning(member('edit'), { revision: 3, action: edit }),
-      ).pipe(Effect.match({ onFailure: (error) => error.reason, onSuccess: () => 'Saved' }))
+      const outcome = yield* asTarget(board.planning(member('edit'), { action: edit })).pipe(
+        Effect.match({ onFailure: (error) => error.reason, onSuccess: () => 'Saved' }),
+      )
 
       expect(outcome).toBe('Saved')
 

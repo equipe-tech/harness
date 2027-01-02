@@ -27,7 +27,13 @@ export const proposeTeam = Effect.fnUntraced(function* (
     return yield* new BoardError({ reason: 'Changed' })
   }
 
-  const question = yield* teamQuestion(proposal, { ...details, name: group.name, readers })
+  const held = yield* sql<{ readonly member: ThreadId; readonly title: string }>`
+    SELECT t.owner AS member, json_extract(t.body, '$.title') AS title
+    FROM room_members m JOIN board_tasks t ON t.owner = m.thread_id AND t.finished IS NULL
+    WHERE m.room = (SELECT room FROM room_members WHERE thread_id = ${actor.threadId})
+  `
+
+  const question = yield* teamQuestion(proposal, { ...details, name: group.name, readers, held })
 
   return { _tag: 'Confirm' as const, question, proposal }
 })

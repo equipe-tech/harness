@@ -34,8 +34,7 @@ import { ToolFailure } from './tool-registry.ts'
 const task = 'Check the import fix.'
 
 const decision = {
-  revision: 7,
-  generation: 2,
+  version: 4,
   assessment: 'The empty import regression test passes.',
   report: 'Empty files now import successfully.',
 }
@@ -169,7 +168,7 @@ test('a stale review returns a tool failure and continues instead of ending the 
       reviewBoard: ({ toolCallId }) => {
         attempted.push(toolCallId)
 
-        return Effect.fail(new ToolFailure({ message: 'Stale revision' }))
+        return Effect.fail(new ToolFailure({ message: 'The criteria changed' }))
       },
     }),
     submitAndRead(task),
@@ -179,7 +178,7 @@ test('a stale review returns a tool failure and continues instead of ending the 
 
   expect(provider.requestAt(1).messages.at(-1)).toMatchObject({
     toolCallId: 'review',
-    outcome: { _tag: 'Failed', message: 'Stale revision' },
+    outcome: { _tag: 'Failed', message: 'The criteria changed' },
   })
 
   expect(events.filter(({ _tag }) => _tag === 'ResponseEnded')).toMatchObject([

@@ -20,20 +20,18 @@ const approval = { _tag: 'Answered', answers: [{ choices: ['Reopen this task'] }
 export const suspendedWork = Effect.fnUntraced(function* (
   history: (runId: RunId) => ReadonlyArray<ThreadEventData> = (id) => [userStops(id)],
 ) {
-  const create = { _tag: 'Create', title: 'Build', expected: 'Artifact', needs: [] } as const
+  const build = { title: 'Build', expected: 'Artifact', needs: [] }
   const team = yield* reservedBoard
   const { reservation, source, target, plan, review, store, board, asSource, asTarget } = team
-  const { objective, revision } = reservation
+  const { objective } = reservation
   const { runId } = review('claim')
 
   yield* team.accept()
 
-  yield* asSource(board.mutate(plan('create'), { objective, revision, action: create }))
+  yield* asSource(board.mutate(plan('create'), { action: { _tag: 'Create', tasks: [build] } }))
 
   const claimed = yield* asTarget(
     board.mutate(review('claim'), {
-      objective,
-      revision: 3,
       action: { _tag: 'Claim' },
     }),
   )
@@ -43,17 +41,14 @@ export const suspendedWork = Effect.fnUntraced(function* (
 
   yield* asSource(
     board.mutate(plan('dependent'), {
-      objective,
-      revision: 4,
-      action: { ...create, title: 'Deploy', needs: [task] },
+      action: { _tag: 'Create', tasks: [{ ...build, title: 'Deploy', needs: [task] }] },
     }),
   )
 
   yield* store.appendBatch(target, history(runId))
 
   const read = asSource(board.read(plan('inspect'), objective))
-  const { revision: current } = yield* read
-  const command: BoardRecover = { revision: current, action: { _tag: 'Recover', task, attempt } }
+  const command: BoardRecover = { action: { _tag: 'Recover', task, attempt } }
 
   const recover = (input = command, id = 'recover') =>
     asSource(board.recoverAttempt(plan(id), input))
@@ -130,16 +125,22 @@ const signals = (team: Team) => {
       }),
     )
 
-  const mutate = (revision: number, action: BoardAction, author = plan) =>
-    board.mutate(author(action._tag + revision), { objective, revision, action })
+  let count = 0
 
-  const create = (revision = 2, needs: ReadonlyArray<BoardTaskId> = [], author = plan) =>
-    mutate(revision, { _tag: 'Create', title: 'Compile', expected: 'Build', needs }, author).pipe(
-      Effect.flatMap(({ task }) => Effect.fromNullishOr(task)),
-    )
+  const mutate = (action: BoardAction, author = plan) => {
+    count += 1
 
-  const claim = (revision: number, task: BoardTaskId, owner = plan) =>
-    mutate(revision, { _tag: 'Claim', task }, owner).pipe(
+    return board.mutate(author(action._tag + count), { action })
+  }
+
+  const create = (needs: ReadonlyArray<BoardTaskId> = [], author = plan) =>
+    mutate(
+      { _tag: 'Create', tasks: [{ title: 'Compile', expected: 'Build', needs }] },
+      author,
+    ).pipe(Effect.flatMap(({ created }) => Effect.fromNullishOr(created?.[0])))
+
+  const claim = (task: BoardTaskId, owner = plan) =>
+    mutate({ _tag: 'Claim', task }, owner).pipe(
       Effect.flatMap(({ attempt }) => Effect.fromNullishOr(attempt)),
     )
 

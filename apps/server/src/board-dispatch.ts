@@ -1,6 +1,7 @@
 import { eventWriter } from '@harness/agent-loop/event-writer'
 import type { ThreadRequest } from '@harness/agent-loop/thread-requests'
 import {
+  acceptedEvent,
   deliverySettlement,
   readHistoryRows,
   receiptEvent,
@@ -8,22 +9,39 @@ import {
 } from '@harness/agent-loop/thread-store'
 import type { SavedRow } from '@harness/agent-loop/thread-store'
 import { BoardError } from '@harness/contracts/board'
-import type { BoardReceipt, ObjectiveId } from '@harness/contracts/board'
+import type {
+  BoardInvite,
+  BoardProposal,
+  BoardReceipt,
+  ObjectiveId,
+} from '@harness/contracts/board'
 import { InputId } from '@harness/contracts/ids'
 import type { ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Effect } from 'effect'
+import { Array as Arr, Effect, Equal } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { accessBoard } from './board-access.ts'
 import type { BoardExecution } from './board-execution.ts'
-import { advanceBoard } from './board-journal.ts'
+import { advanceBoard, checkBoardBudget } from './board-journal.ts'
+import { proposeTeam } from './board-proposal.ts'
+import { jsonDigest } from './json-digest.ts'
 
 export const invitationText =
   'You are invited to work on the shared Board of this group. Read it with board. Share only deliberate findings or tasks. Your reply stays private.'
 
-export const memberStopped = (sql: SqlClient.SqlClient, member: ThreadId) =>
-  sql`
-    SELECT 1 FROM thread_events stop
+export const resumedText =
+  'The user stopped you and now lets you continue. Read the shared Board with board and check the real state of your work. If you hold a task, claim it again by ID to continue it. Your reply stays private.'
+
+const withdrawnSince = (sql: SqlClient.SqlClient) => sql`
+  SELECT MAX(intent.recorded_at) FROM board_invitations i JOIN board_dispatches d USING (input_id)
+  JOIN thread_events intent ON intent.thread_id = i.source AND intent.sequence = d.source_sequence
+  WHERE i.thread_id = stop.thread_id AND i.retired = 1 AND d.target_sequence >= stop.sequence
+`
+
+const userStop = (sql: SqlClient.SqlClient, member: ThreadId) =>
+  sql<{ readonly stoppedAt: number }>`
+    SELECT MAX(COALESCE(stop.recorded_at, 0), COALESCE((${withdrawnSince(sql)}), 0)) AS stoppedAt
+    FROM thread_events stop
     JOIN room_members m ON m.thread_id = stop.thread_id JOIN team_boards b ON b.room = m.room
     WHERE stop.thread_id = ${member} AND ${lifecycleEvent(sql, sql`stop.payload`)}
       AND json_extract(stop.payload, '$._tag') = 'RunCancelled'
@@ -33,8 +51,15 @@ export const memberStopped = (sql: SqlClient.SqlClient, member: ThreadId) =>
           AND ${receiptEvent(sql, sql`q.payload`)} AND json_extract(q.payload, '$._tag') = 'InputQueued'
           AND json_type(q.payload, '$.origin') IS NULL AND json_type(q.payload, '$.background') IS NULL
       )
-    LIMIT 1
-  `.pipe(Effect.map((rows) => rows.length > 0))
+      AND NOT EXISTS (
+        SELECT 1 FROM thread_events a WHERE a.thread_id = stop.thread_id
+          AND a.sequence > stop.sequence AND ${acceptedEvent(sql, sql`a.payload`)}
+      )
+    ORDER BY stop.sequence DESC LIMIT 1
+  `.pipe(Effect.map(([stop]) => stop && { member, stoppedAt: stop.stoppedAt }))
+
+export const memberStopped = (sql: SqlClient.SqlClient, member: ThreadId) =>
+  Effect.map(userStop(sql, member), (stop) => stop !== undefined)
 
 export const checkMemberStopped = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
@@ -45,8 +70,13 @@ export const checkMemberStopped = Effect.fnUntraced(function* (
   }
 })
 
+type Invitation = {
+  readonly objective: ObjectiveId
+  readonly member: ThreadId
+  readonly inputId: InputId
+}
+
 type PeerDispatch = {
-  readonly receipt: BoardReceipt & { readonly inputId: InputId }
   readonly intent: ThreadRequest
   readonly closed: boolean
 }
@@ -54,15 +84,8 @@ type PeerDispatch = {
 export const savedDispatch = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   actor: BoardExecution,
-  member: ThreadId,
-  receipt: BoardReceipt,
+  { objective, member, inputId }: Invitation,
 ) {
-  const { inputId, objective } = receipt
-
-  if (!inputId) {
-    return yield* new BoardError({ reason: 'Unavailable' })
-  }
-
   const rows = yield* sql<SavedRow & { readonly closed: number }>`
     SELECT e.sequence, e.recorded_at AS recordedAt, e.payload, e.output_zstd, i.retired OR EXISTS (
       SELECT 1 FROM thread_events
@@ -92,7 +115,6 @@ export const savedDispatch = Effect.fnUntraced(function* (
   }
 
   return {
-    receipt: { ...receipt, inputId },
     intent,
     closed: rows[0]?.closed === 1,
   } satisfies PeerDispatch
@@ -101,58 +123,112 @@ export const savedDispatch = Effect.fnUntraced(function* (
 export const reserveInvitation = (
   sql: SqlClient.SqlClient,
   { threadId }: BoardExecution,
-  invitation: {
-    readonly objective: ObjectiveId
-    readonly member: ThreadId
-    readonly inputId: InputId
-  },
+  invitation: Invitation,
 ) => sql`
   INSERT INTO board_invitations(input_id, objective, thread_id, source, retired)
   VALUES (${invitation.inputId}, ${invitation.objective}, ${invitation.member}, ${threadId}, 0)
 `
 
-export const dispatchPeer = Effect.fnUntraced(function* (
+export const memberInvitations = (
+  { operation }: BoardExecution,
+  { objective }: BoardReceipt,
+  members: BoardInvite['members'],
+) =>
+  Arr.map(members, (member): Invitation => ({
+    objective,
+    member,
+    inputId: InputId.make('invitation:' + jsonDigest([operation, member])),
+  }))
+
+type Stops = BoardProposal & { readonly _tag: 'Resume' }
+
+const resumeStopped = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   actor: BoardExecution,
-  { member, revision }: { readonly member: ThreadId; readonly revision: number },
+  members: Stops['members'],
+) {
+  const { decisions, messagedAt = 0 } = actor
+
+  const decided = (action: 'Approved' | 'Declined') =>
+    decisions.flatMap(({ action: taken, proposal }) =>
+      taken === action && proposal._tag === 'Resume' ? proposal.members : [],
+    )
+
+  const kept = new Set(decided('Declined').map(({ member }) => member))
+
+  if (members.some(({ member }) => kept.has(member))) {
+    return yield* new BoardError({ reason: 'KeptStopped' })
+  }
+
+  const approved = decided('Approved')
+  const pending = members.filter((stop) => !approved.some((entry) => Equal.equals(entry, stop)))
+
+  if (pending.some(({ stoppedAt }) => stoppedAt >= messagedAt)) {
+    return yield* new BoardError({ reason: 'Stopped' })
+  }
+
+  return Arr.isArrayNonEmpty(pending)
+    ? yield* proposeTeam(sql, actor, { _tag: 'Resume', members: pending })
+    : undefined
+})
+
+export const invitePeers = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  actor: BoardExecution,
+  { members }: BoardInvite,
   toolCallId: ToolCallId,
   capacity: boolean,
 ) {
   const { objective, room } = yield* accessBoard(sql, actor)
 
-  const [eligible] = yield* sql`
+  yield* checkBoardBudget(sql, actor)
+
+  const eligible = yield* sql`
     SELECT 1 FROM room_members m JOIN threads t ON t.id = m.thread_id
-    WHERE m.room = ${room} AND t.id = ${member} AND t.id <> ${actor.threadId} AND t.read_only = 0
-      AND NOT EXISTS (SELECT 1 FROM thread_starts WHERE id = t.id)
+    WHERE m.room = ${room} AND t.id IN ${sql.in(members)} AND t.id <> ${actor.threadId}
+      AND t.read_only = 0 AND NOT EXISTS (SELECT 1 FROM thread_starts WHERE id = t.id)
   `
 
-  if (!actor.mayCoordinate || !eligible) {
+  if (!actor.mayCoordinate || eligible.length !== members.length) {
     return yield* new BoardError({ reason: 'Denied' })
   }
 
-  yield* checkMemberStopped(sql, member)
+  const stops = yield* Effect.forEach(members, (member) => userStop(sql, member))
+  const stopped = stops.filter((stop) => stop !== undefined)
+
+  if (Arr.isArrayNonEmpty(stopped)) {
+    const question = yield* resumeStopped(sql, actor, stopped)
+
+    if (question) {
+      return question
+    }
+  }
 
   if (!capacity) {
     return yield* new BoardError({ reason: 'Limit' })
   }
 
-  const receipt = yield* advanceBoard(sql, { objective, revision })
-  const inputId = InputId.make('invitation:' + actor.operation)
+  const receipt = yield* advanceBoard(sql, objective)
+  const resumed = new Set(stopped.map(({ member }) => member))
 
-  yield* reserveInvitation(sql, actor, { objective, member, inputId })
+  for (const invitation of memberInvitations(actor, receipt, members)) {
+    const { member, inputId } = invitation
 
-  yield* saveDispatch(sql, actor, {
-    _tag: 'ThreadRequested',
-    runId: actor.runId,
-    request: inputId,
-    target: member,
-    toolCallId,
-    text: invitationText,
-    notify: false,
-    invitation: objective,
-  })
+    yield* reserveInvitation(sql, actor, invitation)
 
-  return { ...receipt, inputId }
+    yield* saveDispatch(sql, actor, {
+      _tag: 'ThreadRequested',
+      runId: actor.runId,
+      request: inputId,
+      target: member,
+      toolCallId,
+      text: resumed.has(member) ? resumedText : invitationText,
+      notify: false,
+      invitation: objective,
+    })
+  }
+
+  return receipt
 })
 
 export const saveDispatch = Effect.fnUntraced(function* (

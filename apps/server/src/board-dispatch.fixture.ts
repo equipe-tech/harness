@@ -1,3 +1,4 @@
+import type { BoardInvite } from '@harness/contracts/board'
 import { RunId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
 
@@ -11,7 +12,7 @@ export const opened = Effect.gen(function* () {
   const { board, plan, asSource, target } = room
   const { objective } = yield* asSource(approveTeam(room, plan('open')))
   const identity = plan('dispatch')
-  const args = { member: target, revision: 1 }
+  const args: BoardInvite = { members: [target] }
   const invite = asSource(board.invitePeer(identity, args, true))
 
   return { ...room, objective, identity, invite, args }
@@ -20,7 +21,7 @@ export const opened = Effect.gen(function* () {
 export const dispatched = Effect.gen(function* () {
   const room = yield* opened
   const { source, store, objective, invite } = room
-  const { receipt: saved } = yield* invite
+  const { reservation: saved } = yield* invite
 
   const intent = yield* Effect.fromNullishOr(
     tagged(yield* store.read(source), 'ThreadRequested')[0],

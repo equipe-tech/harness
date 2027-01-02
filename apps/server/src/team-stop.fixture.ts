@@ -59,9 +59,9 @@ export const openedTeam = Effect.gen(function* () {
   const early = ThreadId.make('early')
   const late = ThreadId.make('late')
 
-  const startPeer = (peer: ThreadId, revision: number) => {
+  const startPeer = (peer: ThreadId) => {
     const title = 'Agent ' + peer
-    const command: BoardStart = { revision, peers: [{ title, task: 'Help', checkout: 'current' }] }
+    const command: BoardStart = { peers: [{ title, task: 'Help', checkout: 'current' }] }
 
     return asSource(
       board.startPeers(plan('start-' + peer), command, true, {

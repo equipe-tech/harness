@@ -134,7 +134,7 @@ type Board = {
   readonly title: string
   readonly criteria: string | null
   readonly reviewer: ThreadId | null
-  readonly generation: number | null
+  readonly version: number | null
   readonly sealed: number | null
 }
 
@@ -148,7 +148,7 @@ const readableBoard = (
         (SELECT origin.title FROM threads origin JOIN room_members present
           ON present.thread_id=origin.id AND present.room=b.room WHERE origin.id=o.origin),
         json_extract(t.thread_group, '$.name')
-      ) AS title, a.criteria, a.reviewer, a.generation, a.sealed_revision AS sealed
+      ) AS title, a.criteria, a.reviewer, a.generation + a.changes AS version, a.sealed_revision AS sealed
       FROM (SELECT b.room AS reading, t.id AS reader ${boardReaders(sql)}
         AND b.room=${room} AND b.project=${project} AND b.group_id=${group} AND t.id=${member})
       JOIN team_boards b ON b.room=reading JOIN threads t ON t.id=reader

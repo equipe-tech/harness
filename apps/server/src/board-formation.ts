@@ -1,6 +1,11 @@
 import { latestDecision, refusedProposal } from '@harness/agent-loop/run-authority'
 import { BoardError, boardLimits } from '@harness/contracts/board'
-import type { BoardAudience, BoardOpening, BoardProposal } from '@harness/contracts/board'
+import type {
+  BoardAudience,
+  BoardOpening,
+  BoardProposal,
+  ObjectiveId,
+} from '@harness/contracts/board'
 import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
@@ -15,7 +20,7 @@ type Sql = SqlClient.SqlClient
 const guaranteed = Effect.fnUntraced(function* (
   sql: Sql,
   actor: BoardExecution,
-  current: Parameters<typeof advanceBoard>[1],
+  objective: ObjectiveId,
   criteria: string,
 ) {
   const command = JSON.stringify(['Open', criteria])
@@ -25,7 +30,7 @@ const guaranteed = Effect.fnUntraced(function* (
     return saved
   }
 
-  const receipt = yield* advanceBoard(sql, current)
+  const receipt = yield* advanceBoard(sql, objective)
 
   yield* startGuarantee(sql, actor, receipt, { criteria, tasks: [] })
 
@@ -51,7 +56,7 @@ const newBoard = Effect.fnUntraced(function* (
   actor: BoardExecution,
   { criteria }: BoardOpening,
 ) {
-  const allowed = actor.mayCoordinate && (criteria === undefined || actor.directed)
+  const allowed = actor.mayCoordinate && (criteria === undefined || actor.messagedAt !== undefined)
 
   if (!allowed || refusedProposal(actor.decisions, 'Open')) {
     return yield* new BoardError({ reason: 'Denied' })
@@ -85,10 +90,11 @@ export const formBoard = Effect.fnUntraced(function* (
   }
 
   const { objective, revision } = board
-  const current = { objective, revision }
 
   return {
     _tag: 'Opened' as const,
-    receipt: criteria ? yield* guaranteed(sql, actor, current, criteria) : current,
+    receipt: criteria
+      ? yield* guaranteed(sql, actor, objective, criteria)
+      : { objective, revision },
   }
 })

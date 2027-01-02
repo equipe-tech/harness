@@ -29,23 +29,20 @@ const receipt = Schema.decodeUnknownSync(Schema.fromJsonString(BoardReceipt))
 const snapshot = Schema.decodeUnknownSync(Schema.fromJsonString(BoardSnapshot))
 
 const create = turn('plan_board', 'create', {
-  revision: 2,
-  action: { _tag: 'Create', title: 'Check imports', expected: 'Report', needs: [] },
+  action: { _tag: 'Create', tasks: [{ title: 'Check imports', expected: 'Report', needs: [] }] },
 })
 
-const invite = (room: Room) =>
-  turn('invite_peer', 'invite-reviewer', { revision: 1, member: room.target })
+const invite = (room: Room) => turn('invite_peers', 'invite-reviewer', { members: [room.target] })
 
 const wait = turn('wait_board', 'listen', { until: 'Ready' })
 
 const review = [
   turn('board', 'read', {}),
-  turn('work_board', 'claim', { revision: 3, action: { _tag: 'Claim' } }),
+  turn('work_board', 'claim', { action: { _tag: 'Claim' } }),
   ((request) => {
     const { task, attempt } = receipt(completed(request, 'claim'))
 
     return turn('work_board', 'finish', {
-      revision: 4,
       action: {
         _tag: 'Complete',
         task: task ?? '',
@@ -151,7 +148,7 @@ const delivered = Effect.fnUntraced(function* (
   const last = yield* Effect.fromNullishOr(requests.at(-1))
 
   expect(last.runId).toBe(run)
-  expect(names(last)).not.toContain('invite_peer')
+  expect(names(last)).not.toContain('invite_peers')
   expect(names(last)).not.toContain('start_thread')
   expect(names(last)).not.toContain('message_thread')
   expect(coordinationScope(events, run)).toBe('Notices')

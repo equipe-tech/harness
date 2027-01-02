@@ -34,9 +34,12 @@ test('a late registration keeps the original actor and respects recent uncounted
     Effect.gen(function* () {
       const task = yield* create()
 
-      yield* mutate(3, { _tag: 'Edit', task, title: 'Compile all', reason: 'Scope' }, review)
+      yield* mutate(
+        { _tag: 'Edit', task, version: 1, title: 'Compile all', reason: 'Scope' },
+        review,
+      )
 
-      const other = yield* create(4, [], review)
+      const other = yield* create([], review)
 
       yield* history(sql, room, source, target, 20)
 
@@ -105,7 +108,7 @@ test('a Room reservation between signal and acceptance permanently blocks that B
 
       expect(yield* admit(wait.operation)).toBeUndefined()
 
-      const next = yield* create(3)
+      const next = yield* create()
 
       expect(yield* admit(wait.operation)).toEqual({
         until: 'Ready',
@@ -124,11 +127,11 @@ test('a pair block at admission covers all tasks and condition kinds released by
   withSignals(({ sql, room, source, target, register, create, claim, mutate, admit }) =>
     Effect.gen(function* () {
       const task = yield* create()
-      const dependent = yield* create(3, [task])
-      const attempt = yield* claim(4, task)
+      const dependent = yield* create([task])
+      const attempt = yield* claim(task)
       const ready = yield* register(7, { until: 'Ready', task: dependent })
 
-      yield* mutate(5, { _tag: 'Complete', task, attempt, result: 'Done', evidence: 'Log' })
+      yield* mutate({ _tag: 'Complete', task, attempt, result: 'Done', evidence: 'Log' })
 
       yield* history(sql, room, source, target, 20)
 
@@ -292,18 +295,18 @@ test.each([
     withSignals(({ sql, room, source, target, register, create, claim, mutate, review, admit }) =>
       Effect.gen(function* () {
         const task = yield* create()
-        const other = yield* create(3)
+        const other = yield* create()
 
-        yield* claim(4, other, review)
+        yield* claim(other, review)
 
-        const attempt = yield* claim(5, task)
+        const attempt = yield* claim(task)
         const wait = yield* register(7, { until: 'Help', task })
 
         if (stage === 'mutation') {
           yield* history(sql, room, source, target, 20)
         }
 
-        yield* mutate(6, { _tag: 'Complete', task, attempt, result: 'Done', evidence: 'Log' })
+        yield* mutate({ _tag: 'Complete', task, attempt, result: 'Done', evidence: 'Log' })
 
         if (stage === 'admission') {
           yield* history(sql, room, source, target, 20)

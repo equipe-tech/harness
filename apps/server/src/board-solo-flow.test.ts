@@ -21,7 +21,7 @@ import { workspaceStream } from './workspace-rpc.fixture.ts'
 const sender = ThreadId.make('outside')
 const brief = 'Reproduce the import failure and share the finding.'
 const investigator = { title: 'Investigator', task: brief, checkout: 'current' }
-const proposal = { revision: 3, peers: [investigator] }
+const proposal = { peers: [investigator] }
 const start = 'start_peers ' + JSON.stringify(proposal)
 const reply = { _tag: 'Answered', answers: [{ choices: ['Start these peers'] }] } as const
 
@@ -32,15 +32,14 @@ const plan = [
   'script',
   'open_team ' + JSON.stringify({}),
   'plan_board ' +
-    JSON.stringify({ revision: 1, action: { _tag: 'Create', ...reproduce, needs: [] } }),
+    JSON.stringify({ action: { _tag: 'Create', tasks: [{ ...reproduce, needs: [] }] } }),
   'plan_board ' +
     JSON.stringify({
-      revision: 2,
-      action: { _tag: 'Create', ...repair, needs: ['$result[1].task'] },
+      action: { _tag: 'Create', tasks: [{ ...repair, needs: ['$result[1].created[0]'] }] },
     }),
   start,
   start,
-  'wait_board ' + JSON.stringify({ until: 'Ready', task: '$result[2].task' }),
+  'wait_board ' + JSON.stringify({ until: 'Ready', task: '$result[2].created[0]' }),
   'board {}',
   'say Reviewed the newly ready work.',
 ].join('\n')
@@ -49,7 +48,7 @@ const finding = 'An empty row breaks the importer.'
 const result = 'Reproduced on a one-line CSV.'
 const evidence = 'empty-row.csv fails with MissingColumn on line 1.'
 const privateReply = 'My private investigation notes are in draft-923.'
-const claim = { revision: 4, action: { _tag: 'Claim' } }
+const claim = { action: { _tag: 'Claim' } }
 
 const invitationScript = [
   'script',
@@ -59,7 +58,6 @@ const invitationScript = [
   'board {}',
   'work_board ' +
     JSON.stringify({
-      revision: 5,
       action: {
         _tag: 'Complete',
         task: '$result[1].task',
@@ -323,7 +321,7 @@ describe.skipIf(process.platform !== 'darwin')('a solo DM on the sandboxed QA se
     const { target, create } = observed.placement
     const [open, first, second] = calls(sent)
     const { objective } = receipt(open?.output)
-    const { task } = receipt(first?.output)
+    const [task] = receipt(first?.output).created ?? []
     const request = create.inputId
     const origin = { kind: 'Request', thread: sender, request, invitation: objective }
     const [read] = calls(received)
@@ -358,7 +356,7 @@ describe.skipIf(process.platform !== 'darwin')('a solo DM on the sandboxed QA se
         { ...reproduce, id: task, author: sender, needs: [], state: { _tag: 'Open' } },
         {
           ...repair,
-          id: receipt(second?.output).task,
+          id: receipt(second?.output).created?.[0],
           author: sender,
           needs: [task],
           state: { _tag: 'Open' },
@@ -403,7 +401,7 @@ describe.skipIf(process.platform !== 'darwin')('a solo DM on the sandboxed QA se
 
     expect(finish).toMatchObject({
       name: 'work_board',
-      arguments: { revision: 5, action: { _tag: 'Complete', task, attempt, result, evidence } },
+      arguments: { action: { _tag: 'Complete', task, attempt, result, evidence } },
     })
 
     expect(receipt(finish?.output)).toMatchObject({ objective, task, revision: 6 })

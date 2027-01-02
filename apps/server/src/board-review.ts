@@ -21,18 +21,18 @@ export const reviewState = (
   {
     criteria,
     reviewer,
-    generation,
+    version,
     sealed,
-  }: Pick<TeamBoard, 'criteria' | 'reviewer' | 'generation' | 'sealed'>,
+  }: Pick<TeamBoard, 'criteria' | 'reviewer' | 'version' | 'sealed'>,
   reviewed: BoardTaskId | undefined,
 ) => {
-  if (criteria === null || generation === null) {
+  if (criteria === null || version === null) {
     return
   }
 
   const status = sealed !== null ? 'Sealed' : reviewed ? 'Ready' : 'Working'
 
-  return { criteria, reviewer, generation, status }
+  return { criteria, reviewer, version, status }
 }
 
 export const boardSnapshot = Effect.fnUntraced(function* (sql: Sql, actor: BoardExecution) {
@@ -40,6 +40,11 @@ export const boardSnapshot = Effect.fnUntraced(function* (sql: Sql, actor: Board
   const { objective, revision, origin } = board
   const tasks = yield* savedBoardTasks(sql, objective)
   const review = reviewState(board, reviewedTask(tasks))
+
+  const members = yield* sql`
+    SELECT t.id, t.title FROM room_members m JOIN threads t ON t.id=m.thread_id
+    WHERE m.room=${board.room} ORDER BY t.id
+  `
 
   const stopped = yield* sql<{ readonly task: BoardTaskId }>`
     SELECT task FROM board_stopped_tasks WHERE objective=${objective}
@@ -49,6 +54,7 @@ export const boardSnapshot = Effect.fnUntraced(function* (sql: Sql, actor: Board
     objective,
     revision,
     origin,
+    members,
     tasks,
     ...(review && { review }),
     ready: readyBoardTasks(tasks),
@@ -59,8 +65,8 @@ export const boardSnapshot = Effect.fnUntraced(function* (sql: Sql, actor: Board
 const seal = Effect.fnUntraced(function* (
   sql: Sql,
   { threadId }: BoardExecution,
-  { objective }: TeamBoard,
-  { revision, generation, assessment, report }: BoardReview,
+  { objective, revision, generation }: TeamBoard,
+  { assessment, report }: BoardReview,
 ) {
   if (!reviewedTask(yield* savedBoardTasks(sql, objective))) {
     return yield* new BoardError({ reason: 'NotReady' })
@@ -96,9 +102,7 @@ export const reviewObjective = Effect.fnUntraced(function* (
     return yield* new BoardError({ reason: 'Denied' })
   }
 
-  const { objective } = board
-  const { revision, generation } = decision
-
+  const { objective, revision } = board
   const command = JSON.stringify(['Review', jsonDigest(decision)])
 
   if (yield* recordedBoardChange(sql, actor, command)) {
@@ -109,7 +113,7 @@ export const reviewObjective = Effect.fnUntraced(function* (
     return yield* new BoardError({ reason: 'Conflict' })
   }
 
-  if (board.revision !== revision || board.generation !== generation) {
+  if (board.version !== decision.version) {
     return yield* new BoardError({ reason: 'Changed' })
   }
 

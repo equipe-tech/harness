@@ -17,6 +17,7 @@ const peer = { ...member, threadId: ThreadId.make('reviewer') }
 
 const fix: BoardTask = {
   id: BoardTaskId.make('fix'),
+  version: 1,
   author: peer.threadId,
   title: 'Fix import',
   expected: 'Build passes',
@@ -32,8 +33,15 @@ const claimed: BoardTask = { ...fix, state: { _tag: 'Claimed', ...binding } }
 const suspended: BoardTask = { ...fix, state: { _tag: 'Suspended', ...binding } }
 const release: BoardAction = { _tag: 'Release', task: fix.id, attempt }
 const block: BoardAction = { _tag: 'Block', task: fix.id, attempt, reason: 'Missing package' }
-const resolve: BoardAction = { _tag: 'Resolve', task: fix.id, resolution: 'Installed package' }
-const cancel = { _tag: 'Cancel', task: fix.id, reason: 'Import removed' } as const
+
+const resolve: BoardAction = {
+  _tag: 'Resolve',
+  task: fix.id,
+  attempt,
+  resolution: 'Installed package',
+}
+
+const cancel = { _tag: 'Cancel', task: fix.id, version: 1, reason: 'Import removed' } as const
 
 const complete: BoardAction = {
   _tag: 'Complete',
@@ -46,6 +54,7 @@ const complete: BoardAction = {
 const edit = (task: BoardTask, needs: ReadonlyArray<BoardTaskId>): BoardAction => ({
   _tag: 'Edit',
   task: task.id,
+  version: task.version,
   needs,
   reason: 'New order',
 })
@@ -59,9 +68,7 @@ const boardRefusal = (tasks: ReadonlyArray<BoardTask>, action: BoardAction, acto
 test('creates an attributed task while fewer than 128 tasks are unfinished', () => {
   const create: BoardAction = {
     _tag: 'Create',
-    title: 'Review fix',
-    expected: 'Findings',
-    needs: [fix.id],
+    tasks: [{ title: 'Review fix', expected: 'Findings', needs: [fix.id] }],
   }
 
   const tasks = Array.from({ length: 126 }, (_, i) => ({
@@ -75,7 +82,8 @@ test('creates an attributed task while fewer than 128 tasks are unfinished', () 
   ]
 
   expect(applyBoardAction([...finished, ...tasks, docs], create)).toEqual({
-    id: BoardTaskId.make('task:' + 'a'.repeat(64)),
+    id: BoardTaskId.make('task:' + 'a'.repeat(64) + ':0'),
+    version: 1,
     author: ThreadId.make('developer'),
     title: 'Review fix',
     expected: 'Findings',
@@ -169,6 +177,7 @@ test('a peer can resolve a blocker without losing replanned prerequisites', () =
     _tag: 'Blocked',
     reason: 'Missing package',
     member: ThreadId.make('developer'),
+    attempt,
   })
 
   expect(readyBoardTasks([blocked])).toEqual([])

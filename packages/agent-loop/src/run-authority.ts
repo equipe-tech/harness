@@ -182,6 +182,7 @@ export const unattendedRequests = (events: ReadonlyArray<ThreadEvent>) => {
 
 export const useTeamGroup = 'Use this group'
 export const startTeamPeers = 'Start these peers'
+export const resumeMembers = 'Resume'
 export const recoverAttempt = 'Reopen this task'
 export const changeCriteria = 'Change the criteria'
 export const endGuarantee = 'End the guarantee'
@@ -192,6 +193,8 @@ const approvalLabel = (proposal: BoardProposal) => {
       return useTeamGroup
     case 'Peers':
       return startTeamPeers
+    case 'Resume':
+      return resumeMembers
     case 'Recover':
       return recoverAttempt
     case 'Criteria':
@@ -311,7 +314,7 @@ type Origin =
 
 export type PlanningOrigin = Origin & {
   readonly inputId: InputId
-  readonly directed: boolean
+  readonly messagedAt?: number
   readonly mayCoordinate: boolean
   readonly decisions: ReadonlyArray<TeamDecision>
 }
@@ -348,10 +351,12 @@ export const planningOrigin = (
     return
   }
 
+  const message = runInputs(events, runId).findLast(userMessage)
+
   return {
     ...origin,
     inputId: first.inputId,
-    directed: runInputs(events, runId).some(userMessage),
+    ...(message && { messagedAt: message.recordedAt ?? 0 }),
     mayCoordinate: runMayCoordinate(events, runId),
     decisions: teamDecisions(events, runId),
   }

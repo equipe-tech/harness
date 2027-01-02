@@ -6,7 +6,7 @@ import { Array as Arr, Function } from 'effect'
 import type { AppModel } from '../app-state.ts'
 import type { ArchiveChange } from './components/ThreadArchive.ts'
 import { counted } from './count-label.ts'
-import { hasParent, isArchived, latestFirst, waitText } from './thread-summary.ts'
+import { hasParent, isArchived, latestFirst, onlyWaits, waitText } from './thread-summary.ts'
 
 export const isRoomMember = (
   thread: ThreadSummary,
@@ -116,7 +116,7 @@ export const roomMemberRows = Function.memoize((threads: Workspace['threads']) =
     ({ thread }) => thread.waitingFor?.length === 1 && listensToRoom(thread),
   ).length
 
-  const held = running.filter(({ thread }) => thread.waitingFor !== undefined).length - listening
+  const held = running.filter(({ thread }) => onlyWaits(thread)).length - listening
 
   const done = rows('Done')
   const failed = rows('Failed')

@@ -125,19 +125,19 @@ test('a retry reuses one invitation at capacity but a conflicting operation does
       const board = yield* reopen()
 
       expect(yield* asSource(board.invitePeer(identity, args, false))).toMatchObject({
-        receipt: saved,
+        reservation: saved,
         closed: false,
         intent: { request: saved.inputId },
       })
 
       expect(
-        yield* Effect.flip(asSource(board.invitePeer(identity, { ...args, revision: 2 }, true))),
+        yield* Effect.flip(asSource(board.invitePeer(identity, { members: [source] }, true))),
       ).toMatchObject({ reason: 'Conflict' })
 
+      const selector = { ...args, objective: saved.objective }
+
       expect(
-        yield* Effect.flip(
-          asSource(board.invitePeer(identity, { ...args, objective: saved.objective }, true)),
-        ),
+        yield* Effect.flip(asSource(board.invitePeer(identity, selector, true))),
       ).toMatchObject({ reason: 'InvalidInput' })
 
       expect(tagged(yield* store.read(source), 'ThreadRequested')).toHaveLength(1)
@@ -152,7 +152,7 @@ test('a retry reuses one invitation at capacity but a conflicting operation does
 
       expect(yield* asSource(board.invitePeer(identity, args, false))).toMatchObject({
         closed: true,
-        receipt: saved,
+        reservation: saved,
       })
 
       yield* sql`UPDATE board_invitations SET retired=1`
@@ -184,7 +184,7 @@ test('an interrupted intent and exhausted request capacity consume no revision o
       expect(tagged(yield* store.read(source), 'ThreadRequested')).toEqual([])
       expect(yield* sql`SELECT count(*) FROM board_invitations`.values).toEqual([[0]])
       expect(yield* sql`SELECT revision FROM board_objectives`.values).toEqual([[1]])
-      expect(yield* invite).toMatchObject({ receipt: { revision: 2 }, closed: false })
+      expect(yield* invite).toMatchObject({ reservation: { revision: 2 }, closed: false })
     }),
   ))
 
@@ -193,9 +193,8 @@ test('a matching private input ID remains private and cannot turn into an invita
     Effect.gen(function* () {
       const { store, sql, source, identity, target, invite } = yield* opened
 
-      const request = InputId.make(
-        'invitation:' + jsonDigest([source, identity.runId, identity.toolCallId]),
-      )
+      const operation = jsonDigest([source, identity.runId, identity.toolCallId])
+      const request = InputId.make('invitation:' + jsonDigest([operation, target]))
 
       const [privateInput] = startedInput(request, reviewer, 'Private message.')
 
@@ -416,7 +415,7 @@ test.each(['waiting', 'queued', 'accepted'])(
         expect(tagged(events, 'ThreadRequestClosed')).toMatchObject([{ status: 'completed' }])
         expect(JSON.stringify(events)).not.toContain('Private command title')
         expect(tagged(peer, 'InputAccepted')).toHaveLength(2)
-        expect(names(provider.requestAt(0))).not.toContain('invite_peer')
+        expect(names(provider.requestAt(0))).not.toContain('invite_peers')
         expect(names(provider.requestAt(0))).toContain('board')
 
         expect(decode(completed(provider.requestAt(1), 'read'))).toMatchObject({

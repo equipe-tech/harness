@@ -1,7 +1,7 @@
 import { Schema, SchemaGetter, Tuple } from 'effect'
 
 import { BackgroundCommand } from './background-command.ts'
-import { BoardProposal, BoardReport, BoardWait, ObjectiveId } from './board.ts'
+import { BoardProposal, BoardReport, ParkedBoardWait, ObjectiveId } from './board.ts'
 import { cellImageByteLimit, CheckpointDigest, ScriptCall } from './cell-script.ts'
 import { CellId, InputId, NoticeId, ResponseId, RunId, ThreadId, ToolCallId } from './ids.ts'
 import { attachmentCountLimit, InputAttachment, InputAttachments } from './input-attachment.ts'
@@ -269,7 +269,7 @@ export const ThreadEventData = Schema.Union([
     runId: RunId,
     toolCallId: ToolCallId,
     nested: Schema.optionalKey(NestedToolCall),
-    boardWait: Schema.optionalKey(BoardWait),
+    boardWait: Schema.optionalKey(ParkedBoardWait),
   }),
   Schema.TaggedStruct('ToolCallFinished', {
     runId: RunId,

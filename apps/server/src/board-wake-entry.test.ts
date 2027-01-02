@@ -387,7 +387,7 @@ test.each([
         expect(turns).toEqual(['started'])
         expect(provider.requests.map((request) => request.runId)).toEqual([runId])
         expect(names(provider.requestAt(0))).toContain('board')
-        expect(names(provider.requestAt(0)).includes('invite_peer')).toBe(full)
+        expect(names(provider.requestAt(0)).includes('invite_peers')).toBe(full)
         expect(tagged(events, 'InputAccepted')).toHaveLength(inputs)
         expect(tagged(events, 'RunEnded')).toMatchObject([{ runId }])
         expect(yield* debit).toEqual([[debits]])

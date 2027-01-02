@@ -72,7 +72,7 @@ const ready = Effect.fnUntraced(function* (fixture: Room, source: ThreadId, sign
   const session = yield* startBoard({ ...fixture, source })
   const { plan, asSource, board } = session
 
-  const { objective } = yield* asSource(
+  yield* asSource(
     source === fixture.source
       ? approveTeam({ ...session, store: fixture.store }, plan('open'))
       : openSolo(board, plan('open')),
@@ -80,9 +80,7 @@ const ready = Effect.fnUntraced(function* (fixture: Room, source: ThreadId, sign
 
   const create = asSource(
     board.mutate(plan('create'), {
-      objective,
-      revision: 1,
-      action: { _tag: 'Create', title: 'Build', expected: 'Artifact', needs: [] },
+      action: { _tag: 'Create', tasks: [{ title: 'Build', expected: 'Artifact', needs: [] }] },
     }),
   )
 

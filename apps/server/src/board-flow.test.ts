@@ -15,8 +15,10 @@ const grouped = ThreadId.make('member-1')
 const open = 'open_team ' + JSON.stringify({})
 
 const task = {
-  revision: 1,
-  action: { _tag: 'Create', title: 'Reproduce', expected: 'A failing fixture', needs: [] },
+  action: {
+    _tag: 'Create',
+    tasks: [{ title: 'Reproduce', expected: 'A failing fixture', needs: [] }],
+  },
 }
 
 const follow = (client: ServerClient['Service'], id: ThreadId) =>

@@ -81,10 +81,6 @@ test('a cancelled peer needs exact consent, then a new run can reclaim only with
 
       expect(yield* Effect.flip(recover(wrong))).toMatchObject({ reason: 'NotOwner' })
 
-      expect(yield* Effect.flip(recover({ ...command, revision: 5 }))).toMatchObject({
-        reason: 'Changed',
-      })
-
       expect(
         yield* Effect.flip(asSource(board.planning(plan('direct'), command, true))),
       ).toMatchObject({ reason: 'InvalidInput' })
@@ -96,12 +92,11 @@ test('a cancelled peer needs exact consent, then a new run can reclaim only with
       expect(yield* Effect.flip(recover(wrong))).toMatchObject({ reason: 'Conflict' })
 
       expect(yield* Effect.flip(recover(command, 'new-operation'))).toMatchObject({
-        reason: 'Changed',
+        reason: 'NotOwner',
+        task: { id: task, state: { _tag: 'Open' } },
       })
 
-      const invite = asSource(
-        board.invitePeer(plan('again'), { member: target, revision: 7 }, true),
-      )
+      const invite = asSource(board.invitePeer(plan('again'), { members: [target] }, true))
 
       expect(yield* Effect.flip(invite)).toMatchObject({ reason: 'Stopped' })
 
@@ -110,7 +105,7 @@ test('a cancelled peer needs exact consent, then a new run can reclaim only with
         ended(RunId.make('dm')),
       ])
 
-      const { receipt: again } = yield* invite
+      const { reservation: again } = yield* invite
 
       const next = { ...review('again'), runId: RunId.make('again') }
 
@@ -132,16 +127,14 @@ test('a cancelled peer needs exact consent, then a new run can reclaim only with
         { _tag: 'InputAccepted', inputId: again.inputId, runId: next.runId },
       ])
 
-      const taken = yield* asTarget(
-        board.mutate(next, { revision: 8, action: { _tag: 'Claim', task } }),
-      )
+      const taken = yield* asTarget(board.mutate(next, { action: { _tag: 'Claim', task } }))
 
       const fresh = yield* Effect.fromNullishOr(taken.attempt)
 
       expect(fresh).not.toBe(attempt)
 
       const late = { _tag: 'Complete', task, attempt, result: 'Late', evidence: 'Old' } as const
-      const change = { revision: 9, action: late }
+      const change = { action: late }
 
       expect(yield* Effect.flip(asTarget(board.mutate(review('late'), change)))).toMatchObject({
         reason: 'Denied',
@@ -206,15 +199,15 @@ test('an approval still opens the task after the Room and the rest of the Board 
   run(
     Effect.gen(function* () {
       const team = yield* suspendedWork()
-      const { answer, asSource, command, create, read, recover, task } = team
+      const { answer, asSource, create, read, recover, task } = team
 
       yield* answer()
 
       yield* post(team, 'After approval')
 
-      const added = yield* asSource(create(6))
+      const added = yield* asSource(create())
 
-      expect(yield* recover({ ...command, revision: 7 })).toMatchObject({
+      expect(yield* recover()).toMatchObject({
         receipt: { revision: 8, task },
       })
 
@@ -226,20 +219,18 @@ test('an approval does not take the task from an owner that came back and claime
   run(
     Effect.gen(function* () {
       const team = yield* suspendedWork()
-      const { answer, asTarget, board, command, read, recover, review, store, target, task } = team
+      const { answer, asTarget, board, read, recover, review, store, target, task } = team
       const back = { ...review('resume'), runId: RunId.make('direct') }
 
       yield* answer()
 
       yield* store.appendBatch(target, startedInput(InputId.make('direct'), back.runId))
 
-      const { attempt } = yield* asTarget(
-        board.mutate(back, { revision: 6, action: { _tag: 'Claim', task } }),
-      )
+      const { attempt } = yield* asTarget(board.mutate(back, { action: { _tag: 'Claim', task } }))
 
       yield* store.append(target, ended(back.runId))
 
-      expect(yield* Effect.flip(recover({ ...command, revision: 7 }))).toMatchObject({
+      expect(yield* Effect.flip(recover())).toMatchObject({
         reason: 'NotOwner',
       })
 

@@ -17,8 +17,10 @@ import { completed, names, requestServer } from './thread-requests.fixture.ts'
 const open = () => Stream.make(toolCall('open_team', 'open', {}), responseEnded('ToolUse'))
 
 const task = {
-  revision: 1,
-  action: { _tag: 'Create', title: 'Check imports', expected: 'Build passes', needs: [] },
+  action: {
+    _tag: 'Create',
+    tasks: [{ title: 'Check imports', expected: 'Build passes', needs: [] }],
+  },
 }
 
 const plan = () => Stream.make(toolCall('plan_board', 'plan', task), responseEnded('ToolUse'))

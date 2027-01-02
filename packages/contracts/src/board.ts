@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 
-import { InputId, RoomId, RunId, ThreadId } from './ids.ts'
+import { RoomId, RunId, ThreadId } from './ids.ts'
 import { CreateThread } from './thread-input.ts'
 import { ThreadTitle } from './thread-organization.ts'
 
@@ -22,6 +22,13 @@ export const BoardWait = Schema.Struct({
 })
 
 export type BoardWait = typeof BoardWait.Type
+
+export const ParkedBoardWait = Schema.Struct({
+  ...BoardWait.fields,
+  title: Schema.optionalKey(ThreadTitle),
+})
+
+export type ParkedBoardWait = typeof ParkedBoardWait.Type
 
 export const AttemptId = key.pipe(Schema.brand('AttemptId'))
 
@@ -58,9 +65,11 @@ const peerSpec = Schema.Struct({
   speed: Schema.optionalKey(Schema.NonEmptyString),
 })
 
+const startLimit = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: boardLimits.starts }))
+
 export const BoardStart = Schema.Struct({
-  revision: Schema.Natural,
   peers: Schema.NonEmptyArray(peerSpec).check(Schema.isMaxLength(boardLimits.starts)),
+  limit: Schema.optionalKey(startLimit),
 })
 
 export type BoardStart = typeof BoardStart.Type
@@ -92,7 +101,10 @@ const BoardRecovery = Schema.Struct({
 
 export const BoardProposal = Schema.TaggedUnion({
   Open: { audience: BoardAudience, criteria: Schema.optionalKey(summary) },
-  Peers: { audience: BoardAudience },
+  Peers: { audience: BoardAudience, limit: startLimit },
+  Resume: {
+    members: Schema.NonEmptyArray(Schema.Struct({ member: ThreadId, stoppedAt: Schema.Natural })),
+  },
   Recover: BoardRecovery.fields,
   Criteria: {
     objective: ObjectiveId,
@@ -105,6 +117,7 @@ export type BoardProposal = typeof BoardProposal.Type
 
 export const BoardTask = Schema.Struct({
   id: BoardTaskId,
+  version: Schema.Natural,
   author: ThreadId,
   title: ThreadTitle,
   expected: summary,
@@ -117,7 +130,7 @@ export const BoardTask = Schema.Struct({
   state: Schema.TaggedUnion({
     Open: {},
     Claimed: attempt,
-    Blocked: { reason: summary, member: ThreadId },
+    Blocked: { reason: summary, member: ThreadId, attempt: AttemptId },
     Suspended: attempt,
     Completed: { ...attempt, result: summary, evidence: summary },
     Cancelled: { reason: summary },
@@ -127,16 +140,25 @@ export const BoardTask = Schema.Struct({
 export type BoardTask = typeof BoardTask.Type
 
 const claim = { task: BoardTaskId, attempt: AttemptId }
+const reading = { task: BoardTaskId, version: Schema.Natural }
+
+const BoardDraft = Schema.Struct({
+  name: Schema.optionalKey(key),
+  title: ThreadTitle,
+  expected: summary,
+  needs: Schema.Array(key).check(Schema.isUnique(), Schema.isMaxLength(boardLimits.tasks - 1)),
+  guaranteed: Schema.optionalKey(Schema.Literal(true)),
+  claim: Schema.optionalKey(Schema.Literal(true)),
+})
+
+export type BoardDraft = typeof BoardDraft.Type
 
 export const BoardAction = Schema.TaggedUnion({
   Create: {
-    title: ThreadTitle,
-    expected: summary,
-    needs,
-    guaranteed: Schema.optionalKey(Schema.Literal(true)),
+    tasks: Schema.NonEmptyArray(BoardDraft).check(Schema.isMaxLength(boardLimits.tasks)),
   },
   Edit: {
-    task: BoardTaskId,
+    ...reading,
     title: Schema.optionalKey(ThreadTitle),
     expected: Schema.optionalKey(summary),
     needs: Schema.optionalKey(needs),
@@ -144,20 +166,31 @@ export const BoardAction = Schema.TaggedUnion({
   },
   Claim: { task: Schema.optionalKey(BoardTaskId) },
   Block: { ...claim, reason: summary },
-  Resolve: { task: BoardTaskId, resolution: summary },
+  Resolve: { ...claim, resolution: summary },
   Release: claim,
   Complete: { ...claim, result: summary, evidence: summary },
-  Cancel: { task: BoardTaskId, reason: summary, replacedBy: Schema.optionalKey(needs) },
+  Cancel: { ...reading, reason: summary, replacedBy: Schema.optionalKey(needs) },
 })
 
 export type BoardAction = typeof BoardAction.Type
+
+const settlements = [
+  BoardAction.cases.Block,
+  BoardAction.cases.Release,
+  BoardAction.cases.Complete,
+] as const
+
+const BoardSettlement = Schema.Union(settlements)
+
+export type BoardSettlement = typeof BoardSettlement.Type
+
+export const settlesAttempt = Schema.is(BoardSettlement)
 
 const Guarantee = Schema.TaggedStruct('Guarantee', { criteria: summary, tasks: needs })
 
 export type BoardGuarantee = typeof Guarantee.Type
 
 export const BoardCriteria = Schema.Struct({
-  revision: Schema.Natural,
   action: Schema.TaggedStruct('Criteria', { criteria: Schema.NullOr(summary) }),
 })
 
@@ -171,56 +204,50 @@ const planActions = [
 ] as const
 
 export const BoardMemberPlan = Schema.Struct({
-  revision: Schema.Natural,
   action: Schema.Union(planActions),
 })
 
 export const BoardPlan = Schema.Struct({
-  revision: Schema.Natural,
   action: Schema.Union([...planActions, BoardCriteria.fields.action]),
 })
 
 export const BoardMemberWork = Schema.Struct({
-  revision: Schema.Natural,
-  action: Schema.Union([
-    BoardAction.cases.Claim,
-    BoardAction.cases.Block,
-    BoardAction.cases.Release,
-    BoardAction.cases.Resolve,
-    BoardAction.cases.Complete,
-  ]),
+  action: Schema.Union([BoardAction.cases.Claim, BoardAction.cases.Resolve, ...settlements]),
 })
 
 export const BoardRecover = Schema.Struct({
-  revision: Schema.Natural,
   action: Schema.TaggedStruct('Recover', claim),
 })
 
 export type BoardRecover = typeof BoardRecover.Type
 
 export const BoardWork = Schema.Struct({
-  revision: Schema.Natural,
   action: Schema.Union([BoardMemberWork.fields.action, BoardRecover.fields.action]),
 })
 
 export const BoardInvite = Schema.Struct({
-  revision: Schema.Natural,
-  member: ThreadId,
+  members: Schema.NonEmptyArray(ThreadId).check(
+    Schema.isUnique(),
+    Schema.isMaxLength(boardLimits.starts),
+  ),
 })
+
+export type BoardInvite = typeof BoardInvite.Type
 
 export const BoardReceipt = Schema.Struct({
   objective: ObjectiveId,
   revision: Schema.Natural,
+  created: Schema.optionalKey(Schema.Array(BoardTaskId)),
   task: Schema.optionalKey(BoardTaskId),
-  inputId: Schema.optionalKey(InputId),
+  version: Schema.optionalKey(Schema.Natural),
   attempt: Schema.optionalKey(AttemptId),
+  claimed: Schema.optionalKey(BoardTask),
 })
 
 export type BoardReceipt = typeof BoardReceipt.Type
 
 export const BoardReview = Schema.Struct({
-  revision: Schema.Natural,
-  generation: Schema.Natural,
+  version: Schema.Natural,
   assessment: summary,
   report: summary,
 })
@@ -238,11 +265,12 @@ export const BoardSnapshot = Schema.Struct({
   objective: ObjectiveId,
   revision: Schema.Natural,
   origin: ThreadId,
+  members: Schema.Array(Schema.Struct({ id: ThreadId, title: Schema.NullOr(Schema.String) })),
   review: Schema.optionalKey(
     Schema.Struct({
       criteria: summary,
       reviewer: Schema.NullOr(ThreadId),
-      generation: Schema.Natural,
+      version: Schema.Natural,
       status: Schema.Literals(['Working', 'Ready', 'Sealed']),
     }),
   ),
@@ -285,6 +313,9 @@ export class BoardError extends Schema.TaggedError<BoardError>()('BoardError', {
     'HasDependents',
     'GuaranteeActive',
     'Stopped',
+    'KeptStopped',
+    'AlreadyStarted',
   ]),
   work: Schema.optionalKey(Schema.Array(Schema.String)),
+  task: Schema.optionalKey(BoardTask),
 }) {}

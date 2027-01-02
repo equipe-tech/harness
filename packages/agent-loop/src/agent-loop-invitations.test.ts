@@ -30,17 +30,17 @@ import { projectPendingQuestion, teamQuestionId } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
 import { ToolFailure } from './tool-registry.ts'
 
-const invitation = { member: ThreadId.make('peer'), revision: 4 }
+const peer = ThreadId.make('peer')
+const invitation = { members: [peer] }
 const saved = JSON.stringify({ status: 'saved', request: 'invitation-1' })
 
-const invite = (id: string, args: Schema.Json = invitation) => toolCall('invite_peer', id, args)
+const invite = (id: string, args: Schema.Json = invitation) => toolCall('invite_peers', id, args)
 
 const batch = expansion.command
 
 const peers = (id: string, args: Schema.Json = batch) => toolCall('start_peers', id, args)
 
-const work = (id: string, action: Schema.Json) =>
-  toolCall('work_board', id, { revision: 4, action })
+const work = (id: string, action: Schema.Json) => toolCall('work_board', id, { action })
 
 type Call = { readonly name: string; readonly args: Schema.Json }
 
@@ -57,10 +57,15 @@ const coordinating = (
 
         return Effect.succeed({ _tag: 'Saved', content: saved })
       },
+      invitePeers: (_, command) => {
+        calls.push({ name: 'invite_peers', args: command })
+
+        return Effect.succeed({ _tag: 'Saved', content: saved })
+      },
       execute: (_, name, args) => {
         calls.push({ name, args })
 
-        return Effect.succeed(name === 'invite_peer' ? saved : '{}')
+        return Effect.succeed('{}')
       },
     }),
   )
@@ -79,10 +84,10 @@ test('a Full run with Board access saves an invitation before processing the nex
     submitAndRead('Invite the peer to this objective.'),
   )
 
-  expect(provider.requestAt(0).tools.map(({ name }) => name)).toContain('invite_peer')
+  expect(provider.requestAt(0).tools.map(({ name }) => name)).toContain('invite_peers')
 
   expect(calls).toEqual([
-    { name: 'invite_peer', args: { member: 'peer', revision: 4 } },
+    { name: 'invite_peers', args: { members: ['peer'] } },
     { name: 'board', args: {} },
   ])
 
@@ -110,7 +115,7 @@ test.each([
     tools: ['board', 'work_board'],
     expected: [
       { name: 'board', args: {} },
-      { name: 'work_board', args: { revision: 4, action: { _tag: 'Claim' } } },
+      { name: 'work_board', args: { action: { _tag: 'Claim' } } },
     ],
   },
   {
@@ -161,7 +166,7 @@ test.each([
     const names = provider.requestAt(0).tools.map(({ name }) => name)
 
     expect(
-      names.filter((name) => ['board', 'work_board', 'invite_peer', 'start_peers'].includes(name)),
+      names.filter((name) => ['board', 'work_board', 'invite_peers', 'start_peers'].includes(name)),
     ).toEqual([...tools])
 
     expect(outcome(events, 'chain')).toMatchObject({ _tag: 'Failed' })
@@ -203,7 +208,7 @@ test('an advertised invitation fails if the streaming run falls to Notices', asy
           delivery: 'FollowUp',
           attachments: [],
           mentions: [],
-          origin: { kind: 'Request', request: inputId, thread: invitation.member },
+          origin: { kind: 'Request', request: inputId, thread: peer },
         },
         { _tag: 'InputAccepted', inputId, runId },
       ])
@@ -214,7 +219,7 @@ test('an advertised invitation fails if the streaming run falls to Notices', asy
     }),
   )
 
-  expect(provider.requestAt(0).tools.map(({ name }) => name)).toContain('invite_peer')
+  expect(provider.requestAt(0).tools.map(({ name }) => name)).toContain('invite_peers')
   expect(outcome(events, 'stale')).toMatchObject({ _tag: 'Failed' })
   expect(calls).toEqual([])
 })
@@ -248,7 +253,7 @@ test.each([
 
       const names = new Set(provider.requestAt(0).tools.map(({ name }) => name))
 
-      expect(names.has('invite_peer')).toBe(advertised)
+      expect(names.has('invite_peers')).toBe(advertised)
       expect(names.has('work_board')).toBe(advertised)
       expect(names.has('start_peers')).toBe(advertised)
 
@@ -269,20 +274,20 @@ test('rejects forged invitation fields, invalid work and nested Board tools', as
       Stream.make(
         invite('selector', { ...invitation, objective: 'another-objective' }),
         invite('override', { ...invitation, notify: true }),
-        work('cancel', { _tag: 'Cancel', task: 'fix', reason: 'unneeded' }),
+        work('cancel', { _tag: 'Cancel', task: 'fix', version: 1, reason: 'unneeded' }),
         work('missing-attempt', { _tag: 'Release', task: 'fix' }),
         work('missing-evidence', { _tag: 'Complete', task: 'fix', attempt: 'one', result: 'Done' }),
         work('forged-owner', { _tag: 'Claim', member: 'other' }),
         exec(
           'cell',
-          'text([typeof tools.invite_peer, typeof tools.start_peers, typeof tools.work_board])',
+          'text([typeof tools.invite_peers, typeof tools.start_peers, typeof tools.work_board])',
         ),
         responseEnded('ToolUse'),
       ),
     () => Stream.make(peers('approve', { ...batch, approved: true }), responseEnded('ToolUse')),
     () =>
       Stream.make(
-        peers('target', { revision: 4, peers: [{ ...batch.peers[0], target: 'someone' }] }),
+        peers('target', { peers: [{ ...batch.peers[0], target: 'someone' }] }),
         responseEnded('ToolUse'),
       ),
     stop,
@@ -292,7 +297,7 @@ test('rejects forged invitation fields, invalid work and nested Board tools', as
     provider,
     coordinating(calls),
     submitAndRead('Invite the peer.'),
-    ['invite_peer', 'start_peers', 'work_board'].map((name) =>
+    ['invite_peers', 'start_peers', 'work_board'].map((name) =>
       testTool(name, { lockMode: 'none', run: () => Effect.die('Unexpected shadow') }),
     ),
   )
@@ -334,7 +339,6 @@ test('Full Board work forwards task and attempt evidence and never reports a ref
   })
 
   const finish = {
-    revision: 5,
     action: {
       _tag: 'Complete',
       task: 'parse',
@@ -363,7 +367,7 @@ test('Full Board work forwards task and attempt evidence and never reports a ref
   expect(outcome(events, 'complete')).toEqual({ _tag: 'Failed', message: 'Outstanding work' })
 
   expect(calls).toEqual([
-    { name: 'work_board', args: { revision: 4, action: { _tag: 'Claim', task: 'parse' } } },
+    { name: 'work_board', args: { action: { _tag: 'Claim', task: 'parse' } } },
     { name: 'work_board', args: finish },
   ])
 })
@@ -373,6 +377,7 @@ test('the server peer question parks alone and the approved retry returns only i
 
   const proposal = {
     _tag: 'Peers',
+    limit: 8,
     audience: {
       room: RoomId.make('room'),
       project: '/project',

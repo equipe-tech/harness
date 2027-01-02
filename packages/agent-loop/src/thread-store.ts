@@ -56,6 +56,7 @@ export { activateLifecycle, installLifecycleEvents } from './thread-lifecycle-ev
 
 export {
   deliverySettlement,
+  acceptedEvent,
   receiptEvent,
   requestedEvent,
   settlementEvents,

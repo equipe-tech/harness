@@ -55,12 +55,29 @@ const unusedApproval = Effect.fnUntraced(function* (
     return
   }
 
+  const { inputId, proposal } = decision
+
   const [used] = yield* sql`
     SELECT 1 FROM board_operations WHERE actor=${actor.threadId} AND run_id=${actor.runId}
-      AND json_extract(command,'$[0]')='StartPeers' AND json_extract(command,'$[2]')=${decision.inputId}
+      AND json_extract(command,'$[0]')='StartPeers' AND json_extract(command,'$[2]')=${inputId}
   `
 
-  return used ? undefined : decision.inputId
+  return used ? undefined : { inputId, limit: proposal.limit }
+})
+
+const startedBatch = Effect.fnUntraced(function* (
+  sql: Sql,
+  { threadId, runId }: BoardExecution,
+  peers: BoardStart['peers'],
+) {
+  const saved = yield* sql<{ readonly command: string }>`
+    SELECT command FROM board_operations WHERE actor=${threadId} AND run_id=${runId}
+      AND json_extract(command,'$[0]')='StartPeers'
+  `
+
+  const batches = yield* Effect.forEach(saved, ({ command }) => savedExpansion(command))
+
+  return batches.some(([, { command }]) => Equal.equals(command.peers, peers))
 })
 
 const reserve = Effect.fnUntraced(function* (
@@ -68,29 +85,20 @@ const reserve = Effect.fnUntraced(function* (
   actor: BoardExecution,
   toolCallId: ToolCallId,
   expansion: BoardExpansion,
-  approval: string | undefined,
+  approval: string | null,
+  allowed: number,
 ) {
-  const {
-    placements,
-    command: { revision },
-  } = expansion
-
+  const { placements } = expansion
   const { objective, room } = yield* accessBoard(sql, actor)
 
   yield* checkBoardBudget(sql, actor)
 
-  const receipt = yield* advanceBoard(sql, { objective, revision })
+  const receipt = yield* advanceBoard(sql, objective)
 
-  yield* recordBoardChange(
-    sql,
-    actor,
-    JSON.stringify(['StartPeers', expansion, approval ?? null]),
-    receipt,
-  )
+  yield* recordBoardChange(sql, actor, JSON.stringify(['StartPeers', expansion, approval]), receipt)
 
   yield* sql`
-    UPDATE team_boards
-    SET slots = slots + ${approval ? boardLimits.starts : 0} - ${placements.length} WHERE room = ${room}
+    UPDATE team_boards SET slots = ${allowed - placements.length} WHERE room = ${room}
   `
 
   for (const { target, title, create } of placements) {
@@ -160,16 +168,32 @@ const startBatch = Effect.fnUntraced(function* (
     return yield* boardFailure('Denied')
   }
 
-  const { slots } = yield* accessBoard(sql, actor)
-  const expansion = yield* preparedExpansion(command, audience, prepared)
-  const needed = slots < expansion.placements.length
-  const approval = needed ? yield* unusedApproval(sql, actor, audience) : undefined
-
-  if (!needed || approval) {
-    return { expansion, receipt: yield* reserve(sql, actor, toolCallId, expansion, approval) }
+  if (yield* startedBatch(sql, actor, command.peers)) {
+    return yield* boardFailure('AlreadyStarted')
   }
 
-  return yield* proposeTeam(sql, actor, { _tag: 'Peers', audience }, { expansion })
+  const { slots } = yield* accessBoard(sql, actor)
+  const expansion = yield* preparedExpansion(command, audience, prepared)
+  const count = expansion.placements.length
+  const { limit = boardLimits.starts } = command
+
+  const approval = slots < count ? yield* unusedApproval(sql, actor, audience) : undefined
+  const allowed = approval ? approval.limit : Math.min(slots, limit)
+
+  if (allowed < count) {
+    return yield* proposeTeam(sql, actor, { _tag: 'Peers', audience, limit }, { expansion })
+  }
+
+  const receipt = yield* reserve(
+    sql,
+    actor,
+    toolCallId,
+    expansion,
+    approval?.inputId ?? null,
+    allowed,
+  )
+
+  return { expansion, receipt }
 })
 
 const prepareBatch = Effect.fnUntraced(function* (
@@ -178,11 +202,15 @@ const prepareBatch = Effect.fnUntraced(function* (
   command: BoardStart,
   capacity: boolean,
 ) {
-  const { objective, revision } = yield* accessBoard(sql, actor)
+  const { objective } = yield* accessBoard(sql, actor)
   const audience = yield* boardAudience(sql, actor.threadId)
 
-  if (!audience || command.revision !== revision) {
+  if (!audience) {
     return yield* boardFailure('Changed')
+  }
+
+  if (command.limit !== undefined && command.limit < command.peers.length) {
+    return yield* boardFailure('InvalidInput')
   }
 
   return capacity ? { _tag: 'Prepare' as const, objective, audience } : yield* boardFailure('Limit')
@@ -223,7 +251,11 @@ export const expandBoard = Effect.fnUntraced(function* (
   const { receipt, expansion } = started
 
   const dispatches = yield* Effect.forEach(expansion.placements, ({ target, create }) =>
-    savedDispatch(sql, actor, target, { ...receipt, inputId: create.inputId }),
+    savedDispatch(sql, actor, {
+      objective: receipt.objective,
+      member: target,
+      inputId: create.inputId,
+    }),
   )
 
   return { _tag: 'Saved' as const, receipt, dispatches }

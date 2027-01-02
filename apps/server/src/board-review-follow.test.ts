@@ -19,8 +19,7 @@ import type { Turn } from './thread-requests.fixture.ts'
 const receipt = Schema.decodeUnknownSync(Schema.fromJsonString(BoardReceipt))
 
 const review = {
-  revision: 5,
-  generation: 1,
+  version: 4,
   assessment: 'Reviewed the regression test and verified the build.',
   report: 'Import verified.',
 }
@@ -28,21 +27,16 @@ const review = {
 const start: ReadonlyArray<Turn> = [
   turn('open_team', 'open', { criteria }),
   turn('plan_board', 'create', {
-    revision: 2,
     action: {
       _tag: 'Create',
-      title: 'Check imports',
-      expected: 'Test and review',
-      needs: [],
-      guaranteed: true,
+      tasks: [{ title: 'Check imports', expected: 'Test and review', needs: [], guaranteed: true }],
     },
   }),
-  turn('work_board', 'claim', { revision: 3, action: { _tag: 'Claim' } }),
+  turn('work_board', 'claim', { action: { _tag: 'Claim' } }),
   (request) => {
     const { task, attempt } = receipt(completed(request, 'claim'))
 
     return turn('work_board', 'complete', {
-      revision: 4,
       action: {
         _tag: 'Complete',
         task: task ?? '',

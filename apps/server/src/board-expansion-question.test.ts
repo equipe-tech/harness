@@ -30,23 +30,23 @@ const peer = (id: string, title: string, text: string, checkout: Checkout): Plac
 
 const shared = peer('peer-1', 'Investigator', 'Reproduce the failure', { _tag: 'Current' })
 
-const proposal: BoardProposal = {
+const proposal = (limit: number): BoardProposal => ({
   _tag: 'Peers',
+  limit,
   audience: {
     project: '/work/harness',
     group: 'group-1',
     room: RoomId.make('room-1'),
     members: [source],
   },
-}
+})
 
-const questionFor = (placements: BoardExpansion['placements']) =>
-  teamQuestion(proposal, {
+const questionFor = (placements: BoardExpansion['placements'], limit = 8) =>
+  teamQuestion(proposal(limit), {
     name: 'Import',
     readers,
     expansion: {
       command: {
-        revision: 2,
         peers: [{ title: 'Investigator', task: 'Look', checkout: 'current' }],
       },
       placements,
@@ -88,25 +88,30 @@ test('one choice covers every new agent, its first message, its access and the l
   expect(question.field).toBe('SingleChoice')
 
   expect(question.options).toMatchObject([
-    { label: 'Start these peers' },
+    {
+      label: 'Start these peers',
+      description: 'Allows 8 new agents in total. Another one needs your approval again.',
+    },
     { label: 'Do not start them' },
   ])
 
-  expect(question.question).toContain('Start 3 new agents now')
-  expect(question.question).toContain('in the group "Import"')
-  expect(question.question).toContain('the whole board and room, past and future')
-  expect(question.question).toContain('You cannot take back what it has read.')
-  expect(question.preview).toContain('adds 8 new agents to what this group can start, now or later')
-  expect(question.preview).toContain('You are asked again when a start needs more')
+  expect(question.question).toContain('Start 3 new agents in the group "Import"')
+  expect(question.question).toContain('and allow 5 more later')
+  expect(question.question).toContain('its whole board and room')
+  expect(question.preview).toContain('now and what comes later')
+  expect(question.preview).toContain('You cannot take back what they have read.')
+  expect(question.preview).toContain('with other instructions, another model or another checkout')
   expect(question.preview).toContain('not a copy of this conversation')
-  expect(question.preview).toContain('does not mean that the agent has started')
+  expect(question.preview).toContain('One agent can start while another waits or fails.')
 
   expect(codeLines(question.preview)).toEqual([
+    '1. "Investigator", model "opus"',
+    '2. "Reviewer", model "opus"',
+    '3. "Tester", model "opus"',
     'Peer 1 of 3',
     '| "Investigator"',
     '| Works on the shared files in "/work/harness"',
-    '| Model "opus"',
-    '| Thinking "high", speed "standard"',
+    '| Model "opus", thinking "high", speed "standard"',
     '| Account chosen automatically',
     'Instructions for peer 1',
     '| Reproduce the failure',
@@ -114,8 +119,7 @@ test('one choice covers every new agent, its first message, its access and the l
     '| "Reviewer"',
     '| New worktree from "main"',
     '| New branch "fix/import"',
-    '| Model "opus"',
-    '| Thinking "high", speed "standard"',
+    '| Model "opus", thinking "high", speed "standard"',
     '| Account chosen automatically',
     'Instructions for peer 2',
     '| Check the change',
@@ -124,8 +128,7 @@ test('one choice covers every new agent, its first message, its access and the l
     '| New worktree from "origin/main"',
     '| Fetched first from "https://github.com/owner/importer.git"',
     '| New branch with an automatic name',
-    '| Model "opus"',
-    '| Thinking "high", speed "standard"',
+    '| Model "opus", thinking "high", speed "standard"',
     '| Preferred account "work", not guaranteed',
     'Instructions for peer 3',
     '| Run the suite',
@@ -136,6 +139,17 @@ test('one choice covers every new agent, its first message, its access and the l
     '| "Import fix"',
     '| ID "thread-a"',
   ])
+})
+
+test('a start that uses the whole limit of the user promises no later agent', () => {
+  const question = Effect.runSync(questionFor([shared], 1))
+
+  expect(question.question).toBe(
+    'Start 1 new agent in the group "Import", and allow no more? They can read its whole board and room.',
+  )
+
+  expect(question.options[0]?.description).toContain('Allows 1 new agent in total.')
+  expect(question.preview).not.toContain('can start the later ones')
 })
 
 test('a long path and a long instruction keep their own line breaks', () => {
@@ -160,6 +174,7 @@ test('peer text cannot leave its lines, forge another peer or hide a character',
   const lines = codeLines(preview)
 
   expect(parsed(preview).map(({ _tag }) => _tag)).toEqual([
+    'CodeBlock',
     'Paragraph',
     'Paragraph',
     'Paragraph',
@@ -170,11 +185,11 @@ test('peer text cannot leave its lines, forge another peer or hide a character',
   ])
 
   expect(lines.slice(0, lines.indexOf('Group'))).toEqual([
+    String.raw`1. "Review\"\u{202e}", model "opus"`,
     'Peer 1 of 1',
     String.raw`| "Review\"\u{202e}"`,
     String.raw`| Works on the shared files in "/work/a\"\nModel \"safe\""`,
-    '| Model "opus"',
-    '| Thinking "high", speed "standard"',
+    '| Model "opus", thinking "high", speed "standard"',
     '| Account chosen automatically',
     'Instructions for peer 1',
     '| Check',

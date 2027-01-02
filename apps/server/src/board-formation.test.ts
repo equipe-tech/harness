@@ -150,8 +150,7 @@ test('repeating an opening with criteria under the same call ID starts one guara
 
       const create = asSource(
         restored.mutate(call, {
-          revision: 2,
-          action: { _tag: 'Create', title: 'Review', expected: 'Report', needs: [] },
+          action: { _tag: 'Create', tasks: [{ title: 'Review', expected: 'Report', needs: [] }] },
         }),
       )
 

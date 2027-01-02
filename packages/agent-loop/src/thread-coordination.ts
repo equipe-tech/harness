@@ -1,5 +1,6 @@
 import type {
   BoardCriteria,
+  BoardInvite,
   BoardOpening,
   BoardProposal,
   BoardReceipt,
@@ -68,7 +69,8 @@ export const boardName = 'board'
 export const planBoardName = 'plan_board'
 export const workBoardName = 'work_board'
 export const waitBoardName = 'wait_board'
-export const invitePeerName = 'invite_peer'
+export const postRoomName = 'post_room'
+export const invitePeersName = 'invite_peers'
 
 export { reviewBoardName, reviewProof } from './board-review-call.ts'
 
@@ -76,11 +78,13 @@ export const isBoardBoundary = (name: string) => name === waitBoardName || name 
 
 export const isTeamProposal = (name: string) => name === openTeamName || name === startPeersName
 
+const asksUser = (name: string) => isTeamProposal(name) || name === invitePeersName
+
 export const boardCalls: ReadonlySet<string> = new Set([
   boardName,
   planBoardName,
   workBoardName,
-  invitePeerName,
+  invitePeersName,
 ])
 
 export class ThreadCoordination extends Context.Service<
@@ -117,6 +121,10 @@ export class ThreadCoordination extends Context.Service<
       identity: ToolCallIdentity,
       command: BoardRecover,
     ) => Effect.Effect<TeamOpening, ToolFailure>
+    readonly invitePeers?: (
+      identity: ToolCallIdentity,
+      command: BoardInvite,
+    ) => Effect.Effect<PeerStart, ToolFailure>
     readonly startPeers?: (
       identity: ToolCallIdentity,
       command: BoardStart,
@@ -144,7 +152,7 @@ const authorizedCoordination = Effect.fnUntraced(function* (
     !service ||
     !access ||
     isBoardBoundary(name) ||
-    isTeamProposal(name) ||
+    asksUser(name) ||
     (boardCalls.has(name) && (!reachesBoard(access) || identity.nested))
   ) {
     return yield* new ToolFailure({ message: 'Thread coordination is unavailable for this run.' })
@@ -210,9 +218,9 @@ const callsForHistory = (events: ReadonlyArray<ThreadEvent>) => {
   return calls.publish()
 }
 
-type BoardCall = Extract<ThreadEvent, { _tag: 'ToolCallStarted' }> & {
-  readonly boardWait: BoardWait
-}
+type ToolCallStarted = Extract<ThreadEvent, { _tag: 'ToolCallStarted' }>
+
+type BoardCall = ToolCallStarted & Required<Pick<ToolCallStarted, 'boardWait'>>
 
 export const markedBoardCall = (event: ThreadEvent): event is BoardCall =>
   event._tag === 'ToolCallStarted' && event.boardWait !== undefined && event.nested === undefined

@@ -62,12 +62,11 @@ test('a ready signal immediately resumes the same run once and the agent must re
       const server = yield* planningServer(fixture, [
         turn('open_team', 'open', {}),
         turn('plan_board', 'add', {
-          revision: 1,
-          action: { _tag: 'Create', title: 'Build', expected: 'Artifact', needs: [] },
+          action: { _tag: 'Create', tasks: [{ title: 'Build', expected: 'Artifact', needs: [] }] },
         }),
         turn('wait_board', 'listen', { until: 'Ready' }),
         turn('board', 'read', {}),
-        turn('work_board', 'claim', { revision: 2, action: { _tag: 'Claim' } }),
+        turn('work_board', 'claim', { action: { _tag: 'Claim' } }),
         reply('Done.'),
       ])
 

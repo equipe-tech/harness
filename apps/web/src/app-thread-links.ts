@@ -95,10 +95,19 @@ const projectTargets = (
     groups,
     threads: Object.fromEntries(
       linked.map((thread) => {
-        const { id, title, status } = thread
+        const { id, title, status, boardWait } = thread
         const archived = isArchived(thread, state.archives[id])
 
-        return [id, { title, status, archived, reachable: live && !archived }]
+        return [
+          id,
+          {
+            title,
+            status,
+            ...(boardWait && { boardWait }),
+            archived,
+            reachable: live && !archived,
+          },
+        ]
       }),
     ),
   }

@@ -73,9 +73,11 @@ const command = (line: string, notes: ReadonlyArray<string>, results: ReadonlyAr
   }
 
   const resolved = argument.replaceAll(
-    /"\$result\[(\d+)\]\.(task|attempt)"/gu,
-    (token, index: string, field: string) => {
-      const value = getOrUndefined(args(results[Number(index)]))?.[field]
+    /"\$result\[(\d+)\]\.(?:(task|attempt)|created\[(\d+)\])"/gu,
+    (token, index: string, field: string | undefined, position: string | undefined) => {
+      const result = getOrUndefined(args(results[Number(index)]))
+      const created: ReadonlyArray<unknown> = Array.isArray(result?.created) ? result.created : []
+      const value = field === undefined ? created[Number(position)] : result?.[field]
 
       return typeof value === 'string' ? JSON.stringify(value) : token
     },

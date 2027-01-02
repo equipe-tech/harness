@@ -23,8 +23,7 @@ const delegate = () => toolCall('delegate', 'worker', { task: 'Update the parser
 
 const plan = () =>
   toolCall('plan_board', 'plan', {
-    revision: 3,
-    action: { _tag: 'Create', title: 'Review', expected: 'Report', needs: [] },
+    action: { _tag: 'Create', tasks: [{ title: 'Review', expected: 'Report', needs: [] }] },
   })
 
 const board = (calls: Array<string>) =>
@@ -47,7 +46,7 @@ test('staged delegation holds completion before the worker wait is committed, no
     () =>
       Stream.make(
         delegate(),
-        toolCall('work_board', 'finish', { revision: 3, action: complete }),
+        toolCall('work_board', 'finish', { action: complete }),
         plan(),
         responseEnded('ToolUse'),
       ),
@@ -64,13 +63,13 @@ test('staged delegation holds completion before the worker wait is committed, no
   expect(outcome(events, 'finish')).toMatchObject({ _tag: 'Failed' })
 })
 
-test('a release prevents sibling delegation or execution from starting after the task is available', async () => {
+test('a release lets later sibling work of the same response start after it is saved', async () => {
   const calls: Array<string> = []
 
   const provider = scriptedProvider([
     () =>
       Stream.make(
-        toolCall('work_board', 'release', { revision: 3, action: release }),
+        toolCall('work_board', 'release', { action: release }),
         delegate(),
         exec('late', 'store("write",1)'),
         responseEnded('ToolUse'),
@@ -81,11 +80,15 @@ test('a release prevents sibling delegation or execution from starting after the
   const events = await runWithDelegation(provider, board(calls), submitAndRead('Release the task.'))
 
   expect(calls).toEqual(['release'])
+  expect(outcome(events, 'release')).toMatchObject({ _tag: 'Completed' })
+  expect(outcome(events, 'late')).toMatchObject({ _tag: 'Completed' })
 
-  expect(
-    events.filter((event) => event._tag === 'TaskDelegated' || event._tag === 'CellStarted'),
-  ).toEqual([])
+  const released = events.findIndex(
+    (event) => event._tag === 'ToolCallFinished' && event.toolCallId === 'release',
+  )
 
-  expect(outcome(events, 'worker')).toMatchObject({ _tag: 'Failed' })
-  expect(outcome(events, 'late')).toMatchObject({ _tag: 'Failed' })
+  const delegated = events.findIndex((event) => event._tag === 'TaskDelegated')
+
+  expect(released).toBeGreaterThan(-1)
+  expect(delegated).toBeGreaterThan(released)
 })

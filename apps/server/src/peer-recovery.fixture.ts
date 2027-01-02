@@ -99,7 +99,7 @@ export const approvedStart = Effect.fnUntraced(function* (
   const { peer, placement } = yield* analystPlacement(room, fresh, remote)
   const { target, create } = placement
   const extra = sibling ? [yield* reviewPlacement(create)] : []
-  const command: BoardStart = { revision: 1, peers: [peer, ...(sibling ? [reviewer] : [])] }
+  const command: BoardStart = { peers: [peer, ...(sibling ? [reviewer] : [])] }
 
   const expansion: BoardExpansion = { command, placements: [placement, ...extra] }
   const reservation = plan('reserve')

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { threadDatabaseWriter } from '@harness/agent-loop/thread-database'
-import type { BoardAction, BoardError, BoardReceipt } from '@harness/contracts/board'
+import type { BoardError } from '@harness/contracts/board'
 import { Context, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -13,18 +13,10 @@ import { projectPair } from './thread-requests.fixture.ts'
 
 const boardError = (reason: BoardError['reason']) => ({ _tag: 'BoardError', reason })
 
-const atRevision = ({ objective, revision }: BoardReceipt, action: BoardAction) => ({
-  objective,
-  revision,
-  action,
-})
-
-const fix = {
-  _tag: 'Create',
-  title: 'Fix import',
-  expected: 'Build passes',
-  needs: [],
-} satisfies BoardAction
+const fix = (title = 'Fix import') =>
+  ({
+    action: { _tag: 'Create', tasks: [{ title, expected: 'Build passes', needs: [] }] },
+  }) as const
 
 test('a solo run opens a room for its own thread, with no agent allowed yet', () =>
   timed(
@@ -53,25 +45,22 @@ test('reopening replays exact receipts without redelivery or publishing the priv
       const team = yield* reservedBoard
       const { board, reopen, opened, invite, reservation, asSource, plan } = team
       const { objective, revision } = reservation
-      const create = atRevision(reservation, fix)
-      const receipt = yield* asSource(board.mutate(plan('create'), create))
-      const task = yield* Effect.fromNullishOr(receipt.task)
+      const receipt = yield* asSource(board.mutate(plan('create'), fix()))
+      const task = yield* Effect.fromNullishOr(receipt.created?.[0])
       const resumed = yield* reopen()
 
       expect(opened).toEqual({ objective, revision: 1 })
       expect(revision).toBe(2)
 
       expect(yield* asSource(resumed.invitePeer(plan('invite'), invite, false))).toMatchObject({
-        receipt: reservation,
+        reservation,
       })
 
-      expect(yield* asSource(resumed.mutate(plan('create'), create))).toEqual(receipt)
+      expect(yield* asSource(resumed.mutate(plan('create'), fix()))).toEqual(receipt)
 
-      const conflict = { ...create, action: { ...fix, title: 'Different task' } }
+      const conflict = asSource(resumed.mutate(plan('create'), fix('Different task')))
 
-      expect(yield* Effect.flip(asSource(resumed.mutate(plan('create'), conflict)))).toMatchObject(
-        boardError('Conflict'),
-      )
+      expect(yield* Effect.flip(conflict)).toMatchObject(boardError('Conflict'))
 
       expect(tagged(yield* team.store.read(team.target), 'InputQueued')).toEqual([])
 
@@ -104,7 +93,7 @@ test('an ordinary request cannot use an invitation reserved for the same member'
       yield* accept(request.request)
 
       const read = board.read(review('read'), reservation.objective)
-      const write = board.mutate(review('create'), atRevision(reservation, fix))
+      const write = board.mutate(review('create'), fix())
 
       expect(yield* Effect.flip(asTarget(read))).toMatchObject(boardError('Denied'))
       expect(yield* Effect.flip(asTarget(write))).toMatchObject(boardError('Denied'))
@@ -118,9 +107,9 @@ test('two live members racing for one task commit only the winning attempt', () 
 
       expect(yield* board.read(review('read'), objective)).toMatchObject({ revision, ready: [] })
 
-      const created = yield* board.mutate(plan('create'), atRevision(reservation, fix))
-      const task = yield* Effect.fromNullishOr(created.task)
-      const claim = atRevision(created, { _tag: 'Claim', task })
+      const created = yield* board.mutate(plan('create'), fix())
+      const task = yield* Effect.fromNullishOr(created.created?.[0])
+      const claim = { action: { _tag: 'Claim', task } } as const
 
       const [wins, failures] = yield* Effect.partition(
         [plan('claim'), review('claim')],
@@ -129,12 +118,13 @@ test('two live members racing for one task commit only the winning attempt', () 
       )
 
       expect(wins).toHaveLength(1)
-      expect(failures).toMatchObject([boardError('Changed')])
 
       const { actor, receipt } = yield* Effect.fromNullishOr(wins[0])
       const attempt = yield* Effect.fromNullishOr(receipt.attempt)
+      const held = { id: task, state: { _tag: 'Claimed', member: actor.threadId, attempt } }
 
-      expect(receipt).toEqual({ objective, revision: 4, task, attempt })
+      expect(failures).toMatchObject([{ ...boardError('NotReady'), task: held }])
+      expect(receipt).toMatchObject({ objective, revision: 4, task, attempt, claimed: held })
 
       expect(yield* board.read(plan('verify'), objective)).toMatchObject({
         revision: 4,
@@ -153,40 +143,31 @@ test('a recovered handoff rejects the old attempt and unlocks review only on com
   withTeam(({ board, plan, review, reservation, reopen, target }) =>
     Effect.gen(function* () {
       const { objective } = reservation
-      const created = yield* board.mutate(plan('create'), atRevision(reservation, fix))
-      const task = yield* Effect.fromNullishOr(created.task)
+      const created = yield* board.mutate(plan('create'), fix())
+      const task = yield* Effect.fromNullishOr(created.created?.[0])
 
-      const dependent = yield* board.mutate(
-        plan('review'),
-        atRevision(created, {
+      const dependent = yield* board.mutate(plan('review'), {
+        action: {
           _tag: 'Create',
-          title: 'Review',
-          expected: 'Findings',
-          needs: [task],
-        }),
-      )
+          tasks: [{ title: 'Review', expected: 'Findings', needs: [task] }],
+        },
+      })
 
-      const next = yield* Effect.fromNullishOr(dependent.task)
+      const next = yield* Effect.fromNullishOr(dependent.created?.[0])
 
-      const first = yield* board.mutate(
-        plan('claim'),
-        atRevision(dependent, { _tag: 'Claim', task }),
-      )
+      const first = yield* board.mutate(plan('claim'), { action: { _tag: 'Claim', task } })
 
       const attempt = yield* Effect.fromNullishOr(first.attempt)
       const resumed = yield* reopen()
 
-      const released = yield* resumed.mutate(
-        plan('release'),
-        atRevision(first, { _tag: 'Release', task, attempt }),
-      )
+      yield* resumed.mutate(plan('release'), { action: { _tag: 'Release', task, attempt } })
 
       const pending = yield* resumed.read(review('read'), objective)
 
       expect(pending.ready).toEqual([task])
 
       const owner = review('take')
-      const taken = yield* resumed.mutate(owner, atRevision(released, { _tag: 'Claim' }))
+      const taken = yield* resumed.mutate(owner, { action: { _tag: 'Claim' } })
 
       const current = yield* Effect.fromNullishOr(taken.attempt)
 
@@ -194,7 +175,7 @@ test('a recovered handoff rejects the old attempt and unlocks review only on com
       expect(current).not.toBe(attempt)
 
       const result = { result: 'Fixed import', evidence: 'Build passed' }
-      const late = atRevision(taken, { _tag: 'Complete', task, attempt, ...result })
+      const late = { action: { _tag: 'Complete', task, attempt, ...result } } as const
 
       expect(yield* Effect.flip(resumed.mutate(plan('late'), late))).toMatchObject(
         boardError('NotOwner'),
@@ -204,10 +185,9 @@ test('a recovered handoff rejects the old attempt and unlocks review only on com
         boardError('NotOwner'),
       )
 
-      yield* resumed.mutate(
-        review('finish'),
-        atRevision(taken, { _tag: 'Complete', task, attempt: current, ...result }),
-      )
+      yield* resumed.mutate(review('finish'), {
+        action: { _tag: 'Complete', task, attempt: current, ...result },
+      })
 
       expect(yield* resumed.read(plan('verify'), objective)).toMatchObject({
         revision: 8,
@@ -237,7 +217,7 @@ test('turning off collaboration revokes live board access without committing a w
 
       yield* allow(false)
 
-      const write = board.mutate(plan('create'), atRevision(reservation, fix))
+      const write = board.mutate(plan('create'), fix())
 
       expect(yield* Effect.flip(write)).toMatchObject(boardError('Denied'))
 

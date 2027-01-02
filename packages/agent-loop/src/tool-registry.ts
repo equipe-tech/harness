@@ -1,6 +1,6 @@
 import type { CellId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { CellDelivery } from '@harness/contracts/thread-event'
-import { Context, Data, Effect, Layer, Option, Schema, SchemaIssue } from 'effect'
+import { Context, Data, Effect, Equal, Layer, Option, Schema, SchemaIssue, Struct } from 'effect'
 import type { SqlError } from 'effect/sql/SqlError'
 
 export type ToolOutput = Schema.Json
@@ -102,12 +102,22 @@ type DefinitionInput<A, O = never> = {
   readonly scriptInputKey?: (keyof A & string) | undefined
 }
 
+const isTuple = Schema.is(
+  Schema.Struct({ prefixItems: Schema.Array(Schema.Json), items: Schema.Json }),
+)
+
+const withoutRepeatedItems = (_key: string, value: unknown) =>
+  isTuple(value) && value.prefixItems.every((item) => Equal.equals(item, value.items))
+    ? Struct.omit(value, ['prefixItems'])
+    : value
+
+const decodeDocument = Schema.decodeUnknownSync(Schema.Json)
+
 const jsonSchemaDocument = (codec: Schema.Top) => {
   const { schema, definitions } = Schema.toJsonSchemaDocument(codec)
+  const document = Object.keys(definitions).length ? { ...schema, $defs: definitions } : schema
 
-  return Schema.decodeUnknownSync(Schema.Json)(
-    Object.keys(definitions).length ? { ...schema, $defs: definitions } : schema,
-  )
+  return decodeDocument(JSON.parse(JSON.stringify(document), withoutRepeatedItems))
 }
 
 export const toolDefinition = <A, O>({

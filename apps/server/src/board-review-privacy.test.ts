@@ -10,7 +10,7 @@ import { pendingBoardReports } from './board-reports.ts'
 import { run } from './scenario.test-utils.ts'
 
 const report = 'Privatereport'
-const digest = '0ba471bcec3aae473ceeb7a978a4d6b9d0aac7a3a31e8ade3280cf6ab402e8eb'
+const digest = '50efdb950ac1753e73833d9a020b968e99eda118f640d81fdbbbc36c23e1e6bf'
 const all = () => Effect.succeed('all' as const)
 const files = () => []
 
@@ -18,7 +18,7 @@ test('the stored review binds the exact decision without recording either privat
   run(
     Effect.gen(function* () {
       const { source, store, sql, call, review, reopen, database } = yield* readyReport
-      const args = { report, generation: 1, assessment: 'Privateassessment', revision: 5 }
+      const args = { report, assessment: 'Privateassessment', version: 4 }
 
       const item = yield* ThreadStore.use((writer) => writer.append(source, call(args))).pipe(
         Effect.provide(ThreadStore.sqlite(database)),

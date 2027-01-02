@@ -2,6 +2,7 @@ import {
   changeCriteria,
   endGuarantee,
   recoverAttempt,
+  resumeMembers,
   startTeamPeers,
   useTeamGroup,
 } from '@harness/agent-loop/run-authority'
@@ -21,6 +22,7 @@ export type QuestionDetails = {
   readonly readers: ReadonlyArray<Reader>
   readonly expansion?: BoardExpansion
   readonly current?: string
+  readonly held?: ReadonlyArray<{ readonly member: ThreadId; readonly title: string }>
 }
 
 type Proposal<Tag extends BoardProposal['_tag']> = Extract<BoardProposal, { _tag: Tag }>
@@ -61,12 +63,21 @@ const codes = [
   'In quoted names and paths, `\\"` is a quotation mark and `\\n` is a line break.',
 ].join(' ')
 
-const previewOf = (paragraphs: ReadonlyArray<string>, sections: ReadonlyArray<string>) => {
-  const notes = sections.some((line) => line.includes('\\')) ? [...paragraphs, codes] : paragraphs
+const block = (lines: ReadonlyArray<string>) => ['```text', ...lines, '```']
 
-  return [...notes.flatMap((paragraph) => [paragraph, '']), '```text', ...sections, '```'].join(
-    '\n',
-  )
+const previewOf = (
+  paragraphs: ReadonlyArray<string>,
+  sections: ReadonlyArray<string>,
+  summary: ReadonlyArray<string> = [],
+) => {
+  const coded = [...summary, ...sections].some((line) => line.includes('\\'))
+  const notes = coded ? [...paragraphs, codes] : paragraphs
+
+  return [
+    ...(summary.length ? [...block(summary), ''] : []),
+    ...notes.flatMap((paragraph) => [paragraph, '']),
+    ...block(sections),
+  ].join('\n')
 }
 
 const opening = ({ criteria }: Proposal<'Open'>, { name, readers }: QuestionDetails) => {
@@ -123,8 +134,7 @@ const peerSections = Effect.fnUntraced(function* (
   const details = [
     quoted(title),
     ...(yield* peerFiles(placement)),
-    `Model ${quoted(model)}`,
-    `Thinking ${quoted(thinking)}, speed ${quoted(speed)}`,
+    `Model ${quoted(model)}, thinking ${quoted(thinking)}, speed ${quoted(speed)}`,
     account === undefined
       ? 'Account chosen automatically'
       : `Preferred account ${quoted(account)}, not guaranteed`,
@@ -136,22 +146,27 @@ const peerSections = Effect.fnUntraced(function* (
   ]
 })
 
+const agents = (count: number) => (count === 1 ? '1 new agent' : `${count} new agents`)
+
 const peersQuestion = Effect.fnUntraced(function* (
+  { limit }: Proposal<'Peers'>,
   { placements }: BoardExpansion,
   { name, readers }: QuestionDetails,
 ) {
-  const count = placements.length === 1 ? '1 new agent' : `${placements.length} new agents`
+  const started = placements.length
+  const later = limit - started
+  const total = later > 0 ? `, and allow ${later} more later` : ', and allow no more'
 
   const peers = yield* Effect.forEach(placements, (placement, index) =>
     peerSections(placement, index, placements.length),
   )
 
   return {
-    question: `Start ${count} now and allow ${boardLimits.starts} in the group ${quoted(name)}, counting ${placements.length === 1 ? 'this one' : 'these'}? Each one can read the whole board and room, past and future. You cannot take back what it has read.`,
+    question: `Start ${agents(started)} in the group ${quoted(name)}${total}? They can read its whole board and room.`,
     options: [
       {
         label: startTeamPeers,
-        description: `Starts the agents listed above. They count toward the ${boardLimits.starts} that you allow.`,
+        description: `Allows ${agents(limit)} in total. Another one needs your approval again.`,
       },
       {
         label: 'Do not start them',
@@ -161,20 +176,60 @@ const peersQuestion = Effect.fnUntraced(function* (
     ],
     preview: previewOf(
       [
-        allowance,
-        'Each agent is an independent thread with its own session. It gets the instructions below, not a copy of this conversation.',
+        ...(later > 0
+          ? [
+              'Any agent of the group that works on your request can start the later ones, with other instructions, another model or another checkout than you see here.',
+            ]
+          : []),
+        'They read what is on the board and in the room now and what comes later. You cannot take back what they have read.',
+        'Each agent is an independent thread. It gets the instructions below, not a copy of this conversation.',
         'Each agent adds to the usage of the account that serves it, and what it reads goes to the provider under that account. It can be any connected account of the provider of its model. Harness can skip or leave an account at its usage limit, even a preferred one.',
-        'The current readers keep their access. This approval adds no thread that already exists.',
-        'Each agent starts on its own, so one can start while another waits or fails. A saved start does not mean that the agent has started.',
+        'One agent can start while another waits or fails.',
       ],
       [
         ...peers.flat(),
         ...section('Group', [quoted(name)]),
         ...readerSections('Current reader', readers),
       ],
+      placements.map(
+        ({ title, create: { model } }, index) =>
+          `${index + 1}. ${quoted(title)}, model ${quoted(model)}`,
+      ),
     ),
   }
 })
+
+const resumeQuestion = (
+  { members }: Proposal<'Resume'>,
+  { readers, held = [] }: QuestionDetails,
+) => {
+  const named = members.map(({ member }) => {
+    const title = readers.find(({ id }) => id === member)?.title
+    const task = held.find((entry) => entry.member === member)
+
+    return {
+      title: title ? quoted(title) : 'an untitled member',
+      task: task ? `continues ${quoted(task.title)}` : 'holds no task',
+    }
+  })
+
+  const who =
+    named.length > 3
+      ? `these ${named.length} members`
+      : named.map(({ title }) => title).join(' and ')
+
+  return {
+    question: `Resume ${who}? You stopped ${named.length === 1 ? 'it' : 'them'}.`,
+    options: [
+      { label: resumeMembers, description: 'The work so far is kept.' },
+      { label: 'Keep stopped', description: 'The team goes on without them.' },
+    ],
+    preview: previewOf(
+      ['This covers only the members above. If you stop one again, your approval ends for it.'],
+      named.map(({ title, task }) => `${title} ${task}`),
+    ),
+  }
+}
 
 const recoveryQuestion = (
   { task, attempt, member, title, expected, uncertain }: Proposal<'Recover'>,
@@ -256,8 +311,10 @@ const contentOf = (proposal: BoardProposal, details: QuestionDetails) => {
       return Effect.succeed(opening(proposal, details))
     case 'Peers':
       return details.expansion
-        ? peersQuestion(details.expansion, details)
+        ? peersQuestion(proposal, details.expansion, details)
         : Effect.fail(new BoardError({ reason: 'InvalidInput' }))
+    case 'Resume':
+      return Effect.succeed(resumeQuestion(proposal, details))
     case 'Recover':
       return Effect.succeed(recoveryQuestion(proposal, details))
     case 'Criteria':

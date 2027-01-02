@@ -111,17 +111,12 @@ test('a fresh resident writer recovers the original objective and the same commi
           ).toEqual([[1]])
 
           const created = yield* board.planning(call('create'), {
-            revision: 1,
-            action: { _tag: 'Create', title: 'Review', expected: 'Report', needs: [] },
+            action: { _tag: 'Create', tasks: [{ title: 'Review', expected: 'Report', needs: [] }] },
           })
 
-          const claim = yield* board.planning(
-            call('claim'),
-            { revision: 2, action: { _tag: 'Claim' } },
-            true,
-          )
+          const claim = yield* board.planning(call('claim'), { action: { _tag: 'Claim' } }, true)
 
-          if (!('task' in created) || !('attempt' in claim)) {
+          if (!('created' in created) || !('attempt' in claim)) {
             return yield* Effect.die('Expected receipts')
           }
 
@@ -147,7 +142,7 @@ test('a fresh resident writer recovers the original objective and the same commi
         ready: [],
         tasks: [
           {
-            id: first.created.task,
+            id: first.created.created?.[0],
             state: { _tag: 'Claimed', member: threadId, run: runId, attempt: first.claim.attempt },
           },
         ],

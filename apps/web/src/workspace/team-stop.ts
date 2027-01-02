@@ -8,6 +8,7 @@ import { roomChangeFailureText } from './room-failure.ts'
 import { isRoomMember } from './room-members.ts'
 import { roomKey } from './room-panel.ts'
 import type { TeamStop } from './room-panel.ts'
+import { onlyWaits } from './thread-summary.ts'
 
 const works = ({ status, starting }: ThreadSummary) =>
   status === 'Running' || status === 'Waiting' || starting === true
@@ -72,9 +73,6 @@ export const settledTeamStop = (
     ? stop
     : { ...stop, unconfirmed, failure, stopped }
 }
-
-const onlyWaits = ({ status, waitingFor }: ThreadSummary) =>
-  status === 'Running' && waitingFor !== undefined
 
 export const staleMemberStops = (stops: AppModel['stops'], threads: Workspace['threads']) => {
   const failed = Object.entries(stops).filter(

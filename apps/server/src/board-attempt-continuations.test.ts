@@ -100,15 +100,14 @@ const claimed = Effect.fnUntraced(function* (
 
   yield* asSource(
     board.planning(plan('create'), {
-      revision: 2,
-      action: { _tag: 'Create', title: 'Build', expected: 'Artifact', needs: [] },
+      action: { _tag: 'Create', tasks: [{ title: 'Build', expected: 'Artifact', needs: [] }] },
     }),
   )
 
   const claim = yield* asTarget(
     board.planning(
       { threadId: target, runId, toolCallId: ToolCallId.make('claim') },
-      { revision: 3, action: { _tag: 'Claim' } },
+      { action: { _tag: 'Claim' } },
       true,
     ),
   )
@@ -118,7 +117,7 @@ const claimed = Effect.fnUntraced(function* (
   }
 
   const { task, attempt } = claim
-  const command = { revision: 4, action: { _tag: 'Recover', task, attempt } } as const
+  const command = { action: { _tag: 'Recover', task, attempt } } as const
 
   const recover = (name = 'recover') =>
     Effect.gen(function* () {
@@ -280,7 +279,7 @@ test('a consumed invitation wait still holds the claim through the report and it
       expect(yield* recover()).toMatchObject({ _tag: 'Opened', receipt: { revision: 5, task } })
 
       const next = yield* asSource(
-        board.planning(plan('fresh'), { revision: 5, action: { _tag: 'Claim', task } }, true),
+        board.planning(plan('fresh'), { action: { _tag: 'Claim', task } }, true),
       )
 
       expect(next).toMatchObject({ revision: 6, task, attempt: expect.any(String) })

@@ -18,7 +18,7 @@ import { makeThreadRequests } from './thread-requests.ts'
 
 const claimedWait = Effect.fnUntraced(function* (scope: 'Full' | 'Notices') {
   const room = yield* charged
-  const { target, plan, asSource, asTarget, board, objective, sql } = room
+  const { target, plan, asSource, asTarget, board, sql } = room
   const asActor = scope === 'Full' ? asSource : asTarget
 
   const wait =
@@ -31,7 +31,7 @@ const claimedWait = Effect.fnUntraced(function* (scope: 'Full' | 'Notices') {
   const claim = yield* asActor(
     board.mutate(
       { threadId, runId, toolCallId: ToolCallId.make('claim') },
-      { objective, revision: 3, action: { _tag: 'Claim' } },
+      { action: { _tag: 'Claim' } },
     ),
   )
 
@@ -42,9 +42,7 @@ const claimedWait = Effect.fnUntraced(function* (scope: 'Full' | 'Notices') {
 
   yield* asSource(
     board.mutate(plan('create-next'), {
-      objective,
-      revision: 4,
-      action: { _tag: 'Create', title: 'Second', expected: 'Tests', needs: [] },
+      action: { _tag: 'Create', tasks: [{ title: 'Second', expected: 'Tests', needs: [] }] },
     }),
   )
 
@@ -75,7 +73,6 @@ const preparing = Effect.fnUntraced(function* (scope: 'Full' | 'Notices') {
 
   const provider = scriptedProvider([
     turn('work_board', 'finish', {
-      revision: 5,
       action: { _tag: 'Complete', task, attempt, result: 'Reviewed', evidence: 'Tests passed' },
     }),
     stop,
