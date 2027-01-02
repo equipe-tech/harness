@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import { RunId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Locator } from 'effect/ui/testing'
 
 import { issued } from '../../app-scene.test-utils.ts'
 import { noModelPreferences } from '../../settings/model-preferences.ts'
@@ -173,4 +174,20 @@ test('continues the paused run on a connected model from the other provider', ()
     .expectExact(ContinueOnModel)
 
   expect(scene.pending.at(-1)?.command.args).toEqual(original)
+})
+
+test('a pause of the team limit names it, resumes at its own reset and can continue at once', () => {
+  const teamLimit = { percent: 80, account: 'bound', window: 'five_hour', resetsAt: 3000 }
+
+  HtmlScene.start(QuotaResumeNoDeps, { ...props, teamLimit })
+    .keepPending('choices')
+    .loaded('usage', { accounts: [{ ...account, windows: [{ ...full, usedPercent: 85 }] }] })
+    .expect(Locator.text('Team limit of 80% reached'))
+    .toExist()
+    .expect(HtmlLocator.role('button', { name: 'Continue' }))
+    .toBeDisabled(false)
+    .click(schedule)
+    .expectExact(
+      issued(ChangeQuotaResume.make({ ...target, change: { _tag: 'Schedule', resetsAt: 3000 } })),
+    )
 })

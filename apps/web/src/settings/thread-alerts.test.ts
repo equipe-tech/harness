@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
+import type { TeamLimitPause } from '@harness/contracts/team-limit'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 
 import { threadSummary } from '../app-scene.test-utils.ts'
@@ -173,4 +174,40 @@ test('uses the cause sequence across resyncs, unread changes, new forms and canc
   ])
 
   expect(threadAlerts(after, threadStatuses(after, null), false, preferences)).toEqual([])
+})
+
+const limited = (id: string, sequence: number, change: Partial<TeamLimitPause> = {}) =>
+  thread(id, {
+    status: 'Failed',
+    alert: {
+      kind: 'Failed',
+      sequence,
+      reason: 'UsageLimitReached',
+      paused: true,
+      teamLimit: { percent: 80, account: 'work', window: 300, resetsAt: 9_000_000, ...change },
+    },
+  })
+
+const observe = (...rows: ReadonlyArray<ThreadSummary>) =>
+  observedThreads({ preview: false, threads: rows })
+
+test('a team limit alerts once for each account and window, even after its agents continue', () => {
+  const pauses = observe(
+    limited('api', 1),
+    limited('web', 1, { resetsAt: 9_001_000 }),
+    limited('review', 1, { account: 'max' }),
+  )
+
+  expect(threadAlerts(pauses, {}, false, sound).map(({ id }) => String(id))).toEqual([
+    'api',
+    'review',
+  ])
+
+  const continued = threadStatuses(observe(thread('api', {})), threadStatuses(pauses, {}))
+
+  expect(threadAlerts(observe(limited('api', 9)), continued, false, sound)).toEqual([])
+
+  expect(
+    threadAlerts(observe(limited('api', 9, { resetsAt: 27_000_000 })), continued, false, sound),
+  ).toHaveLength(1)
 })

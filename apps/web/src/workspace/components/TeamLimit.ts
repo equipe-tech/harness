@@ -144,7 +144,6 @@ export const TeamLimitNoDeps = Html.component({
           'aria-busy': `${pending?.group === group.key && pending.action === name}`,
           'aria-disabled': `${pending !== null || blocked}`,
         })
-        .onMount(ReturnFocus({ container: '.room-header', target: 'h2' }))
         .on('click', () =>
           Message.Clicked({ group: group.key, action: name, members: group.members }),
         )
@@ -154,24 +153,29 @@ export const TeamLimitNoDeps = Html.component({
       (now === null || group.resetsAt > now) &&
       action(group, scheduled(group) ? 'Cancel' : 'Schedule', resumeLabel(group, now))
 
-    return h.div.class('team-limit').children(
-      h.p
-        .class('visually-hidden')
-        .attr('role', 'status')
-        .children(groups.map(({ text }) => text).join(' ')),
-      limitNotices(team).map((notice) => h.p.key(notice).class('room-line').children(notice)),
-      groups.map((group) =>
-        h.div
-          .key(group.key)
-          .class('team-limit-pause')
-          .children(h.p(group.text), action(group, 'Continue', 'Continue'), resumes(group)),
-      ),
-      failed > 0 &&
+    return h.div
+      .class('team-limit')
+      .attrs({ role: 'group', 'aria-label': 'Plan limit' })
+      .children(
         h.p
-          .class('room-line')
-          .attr('role', 'alert')
-          .children(`Could not change ${counted(failed, 'agent')}. Try again.`),
-    )
+          .class('visually-hidden')
+          .attr('role', 'status')
+          .children(groups.map(({ text }) => text).join(' ')),
+        limitNotices(team).map((notice) => h.p.key(notice).class('room-line').children(notice)),
+        groups.map((group) =>
+          h.div
+            .key(group.key)
+            .class('team-limit-pause')
+            .attrs({ role: 'group', 'aria-label': group.text })
+            .onMount(ReturnFocus({ container: '.room-header', target: 'h2' }))
+            .children(h.p(group.text), action(group, 'Continue', 'Continue'), resumes(group)),
+        ),
+        failed > 0 &&
+          h.p
+            .class('room-line')
+            .attr('role', 'alert')
+            .children(`Could not change ${counted(failed, 'agent')}. Try again.`),
+      )
   },
 })
 
