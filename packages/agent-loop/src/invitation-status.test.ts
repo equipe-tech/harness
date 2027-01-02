@@ -5,14 +5,10 @@ import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contr
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect, Struct } from 'effect'
 
-import { parkedRun, savedRun, thread } from './agent-loop.fixture.ts'
-import { heldWaitsSql } from './background-waits.ts'
-import { derivedNamesSql, peerNamesSql, savedNamesSql } from './request-waits.ts'
-import { threadWaitReady } from './thread-coordination.ts'
+import { savedRun, thread } from './agent-loop.fixture.ts'
 import { sequenced } from './thread-events.test-utils.ts'
-import { followRequest, requestWaited } from './thread-requests.ts'
+import { followRequest } from './thread-requests.ts'
 import { ThreadStore } from './thread-store.ts'
-import { collectThreadWaits } from './thread-waits.ts'
 import { open, withCatalog } from './workspace-change-journal.fixture.ts'
 
 const invitation = ObjectiveId.make('review')
@@ -93,8 +89,6 @@ test('the original invitation marker protects a continuation with no origin of i
   })
 })
 
-const parked = [sent, ...parkedRun({ join: request })]
-
 test('an ordinary request cannot extract an answer from a saved continuation shared with an invitation', () => {
   const ordinary = InputId.make('ordinary')
   const previous = RunId.make('previous')
@@ -137,159 +131,6 @@ test('an ordinary request cannot extract an answer from a saved continuation sha
   })
 })
 
-test('collecting an old invitation wait cancels it without asking for an outcome', () =>
-  ThreadStore.use((store) =>
-    Effect.gen(function* () {
-      const events = yield* store.appendBatch(thread, parked)
-
-      yield* collectThreadWaits(store, thread, events, Effect.succeed, {
-        allowed: () => Effect.succeed('Requests'),
-        execute: () => Effect.die('Invitation wait requested an outcome.'),
-      })
-
-      expect((yield* store.read(thread)).at(-1)).toMatchObject({
-        _tag: 'ToolCallFinished',
-        toolCallId: 'join',
-        outcome: { _tag: 'Cancelled' },
-      })
-    }),
-  ).pipe(
-    Effect.provide(ThreadStore.sqlite(':memory:')),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  ))
-
-test('a saved legacy invitation result cannot wake the sender', () => {
-  const events = sequenced([
-    ...parked,
-    {
-      _tag: 'ToolCallFinished',
-      runId: savedRun,
-      toolCallId: ToolCallId.make('join'),
-      outcome: { _tag: 'Completed', content: JSON.stringify({ request, status: 'completed' }) },
-    },
-  ])
-
-  expect(threadWaitReady(events, savedRun)).toBe(false)
-  expect(requestWaited(events, request)).toBe(false)
-})
-
-test('a cancelled invitation wait does not block an ordinary reply in the same legacy batch', () => {
-  const events = sequenced([
-    sent,
-    ...parkedRun({ join: request, ordinary: 'job' }),
-    {
-      _tag: 'ToolCallFinished',
-      runId: savedRun,
-      toolCallId: ToolCallId.make('join'),
-      outcome: { _tag: 'Cancelled' },
-    },
-    {
-      _tag: 'ToolCallFinished',
-      runId: savedRun,
-      toolCallId: ToolCallId.make('ordinary'),
-      outcome: { _tag: 'Completed', content: '{"request":"job","status":"completed"}' },
-    },
-  ])
-
-  expect(threadWaitReady(events, savedRun)).toBe(true)
-})
-
-test('an intact wait index never projects stale invitations alongside an ordinary wait', () =>
-  withCatalog((filename) =>
-    Effect.gen(function* () {
-      const marked = InputId.make('marked')
-      const ordinary = InputId.make('ordinary')
-      const other = ThreadId.make('other')
-
-      yield* ThreadStore.use((store) =>
-        store.appendBatch(thread, [
-          sent,
-          { ...sent, request: marked },
-          { ...Struct.omit(sent, ['invitation']), target: other, request: ordinary, notify: true },
-        ]),
-      ).pipe(Effect.provide(ThreadStore.sqlite(filename)))
-
-      const names = yield* open(filename, (_read, db) =>
-        Effect.sync(() => {
-          db.exec(`
-            ALTER TABLE threads ADD COLUMN coordinator TEXT;
-            ALTER TABLE threads ADD COLUMN archived_at INTEGER;
-            ALTER TABLE threads ADD COLUMN project TEXT;
-            ALTER TABLE threads ADD COLUMN cwd TEXT;
-            INSERT INTO threads (id, title, cwd) VALUES
-              ('thread', 'Sender', '/project'), ('peer', 'Private', '/project'), ('other', 'Client', '/project');
-          `)
-
-          db.run(
-            'INSERT INTO request_waits(thread_id, request, target) VALUES (?, ?, ?), (?, ?, ?)',
-            [thread, request, target, thread, marked, target],
-          )
-
-          return [savedNamesSql, derivedNamesSql, peerNamesSql].map((read) =>
-            db.query(`SELECT ${heldWaitsSql('?1', read)} AS waits`).get(thread),
-          )
-        }),
-      )
-
-      const awaited = yield* ThreadStore.use((store) => store.awaitedRequests(thread)).pipe(
-        Effect.provide(ThreadStore.sqlite(filename)),
-      )
-
-      expect({ names, awaited: [...awaited] }).toEqual({
-        names: [{ waits: '["Client"]' }, { waits: '["Client"]' }, { waits: '["Client"]' }],
-        awaited: [ordinary],
-      })
-    }),
-  ))
-
-test.each([
-  ['a missing notification trigger', 'DROP TRIGGER request_waits_track'],
-  ['an intact earlier wait index', ''],
-])(
-  'repairing %s neither restores parked invitations nor keeps stale invitation rows',
-  (_, damage) =>
-    withCatalog((filename) =>
-      Effect.gen(function* () {
-        const ordinary = InputId.make('ordinary')
-        const unmarked = Struct.omit(sent, ['invitation'])
-
-        const initial = yield* ThreadStore.use((store) =>
-          store
-            .appendBatch(thread, [
-              ...parked,
-              { ...unmarked, request: ordinary, notify: true },
-              { ...sent, request: InputId.make('invitation:stale') },
-              { ...sent, request: InputId.make('marked'), notify: true },
-              { ...unmarked, request: InputId.make('invitation:reserved'), notify: true },
-            ])
-            .pipe(Effect.andThen(store.awaitedRequests(thread))),
-        ).pipe(Effect.provide(ThreadStore.sqlite(filename)))
-
-        expect([...initial]).toEqual([ordinary])
-
-        yield* open(filename, (_read, db) =>
-          Effect.sync(() => {
-            db.exec('DROP TRIGGER IF EXISTS request_waits_insert; ' + damage)
-
-            db.run(
-              'INSERT INTO request_waits(thread_id, request, target) VALUES (?, ?, ?), (?, ?, ?)',
-              [thread, 'invitation:stale', target, thread, 'marked', target],
-            )
-          }),
-        )
-
-        yield* open(filename, (_read, db) =>
-          Effect.sync(() => {
-            expect(db.query('SELECT request FROM request_waits').all()).toEqual([
-              { request: 'ordinary' },
-            ])
-          }),
-        )
-      }),
-    ),
-)
-
 const earlierTrigger = `CREATE TRIGGER request_waits_track AFTER INSERT ON thread_events
   WHEN CASE WHEN json_valid(NEW.payload) THEN
     CASE json_extract(NEW.payload, '$._tag')
@@ -308,7 +149,7 @@ const earlierTrigger = `CREATE TRIGGER request_waits_track AFTER INSERT ON threa
     END;
   END`
 
-test('upgrading the intact notification trigger does not revive a wait removed by archive', () =>
+test('opening a database of an earlier build does not revive a wait removed by archive', () =>
   withCatalog((filename) =>
     Effect.gen(function* () {
       const intent = {

@@ -443,36 +443,9 @@ export const unseenThreadWaits = (
 
 export const invitationPrefix = 'invitation:'
 
-export const isInvitationWait = (history: ReadonlyArray<ThreadEvent>, request: string) =>
-  request.startsWith(invitationPrefix) ||
-  history.some(
-    (event) =>
-      event._tag === 'ThreadRequested' &&
-      event.request === request &&
-      event.invitation !== undefined,
-  )
-
-export const onlyInvitationReplies = (
-  history: ReadonlyArray<ThreadEvent>,
-  runId: RunId,
-  input: number,
-) => {
-  if (!hasWaitRun(history, runId)) {
-    return false
-  }
-
-  const since = Math.max(input, latestResponseSequence(history, runId))
-  const replies = unseenThreadWaits(history, runId, since)
-
-  return replies.length > 0 && replies.every(({ request }) => isInvitationWait(history, request))
-}
-
 export const threadWaitReady = (history: ReadonlyArray<ThreadEvent>, runId: RunId): boolean => {
   const since = latestResponseSequence(history, runId)
-
-  const replies = unseenThreadWaits(history, runId, since).filter(
-    ({ request }) => !isInvitationWait(history, request),
-  )
+  const replies = unseenThreadWaits(history, runId, since)
 
   if (replies.length === 0) {
     return false
@@ -489,7 +462,7 @@ export const threadWaitReady = (history: ReadonlyArray<ThreadEvent>, runId: RunI
   )
 
   for (const { responseId, wait } of openWaits(calls)) {
-    if (wait.runId === runId && !isInvitationWait(history, wait.request)) {
+    if (wait.runId === runId) {
       blocked.add(responseId)
     }
   }

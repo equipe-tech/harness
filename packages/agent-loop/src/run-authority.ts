@@ -63,7 +63,7 @@ export const invitationRun = (events: ReadonlyArray<ThreadEvent>, runId: RunId) 
   return { runId, inputId, origin, takeover: takeover?.sequence }
 }
 
-export const pendingPrivateInput = (events: ReadonlyArray<ThreadEvent>) =>
+const pendingPrivateInput = (events: ReadonlyArray<ThreadEvent>) =>
   pendingInput(events).some(
     (input) => input.delivery === 'Interrupt' && !input.origin && !input.background,
   )
