@@ -5,6 +5,7 @@ import { Effect, Redacted } from 'effect'
 import { localGit } from './checkout-repair-path.ts'
 import { git, gitProcess } from './git-checkout.ts'
 import { readGitOutput, stopGit } from './git-read.ts'
+import { refusedAccess, remoteStartAccess } from './remote-start-access.ts'
 
 export const fetchSource = Effect.fnUntraced(
   function* (project: string) {
@@ -27,6 +28,36 @@ export const fetchSource = Effect.fnUntraced(
 
 const unreachable = () => new WorkspaceError({ reason: 'RemoteUnavailable' })
 
+const fetchFailure = (message: string, remoteStart: boolean) => {
+  if (message.includes("couldn't find remote ref")) {
+    return new WorkspaceError({ reason: 'RemoteBranchMissing' })
+  }
+
+  return remoteStart && refusedAccess(message)
+    ? new WorkspaceError({ reason: 'RepositoryUnavailable' })
+    : unreachable()
+}
+
+const localAccess = { environment: {}, config: [] } as const
+
+const withGitConfig = (
+  env: NodeJS.ProcessEnv,
+  config: ReadonlyArray<readonly [key: string, value: string]>,
+): NodeJS.ProcessEnv => {
+  const inherited = Number(env.GIT_CONFIG_COUNT ?? 0)
+
+  return {
+    ...env,
+    GIT_CONFIG_COUNT: String(inherited + config.length),
+    ...Object.fromEntries(
+      config.flatMap(([key, value], index) => [
+        [`GIT_CONFIG_KEY_${inherited + index}`, key],
+        [`GIT_CONFIG_VALUE_${inherited + index}`, value],
+      ]),
+    ),
+  }
+}
+
 type Source = NonNullable<Effect.Success<ReturnType<typeof fetchSource>>>
 
 export type PublishFetch = <A, E>(
@@ -42,26 +73,23 @@ export const fetchCheckoutBranch = Effect.fnUntraced(
     retain?: (commit: string) => Effect.Effect<void, WorkspaceError>,
   ) {
     const alias = `harness-fetch-${crypto.randomUUID()}:`
-    const env: NodeJS.ProcessEnv = gitProcess(project).env
-    const index = Number(env.GIT_CONFIG_COUNT ?? 0)
     const tracking = `refs/remotes/${remote}/${branch}`
     const fetched = `refs/harness/fetches/${crypto.randomUUID()}`
 
-    const secure = retain
-      ? {
-          GIT_ALLOW_PROTOCOL: 'https:ssh',
-          GIT_NO_REPLACE_OBJECTS: '1',
-          GIT_SSL_NO_VERIFY: undefined,
-          [`GIT_CONFIG_KEY_${index + 1}`]: 'http.followRedirects',
-          [`GIT_CONFIG_VALUE_${index + 1}`]: 'false',
-          [`GIT_CONFIG_KEY_${index + 2}`]: 'http.sslVerify',
-          [`GIT_CONFIG_VALUE_${index + 2}`]: 'true',
-        }
-      : {}
-
-    const previous = yield* git(project, ['rev-parse', '--verify', '--quiet', tracking]).pipe(
-      Effect.orElseSucceed(() => ''),
+    const [access, previous] = yield* Effect.all(
+      [
+        retain ? remoteStartAccess(project, url) : Effect.succeed(localAccess),
+        git(project, ['rev-parse', '--verify', '--quiet', tracking]).pipe(
+          Effect.orElseSucceed(() => ''),
+        ),
+      ],
+      { concurrency: 2 },
     )
+
+    const env = withGitConfig({ ...gitProcess(project).env, LC_ALL: 'C', ...access.environment }, [
+      [`url.${Redacted.value(url)}.insteadOf`, alias],
+      ...access.config,
+    ])
 
     yield* Effect.addFinalizer(() =>
       git(project, ['update-ref', '-d', fetched]).pipe(Effect.ignore),
@@ -92,14 +120,7 @@ export const fetchCheckoutBranch = Effect.fnUntraced(
               stdin: 'ignore',
               stdout: 'ignore',
               stderr: 'pipe',
-              env: {
-                ...env,
-                LC_ALL: 'C',
-                ...secure,
-                GIT_CONFIG_COUNT: String(index + (retain ? 3 : 1)),
-                [`GIT_CONFIG_KEY_${index}`]: `url.${Redacted.value(url)}.insteadOf`,
-                [`GIT_CONFIG_VALUE_${index}`]: alias,
-              },
+              env,
             },
           ),
         catch: unreachable,
@@ -113,9 +134,7 @@ export const fetchCheckoutBranch = Effect.fnUntraced(
     })
 
     if (code !== 0) {
-      return yield* message.includes("couldn't find remote ref")
-        ? new WorkspaceError({ reason: 'RemoteBranchMissing' })
-        : unreachable()
+      return yield* fetchFailure(message, retain !== undefined)
     }
 
     const commit = yield* git(project, [

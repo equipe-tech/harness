@@ -28,6 +28,7 @@ export class SshError extends Data.TaggedError('SshError')<{
     | 'Untrusted'
     | 'Unavailable'
     | 'Artifact'
+    | 'UserManager'
     | 'InstallFailed'
     | 'InstallUnconfirmed'
 }> {}

@@ -76,6 +76,7 @@ const enrollment = Effect.gen(function* () {
   const before = JSON.stringify(yield* saved.list)
   const probe = yield* invoke('probe', config)
   const existing = JSON.stringify(yield* prepareNode(route, join(home, 'absent')))
+  const prepared = yield* invoke('install', config, join(home, 'absent'), '--start-service')
 
   const refused = (yield* Effect.flip(discoverNode(route, EnvironmentId.make(crypto.randomUUID()))))
     .reason
@@ -83,12 +84,27 @@ const enrollment = Effect.gen(function* () {
   const added = yield* invoke('add', id, config)
   const listed = JSON.stringify(yield* saved.list)
   const live = yield* invoke('connect', id)
+  const reported = yield* invoke('status', id)
 
   const removed = yield* invoke('remove', id)
   const forgotten = (yield* Effect.flip(saved.connect(id, nodeStatus))).reason
   const serving = JSON.stringify((yield* discoverNode(route)).environment)
 
-  return { id, before, probe, existing, refused, added, listed, live, removed, forgotten, serving }
+  return {
+    id,
+    before,
+    probe,
+    existing,
+    prepared,
+    refused,
+    added,
+    listed,
+    live,
+    reported,
+    removed,
+    forgotten,
+    serving,
+  }
 })
 
 const restart = Effect.gen(function* () {
@@ -186,6 +202,21 @@ describe.if(real)('node management command', () => {
     expect(observed.added).toBe(JSON.stringify(descriptor))
     expect(observed.listed).toBe(JSON.stringify({ default: 'local', nodes: [descriptor] }))
     expect(observed.live).toBe('Connected: 0 threads')
+  })
+
+  test('reports that lingering is off without claiming what it could not verify', () => {
+    expect(JSON.parse(observed.prepared)).toMatchObject({
+      installed: false,
+      expected: { afterLogout: 'Unknown', afterReboot: 'Unknown' },
+      actions: [expect.any(String), expect.stringContaining('loginctl enable-linger')],
+    })
+
+    expect(JSON.parse(observed.reported)).toMatchObject({
+      mode: 'Foreground',
+      startup: 'Disabled',
+      activeRuns: 0,
+      expected: { afterLogout: 'Unknown', afterReboot: 'DoesNotStart' },
+    })
   })
 
   test('forgetting the registration does not stop the node', () => {

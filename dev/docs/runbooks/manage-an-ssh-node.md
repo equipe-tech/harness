@@ -60,7 +60,7 @@ The transport checks use disposable servers and keys. They drop a tunnel with a 
 
 ### Start a remote thread
 
-Use a trusted node with Git, its own GitHub and provider credentials and an accessible `next` branch on `origin`. For a clone, the node needs a ready `gh` login. For a fetch, Git on the node needs noninteractive HTTPS or SSH access to the repository and a single fetch URL. Use a checkout without Git replacement refs. Do not forward credentials or an SSH agent. If a registration predates node sessions, verify the destination and run `nodes renew "$id"` once against an updated server.
+Use a trusted node with Git, its own GitHub and provider credentials and an accessible `next` branch on `origin`. For a clone, the node needs a ready `gh` login. A start from an HTTPS `github.com` origin uses the credential that Git on the node already has. If no configured helper has one, it uses the same `gh` login. It does not switch to `gh` after a helper refuses, fails or stops responding. Askpass programs are not used. Any other origin needs noninteractive Git access on the node. Use a single fetch URL. Use a checkout without Git replacement refs. Do not forward credentials or an SSH agent. If a registration predates node sessions, verify the destination and run `nodes renew "$id"` once against an updated server.
 
 1. List projects and select a GitHub repository. Use a new private directory outside the checkout for this request. The examples use `jq`.
 
@@ -97,7 +97,7 @@ The node creates a new branch and worktree for every new thread. A remote coordi
 
 ### Install a new service
 
-Use only on a fresh Linux account installation with GNU coreutils, a running systemd user manager, `systemctl` and `busctl`. The service starts now and at login, independently of Desktop. Availability after logout depends on the host's existing user manager policy. The installer neither changes that policy nor uses sudo. The service keeps the absolute entries of the account's trusted noninteractive PATH. Include the locations of tools such as `gh` there before installing.
+Use only on a fresh Linux account installation with GNU coreutils, a running systemd user manager, `systemctl` and `busctl`. The service starts now and at login, independently of Desktop. Availability after logout and at boot depends on user lingering, which the host's administrator controls. The installer reports it but neither changes that policy nor uses sudo. The service keeps the absolute entries of the account's trusted noninteractive PATH. Include the locations of tools such as `gh` there before installing.
 
 Use a trusted build for the target architecture. For development, run `bun run build:native` in a trusted matching Linux checkout. Supply the resulting `apps/cli/dist/native/harness` and `runtime/rg` to the client in the same layout. Keep the files in directories you own, without symlinks or group or other write access. The client does not download a release or establish the build's provenance. Allow temporary space on the client for one private copy of both files, at most 352 MiB.
 
@@ -116,11 +116,30 @@ nodes install "$route" /private/path/native/manifest.json --start-service
 nodes probe "$route"
 ```
 
-An existing compatible server returns `installed: false` without an upload or restart. A new installation returns `installed: true` only after the server answers. The installer never upgrades an existing CLI or takes over an existing database. Do not run the internal provisioning or pairing commands directly.
+An existing compatible server returns `installed: false` without an upload or restart. A new installation returns `installed: true` only after the server answers. A missing user manager is reported before any upload. Both results include `expected.afterLogout`, `expected.afterReboot` and `actions`. With `afterLogout: Stops`, the new service ends soon after the last session of that user closes, which can be the installer's own. The installer never upgrades an existing CLI or takes over an existing database. Do not run the internal provisioning or pairing commands directly.
+
+### Check a node without an active login
+
+A running service is not proof of this. `Enabled` means that the service starts with the user manager, and without lingering that manager runs only while the user has a session.
+
+1. Run `nodes status "$id"` and read each field of `expected` on its own:
+
+   | Field | Value | Meaning |
+   | --- | --- | --- |
+   | `afterLogout` | `KeepsRunning` | The server runs as the service and lingering is on. |
+   | `afterLogout` | `Stops` | Lingering is off. The service ends after the last session. |
+   | `afterReboot` | `Starts` | The service is enabled and lingering is on. |
+   | `afterReboot` | `WaitsForLogin` | The service is enabled, but only a login starts the user manager. |
+   | `afterReboot` | `DoesNotStart` | The service is not enabled. |
+   | Either | `Unknown` | The service process was not confirmed, the host did not answer or has no supported user service. Do not assume either outcome. Do not stop the server on this basis. |
+
+2. Follow `actions` with the node's owner. Changing lingering is a host policy and needs an administrator. Run the command again afterwards.
+3. These values are predictions from the configuration. To prove the behavior, get the owner's permission to close every session or to reboot, and finish active runs first. Any SSH connection is a login and can start the service, so compare times instead of checking only that it runs. On the node, read `systemctl --user show 'harness-*.service' --property=Id,MainPID,ActiveEnterTimestamp` before and after. After a logout of more than a minute, the process ID and time must be unchanged. After a reboot, the time must be earlier than your first login.
+4. Before you log in any other way, start a small [remote thread](#start-a-remote-thread) in a private repository. Git access is proved once `project-status` returns `acceptance: Accepted`. The provider account is proved only when it also returns `status: Done` without a `reason` and the thread shows the model's reply. With `status: Failed`, read `reason`: `ProviderUnavailable` points to the provider, but `RunInterrupted` or `ThreadStoreFailed` does not. No failed run proves that the provider works. `InvalidAccount` from `prepare-project` means that `gh` is not ready. A ChatGPT login needs an unlocked Secret Service, which a host without a desktop login may not provide after a reboot. An encrypted home directory can also block the start.
 
 ## Verify
 
-Compare the ID, protocol and capabilities from the probe with the listed descriptor. Check the launch mode, startup state and active runs in status, then wait for the connected thread count. A new service should report `Service` and `Enabled`. A saved descriptor is not a live status check. No command falls back to the local server.
+Compare the ID, protocol and capabilities from the probe with the listed descriptor. Check the launch mode, startup state and active runs in status, then wait for the connected thread count. A new service should report `Service` and `Enabled`. Neither covers logout or a reboot; see [Check a node without an active login](#check-a-node-without-an-active-login). A saved descriptor is not a live status check. No command falls back to the local server.
 
 For a disposable loopback test as a non-root user with OpenSSH installed, run `HARNESS_TEST_SSHD=1 bun test ./apps/desktop/src/node-management.test.ts`. It uses a forced command and temporary keys, not a real service manager. To exercise project preparation, lost replies and independent histories on two disposable nodes, run `HARNESS_TEST_SSHD=1 bun test ./apps/desktop/src/remote-projects.test.ts`.
 
@@ -140,6 +159,9 @@ A failed start can leave a `threads.sqlite.server-owner` lock file even after ro
 | `ServerOutdated` | Unsupported platform, command or contract | Check the server and CLI versions. No automatic upgrade occurs. |
 | `Unavailable`, `Connection` or `Timeout` | The service, route, socket or manager may be unavailable | Inspect the existing installation first. Probe and refresh after a confirmed restart. |
 | `EnvironmentMismatch`, `Unauthorized` or `Pairing` | The expected authority or session could not be proved | Stop. Confirm the host, database ID and session history before considering renewal. |
+| `UserManager` | The host has no reachable systemd user manager. Nothing was stored or started | Check `systemctl --user show --property=Version` in an SSH session of that account. |
+| `RepositoryUnavailable` from a start | Git on the node was refused, or cannot read the project folder | Check `gh auth status` and the account's access for HTTPS, or the key with `ssh -T git@github.com` for SSH. If a Git credential helper on the node refuses, fails or has an outdated credential for `github.com`, have its owner fix that helper. Do not work around it with another login. Then repeat the same start. |
+| `RemoteUnavailable` from a start | The fetch failed for another reason, such as the network, TLS, a renamed repository or an unknown SSH host key | On the node, run `GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= git -c credential.helper= ls-remote origin refs/heads/next` in the project and read the error. Over HTTPS this asks no helper, so `could not read Username` means that the network and TLS work. Do not renew a login for this reason alone. |
 | `Artifact` or `InstallFailed` | Verification failed or the service could not be prepared | Check the trusted manifest, architecture, manager and disk space. |
 | `InstallUnconfirmed`, cancellation or lost reply | The service may have started | Inspect the node's files, user service and private publication. Probe again. Do not replay installation or delete anything on the basis of a lost reply. |
 | `Duplicate`, `NotFound` or `Conflict` | The registration already exists, is absent or changed during verification | List again and confirm the intended ID. |

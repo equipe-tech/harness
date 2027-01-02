@@ -6,6 +6,12 @@ import { nodeInfoCommand } from '../../cli/src/node-info-command.ts'
 
 const command = process.env.SSH_ORIGINAL_COMMAND ?? ''
 
+if (command.endsWith('exec loginctl show-user "$(id -u)" --property=Linger --value')) {
+  process.stdout.write('no\n')
+
+  process.exit(0)
+}
+
 const request = /exec "\$node" node-info(?: (--pair [a-f0-9-]+(?: --node-projects)?))?$/u.exec(
   command,
 )

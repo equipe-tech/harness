@@ -7,7 +7,12 @@ import { unavailable } from './workspace-unavailable.ts'
 
 export const gitHubHost = 'github.com'
 
-const nonInteractive = {
+export const gitHubCredential = {
+  key: `credential.https://${gitHubHost}.helper`,
+  helper: '!gh auth git-credential',
+}
+
+export const nonInteractive = {
   GH_PROMPT_DISABLED: '1',
   GH_NO_UPDATE_NOTIFIER: '1',
   GIT_TERMINAL_PROMPT: '0',

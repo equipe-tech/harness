@@ -6,6 +6,7 @@ import type { Scope } from 'effect'
 
 import { canRetry, superviseConnection } from './connection-supervisor.ts'
 import type { Supervision } from './connection-supervisor.ts'
+import { nodeLinger } from './node-availability.ts'
 import { discoverNode } from './node-discovery.ts'
 import { nodeRegistry, NodeRegistryError } from './node-registry.ts'
 import { redeemPairing, SshError, sshRoute } from './ssh-pairing.ts'
@@ -127,6 +128,9 @@ export const manageNodes = (directory: string) => {
   const connect = <A, E, R>(id: EnvironmentId, use: Effect.Effect<A, E, R | SshWorkspace>) =>
     Effect.flatMap(registry.get(id), (destination) => withSshDestination(destination, use))
 
+  const linger = (id: EnvironmentId) =>
+    Effect.flatMap(registry.get(id), ({ ssh }) => nodeLinger(ssh))
+
   const projects = <A, E, R>(id: EnvironmentId, use: Effect.Effect<A, E, R | SshWorkspace>) =>
     Effect.gen(function* () {
       const destination = yield* registry.get(id)
@@ -204,6 +208,7 @@ export const manageNodes = (directory: string) => {
     list: Effect.map(registry.list, (nodes) => ({ default: 'local', nodes })),
     remove: registry.remove,
     connect,
+    linger,
     projects,
     hold,
   }

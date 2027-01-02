@@ -30,7 +30,7 @@ import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import { gitHubCheckout, localGitHubOrigin, repositoryKey } from './checkout-refs.ts'
 import { discardStaging, publishStaging, stageFolder } from './claimed-folders.ts'
 import { cloneFailure, cloneStep } from './git-clone-output.ts'
-import { gh, gitHubHost, gitHubSession } from './github-cli.ts'
+import { gh, gitHubCredential, gitHubHost, gitHubSession } from './github-cli.ts'
 import { pagesFrom, pageSize, repositoryPage } from './github-repository-page.ts'
 import type { RepositoryRow } from './github-repository-page.ts'
 import { expandPath, shownPath } from './home-paths.ts'
@@ -44,10 +44,10 @@ const cloneCredentials = ChildProcess.setEnv({
   GIT_CONFIG_COUNT: '3',
   GIT_CONFIG_KEY_0: `http.https://${gitHubHost}/.extraHeader`,
   GIT_CONFIG_VALUE_0: '',
-  GIT_CONFIG_KEY_1: `credential.https://${gitHubHost}.helper`,
+  GIT_CONFIG_KEY_1: gitHubCredential.key,
   GIT_CONFIG_VALUE_1: '',
-  GIT_CONFIG_KEY_2: `credential.https://${gitHubHost}.helper`,
-  GIT_CONFIG_VALUE_2: '!gh auth git-credential',
+  GIT_CONFIG_KEY_2: gitHubCredential.key,
+  GIT_CONFIG_VALUE_2: gitHubCredential.helper,
 })
 
 const decodeOrganizations = Schema.decodeUnknownOption(

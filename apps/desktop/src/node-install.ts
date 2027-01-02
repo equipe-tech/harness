@@ -22,6 +22,8 @@ const manifest = Schema.fromJsonString(
 const invalid = () => new SshError({ reason: 'Artifact' })
 const uncertain = () => new SshError({ reason: 'InstallUnconfirmed' })
 
+const requireUserManager = `[ -x /usr/bin/systemctl ] && [ -x /usr/bin/busctl ] && systemctl --user show --property=Version --value >/dev/null || exit 28`
+
 const chunks = (file: FileSystem.File) =>
   Stream.unfold(0, (position) =>
     file
@@ -133,6 +135,7 @@ const provision = ({
   `${nodePaths}
 umask 077
 [ "$(uname -m)" = '${build.arch}' ] || exit 21
+${requireUserManager}
 if (PATH="$account_path"; command -v harness >/dev/null); then exit 24; fi
 if [ ! -e "$root" ]; then mkdir "$root"; fi
 [ -d "$root" ] && safe "$root" || exit 23
@@ -161,7 +164,6 @@ verify "$stage/harness" '${build.harness}'
 verify "$stage/runtime/rg" '${build.rg}'
 chmod 700 "$stage/harness" "$stage/runtime/rg"
 [ "$("$stage/harness" --version)" = 'harness v${build.version}' ] || exit 26
-[ -x /usr/bin/systemctl ] && [ -x /usr/bin/busctl ] && systemctl --user show --property=Version --value >/dev/null || exit 25
 mv -Tn "$stage" node
 [ ! -e "$stage" ] || exit 24
 trap - EXIT HUP INT TERM
@@ -187,9 +189,27 @@ const failures = new Map<number, SshError['reason']>([
   [24, 'Unavailable'],
   [25, 'InstallFailed'],
   [26, 'Artifact'],
+  [28, 'UserManager'],
 ])
 
+const checkUserManager = Effect.fnUntraced(
+  function* (ssh: typeof SshRoute.Type) {
+    const { exit } = yield* nodeCommand(
+      ssh,
+      `PATH=/usr/bin:/bin\nexport PATH\n${requireUserManager}`,
+    )
+
+    if (exit !== 0) {
+      return yield* new SshError({ reason: failures.get(exit) ?? 'Unavailable' })
+    }
+  },
+  Effect.timeout('12 seconds'),
+  Effect.catchTag('TimeoutError', () => Effect.fail(new SshError({ reason: 'Timeout' }))),
+)
+
 const install = Effect.fnUntraced(function* (ssh: typeof SshRoute.Type, manifestPath: string) {
+  yield* checkUserManager(ssh)
+
   const artifact = yield* verifiedBuild(manifestPath)
 
   const { exit, output } = yield* nodeCommand(ssh, provision(artifact), artifact.input).pipe(

@@ -9,7 +9,9 @@ type Destination = { readonly remote?: boolean; readonly offline?: boolean }
 export const remoteStartFailures: Readonly<Partial<Record<WorkspaceError['reason'], string>>> = {
   RemoteMissing: 'This project has no GitHub origin on the node.',
   RemoteUnavailable:
-    'The node could not fetch origin/next. Check its access to the repository, then try again.',
+    'The node could not fetch origin/next. Check its network and its access to the repository, then try again.',
+  RepositoryUnavailable:
+    'Git on the node cannot read this repository. Check the project folder and the GitHub login or SSH key on the node, then try again.',
   RemoteBranchMissing: 'The origin has no next branch. Push it, then try again.',
   BranchMissing: 'The origin has no next branch. Push it, then try again.',
   InvalidAccount:
