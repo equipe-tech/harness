@@ -365,6 +365,7 @@ export const previewBackground = (now: number) => {
         ),
         Stream.changes,
       ),
+    WatchRunningCommands: () => Stream.make([]),
     WatchBackgroundLog: ({ id, commandId }) =>
       samples(id).pipe(
         Stream.flatMap((entries) => {

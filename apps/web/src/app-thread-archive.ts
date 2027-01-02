@@ -8,6 +8,7 @@ import { listedThread, startingThread } from './app-queries.ts'
 import type { WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import { requestedRestorePrompt } from './app-team-prompt.ts'
 import {
   archiveRecovery,
   pickedThread,
@@ -83,6 +84,12 @@ const requestedUnarchive = AppDef.update('RequestedUnarchive', ($, { id }) => {
 
   if (startingThread($.queries, id) || archives === undefined) {
     return $.evolve({ threadOptions: false, threadMenu: null })
+  }
+
+  const prompt = requestedRestorePrompt($, id, false)
+
+  if (prompt) {
+    return prompt
   }
 
   return $.evolve({
@@ -228,8 +235,10 @@ export const threadArchiveUpdates = {
     })
   }),
   FailedArchiveChange: AppDef.update('FailedArchiveChange', ($, { id, reason }) =>
-    $.combine(recoveredArchive, ($) =>
-      $.evolve({ archives: settledArchives($, id, { error: reason }) }),
+    $.combine(
+      recoveredArchive,
+      ($) => $.evolve({ archives: settledArchives($, id, { error: reason }) }),
+      ($) => (reason === 'InvalidSettings' && requestedRestorePrompt($, id, true)) || $.model,
     ),
   ),
   RequestedArchiveUndo: requestedArchiveUndo,

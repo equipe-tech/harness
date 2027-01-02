@@ -55,6 +55,7 @@ const openLayers = (model: AppModel) => [
   model.modelMenu !== null,
   shownPrompt(model.deletions) !== null,
   showsRoomLoss(model.rooms.loss),
+  model.rooms.team !== null,
   onScreenRoom(model) !== null && (model.rooms.menu !== null || model.rooms.turningOff !== null),
   showsTerminals(model.workerPanel) && closingTerminal(model.terminals) !== undefined,
   shownMergePrompt(model) !== null,

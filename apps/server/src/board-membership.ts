@@ -16,6 +16,11 @@ const changedIdentity = `
   OLD.id IS NOT NEW.id OR COALESCE(OLD.project, OLD.cwd) IS NOT COALESCE(NEW.project, NEW.cwd)
   OR ${groupId('OLD')} IS NOT ${groupId('NEW')}`
 
+const admitted = `
+  OLD.id IS NEW.id AND OLD.coordinator IS NULL AND EXISTS (
+    SELECT 1 FROM board_admissions WHERE thread_id = NEW.id AND room IN (${boardOf('NEW')})
+  )`
+
 const replacesHolder = `
   SELECT 1 FROM threads t WHERE (t.id = NEW.id OR t.origin_input = NEW.origin_input)
     AND t.coordinator IS NULL AND EXISTS (${boardOf('t')})`
@@ -130,10 +135,18 @@ WHEN EXISTS (${replacesHolder} AND t.id <> OLD.id)
 BEGIN
   SELECT RAISE(ABORT, 'Cannot replace a board member');
 END`,
-  `CREATE TRIGGER IF NOT EXISTS board_membership_join BEFORE UPDATE OF ${membershipColumns} ON threads
+  'DROP TRIGGER IF EXISTS board_membership_join',
+  `CREATE TRIGGER board_membership_join BEFORE UPDATE OF ${membershipColumns} ON threads
 WHEN (OLD.coordinator IS NOT NULL OR OLD.archived_at IS NOT NULL OR ${changedIdentity}) AND ${newReader}
+  AND NOT (${admitted})
 BEGIN
   SELECT RAISE(ABORT, 'Board membership requires admission');
+END`,
+  `CREATE TRIGGER IF NOT EXISTS board_membership_admitted AFTER UPDATE OF ${membershipColumns} ON threads
+WHEN ${newReader} AND ${admitted}
+BEGIN
+  UPDATE team_boards SET revision = revision + 1 WHERE room IN (${boardOf('NEW')});
+  DELETE FROM board_admissions WHERE thread_id = NEW.id;
 END`,
   `CREATE TRIGGER IF NOT EXISTS board_membership_leave AFTER UPDATE OF ${membershipColumns} ON threads
 WHEN (NEW.coordinator IS NOT NULL OR (OLD.archived_at IS NULL AND NEW.archived_at IS NOT NULL)

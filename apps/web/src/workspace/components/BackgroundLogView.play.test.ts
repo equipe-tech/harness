@@ -47,6 +47,7 @@ const watched = (
     const play = yield* open.pipe(
       Effect.provideService(BackgroundWatch, {
         commands: () => Stream.never,
+        running: () => Stream.never,
         log: () => interruptibleWatch(logs),
       }),
     )

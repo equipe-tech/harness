@@ -93,6 +93,7 @@ import { ListSkills } from './queries/ListSkills.ts'
 import { SearchFiles } from './queries/SearchFiles.ts'
 import { WatchBoard } from './queries/WatchBoard.ts'
 import { WatchRoom } from './queries/WatchRoom.ts'
+import { WatchRunningCommands } from './queries/WatchRunningCommands.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import { addedImages, failedImage, removedImage } from './workspace/attachment-draft.ts'
@@ -102,6 +103,7 @@ import { FollowedPullRequests } from './workspace/components/FollowedPullRequest
 import { groupDialog } from './workspace/components/GroupDialog.ts'
 import { CreateThread } from './workspace/components/NewChat.ts'
 import { roomLossDialog } from './workspace/components/RoomLossDialog.ts'
+import { teamDialog } from './workspace/components/TeamDialog.ts'
 import {
   ArchiveThread,
   UnarchiveThread,
@@ -409,6 +411,7 @@ export const AppNoDeps = AppDef.make({
         groupDialog(h, model),
         roomOffDialog(h, state, h.queries),
         roomLossDialog(h, state, workspace),
+        teamDialog(h, state, workspace),
         appProjectDialog(h, model),
         appPalette(h, { model, props: h.props, queries: h.queries }),
         model.preferences.inAppNotifications &&
@@ -444,6 +447,7 @@ export const App = AppNoDeps.pipe(
       GetMemberQuestion.layer,
       WatchRoom.layer,
       WatchBoard.layer,
+      WatchRunningCommands.layer,
       GetNewChat.layer,
       ListProjects.layer,
       GetPullRequestDetail.layer,

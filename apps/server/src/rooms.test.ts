@@ -266,6 +266,7 @@ test('a preview exposes the demo log but refuses writes even when the supplied r
           watch: () => Stream.empty,
           watchBoard: () => Stream.die('Preview must not read the supplied Board'),
           finishedTasks: () => Effect.die('Preview must not read the supplied Board'),
+          audience: () => Effect.die('Preview must not read the supplied Board'),
           read: () => Effect.succeed(page),
           refresh: Effect.void,
           requestRefresh: Effect.void,

@@ -14,7 +14,7 @@ const works = ({ status, starting }: ThreadSummary) =>
 
 export const teamWorks = (members: ReadonlyArray<ThreadSummary>) => members.some(works)
 
-const named = (titles: ReadonlyArray<string>) =>
+export const namedTeam = (titles: ReadonlyArray<string>) =>
   titles.length > 3
     ? `${titles.slice(0, 2).join(', ')} and ${titles.length - 2} others`
     : [titles.slice(0, -1).join(', '), titles.at(-1)].filter(Boolean).join(' and ')
@@ -34,13 +34,20 @@ export const teamStopNotice = (
   return (
     [
       active.length > 0 &&
-        `Could not confirm that ${named(active.map(({ title }) => title))} stopped.`,
+        `Could not confirm that ${namedTeam(active.map(({ title }) => title))} stopped.`,
       !complete && 'Some agents may still start.',
     ]
       .filter(Boolean)
       .join(' ') || undefined
   )
 }
+
+export const idleTeam = (
+  members: ReadonlyArray<ThreadSummary>,
+  stop: TeamStop | undefined,
+): boolean =>
+  stop?.sending !== true &&
+  (!teamWorks(members) || (stop !== undefined && teamStopNotice(stop, members) !== undefined))
 
 const seenStopped = (stopped: TeamStop['stopped'], active: boolean): TeamStop['stopped'] => {
   if (stopped === 'Confirmed' && !active) {

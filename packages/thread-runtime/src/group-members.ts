@@ -26,6 +26,16 @@ export const requireMembers = Effect.fnUntraced(function* (
   return members
 })
 
+export const joiningThreads = (
+  sql: SqlClient.SqlClient,
+  threads: ReadonlyArray<ThreadId>,
+  group: string,
+) =>
+  sql<{ readonly id: ThreadId }>`
+    SELECT id FROM threads WHERE id IN ${sql.in(threads)}
+      AND (thread_group IS NULL OR json_extract(thread_group, '$.id') <> ${group})
+  `.pipe(Effect.map((rows) => rows.map(({ id }) => id)))
+
 export const confirmsGroups = (
   members: ReadonlyArray<{ readonly id: ThreadId; readonly groupId: string | null }>,
   expected: ReadonlyArray<{ readonly thread: ThreadId; readonly group: string | null }>,

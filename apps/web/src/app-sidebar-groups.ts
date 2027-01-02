@@ -14,6 +14,7 @@ import { finishedRoomLoss, startedRoomLoss } from './app-room-loss.ts'
 import type { AppScope } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import { startedTeamPrompt } from './app-team-prompt.ts'
 import { shownSidebarOrder } from './app-thread-navigation.ts'
 import { bulkTargets } from './workspace/bulk-threads.ts'
 import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
@@ -50,13 +51,13 @@ export const visibleWorkspace = ($: AppUpdate) => {
 }
 
 export const groupingLocked = ({ groupPending, lifecycleBatch, rooms }: AppModel) =>
-  groupPending || rooms.loss !== null || lifecycleBatch?.phase === 'Pending'
+  groupPending || rooms.loss !== null || rooms.team !== null || lifecycleBatch?.phase === 'Pending'
 
 export const groupingAvailable = (workspace: AppUpdate['queries']['workspace'], model: AppModel) =>
   currentWorkspace(workspace) !== undefined && !groupingLocked(model)
 
 export const acceptsDrops = ({ groupEditor, view, rooms }: AppModel) =>
-  rooms.loss === null && groupEditor === null && view === 'Threads'
+  rooms.loss === null && rooms.team === null && groupEditor === null && view === 'Threads'
 
 const offersSelectionMenu = ({ model, props, queries: { workspace, thread } }: AppScope) => {
   if (!AsyncResult.isSuccess(workspace)) {
@@ -111,7 +112,10 @@ export const submitGroup = (
     }
   }
 
-  const count = !confirmed && startedRoomLoss($, { _tag: 'Group', request }, workspace)
+  const edit = { _tag: 'Group', request } as const
+
+  const count =
+    !confirmed && (startedTeamPrompt($, edit, workspace) ?? startedRoomLoss($, edit, workspace))
 
   if (count) {
     return count
@@ -239,9 +243,10 @@ const openUngroup = (
   groupEditor: Extract<GroupEditor, { mode: 'Ungroup' }>,
 ) => {
   const request = groupRequest(groupEditor)
+  const edit = request && ({ _tag: 'Group', request } as const)
 
   return (
-    (request && startedRoomLoss($, { _tag: 'Group', request }, workspace)) ??
+    (edit && (startedTeamPrompt($, edit, workspace) ?? startedRoomLoss($, edit, workspace))) ??
     $.evolve({ ...startPanel, groupEditor })
   )
 }

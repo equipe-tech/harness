@@ -116,6 +116,7 @@ test('a stop answers at once, asks only once and shows nothing more when everyon
     )
     .expectNone()
     .loaded('workspace', team(idle, idleWeb))
+    .loaded('runningCommands', [])
     .expect(stop)
     .toBeAbsent()
     .expect(status)
@@ -161,6 +162,7 @@ test('only the members that still work without a confirmed stop are named, and t
     .expect(status)
     .toHaveText('Could not confirm that API and Web stopped.')
     .expectMount(returnsFocus)
+    .loaded('runningCommands', [])
     .loaded('workspace', team(running, idleWeb))
     .subscription('settled-stops', AppMessage.SettledStops())
     .expect(status)
@@ -206,12 +208,46 @@ test('a stop without an answer never claims that the team stopped', () => {
     .toExist()
     .expectMount(returnsFocus)
     .loaded('workspace', team(idle, idleWeb))
+    .loaded('runningCommands', [])
     .subscription('settled-stops', AppMessage.SettledStops())
     .loaded('workspace', team(running, idleWeb))
     .expect(status)
     .toHaveText('')
     .expect(stop)
     .toExist()
+})
+
+const left = Locator.className('running-commands')
+
+test('commands that outlive the stop are counted until they end, and lead to where they can be stopped', () => {
+  stopping()
+    .resolve(
+      StopTeam,
+      answer([
+        [running, 'Stopped'],
+        [web, 'Stopped'],
+      ]),
+    )
+    .loaded('workspace', team(idle, idleWeb))
+    .loaded('runningCommands', [
+      { thread: apiMember.id, running: 1 },
+      { thread: web.id, running: 2 },
+    ])
+    .expect(left)
+    .toHaveText(/3 background commands are still running/u)
+    .loaded('runningCommands', [{ thread: web.id, running: 1 }])
+    .expect(left)
+    .toHaveText(/1 background command is still running/u)
+    .loaded('runningCommands', [])
+    .expect(left)
+    .toBeAbsent()
+
+  const view = Story.start(AppNoDeps, { selected: apiMember.id })
+    .loaded('workspace', team(idle, idleWeb))
+    .loaded('thread', threadDetail(idle))
+    .send(AppMessage.OpenedMemberCommands({ id: web.id }))
+
+  expect(view.model).toMatchObject({ selected: web.id, workerPanel: { tray: 'Commands' } })
 })
 
 const direct = (thread: ThreadSummary, workspace = team(thread), runId?: RunId) =>

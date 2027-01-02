@@ -31,8 +31,20 @@ The Room header names the group and summarizes its roster. The Board shows owner
 1. A run with `Full` [coordination authority](../../../packages/agent-loop/src/run-authority.ts) can open the Board for work the user entrusted to it. The user need not name members, a group, a Room or a Board. A group has one Board for as long as the group lasts. Opening it again returns the same Board. It stores no goal: the request stays in the DM.
 2. For a solo thread, the agent can create a group and enable its Room as part of forming the team. This extends user-only activation in proposed ADR-0137 for a new group. The [default placement](../../../packages/thread-runtime/src/coordination.ts) already groups the sender with the new coordinator when no group is specified. Keep the original thread ID, history and checkout.
 3. A grouped thread stays in place. All members can read the Board and Room, including earlier posts addressed to others. Before using an existing group or widening its audience, obtain the user's direction covering that group, its readers and the history shared with newcomers. If unclear, ask in the original DM. Only the user can enable a Room in an existing group. Declining leaves the group untouched.
-4. Record the authorized audience. In the transaction that opens a Board or admits a reader, check the group, roster and Room identity against what the user approved. The approval covers past and later content, so a new post or task does not invalidate it. A new reader does. Reject changes outside that scope, including on moves, restores and retries. Never reopen a Room the user closed.
+4. Record the authorized audience. In the transaction that opens a Board or admits a reader, check the group, roster and Room identity against what the user approved. The approval covers past and later content, so a new post or task does not invalidate it. A new reader does. Reject changes outside that scope, including on moves, restores and retries. Never reopen a Room the user closed. This limit holds for agents. The user can change the group directly, as described in [Changing the group](#changing-the-group).
 5. Membership follows the group, not a second roster. Workers and side chats cannot join. Membership alone starts no work. Reuse an eligible member or create an independent coordinator with fresh instructions and its own provider session. Honor the existing checkout choices and verify placement. Sharing files is not isolation or ownership of another thread's branch.
+
+### Changing the group
+
+The Board does not take the group away from the user. From the client, and never through a tool of an agent, the user can:
+
+- add a thread that already exists;
+- restore an archived member;
+- delete the group with its Board and Room.
+
+Each action asks for confirmation. The server checks it against the Room and the readers that the user saw and asks again when they changed. A client that sends no confirmation is refused. The question for a new reader says that it can read everything already written and that this cannot be undone. Its DM stays private. Joining wakes nobody, assigns nothing and uses none of the agents that the user allowed.
+
+Deleting the group keeps the threads and their DMs. If a member works or waits, the deletion first stops the team. If one stop is not confirmed, nothing is deleted and the user sees who is left. Nothing that the team saved can wake a member, deliver a report or start an agent afterwards. A pending report is delivered first. If that fails, it is lost only when the user confirmed that loss.
 
 ### Starting and resuming members
 
@@ -88,7 +100,7 @@ A Board signal creates no Room post or unread row. To admit an agent-caused sign
 
 The [local server](0114-scope-thread-authority-to-the-local-server.md) owns execution. Keep a claim across runs, waits and failures of the provider. On a stop, a lost command or lost membership, suspend the attempt. Reconcile saved starts, claims, waits and receipts at restart. Never infer that an external effect failed from a missing acknowledgment.
 
-When a member leaves, is archived or is deleted, revoke access, suspend its attempts and invalidate its waits and queued team deliveries in the same transaction. This preserves published work and does not erase [posts already read](../../../packages/agent-loop/src/room-reading.ts) from surviving histories. Rejoining restores no claim, wait or role. Require disposition of outstanding work and confirmation before ending a group or deleting its shared data.
+When a member leaves, is archived or is deleted, revoke access, suspend its attempts and invalidate its waits and queued team deliveries in the same transaction. This preserves published work and does not erase [posts already read](../../../packages/agent-loop/src/room-reading.ts) from surviving histories. Rejoining restores no claim, wait or role. Require confirmation before ending a group or deleting its shared data, and name the tasks that are still open.
 
 ### Guaranteeing a result
 
@@ -103,6 +115,7 @@ Deliver the report as a result, never user input or approval for external action
 ## Alternatives considered
 
 - **A stored state for a stopped team.** It would have to agree with the stop of each thread after every message, restart and change of membership. The stop already recorded in each history holds back every wake.
+- **Lock the group for good once it has a Board.** The first version did this to keep agents from widening the audience. It also kept the user from deleting the group or bringing a thread back. The lock only has to hold for agents.
 - **A user-managed participant panel.** It makes the user build the team and carry results between agents. It does not let peers take work from one another.
 - **A permanent captain or a central dispatcher.** Every handoff would depend on an extra agent. Here the reviewer is responsible for the answer, not for relaying each task.
 - **Infer the Board from a shared transcript.** Messages cannot settle a race between claimants, and sharing private history would change who can read it.

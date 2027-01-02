@@ -1,5 +1,5 @@
 import { BoardTaskId } from '@harness/contracts/board'
-import { FinishedTasks, StoppedTeam } from '@harness/contracts/board-view'
+import { FinishedTasks, StoppedTeam, TeamAudience } from '@harness/contracts/board-view'
 import { InputId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import {
   RoomFailure,
@@ -18,6 +18,7 @@ import { Caret, Trigger } from './composer-trigger.ts'
 import { ChipTarget, MessageDraft } from './message-draft.ts'
 import { RoomReason } from './room-failure.ts'
 import { BoardScope, RoomKey, RoomLoss, RoomOrigin, RoomPanel, RoomQuestion } from './room-panel.ts'
+import { LostRoom } from './team-prompt.ts'
 import { RoomTab } from './worker-panel.ts'
 
 const key = RoomKey
@@ -113,4 +114,15 @@ export const roomMessages = {
   ConfirmedRoomLoss: { sequence: Schema.Natural },
   ClosedRoomLoss: { sequence: Schema.Natural },
   RefusedRoomLoss: { sequence: Schema.Natural },
+  ReadTeamPrompt: {
+    sequence: Schema.Natural,
+    audience: TeamAudience,
+    lost: Schema.Array(LostRoom),
+  },
+  FailedTeamPrompt: { sequence: Schema.Natural, reason: RoomReason },
+  ConfirmedTeamPrompt: { sequence: Schema.Natural },
+  ClosedTeamPrompt: { sequence: Schema.Natural },
+  SettledTeamPrompt: { sequence: Schema.Natural, failure: Schema.NullOr(RoomFailure) },
+  ResumedRestores: {},
+  OpenedMemberCommands: { id: ThreadId },
 }

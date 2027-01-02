@@ -294,7 +294,7 @@ const makeThreadCatalog = Effect.fnUntraced(function* (filename: string, residen
       ...archives,
       archive: (id, at, checkout, condition) =>
         change(archives.archive(id, at, checkout, condition), id),
-      unarchive: (id) => change(archives.unarchive(id), id),
+      unarchive: (id, confirmed) => change(archives.unarchive(id, confirmed), id),
       commitRestore: (saved, remember, activate) =>
         change(archives.commitRestore(saved, remember, activate)),
     },

@@ -14,12 +14,13 @@ import { SqlClient } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
 
 import { findAgentStart, savedPlacement } from './agent-starts.ts'
-import { requireUnprotectedGroup } from './board-admission.ts'
+import { admitReaders, requireUnprotectedGroup } from './board-admission.ts'
 import { directoryRows } from './coordination-directory.ts'
 import {
   confirmsGroups,
   confirmsMembers,
   invalidMembers as invalid,
+  joiningThreads,
   placementGroup,
   requireMembers,
 } from './group-members.ts'
@@ -32,7 +33,7 @@ const denied = () => new WorkspaceError({ reason: 'Unauthorized' })
 
 class RoomLogKept extends Data.TaggedError('RoomLogKept') {}
 
-type AgentGroupEdit = Omit<typeof GroupThreads.Type, 'project' | 'deletesRooms'>
+type AgentGroupEdit = Omit<typeof GroupThreads.Type, 'project' | 'deletesRooms' | 'confirmsTeam'>
 
 const transaction =
   (layer: ReturnType<typeof threadDatabaseWriter>) =>
@@ -137,7 +138,7 @@ const selectedThreads = Effect.fnUntraced(function* (
   return ids
 })
 
-const existingGroup = Effect.fnUntraced(function* (
+export const existingGroup = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   { project, group, action, name, expectedName, threads = [] }: typeof GroupThreads.Type,
 ) {
@@ -383,7 +384,41 @@ const manageGroup = Effect.fnUntraced(function* (
   return affected
 })
 
-export { installBoardReservations } from './board-admission.ts'
+export { confirmedTeam, installBoardReservations } from './board-admission.ts'
+
+export const changeThreadGroup = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  input: typeof GroupThreads.Type,
+) {
+  const { project, group, action, name, threads = [], confirmsTeam, deletesRooms } = input
+
+  yield* requireProject(sql, project)
+
+  if (action === 'ungroup' && name === undefined) {
+    return yield* invalid()
+  }
+
+  if (action === 'ungroup' && group !== undefined) {
+    yield* requireUnprotectedGroup(sql, { project, group })
+  }
+
+  const edit = editGroup(sql, input)
+
+  const { previous } =
+    action === 'add' && group !== undefined
+      ? yield* admitReaders(
+          sql,
+          { project, group },
+          yield* joiningThreads(sql, threads, group),
+          confirmsTeam,
+          edit,
+        )
+      : yield* edit
+
+  yield* endRooms(sql, project, previous, deletesRooms)
+
+  return yield* projectGroups(sql, project)
+})
 
 export const makeCoordination = (database: string) => {
   const read = transaction(threadDatabaseReader(database))
@@ -395,24 +430,7 @@ export const makeCoordination = (database: string) => {
       write((sql) => manageGroup(sql, source, input)),
     get: (project: string) =>
       read((sql) => Effect.andThen(requireProject(sql, project), projectGroups(sql, project))),
-    group: (input: typeof GroupThreads.Type) =>
-      write((sql) =>
-        Effect.gen(function* () {
-          const { project, action, name } = input
-
-          yield* requireProject(sql, project)
-
-          if (action === 'ungroup' && name === undefined) {
-            return yield* invalid()
-          }
-
-          const { previous } = yield* editGroup(sql, input)
-
-          yield* endRooms(sql, project, previous, input.deletesRooms)
-
-          return yield* projectGroups(sql, project)
-        }),
-      ),
+    group: (input: typeof GroupThreads.Type) => write((sql) => changeThreadGroup(sql, input)),
     place: (input: typeof PlaceThreads.Type) =>
       write((sql) => Effect.andThen(requireProject(sql, input.project), placeThreads(sql, input))),
     started: (source: ThreadId, target: ThreadId) =>

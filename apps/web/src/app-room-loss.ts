@@ -136,7 +136,7 @@ const refused = AppDef.update('RefusedRoomLoss', ($, { sequence }) => {
   )
 })
 
-const FocusMovedRow = Command.make(
+export const FocusMovedRow = Command.make(
   'workspace/FocusMovedRow',
   { args: { thread: Schema.NullOr(ThreadId), fallback: Schema.Boolean } },
   ({ thread, fallback }) =>

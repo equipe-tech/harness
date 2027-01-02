@@ -3,7 +3,10 @@ import {
   ReadFinishedTasks as ReadFinished,
   StoppedTeam,
   StopTeam as Stop,
+  TeamAudience,
 } from '@harness/contracts/board-view'
+import { ConfirmedTeam } from '@harness/contracts/coordination'
+import { ThreadId } from '@harness/contracts/ids'
 import {
   ChangeRoom as Change,
   PostToRoom as Post,
@@ -15,11 +18,12 @@ import {
   RoomPost,
   RoomSummary,
 } from '@harness/contracts/room'
-import { Context, Effect, Layer, RcMap, Semaphore } from 'effect'
+import { Context, Effect, Layer, RcMap, Schema, Semaphore } from 'effect'
 import { Command } from 'effect/ui'
 
 import { roomKey, RoomLoss } from './room-panel.ts'
 import { requireServerSupport, WorkspaceClient } from './services/WorkspaceClient.ts'
+import { LostRoom } from './team-prompt.ts'
 
 export const requireRoomSupport = <A, E extends { readonly _tag: string }, R>(
   request: Effect.Effect<A, E, R>,
@@ -103,6 +107,18 @@ export class ReadRoomPosts extends Command.Service<ReadRoomPosts>()('workspace/R
   )
 }
 
+const countPosts =
+  (client: WorkspaceClient['Service'], project: string) =>
+  (rooms: ReadonlyArray<typeof LostRoom.Type>) =>
+    Effect.forEach(
+      rooms,
+      ({ group, name }) =>
+        requireRoomSupport(client.ReadRoomPosts({ project, group, limit: 1 })).pipe(
+          Effect.map(({ room, total }) => ({ group, name, room, posts: total })),
+        ),
+      { concurrency: 4 },
+    )
+
 export class CountLostPosts extends Command.Service<CountLostPosts>()('workspace/CountLostPosts', {
   args: { project: RoomSummary.fields.project, rooms: RoomLoss.fields.rooms },
   success: RoomLoss.fields.rooms,
@@ -113,13 +129,55 @@ export class CountLostPosts extends Command.Service<CountLostPosts>()('workspace
       WorkspaceClient,
       (client) =>
         ({ project, rooms }) =>
+          countPosts(client, project)(rooms),
+    ),
+  )
+}
+
+export class ReadTeam extends Command.Service<ReadTeam>()('workspace/ReadTeam', {
+  args: { target: RoomSummary, lost: Schema.Array(LostRoom) },
+  success: Schema.Struct({ audience: TeamAudience, lost: Schema.Array(LostRoom) }),
+  error: RoomFailure,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      WorkspaceClient,
+      (client) =>
+        ({ target, lost }) =>
+          Effect.all(
+            {
+              audience: requireRoomSupport(client.ReadTeamAudience(target)),
+              lost: countPosts(client, target.project)(lost),
+            },
+            { concurrency: 2 },
+          ),
+    ),
+  )
+}
+
+export class RestoreMembers extends Command.Service<RestoreMembers>()('workspace/RestoreMembers', {
+  args: { threads: Schema.Array(ThreadId), confirmsTeam: ConfirmedTeam },
+  error: RoomFailure,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      WorkspaceClient,
+      (client) =>
+        ({ threads, confirmsTeam }) =>
           Effect.forEach(
-            rooms,
-            ({ group, name }) =>
-              requireRoomSupport(client.ReadRoomPosts({ project, group, limit: 1 })).pipe(
-                Effect.map(({ room, total }) => ({ group, name, room, posts: total })),
+            threads,
+            (id, index) =>
+              requireRoomSupport(
+                client.UnarchiveThread({
+                  id,
+                  withRevision: true,
+                  confirmsTeam: {
+                    ...confirmsTeam,
+                    readers: [...confirmsTeam.readers, ...threads.slice(0, index)],
+                  },
+                }),
               ),
-            { concurrency: 4 },
+            { discard: true },
           ),
     ),
   )
@@ -158,4 +216,6 @@ export const roomCommandLayer = Layer.mergeAll(
   CountLostPosts.layer,
   ReadFinishedTasks.layer,
   StopTeam.layer,
+  ReadTeam.layer,
+  RestoreMembers.layer,
 )

@@ -41,6 +41,7 @@ const refusals = {
   Changed: storageFailure,
   Split: storageFailure,
   CollaborationOff: storageFailure,
+  Working: storageFailure,
 }
 
 const postFailure = (error: Effect.Error<ReturnType<typeof savePost>>) => {
