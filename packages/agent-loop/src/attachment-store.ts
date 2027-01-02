@@ -13,6 +13,7 @@ import type { AttachmentRejection, AttachmentUpload } from '@harness/contracts/i
 import { Clock, Context, Data, Duration, Effect, FileSystem, Layer, Option } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
+import { createAttachmentUploads } from './attachment-schema.ts'
 import { threadDatabaseWriter } from './thread-database.ts'
 
 export class AttachmentError extends Data.TaggedError('AttachmentError')<{
@@ -196,15 +197,7 @@ const storeLayer = (filename: string) =>
       }
 
       const initializeUploads = yield* Effect.cachedWithTTL(
-        sql`
-          CREATE TABLE IF NOT EXISTS attachment_uploads (
-            id TEXT PRIMARY KEY NOT NULL,
-            sha256 TEXT NOT NULL,
-            name TEXT NOT NULL,
-            media_type TEXT NOT NULL,
-            size INTEGER NOT NULL
-          ) WITHOUT ROWID
-        `.pipe(Effect.mapError(unavailable)),
+        createAttachmentUploads(sql).pipe(Effect.mapError(unavailable)),
         (exit) => (exit._tag === 'Success' ? Duration.infinity : 0),
       )
 
