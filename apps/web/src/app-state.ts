@@ -45,6 +45,7 @@ import {
   NewChatDraft,
   restoredGroupDrafts,
 } from './workspace/new-chat-draft.ts'
+import { OpenedMessage, openedMessageMessages } from './workspace/opened-message.ts'
 import { pullRequestMessages } from './workspace/pull-request-messages.ts'
 import { pullRequestPageMessages } from './workspace/pull-request-page-messages.ts'
 import { emptyPullRequestPanel, PullRequestPanel } from './workspace/pull-request-state.ts'
@@ -180,6 +181,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   UpdatedSidebarTime: { now: Schema.Number },
   ToggledProject: { project: Schema.String },
   ...paletteMessages,
+  ...openedMessageMessages,
   ToggledSidebar: {},
   ClosedSidebar: {},
   PressedEscape: {},
@@ -291,6 +293,7 @@ export const AppModel = Schema.Struct({
   created: Schema.NullOr(ThreadId),
   collapsed: Schema.Array(Schema.String),
   palette: Schema.NullOr(CommandPalette),
+  openedMessage: Schema.NullOr(OpenedMessage),
   panelOpen: Schema.Boolean,
   composing: Schema.Boolean,
   chatProject: Schema.NullOr(Schema.String),
@@ -418,6 +421,7 @@ export const initialModel = (
   created: null,
   collapsed: [],
   palette: null,
+  openedMessage: null,
   panelOpen: false,
   composing: false,
   chatProject: null,

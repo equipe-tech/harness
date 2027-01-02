@@ -10,6 +10,7 @@ import { ListNavigation } from 'effect/ui/kit'
 
 import { AppDef } from './app-definition.ts'
 import type { AppUpdate } from './app-definition.ts'
+import type { FoundMessagesResult } from './app-message-queries.ts'
 import { commandEntries, shownThread } from './app-palette-commands.ts'
 import { liveSidebar, selectedId } from './app-queries.ts'
 import { hiddenSettings } from './app-settings.ts'
@@ -22,6 +23,7 @@ import { settingsGroups } from './settings/settings-area.ts'
 import { enteredEntry, highlightedEntry, paletteEntries } from './workspace/command-palette.ts'
 import type { CommandPalette, PaletteEntry, PaletteGroup } from './workspace/command-palette.ts'
 import { commandPalette } from './workspace/components/CommandPalette.ts'
+import { messageSearchStatus, shownMessages } from './workspace/palette-messages.ts'
 import { foldedText, queryWords, rankedGroups } from './workspace/palette-ranking.ts'
 import { savedFoldedGroups } from './workspace/shell-layout.ts'
 import { groupKey, sidebarLists } from './workspace/sidebar-order.ts'
@@ -36,6 +38,7 @@ type Entry = PaletteEntry<Message>
 type PaletteScope = AppScope & {
   readonly queries: {
     readonly savedProjects: AsyncResult.AsyncResult<ReadonlyArray<ProjectSummary>, WorkspaceError>
+    readonly messages: FoundMessagesResult
   }
 }
 
@@ -104,6 +107,29 @@ const settingsEntries = (model: AppModel) => {
     }))
 }
 
+const messageEntries = (
+  { queries: { messages } }: PaletteScope,
+  query: string,
+  threads: ReadonlyArray<ThreadSummary>,
+  titled: ReadonlyArray<Entry>,
+) => {
+  const listed = new Map(threads.map((thread) => [thread.id, thread]))
+  const titles = new Map(titled.flatMap(({ thread, text }) => (thread ? [[thread.id, text]] : [])))
+
+  return shownMessages(query, messages, listed, titles).map(({ thread, found, match }): Entry => ({
+    key: `message:${thread.id}`,
+    title: thread.title,
+    text: foldedText(thread.title),
+    message: AppMessage.PickedMessage({
+      thread: thread.id,
+      sequence: match.sequence,
+      query: found,
+    }),
+    thread,
+    excerpt: { ...match, query: found },
+  }))
+}
+
 const paletteGroups = (
   scope: PaletteScope,
   palette: CommandPalette,
@@ -123,17 +149,22 @@ const paletteGroups = (
     )
   }
 
-  const threads = inOpeningOrder([...live, ...setAside], palette).map(threadEntry)
+  const threads = inOpeningOrder([...live, ...setAside], palette)
 
-  return rankedGroups<Entry, PaletteGroup<Message>>(
+  const ranked = rankedGroups<Entry, PaletteGroup<Message>>(
     [
-      { name: 'Threads', entries: threads },
+      { name: 'Threads', entries: threads.map(threadEntry) },
       { name: 'Projects', entries: projectEntries(scope) },
       commands,
       { name: 'Settings', entries: settingsEntries(scope.model) },
     ],
     palette.query,
   )
+
+  const titled = ranked.find(({ name }) => name === 'Threads')?.entries ?? []
+  const messages = messageEntries(scope, palette.query, threads, titled)
+
+  return messages.length > 0 ? [...ranked, { name: 'Messages', entries: messages }] : ranked
 }
 
 const closedPalette = AppDef.update('ClosedPalette', ($) => $.evolve({ palette: null }))
@@ -289,6 +320,7 @@ export const appPalette = (h: H, scope: PaletteScope) => {
         groups: paletteGroups(scope, palette),
         now: sidebarNow,
         badges: pullRequestBadges,
+        messages: messageSearchStatus(palette.query, scope.queries.messages),
       },
       paletteActions,
     )

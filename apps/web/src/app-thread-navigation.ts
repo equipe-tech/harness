@@ -40,6 +40,7 @@ export type Queries = Pick<AppScope['queries'], 'workspace' | 'thread'>
 
 export const navigated = {
   arrival: null,
+  openedMessage: null,
   manualNavigation: (current: number) => current + 1,
   creating: null,
   archiveRecovery: null,

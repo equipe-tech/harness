@@ -262,6 +262,7 @@ export const previewWorkspace = Layer.succeed(WorkspaceReader, {
   readThread,
   GetThread: ({ id }) => Effect.map(readThread(id), ({ detail }) => detail),
   GetThreadSession: ({ id }) => Effect.map(readThread(id), ({ detail }) => detail),
+  SearchMessages: () => Effect.succeed([]),
   GetThreadAlertPreviews: ({ keys }) =>
     Effect.succeed(
       keys.flatMap((key) => {

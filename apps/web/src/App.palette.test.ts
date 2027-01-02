@@ -86,11 +86,11 @@ test('starts with the latest active threads and then the commands of the open th
 })
 
 test('finds completed and snoozed threads by their group and marks the text without accents', () => {
-  const view = opened().type(field, 'release')
+  const view = opened().type(field, 'release').keepPending('messages')
 
   expect(titles(view)).toEqual(['Release notes', 'Sign the build', 'Ship the binary'])
 
-  view.type(field, 'LOG acao')
+  view.type(field, 'LOG acao').keepPending('messages')
 
   expect(view.all(Locator.tag('mark')).map((mark) => Locator.textOf(mark))).toEqual(['ação', 'log'])
 })
@@ -109,6 +109,7 @@ const story = (extra: Partial<ThreadDetail & ThreadSummary> = {}) => {
 test('Enter runs the row for the text just typed when the key was pressed on older results', () => {
   const view = story()
     .send(AppMessage.EditedPaletteQuery({ query: 'notes' }))
+    .keepPending('messages')
     .send(AppMessage.EnteredPalette({ shown: { query: 'audit', key: 'thread:audit' } }))
     .resolve(HtmlCommand.WaitForPaint, undefined)
     .expectExact(RememberThread.make({ id: ThreadId.make('notes') }))
@@ -119,6 +120,7 @@ test('Enter runs the row for the text just typed when the key was pressed on old
 test('Enter ignores a command that stopped applying after it was shown', () => {
   const view = story({ status: 'Running', runId: RunId.make('run') })
     .send(AppMessage.EditedPaletteQuery({ query: 'stop run' }))
+    .keepPending('messages')
     .loaded('thread', threadDetail(open))
     .send(AppMessage.EnteredPalette({ shown: { query: 'stop run', key: 'command:Stop run:open' } }))
 
@@ -128,6 +130,7 @@ test('Enter ignores a command that stopped applying after it was shown', () => {
 test('ignores Enter and Escape while an input method composes', () => {
   opened()
     .type(field, 'notes')
+    .keepPending('messages')
     .keydown(field, 'Enter', { composing: true })
     .expectIgnored()
     .keydown(field, 'Escape', { composing: true })
@@ -139,6 +142,7 @@ test('ignores Enter and Escape while an input method composes', () => {
 test('Escape clears the text first and then closes', () => {
   opened()
     .type(field, 'notes')
+    .keepPending('messages')
     .keydown(field, 'Escape')
     .expect(field)
     .toHaveValue('')
@@ -148,15 +152,20 @@ test('Escape clears the text first and then closes', () => {
 })
 
 test('arrows wrap around the results and typing highlights the first one again', () => {
-  const view = opened().type(field, 'release').keydown(field, 'ArrowUp')
+  const view = opened().type(field, 'release').keepPending('messages').keydown(field, 'ArrowUp')
 
   expect(highlighted(view)).toBe('Ship the binary')
   expect(highlighted(view.keydown(field, 'ArrowDown'))).toBe('Release notes')
-  expect(highlighted(view.keydown(field, 'ArrowDown').type(field, 'the'))).toBe('Fix the composer')
+
+  expect(
+    highlighted(view.keydown(field, 'ArrowDown').type(field, 'the').keepPending('messages')),
+  ).toBe('Fix the composer')
 })
 
 const threadCommands = (view: ReturnType<typeof opened>) =>
-  titles(view.type(field, 'thread')).filter((title) => title?.endsWith(' thread'))
+  titles(view.type(field, 'thread').keepPending('messages')).filter((title) =>
+    title?.endsWith(' thread'),
+  )
 
 test('offers only the commands that apply to the open thread', () => {
   const running = opened({ status: 'Running', runId: RunId.make('run') })
@@ -197,12 +206,14 @@ test('offers no command that writes in the read-only preview', () => {
 test('copies the branch that the palette loaded and asks before it deletes', () => {
   opened()
     .type(field, 'copy branch')
+    .keepPending('messages')
     .keydown(field, 'Enter')
     .resolve(HtmlCommand.WaitForPaint, undefined)
     .expectExact(issued(CopyText.make({ text: 'main' })))
 
   opened()
     .type(field, 'delete')
+    .keepPending('messages')
     .keydown(field, 'Enter')
     .resolve(HtmlCommand.WaitForPaint, undefined)
     .expectExact(issued(GetThreadDeletion.make({ id: open.id })))
@@ -232,6 +243,7 @@ test('rename reveals the row of a thread that the sidebar hides and keeps its pr
 test('Enter on a command of the previous thread runs nothing after Back opens another one', () => {
   const highlightedDelete = story()
     .send(AppMessage.EditedPaletteQuery({ query: 'delete' }))
+    .keepPending('messages')
     .send(AppMessage.SteppedPaletteEntry({ step: 1 }))
 
   const key = highlightedDelete.model.palette?.active ?? null
@@ -275,6 +287,7 @@ test('Stop run stops the side chat that has the focus and leaves its parent runn
     .keepPending(GetThreadLocation)
     .keepPending('savedProjects')
     .send(AppMessage.EditedPaletteQuery({ query: 'stop run' }))
+    .keepPending('messages')
     .send(AppMessage.EnteredPalette({ shown: { query: '', key: null } }))
     .resolve(HtmlCommand.WaitForPaint, undefined)
     .keepPending(CancelThreadRun)

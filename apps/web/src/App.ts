@@ -30,6 +30,7 @@ import { pullRequestMergeDialog } from './app-environment.ts'
 import { inboxUpdates } from './app-inbox.ts'
 import { shellLayoutUpdates } from './app-layout.ts'
 import { ChangeThreadLifecycle, lifecycleUpdates } from './app-lifecycle.ts'
+import { messageSearchUpdates } from './app-message-search.ts'
 import { content, navigation } from './app-navigation.ts'
 import { acceptedGroupChat } from './app-new-chat-drafts.ts'
 import { notificationUpdates } from './app-notifications.ts'
@@ -91,6 +92,7 @@ import { GetThread } from './queries/GetThread.ts'
 import { ListProjects } from './queries/ListProjects.ts'
 import { ListSkills } from './queries/ListSkills.ts'
 import { SearchFiles } from './queries/SearchFiles.ts'
+import { SearchMessages } from './queries/SearchMessages.ts'
 import { WatchRoom } from './queries/WatchRoom.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { defaultPreferences } from './settings/preferences.ts'
@@ -209,6 +211,7 @@ export const AppNoDeps = AppDef.make({
     ...sidebarViewUpdates,
     UpdatedSidebarTime: ($, { now }) => $.evolve({ sidebarNow: now }),
     ...paletteUpdates,
+    ...messageSearchUpdates,
     ToggledSidebar: ($) => $.evolve({ panelOpen: (value) => !value }),
     ClosedSidebar: ($) => $.evolve({ panelOpen: false }),
     PressedEscape: ($) =>
@@ -443,6 +446,7 @@ export const App = AppNoDeps.pipe(
       GetThread.layer,
       TimelinePositions.layer,
       SearchFiles.layer,
+      SearchMessages.layer,
       ListSkills.layer,
       CreateThread.layer,
       SendThreadInput.layer,

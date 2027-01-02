@@ -2,12 +2,13 @@ import type { InputId } from '@harness/contracts/ids'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 
 import type { H } from './app-sheet.ts'
-import type { AppMessage } from './app-state.ts'
+import { AppMessage } from './app-state.ts'
 import { submitDraft } from './app-stop-retry.ts'
 import type { Preferences } from './settings/preferences.ts'
 import { conversation } from './workspace/components/Conversation.ts'
 import type { StopRetry } from './workspace/components/RunStop.ts'
 import type { ThreadLinks } from './workspace/components/ThreadLink.ts'
+import type { OpenedMessage } from './workspace/opened-message.ts'
 import { isSideChat } from './workspace/thread-summary.ts'
 
 type Message = typeof AppMessage.Type
@@ -21,6 +22,7 @@ type Timeline = {
   readonly retained: boolean
   readonly pending: { readonly text: string; readonly inputId?: InputId } | undefined
   readonly retry: StopRetry<Message> | undefined
+  readonly opened: OpenedMessage | null
 }
 
 const timeline = (
@@ -37,6 +39,7 @@ const timeline = (
   stop: number | undefined,
   blocked: boolean,
   sending: boolean,
+  opened: OpenedMessage | null,
 ) =>
   conversation(h, data, markRead, workers, display, {
     links,
@@ -50,13 +53,14 @@ const timeline = (
       pendingText === undefined
         ? undefined
         : { text: pendingText, ...(pendingInput && { inputId: pendingInput }) },
+    opened: { message: opened, showed: AppMessage.ShowedMessage() },
     retry: stop === undefined ? undefined : { stop, blocked, sending, send: submitDraft(data.id) },
   })
 
 export const chatTimeline = (
   h: H,
   data: ThreadDetail,
-  { markRead, workers, display, links, summary, retained, pending, retry }: Timeline,
+  { markRead, workers, display, links, summary, retained, pending, retry, opened }: Timeline,
 ) =>
   h.lazy(
     timeline,
@@ -72,4 +76,5 @@ export const chatTimeline = (
     retry?.stop,
     retry?.blocked === true,
     retry?.sending === true,
+    opened,
   )
