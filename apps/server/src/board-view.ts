@@ -1,6 +1,6 @@
 import { BoardTask } from '@harness/contracts/board'
 import type { BoardTaskId, ObjectiveId } from '@harness/contracts/board'
-import { BoardFrame, finishedPageSize } from '@harness/contracts/board-view'
+import { blockedReasonLimit, BoardFrame, finishedPageSize } from '@harness/contracts/board-view'
 import type {
   BoardStop,
   BoardTarget,
@@ -17,6 +17,7 @@ import { boardAttention, boardReaders } from './board-channels.ts'
 import { reviewState } from './board-review.ts'
 import { stoppedTasks } from './board-stopped-tasks.ts'
 import { heldAttempt, readyBoardTasks, reviewedTask } from './board-tasks.ts'
+import { clippedExcerpt } from './clipped-text.ts'
 
 type Sql = SqlClient.SqlClient
 
@@ -54,6 +55,16 @@ type Marks = {
 
 const unmarked: Marks = { ready: new Set(), stopped: new Map() }
 
+const stateOf = (state: BoardTask['state']): BoardTaskRow['state'] => {
+  if (state._tag === 'Blocked') {
+    const { _tag, member, reason } = state
+
+    return { _tag, member, reason: clippedExcerpt(reason, blockedReasonLimit) }
+  }
+
+  return 'member' in state ? { _tag: state._tag, member: state.member } : { _tag: state._tag }
+}
+
 const rowOf = ({ id, author, title, guaranteed, state }: BoardTask, marks: Marks): BoardTaskRow => {
   const stopped = marks.stopped.get(id)
 
@@ -64,7 +75,7 @@ const rowOf = ({ id, author, title, guaranteed, state }: BoardTask, marks: Marks
     ready: marks.ready.has(id),
     ...(stopped && { stopped }),
     ...(guaranteed && { guaranteed }),
-    state: 'member' in state ? { _tag: state._tag, member: state.member } : { _tag: state._tag },
+    state: stateOf(state),
   }
 }
 

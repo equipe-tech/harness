@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
-import { BoardReceipt } from '@harness/contracts/board'
+import { AttemptId, BoardReceipt } from '@harness/contracts/board'
 import type { BoardAction } from '@harness/contracts/board'
 import type { BoardTarget } from '@harness/contracts/board-view'
 import { InputId, ThreadId } from '@harness/contracts/ids'
@@ -300,6 +300,43 @@ test('open work comes first, and finished tasks follow by the order in which the
       expect(rest).not.toHaveProperty('before')
     }),
   ))
+
+const filler = (length: number) => 'x'.repeat(length)
+
+test.each([
+  ['a short reason', 'Missing key', 'Missing key'],
+  ['a reason at the limit', filler(200), filler(200)],
+  ['a reason cut at an emoji', filler(197) + '👩‍🚀 waits', filler(197) + '…'],
+  ['a reason cut at an accent', filler(198) + 'e\u0301 waits', filler(198) + '…'],
+])('a blocked task shows %s, and its detail has the whole text', (_, reason, shown) =>
+  timed(
+    Effect.gen(function* () {
+      const team = yield* openedBoard
+      const { change, create, reader, source, sql } = team
+      const task = yield* create('Deploy')
+
+      yield* team.claim
+
+      const [claimed] = yield* sql<{ readonly attempt: string }>`
+        SELECT json_extract(body, '$.state.attempt') AS attempt FROM board_tasks WHERE id=${task}
+      `
+
+      yield* change({
+        _tag: 'Block',
+        task,
+        attempt: AttemptId.make(claimed?.attempt ?? ''),
+        reason,
+      })
+
+      const { rooms } = yield* planningServer(team, [])
+
+      expect(yield* first(rooms, { ...reader, task })).toMatchObject({
+        open: [{ state: { _tag: 'Blocked', member: source, reason: shown } }],
+        detail: { outcome: { reason } },
+      })
+    }),
+  ),
+)
 
 test('a guarantee without a reviewer asks for attention, and nothing else does', () =>
   timed(

@@ -38,6 +38,8 @@ const BoardStop = Schema.Literals(['ByUser', 'Unexpected'])
 
 export type BoardStop = typeof BoardStop.Type
 
+export const blockedReasonLimit = 200
+
 export const BoardTaskRow = Schema.Struct({
   id: BoardTaskId,
   author: ThreadId,
@@ -49,7 +51,10 @@ export const BoardTaskRow = Schema.Struct({
     Open: {},
     Claimed: attributed,
     Suspended: attributed,
-    Blocked: attributed,
+    Blocked: {
+      ...attributed,
+      reason: Schema.NonEmptyString.check(Schema.isMaxLength(blockedReasonLimit)),
+    },
     Completed: attributed,
     Cancelled: {},
   }),
