@@ -31,11 +31,13 @@ const answeredStop = (
   events: ReadonlyArray<ThreadEvent>,
   since: number,
 ): MemberStop | undefined => {
-  if (lastSequence(events, sentByUser) <= since) {
+  const sent = lastSequence(events, sentByUser)
+
+  if (sent <= since) {
     return undefined
   }
 
-  return lastSequence(events, stoppedByUser) > since ? 'Stopped' : 'Continued'
+  return lastSequence(events, stoppedByUser) > sent ? 'Stopped' : 'Continued'
 }
 
 export const answeredAttempt = (

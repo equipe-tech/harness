@@ -193,6 +193,38 @@ test('the stop cancels the run that it observed, not one that the user starts me
     }),
   ))
 
+test('a member that the user writes to between two attempts of the stop is reported as working', () =>
+  run(
+    Effect.gen(function* () {
+      const { serve, store, target } = yield* waitingTeam
+      const first = yield* Deferred.make<void>()
+      const second = yield* Deferred.make<void>()
+
+      const { execution } = yield* serve(
+        new Map([[target, [() => hold(first), () => hold(second)]]]),
+      )
+
+      yield* execution.submit(message(target, 'before'))
+
+      yield* Deferred.await(first)
+
+      const since = (yield* store.read(target)).at(-1)?.sequence ?? 0
+
+      const { runId } =
+        (yield* store.read(target)).findLast((event) => event._tag === 'InputAccepted') ?? {}
+
+      yield* execution.cancel(target, yield* Effect.fromNullishOr(runId))
+
+      yield* execution.submit(message(target, 'again'))
+
+      yield* Deferred.await(second)
+
+      expect(yield* execution.stopMember(target, since)).toBe('Continued')
+      expect(execution.agentBusy(target)).toBe(true)
+      expect(tagged(yield* store.read(target), 'RunCancelled')).toHaveLength(1)
+    }),
+  ))
+
 test('a user message that an earlier stop left queued is stopped again', () =>
   run(
     Effect.gen(function* () {
