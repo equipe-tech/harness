@@ -1,3 +1,4 @@
+import { AssistantCitation } from '@harness/contracts/assistant-citation'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { Effect, Schema } from 'effect'
 import { Command } from 'effect/ui'
@@ -11,15 +12,15 @@ const NameSideChat = Command.make(
     args: {
       parent: ThreadId,
       asked: Schema.Boolean,
-      quote: Schema.optionalKey(Schema.String),
+      citation: Schema.optionalKey(AssistantCitation),
     },
   },
-  ({ parent, asked, quote }) =>
+  ({ parent, asked, citation }) =>
     Effect.sync(() =>
       AppMessage.StartedSideChat({
         parent,
         id: ThreadId.make(crypto.randomUUID()),
-        ...(quote !== undefined && { quote }),
+        ...(citation !== undefined && { citation }),
         ...(asked && { asked: InputId.make(crypto.randomUUID()) }),
       }),
     ),
@@ -34,6 +35,6 @@ export const namedSideChat = (request: Parameters<typeof NameSideChat.make>[0]) 
       : $.model,
   )
 
-export const requestedSideChat = AppDef.update('RequestedSideChat', ($, { parent, quote }) =>
-  $.combine(namedSideChat({ parent, asked: false, ...(quote !== undefined && { quote }) })),
+export const requestedSideChat = AppDef.update('RequestedSideChat', ($, { parent, citation }) =>
+  $.combine(namedSideChat({ parent, asked: false, ...(citation && { citation }) })),
 )

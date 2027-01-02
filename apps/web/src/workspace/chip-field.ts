@@ -135,17 +135,19 @@ export const attachChipField = <T, R>(
     commitEdit(edited, 'Other', short ? [options.tooLong] : [])
   }
 
-  const commitPaste = (text: string, at: TextRange) =>
-    commitCut(options.pasted(value, at, lines(text)))
+  const commitPaste = (text: string, at: TextRange, clipboard: DataTransfer | null) =>
+    commitCut(options.pasted(value, at, lines(text), clipboard))
 
-  const insert: ChipField<T>['insert'] = (edit) => {
+  const insert: ChipField<T>['insert'] = (edit, focused = true) => {
     if (composing) {
       dropped = [...dropped, edit]
 
       return
     }
 
-    node.focus({ preventScroll: true })
+    if (focused) {
+      node.focus({ preventScroll: true })
+    }
 
     commitCut(edit(value, activeEnd(selection)))
   }
@@ -288,7 +290,7 @@ export const attachChipField = <T, R>(
     if (text === '') {
       insertFiles(filesOf(event.clipboardData), current())
     } else {
-      commitPaste(text, current())
+      commitPaste(text, current(), event.clipboardData)
     }
   }
 
@@ -310,7 +312,7 @@ export const attachChipField = <T, R>(
 
       node.focus({ preventScroll: true })
 
-      commitPaste(text, at)
+      commitPaste(text, at, event.dataTransfer)
     }
   }
 
@@ -342,7 +344,9 @@ export const attachChipField = <T, R>(
 
     event.preventDefault()
 
-    event.clipboardData?.setData('text/plain', options.copied(slicedChips(value, at)))
+    const { clipboardData } = event
+
+    clipboardData?.setData('text/plain', options.copied(slicedChips(value, at), clipboardData))
 
     if (cut) {
       commit(at, undefined, 'Other')
@@ -470,6 +474,7 @@ export const attachChipField = <T, R>(
       report()
     },
     insert,
+    value: () => value,
     detach: () => {
       observer.disconnect()
 

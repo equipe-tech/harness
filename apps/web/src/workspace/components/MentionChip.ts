@@ -35,6 +35,7 @@ export const referenceKinds = {
   Worker: 'conversation',
   Thread: 'conversation',
   Group: 'conversation',
+  Citation: 'conversation',
   Skill: 'tool',
 } satisfies Record<Mention['target']['_tag'], ReferenceKind>
 

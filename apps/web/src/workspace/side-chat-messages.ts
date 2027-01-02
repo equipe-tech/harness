@@ -1,3 +1,4 @@
+import { AssistantCitation } from '@harness/contracts/assistant-citation'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { SideChatChange } from '@harness/contracts/side-chat'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -20,11 +21,11 @@ export const PickedSettings = Schema.Struct({
 })
 
 export const sideChatMessages = {
-  RequestedSideChat: { parent: ThreadId, quote: Schema.optionalKey(Schema.String) },
+  RequestedSideChat: { parent: ThreadId, citation: Schema.optionalKey(AssistantCitation) },
   StartedSideChat: {
     parent: ThreadId,
     id: ThreadId,
-    quote: Schema.optionalKey(Schema.String),
+    citation: Schema.optionalKey(AssistantCitation),
     asked: Schema.optionalKey(InputId),
   },
   OpenedSideChat: { id: ThreadId },

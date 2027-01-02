@@ -175,6 +175,7 @@ export const submittedMentions = (draft: Pick<ChipDraft, 'message' | 'images'>) 
         Worker: ({ thread }) => ({ _tag: 'Worker' as const, thread }),
         Thread: ({ thread }) => ({ _tag: 'Thread' as const, thread }),
         Group: ({ group }) => ({ _tag: 'Group' as const, group }),
+        Citation: ({ citation }) => ({ _tag: 'Citation' as const, citation }),
         Skill: ({ name, source }) => ({ _tag: 'Skill' as const, name, source }),
       })
 

@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./assistant-citation": "./src/assistant-citation.ts",
     "./background-command": "./src/background-command.ts",
     "./cell-script": "./src/cell-script.ts",
     "./coordination": "./src/coordination.ts",

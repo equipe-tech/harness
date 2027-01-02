@@ -81,15 +81,27 @@ test('recalls the newest user message with its file, skill, and worker chips, wi
   })
 })
 
-test('recalls the thread and group chips of a sent message', () => {
+test('recalls the thread, group and citation chips of a sent message', () => {
+  const citation = {
+    thread: ThreadId.make('plan'),
+    reply: 4,
+    text: 'the whole passage',
+    comment: 'why?',
+    start: 0,
+    end: 17,
+    prefix: '',
+    suffix: '',
+  }
+
   const mentions = [
     { start: 0, end: 5, target: { _tag: 'Thread' as const, thread: ThreadId.make('plan') } },
     { start: 6, end: 11, target: { _tag: 'Group' as const, group: 'ship' } },
+    { start: 12, end: 16, target: { _tag: 'Citation' as const, citation } },
   ]
 
   expect(
-    steppedPrompt(blank, thread(sent(1, '@Plan @Ship', mentions)), [], 'Previous')?.message,
-  ).toEqual({ text: '@Plan @Ship', mentions })
+    steppedPrompt(blank, thread(sent(1, '@Plan @Ship why?', mentions)), [], 'Previous')?.message,
+  ).toEqual({ text: '@Plan @Ship why?', mentions })
 })
 
 test('steps back to older messages and forward again to the empty draft', () => {

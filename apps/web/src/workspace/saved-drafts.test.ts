@@ -237,3 +237,25 @@ test('keeps the Start from remote choice of a group without text until it is tur
     expect(yield* loadGroupDrafts).toEqual([])
   }).pipe(Effect.provide(draftStore), Effect.runPromise)
 })
+
+test('a saved draft restores its citation with the quote and the comment', async () => {
+  const citation = {
+    thread: ThreadId.make('plan'),
+    reply: 4,
+    text: 'the whole passage',
+    comment: 'why?',
+    start: 0,
+    end: 17,
+    prefix: '',
+    suffix: '',
+  }
+
+  const message = {
+    text: 'why? ',
+    mentions: [{ start: 0, end: 4, target: ChipTarget.Citation({ citation }) }],
+  }
+
+  const { drafts } = await loaded([entry('plan', { message: savedMessage(message), savedAt: 1 })])
+
+  expect(drafts).toEqual([{ thread: ThreadId.make('plan'), message }])
+})

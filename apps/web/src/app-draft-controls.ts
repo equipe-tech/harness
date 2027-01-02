@@ -1,3 +1,4 @@
+import type { AssistantCitation } from '@harness/contracts/assistant-citation'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 
@@ -124,6 +125,7 @@ export const renderDraft = (
     edit: (message: MessageDraft, caret: Caret, rejected: ReadonlyArray<FileRejection>) =>
       AppMessage.EditedDraft({ id, message, caret, rejected }),
     moved: (caret: Caret) => AppMessage.MovedCaret({ id, caret }),
+    followed: (citation: AssistantCitation) => AppMessage.FollowedCitation({ from: id, citation }),
     drawer,
     modelMenu: state.modelMenu === id,
     changedModelMenu: (open: boolean) => AppMessage.ChangedModelMenu({ id, open }),

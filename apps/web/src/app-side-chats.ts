@@ -1,3 +1,4 @@
+import type { AssistantCitation } from '@harness/contracts/assistant-citation'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import { Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
@@ -17,9 +18,9 @@ import { AppMessage } from './app-state.ts'
 import { openedSideThread } from './app-thread-navigation.ts'
 import { isUploading } from './workspace/attachment-draft.ts'
 import { insertedChips } from './workspace/chip-text.ts'
+import { citationChip, citedMessage } from './workspace/citation-chips.ts'
 import { closedTrigger } from './workspace/composer-trigger.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
-import { quotedPassage } from './workspace/quoted-passage.ts'
 import { threadMention } from './workspace/reference-text.ts'
 import { onScreenRoom } from './workspace/room-panel.ts'
 import { hostsSideChats } from './workspace/side-chats.ts'
@@ -64,15 +65,17 @@ export const askableDraft = ($: AppUpdate, id: ThreadId) => {
 
 const openedDraft = (
   $: AppUpdate,
-  { parent, id, quote }: { parent: ThreadId; id: ThreadId; quote?: string | undefined },
+  { parent, id, citation }: { parent: ThreadId; id: ThreadId; citation?: AssistantCitation },
   side: SideStart,
 ) => {
-  const message = (quote === undefined ? undefined : quotedPassage(quote)) ?? emptyMessage
+  const message = citation
+    ? citedMessage(emptyMessage, { start: 0, end: 0 }, citationChip(citation)).edited.value
+    : emptyMessage
 
   return $.evolve({
     drafts: (drafts) => ({ ...drafts, [id]: { ...blankDraft, side, message } }),
     workerPanel: (panel) => openedSideChat(panel, { id, parent }),
-    ...(quote !== undefined && { unsavedDrafts: [...$.model.unsavedDrafts, id] }),
+    ...(citation && { unsavedDrafts: [...$.model.unsavedDrafts, id] }),
   })
 }
 
@@ -115,7 +118,7 @@ const askedQuestion = (
   )
 }
 
-const namedChat = AppDef.update('StartedSideChat', ($, { parent, id, quote, asked }) => {
+const namedChat = AppDef.update('StartedSideChat', ($, { parent, id, citation, asked }) => {
   const host = sideHost($, parent)
 
   if (host === undefined || $.model.drafts[id] !== undefined) {
@@ -125,7 +128,7 @@ const namedChat = AppDef.update('StartedSideChat', ($, { parent, id, quote, aske
   const side = newSideStart(host)
 
   return asked === undefined
-    ? openedDraft($, { parent, id, quote }, side)
+    ? openedDraft($, { parent, id, ...(citation && { citation }) }, side)
     : askedQuestion($, { parent, id, asked }, side)
 })
 

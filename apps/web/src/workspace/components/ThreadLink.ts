@@ -8,6 +8,7 @@ import { Html } from 'effect/ui/html'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
 import { threadHref } from '../thread-reference-links.ts'
+import type { FollowCitation } from './CitationCard.ts'
 
 const ThreadTargetsProps = Schema.Struct({
   from: ThreadId,
@@ -27,6 +28,7 @@ export type PickThread<M> = (link: { readonly id: ThreadId; readonly from: Threa
 
 export type ThreadLinks<M> = Omit<typeof ThreadTargetsProps.Type, 'groups'> & {
   readonly pick: PickThread<M>
+  readonly follow?: FollowCitation<M>
   readonly groups?: Readonly<Record<string, GroupLook>>
 }
 

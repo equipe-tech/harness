@@ -10,6 +10,7 @@ const openPage = serveBrowserFixture(import.meta.resolve('./App.side-chats.brows
     'lifecycle-views',
     'lifecycle-actions',
     'pull-request',
+    'citations',
   ],
 })
 
@@ -338,14 +339,15 @@ test('a passage selected in a reply opens a side chat that quotes it and sends n
     last.setStart(words, 'Paragraph '.length)
     last.setEnd(words, 'Paragraph 56'.length)
     const word = last.getBoundingClientRect()
-    const ask = document.querySelector('.passage-action button')?.getBoundingClientRect()
-    return ask && ask.top >= word.bottom && ask.top - word.bottom < 16 && Math.abs(ask.left - word.right) < 2
+    const reply = words.parentElement.getBoundingClientRect()
+    const actions = document.querySelector('.passage-action')?.getBoundingClientRect()
+    return actions && actions.top >= word.bottom && actions.top - word.bottom < 16 && Math.abs(actions.left - reply.left) < 2
   })()`)
 
   await click('Ask in side chat')
 
   await until(
-    `document.activeElement === ${sideField} && ${sideField}.textContent.includes('> Paragraph 56')`,
+    `document.activeElement === ${sideField} && ${sideField}.querySelector('[data-reference]')?.textContent.startsWith('Paragraph 5')`,
   )
 
   expect(await page.evaluate(`(${requests}) + ${parentField}.textContent`)).toBe('')
@@ -414,7 +416,7 @@ test('the button leaves the composer when a shorter window takes the room below 
   )(${placement})`)
 })
 
-test('a drag passes through the button, which takes a click after the release', async () => {
+test('a drag shows the selection actions only after the release, where it let go', async () => {
   const { page, until, mouse, centre } = await openParent(1280)
 
   const word = (line: number, edge: 'left' | 'right') =>
@@ -434,21 +436,19 @@ test('a drag passes through the button, which takes a click after the release', 
 
   await drag('mouseMoved', await word(-6, 'right'), 1)
 
-  await until("document.querySelector('.passage-action button') !== null")
+  await until("getSelection().toString().includes('Paragraph 54')")
 
-  const crossed = await centre('Ask in side chat')
+  await page.evaluate(frame)
 
-  expect(
-    await page.evaluate(
-      `document.elementFromPoint(${crossed.x}, ${crossed.y}).closest('main > .timeline') !== null`,
-    ),
-  ).toBe(true)
+  expect(await page.evaluate("document.querySelector('.passage-action') === null")).toBe(true)
 
-  await drag('mouseMoved', crossed, 1)
+  const released = await word(-5, 'right')
+
+  await drag('mouseMoved', released, 1)
 
   await until("getSelection().toString().includes('Paragraph 55')")
 
-  await drag('mouseReleased', crossed, 0)
+  await drag('mouseReleased', released, 0)
 
   await until(
     `(({ ask, passage }) => ask && ask.top >= passage.bottom && ask.top - passage.bottom < 16)(${placement})`,
@@ -456,7 +456,7 @@ test('a drag passes through the button, which takes a click after the release', 
 
   await mouse(await centre('Ask in side chat'), 1)
 
-  await until(`${sideField}?.textContent.includes('> Paragraph 55')`)
+  await until(`${sideField}?.querySelector('[data-reference]') != null`)
 })
 
 test('a narrow window shows the question of the parent on return, and one key moves both ways', async () => {

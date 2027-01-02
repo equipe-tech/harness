@@ -124,6 +124,7 @@ export const answered = (thread: ThreadDetail, text: string): ThreadDetail => {
 type StartOutcome = 'Reply' | 'Lose' | 'Refuse' | 'Down' | 'Gone'
 
 type Answers = {
+  readonly submits?: Effect.Effect<void, WorkspaceError> | undefined
   readonly starts?: ((request: StartSideChat) => Effect.Effect<StartOutcome>) | undefined
   readonly prepares?: Effect.Effect<void> | undefined
   readonly beforeThreadWatch?: ((id: ThreadId) => Effect.Effect<void>) | undefined
@@ -136,6 +137,7 @@ const unavailable = new WorkspaceError({ reason: 'Unavailable' })
 export const sideChatServer = (
   threads: ReadonlyArray<ThreadDetail>,
   {
+    submits = Effect.void,
     starts = () => Effect.succeed('Reply'),
     prepares,
     beforeThreadWatch,
@@ -185,11 +187,11 @@ export const sideChatServer = (
               : unavailable
       })
 
-    const submitted = (request: SubmitThreadInput): Effect.Effect<InputId> =>
-      Effect.sync(() => {
+    const submitted = (request: SubmitThreadInput): Effect.Effect<InputId, WorkspaceError> =>
+      Effect.suspend(() => {
         received.push({ _tag: 'Submit', request })
 
-        return request.inputId
+        return Effect.as(submits, request.inputId)
       })
 
     const http = workspaceHttp(requests).pipe(

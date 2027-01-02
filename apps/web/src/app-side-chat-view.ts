@@ -5,7 +5,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { chatThread, sideRunOpen } from './app-chat-thread.ts'
 import type { MentionSources } from './app-commands.ts'
 import { deletionTitle, listedThread } from './app-queries.ts'
-import { chatDrop, chatView, imageControls, openThread } from './app-sheet.ts'
+import { chatDrop, chatView, imageControls, openThread, passageAction } from './app-sheet.ts'
 import type { AppScope, H, ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
@@ -91,6 +91,7 @@ const shownChat = (
     ).key(`header-${id}`),
     area.children(
       chatView(h, workspace, thread, state, images, sources, summary, undefined),
+      passageAction(h, workspace, thread.waiting ? undefined : detail, state, images !== undefined),
       overlay,
     ),
   ]

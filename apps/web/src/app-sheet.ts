@@ -305,6 +305,7 @@ export const chatView = (
       retained,
       pending,
       retry,
+      visit: state.citations.pending,
     }),
     !side && turnRail(h, data, display),
     !data.incomplete && h.lazy(questionPill, data.timeline, data.id, display),
@@ -350,21 +351,25 @@ const titledPullRequest = (state: AppModel, thread: ThreadDetail | ThreadSummary
 
 const parentFocused = AppMessage.FocusedChat({ composer: 'Parent' })
 
-const passageAction = (
+export const passageAction = (
   h: H,
   workspace: WorkspaceResult,
   thread: ThreadDetail | undefined,
   state: AppModel,
+  cites: boolean,
 ) =>
   thread !== undefined &&
-  connectedWorkspace(workspace) !== undefined &&
-  hostsSideChats(thread, state.archives[thread.id]) &&
   PassageAction(h, {
     key: `passage-${thread.id}`,
-    props: { thread: thread.id },
+    props: {
+      thread: thread.id,
+      cites,
+      asks:
+        connectedWorkspace(workspace) !== undefined &&
+        hostsSideChats(thread, state.archives[thread.id]),
+    },
     onEmit: {
-      Asked: ({ thread: parent, passage }) =>
-        AppMessage.RequestedSideChat({ parent, quote: passage }),
+      Asked: ({ thread: parent, citation }) => AppMessage.RequestedSideChat({ parent, citation }),
     },
   })
 
@@ -449,7 +454,7 @@ export const sheet = (
       triage.controls,
     ),
     chatView(h, workspace, thread, state, images, sources, summary, triage.next),
-    passageAction(h, workspace, current, state),
+    passageAction(h, workspace, current, state, images !== undefined),
     overlay,
   )
 }

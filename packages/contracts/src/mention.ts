@@ -1,5 +1,11 @@
 import { Effect, Option, Schema } from 'effect'
 
+import {
+  AssistantCitation,
+  citationCountLimit,
+  isCitationLabel,
+  splitsPair,
+} from './assistant-citation.ts'
 import { ThreadGroup } from './coordination.ts'
 import { ThreadId } from './ids.ts'
 import { AttachmentId } from './input-attachment.ts'
@@ -22,6 +28,7 @@ const targets = {
   Worker: { thread: ThreadId },
   Thread: { thread: ThreadId },
   Group: { group: ThreadGroup.fields.id },
+  Citation: { citation: AssistantCitation },
 }
 
 const SubmittedMentionTarget = Schema.TaggedUnion({ ...targets, Skill: skill })
@@ -48,9 +55,6 @@ export const Mentions = Schema.Array(Mention).pipe(
 )
 
 export const sameMentions = Schema.toEquivalence(Schema.Array(SubmittedMention))
-
-const splitsPair = (text: string, offset: number) =>
-  offset > 0 && (text.codePointAt(offset - 1) ?? 0) > 0xff_ff
 
 const referenceId = (id: string) => encodeURIComponent(id.toWellFormed())
 
@@ -120,6 +124,7 @@ const labelFits = (
     Worker: () => namesTarget(label),
     Thread: () => namesTarget(label),
     Group: () => namesTarget(label),
+    Citation: () => isCitationLabel(label),
     Skill: ({ name }) => label === `/${name}`,
   })
 
@@ -128,6 +133,7 @@ export const mentionsFit = (
   mentions: ReadonlyArray<SubmittedMention>,
   attachments: ReadonlyArray<Pick<InputAttachment, 'id' | 'name'>>,
 ) =>
+  mentions.filter(({ target }) => target._tag === 'Citation').length <= citationCountLimit &&
   mentions.every(
     ({ start, end, target }, index) =>
       start < end &&

@@ -18,17 +18,19 @@ import { recordedStop, runStopText, unrecordedStopText } from '../run-stop.ts'
 import { markThreadRead, viewedThreadRead } from '../thread-read.ts'
 import { hasOpenRun, isRunning, isWorker, waitText } from '../thread-summary.ts'
 import { TimelineSelection, trackTimelinePosition } from '../timeline-position.ts'
-import { continuationText, isUserMessage, replySlots } from '../turns.ts'
+import { continuationText, isUserMessage } from '../turns.ts'
 import type { Message } from '../turns.ts'
 import { pendingBubble } from '../workspace-notice.ts'
 import { zenTailNotice } from '../zen-timeline.ts'
 import { agentMessage } from './AgentMessage.ts'
 import { answerCard } from './AnswerCard.ts'
-import { assistantMessage, replyOrigin } from './AssistantMessage.ts'
+import { citationReveal } from './CitationReveal.ts'
+import type { FollowedVisit } from './CitationReveal.ts'
 import { CodeWraps } from './CodeBlock.ts'
 import { HistoryWindow } from './HistoryWindow.ts'
 import { messageTime } from './MessageTime.ts'
 import { ModelContinued } from './ModelContinued.ts'
+import { replyView } from './ReplyView.ts'
 import { roomPostsRow } from './RoomPostsRow.ts'
 import { foldedThrough, RunFoldPause, runFoldRow, RunFolds, shownFolds } from './RunFold.ts'
 import { runStopView, unrecordedStopView } from './RunStop.ts'
@@ -116,18 +118,10 @@ const messageView = <M>(
     return agentMessage(h, entry, thread.id, sentAt, participants.links, entry === first)
   }
 
-  if (entry.role === 'Assistant') {
-    const slot = replySlots(thread.timeline).saved.get(entry.sequence) ?? entry.sequence
+  const { workers, links } = participants
 
-    return h.lazy(
-      assistantMessage<M>,
-      entry,
-      thread.id,
-      sentAt,
-      slot,
-      replyOrigin(thread),
-      participants.links?.pick,
-    )
+  if (entry.role === 'Assistant') {
+    return replyView(h, entry, thread, sentAt, links)
   }
 
   const mentionsWorker = entry.mentions?.some(({ target }) => target._tag === 'Worker')
@@ -136,10 +130,11 @@ const messageView = <M>(
     userMessage<M>,
     entry,
     thread.id,
-    mentionsWorker ? participants.workers : noWorkers,
+    mentionsWorker ? workers : noWorkers,
     sentAt,
     queuedDelivery(entry, thread),
-    participants.links?.pick,
+    links?.pick,
+    links?.follow,
   )
 }
 
@@ -431,6 +426,7 @@ export const conversation = <M>(
     retry,
     retained = false,
     empty = 'No messages in this thread.',
+    citation,
   }: {
     readonly label?: string
     readonly summary?: ThreadSummary | undefined
@@ -439,6 +435,7 @@ export const conversation = <M>(
     readonly retry?: StopRetry<M> | undefined
     readonly retained?: boolean
     readonly empty?: string | undefined
+    readonly citation?: FollowedVisit<M>
   } = {},
 ) => {
   const reply = workDisplay === 'Zen' ? undefined : streamingReply(h, thread, links)
@@ -475,11 +472,13 @@ export const conversation = <M>(
         .key(thread.id)
         .class('timeline')
         .attr('aria-label', label)
+        .attr('data-thread', thread.id)
         .attr('tabindex', '0')
         .onMount(followSelection(thread, pages, retained, pending))
         .children(
           WorkViews(h, { key: thread.id, view: () => blocks }),
           RunFoldPause(h, { key: `fold-pause-${thread.id}`, props: { through } }),
+          citation && citationReveal(h, thread, pages, workDisplay, citation),
         )
     },
   })

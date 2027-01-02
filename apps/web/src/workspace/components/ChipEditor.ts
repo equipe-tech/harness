@@ -1,3 +1,4 @@
+import { AssistantCitation } from '@harness/contracts/assistant-citation'
 import { groupLook } from '@harness/contracts/coordination'
 import { Effect, Queue, Schema, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
@@ -9,6 +10,9 @@ import type { DraftImage, FileRejection } from '../attachment-draft.ts'
 import { FileRejections } from '../attachment-draft.ts'
 import type { ChipNodes } from '../chip-field-surface.ts'
 import { attachChipField } from '../chip-field.ts'
+import { copyCitations, pastedCitations } from '../citation-clipboard.ts'
+import { attachCitationField, citationFace } from '../citation-field.ts'
+import { pastedCitationEdit } from '../citation-paste.ts'
 import { listenForFocus } from '../composer-field.ts'
 import type { ComposerField } from '../composer-field.ts'
 import { attachComposerFocus } from '../composer-focus.ts'
@@ -66,10 +70,33 @@ const chipFace = (
       mark: groupMarkElement(document, groupLook(savedGroup(scope, group) ?? {})),
       name: label.slice(1),
     }),
+    Citation: () => ({ mark: iconElement(document, 'quote'), name: label }),
     Skill: ({ name }) => ({ mark: iconElement(document, 'package'), name }),
   })
 
-const chipNodes = (field: MessageField): ChipNodes<ChipTarget> => ({
+const citationParts = (document: Document, target: ChipTarget, mark: Element, label: string) => {
+  if (target._tag !== 'Citation') {
+    return undefined
+  }
+
+  const { source, edit } = citationFace(
+    document,
+    mark,
+    label,
+    target.citation.comment !== undefined,
+  )
+
+  edit.append(iconElement(document, 'pen'))
+
+  return [source, edit]
+}
+
+type PlacedChips = {
+  readonly chipOf: Map<ChipTarget, HTMLElement>
+  readonly targetOf: WeakMap<Element, ChipTarget>
+}
+
+const chipNodes = (field: MessageField, placed: PlacedChips): ChipNodes<ChipTarget> => ({
   make: (target, label) => {
     const document = field.ownerDocument
     const chip = document.createElement('span')
@@ -82,11 +109,21 @@ const chipNodes = (field: MessageField): ChipNodes<ChipTarget> => ({
 
     name.textContent = face.name
 
-    chip.append(face.mark, name)
+    chip.append(...(citationParts(document, target, face.mark, face.name) ?? [face.mark, name]))
+
+    placed.chipOf.set(target, chip)
+
+    placed.targetOf.set(chip, target)
 
     return chip
   },
   release: (chip) => {
+    const target = placed.targetOf.get(chip)
+
+    if (target !== undefined) {
+      placed.chipOf.delete(target)
+    }
+
     for (const image of chip.querySelectorAll('img')) {
       URL.revokeObjectURL(image.src)
     }
@@ -96,6 +133,7 @@ const chipNodes = (field: MessageField): ChipNodes<ChipTarget> => ({
 const FieldChange = Schema.TaggedUnion({
   Edited: { message: ShownMessage, caret: Caret, rejected: FileRejections },
   Moved: { caret: Caret },
+  Followed: { citation: AssistantCitation },
 })
 
 export type FieldChange = typeof FieldChange.Type
@@ -149,6 +187,7 @@ export const ChipEditor = Mount.makeStream(
           let extra = unchipped ?? 0
           let editable = !readOnly
           const zone = node.closest<HTMLElement>(`[${imageDropZone}]`) ?? node
+          const placed: PlacedChips = { chipOf: new Map(), targetOf: new WeakMap() }
 
           const publish = (detail: FieldChange) => {
             const event = new CustomEvent('field-change', { detail, cancelable: true })
@@ -168,17 +207,46 @@ export const ChipEditor = Mount.makeStream(
                   {
                     zone,
                     same: sameMessage,
-                    chips: chipNodes(node),
+                    chips: chipNodes(node, placed),
                     fileEdit: (message, at, files) => insertedImages(message, at, files, extra),
-                    pasted: (message, at, text) => pastedEdit(message, at, text, node.mentionScope),
+                    pasted: (message, at, text, clipboard) => {
+                      const copied = node.hasAttribute('data-cites')
+                        ? pastedCitations(clipboard)
+                        : undefined
+
+                      const scope = node.mentionScope
+
+                      return (
+                        (copied && pastedCitationEdit(message, at, copied, scope)) ??
+                        pastedEdit(message, at, text, scope)
+                      )
+                    },
                     tooLong: 'TextTooLong',
-                    copied: ({ text, mentions }) => copiedText(text, mentions),
+                    copied: (message, clipboard) => {
+                      copyCitations(message, clipboard)
+
+                      return copiedText(message.text, message.mentions)
+                    },
                     renewed: renewedChip,
                     changed: (message, caret, rejected) =>
                       publish({ _tag: 'Edited', message, caret, rejected }),
                     moved: (caret) => publish({ _tag: 'Moved', caret }),
                   },
                 ),
+              ),
+              (attached) => Effect.sync(attached.detach),
+            )
+
+            const citations = yield* Effect.acquireRelease(
+              Effect.sync(() =>
+                attachCitationField({
+                  node,
+                  field,
+                  chipOf: (target) => placed.chipOf.get(target),
+                  targetOf: (chip) => placed.targetOf.get(chip),
+                  editable: () => editable,
+                  followed: (citation) => publish({ _tag: 'Followed', citation }),
+                }),
               ),
               (attached) => Effect.sync(attached.detach),
             )
@@ -236,6 +304,8 @@ export const ChipEditor = Mount.makeStream(
                   historyScope: next.historyScope,
                 })
 
+                citations.received()
+
                 focus.receive({
                   autofocus: next.autofocus === true,
                   openOnlyIfFree: next.openOnlyIfFree === true,
@@ -266,6 +336,7 @@ type Field<M> = {
     | undefined
   readonly moved: ((caret: Caret) => M) | undefined
   readonly entered: (() => M) | undefined
+  readonly followed?: ((citation: AssistantCitation) => M) | undefined
   readonly images: ReadonlyArray<DraftImage> | undefined
   readonly drawer: FieldDrawer<M> | undefined
   readonly keys?: FieldKeys<M>
@@ -278,10 +349,16 @@ type Field<M> = {
   readonly ref?: typeof ComposerField
 }
 
-const changeMessage = <M>(field: Field<M>, change: FieldChange) =>
-  change._tag === 'Edited'
-    ? field.edit?.(change.message, change.caret, change.rejected ?? [])
-    : field.moved?.(change.caret)
+const changeMessage = <M>(field: Field<M>, change: FieldChange) => {
+  switch (change._tag) {
+    case 'Edited':
+      return field.edit?.(change.message, change.caret, change.rejected ?? [])
+    case 'Moved':
+      return field.moved?.(change.caret)
+    case 'Followed':
+      return field.followed?.(change.citation)
+  }
+}
 
 const isPlain = ({ shift, alt, ctrl, meta, repeat }: Html.KeyPayload) =>
   !shift && !alt && !ctrl && !meta && !repeat
@@ -337,6 +414,7 @@ export const chipEditor = <M>(h: Html.H<M>, field: Field<M>) => {
       'aria-readonly': field.readOnly ? 'true' : undefined,
       'aria-controls': field.drawer?.list,
       'aria-activedescendant': field.drawer?.active,
+      'data-cites': field.followed && '',
     })
     .prop('mentionScope', field.mentionScope)
     .on('field-change', (change) => changeMessage(field, change), { preventDefault: true })
